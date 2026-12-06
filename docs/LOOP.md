@@ -19,13 +19,35 @@ merging PRs. Nothing reaches `main` without you.
 |---|---|
 | `loop` | PR made by the loop (the reviewer trigger filters on it) |
 | `loop:needs-review` | waiting for the reviewer |
-| `loop:changes-requested` | reviewer found blocking issues; implementer fixes next run |
+| `loop:changes-requested` | reviewer found BLOCKING or SHOULD-FIX items; implementer fixes next run |
 | `loop:approved` | ready for you to merge |
 | `loop:needs-human` | 3 review rounds without approval, or the loop is stuck |
+| `loop:follow-up` | an issue holding a review note for a later backlog item |
 
 Labels and comments are used instead of GitHub's approve or request-changes
 reviews, because GitHub doesn't let an account review its own PR, and both
 tasks act as you.
+
+## Review notes: nothing lives only in a PR comment
+
+The reviewer sorts every finding into one bucket (format in
+`.claude/agents/reviewer.md`):
+
+| Bucket | What happens |
+|---|---|
+| BLOCKING | PR goes back; implementer fixes it before merge |
+| SHOULD-FIX | small, in-scope improvement; PR goes back, implementer fixes it before merge |
+| FOLLOW-UP | belongs to a later backlog item or is out of scope; filed as a GitHub issue |
+
+Follow-up issue format: title `Follow-up: <short summary>`, label
+`loop:follow-up`, body starting with `Target: <exact BACKLOG.md item title>`
+(or `Target: standalone`), then the note, the `file:line` it refers to, and the
+PR link. Before filing, check the open follow-up issues and skip duplicates.
+
+The implementer reads the open follow-up issues targeting a backlog item before
+starting it, handles each one, and closes them through `Closes #<n>` lines in
+its PR body. It turns `standalone` issues into new unchecked BACKLOG.md items
+under "Review follow-ups" in its next PR, also with `Closes #<n>`.
 
 ## GitHub access: REST only
 
@@ -51,6 +73,10 @@ gh api "$R/issues/<n>/comments?per_page=100" --jq '.[] | {user: .user.login, cre
 # inline review comments: post / read
 gh api $R/pulls/<n>/comments -f body='<text>' -f commit_id=<head sha> -f path=<file> -F line=<n> -f side=RIGHT
 gh api "$R/pulls/<n>/comments?per_page=100"
+# follow-up issues: list open / file one / comment
+gh api "$R/issues?state=open&labels=loop:follow-up&per_page=100" --jq '.[] | select(.pull_request == null) | {number, title, body}'
+gh api $R/issues -f title='Follow-up: <summary>' -F body=@issue.md -f 'labels[]=loop:follow-up' --jq .number
+gh api $R/issues/<n>/comments -F body=@comment.md
 # create a missing label
 gh api $R/labels -f name='<name>'
 ```
@@ -69,7 +95,7 @@ Push branches with `git push -u origin <branch>`. Check out a PR branch with
 
 ---
 
-## Task 1: implementer (schedule trigger, every 2 hours)
+## Task 1: implementer (schedule trigger, every 4 hours)
 
 ```
 You are the implementer for the nb repo. Do ONE unit of work, then stop.
@@ -80,7 +106,7 @@ commands in the "GitHub access" section of docs/LOOP.md (no gh pr / gh label).
 1. Fix requested changes first. List open PRs and find one labeled
    `loop:changes-requested`. If there is one:
    check out its branch, read every review comment since the last push, fix each
-   BLOCKING item, run `bun run typecheck`, `bun test` and the kernel tests until they
+   BLOCKING and SHOULD-FIX item, run `bun run typecheck`, `bun test` and the kernel tests until they
    pass, push, replace the label with `loop:needs-review`, and reply to the review
    comment summarizing what changed. Then stop.
    If the PR already has 3 or more reviewer comments starting with "VERDICT:", label it
@@ -90,17 +116,23 @@ commands in the "GitHub access" section of docs/LOOP.md (no gh pr / gh label).
 
 3. Otherwise take the first unchecked BACKLOG.md item whose dependencies are done
    (merged into main). Create branch `claude/<short-slug>` from main.
-   Implement it with tests. Run typecheck and all tests until they pass.
+   List the open `loop:follow-up` issues. Those whose Target is this item are part
+   of the task: handle each one (or explain in the PR why it no longer applies).
+   Add any `standalone` ones as new unchecked items under "Review follow-ups" at
+   the end of BACKLOG.md. Implement the item with tests. Run typecheck and all tests until they pass.
    Tick the item in BACKLOG.md and update CLAUDE.md if the rules there require it.
 
 4. Before opening the PR, have the `reviewer` subagent check your branch
-   against main, giving it the backlog item and its acceptance criterion. Fix
-   every BLOCKING item it reports, then run it again, up to 3 times in total.
+   against main, giving it the backlog item, its acceptance criterion and the
+   follow-up issues you handled. Fix every BLOCKING and SHOULD-FIX item it
+   reports, then run it again, up to 3 times in total. File its FOLLOW-UP items
+   as issues (format above).
 
 5. Push the branch, open a PR to main, then add labels `loop` and `loop:needs-review`
    (two REST calls: create the PR, then add labels). Title: the backlog item.
    Body: the acceptance criterion, how it was verified (commands + results), the
-   reviewer's final verdict, and any follow-ups you added to BACKLOG.md.
+   reviewer's final verdict, the follow-up issues you filed, and one
+   `Closes #<n>` line per follow-up issue this PR handles or moves into BACKLOG.md.
 
 Never merge or push to main. Never change the reviewer agent, CI or this loop's files.
 If you're blocked (unclear requirement, missing decision), add a note under
@@ -127,16 +159,22 @@ edit code, push, approve or merge.
    `bun run typecheck`, `bun test` and `python -m unittest discover kernel`.
 3. Review the full diff against main using the checklist and output format in
    .claude/agents/reviewer.md (follow it yourself; don't delegate).
-4. Post the result as ONE PR comment starting with "VERDICT:". Add inline comments
-   only for BLOCKING items, each with what to change.
+   Also check that the PR handled the open follow-up issues targeting its backlog
+   item; an unhandled one is SHOULD-FIX.
+4. File each FOLLOW-UP item as an issue (format in "Review notes" above; skip
+   duplicates). Then post the result as ONE PR comment starting with "VERDICT:",
+   with each FOLLOW-UP line ending in its issue number. Add inline comments only
+   for BLOCKING and SHOULD-FIX items, each with what to change.
 5. Set labels: remove `loop:needs-review`; add `loop:approved` if APPROVE, otherwise
-   `loop:changes-requested`. If this is the 3rd "VERDICT:" comment on the PR and it is
+   `loop:changes-requested`. APPROVE only when BLOCKING and SHOULD-FIX are both empty. If this is the 3rd "VERDICT:" comment on the PR and it is
    still CHANGES_REQUESTED, add `loop:needs-human` instead.
 ```
 
 ## Your part
 
 - Merge `loop:approved` PRs. Squash-merging keeps the history tidy.
+- Skim new `loop:follow-up` issues now and then. Close any you disagree with,
+  or edit their Target.
 - Handle `loop:needs-human` PRs, then remove the label or close the PR.
 - Every few days, read a couple of merged diffs closely. Tighten CLAUDE.md or
   the reviewer checklist where the loop drifts.

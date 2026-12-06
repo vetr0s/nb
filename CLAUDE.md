@@ -101,8 +101,9 @@ pack, utility belt, date library or ORM.
 ## Working from the backlog
 
 - Pick the first unchecked item in `BACKLOG.md` whose dependencies are done.
-  Implement it, make the tests and typecheck pass, and tick it off in the same
-  change.
+  Before starting, read the open GitHub issues labeled `loop:follow-up` whose
+  target is that item: they are review notes it must handle. Implement it,
+  make the tests and typecheck pass, and tick it off in the same change.
 - Found a bug or follow-up outside the current task? Add it to `BACKLOG.md`;
   don't widen the current change.
 - A task is done only when its acceptance criterion is met and verified.
@@ -127,6 +128,9 @@ Append one line per significant decision: date, decision, why.
 - 2026-12-06: uv for environments, with a venv + pip fallback.
 - 2026-12-06: One root `tsconfig.json` for every package. One typecheck, no
   per-package config to keep in sync.
+- 2026-12-06: Review findings are BLOCKING, SHOULD-FIX (both fixed before merge)
+  or FOLLOW-UP (filed as `loop:follow-up` issues targeting a backlog item), so
+  no review note is lost when a PR merges.
 - 2026-12-06: Vite 8 compiles Preact JSX through its built-in oxc options, so
   no `@preact/preset-vite` dependency.
 

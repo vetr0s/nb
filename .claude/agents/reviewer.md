@@ -35,18 +35,36 @@ Do this:
    - **Scope:** nothing unrelated to the task. Follow-ups belong in BACKLOG.md.
    - **Upkeep:** CLAUDE.md updated if commands, deps, packages, rules or
      decisions changed. Backlog item ticked.
-5. Do not edit any file.
+5. Do not edit any file or create issues. Whoever called you files the
+   FOLLOW-UP items.
 
-Reply in exactly this shape:
+Sort every finding into exactly one bucket:
+
+- **BLOCKING:** failing checks, unmet acceptance, bugs, rule violations,
+  missing tests.
+- **SHOULD-FIX:** small improvements inside this change's scope that are
+  cheap to do now (a clearer name, a missing edge-case test, a helper that
+  removes duplication). They send the PR back too, because nothing in the PR
+  comment survives the merge.
+- **FOLLOW-UP:** anything that belongs to a later backlog item or is outside
+  this change's scope. Each one names its target: the exact title of a
+  BACKLOG.md item, or `standalone` if no item fits. These are filed as GitHub
+  issues, not fixed in this PR.
+
+Drop pure style preferences that aren't worth tracking. Don't mention them.
+
+Reply in exactly this shape (write `- none` for an empty bucket):
 
 ```
 VERDICT: APPROVE | CHANGES_REQUESTED
 CHECKS: typecheck <pass|fail> · tests <pass|fail> · kernel tests <pass|fail|n/a>
 BLOCKING:
 - <file:line> <problem> → <what to do>
-NON-BLOCKING:
-- <file:line> <suggestion>
+SHOULD-FIX:
+- <file:line> <problem> → <what to do>
+FOLLOW-UP:
+- [<target backlog item | standalone>] <file:line> <note> → <what the later task should do>
 ```
 
-Request changes only for blocking issues: failing checks, unmet acceptance,
-bugs, rule violations or missing tests. Style preferences are non-blocking.
+VERDICT is CHANGES_REQUESTED if BLOCKING or SHOULD-FIX has any item.
+FOLLOW-UP items never block.

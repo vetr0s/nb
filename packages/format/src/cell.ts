@@ -26,12 +26,16 @@ export interface MarkerAttr {
  * the `# ` comment prefix is already removed. `hasMarker` is false only for
  * text that appears before the first `# %%` marker (or a plain .py file),
  * which has no marker line and therefore no attributes.
+ * `invalidMarker` is set only when the marker line couldn't be read: it holds
+ * that line verbatim (kind is then "code" and attrs empty), so the file still
+ * round-trips and the user can fix the marker.
  */
 export interface Cell {
   readonly kind: CellKind;
   readonly source: string;
   readonly attrs: readonly MarkerAttr[];
   readonly hasMarker: boolean;
+  readonly invalidMarker?: string;
 }
 
 export function isKnownKey(key: string): key is KnownKey {

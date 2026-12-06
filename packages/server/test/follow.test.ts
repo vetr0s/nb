@@ -40,15 +40,28 @@ function started(client: FakeClient): string[] {
 
 const idle = (m: ServerBroadcast): boolean => m.type === "kernel" && m.state === "idle";
 
+/** Run the given cells to completion, then forget what the client saw. */
+async function runFirst(session: Session, client: FakeClient, cellIds: string[]): Promise<void> {
+  const done = client.next(idle);
+  session.apply(client, { type: "run", cellIds });
+  await done;
+  client.clear();
+}
+
 describe("follow mode", () => {
   test("an edited cell keeps its id, re-runs alone, and cells below are marked order", async () => {
     const { session, client } = setup();
+    await runFirst(session, client, ["c1", "c3", "c4"]);
     const done = client.next(idle);
     session.reload(NOTEBOOK.replace("b = a + 1", "b = a + 2"));
     await done;
     expect(snapshotIds(client)).toEqual([["c1", "c2", "c3", "c4"]]);
     expect(started(client)).toEqual(["c3"]);
-    expect(client.got).toContainEqual({ type: "freshness", cells: [{ cellId: "c4", state: "order" }] });
+    // c3 is stale until its re-run starts; c4 stays order since c3 re-ran after it.
+    expect(client.got.filter((m) => m.type === "freshness")).toEqual([
+      { type: "freshness", cells: [{ cellId: "c3", state: "stale" }, { cellId: "c4", state: "order" }] },
+      { type: "freshness", cells: [{ cellId: "c3", state: "fresh" }] },
+    ]);
     expect(session.text()).toBe(NOTEBOOK.replace("b = a + 1", "b = a + 2"));
   });
 
@@ -61,6 +74,7 @@ describe("follow mode", () => {
 
   test("an added code cell gets a new id and runs; a deleted cell is gone and runs nothing", async () => {
     const { session, client } = setup();
+    await runFirst(session, client, ["c1", "c3", "c4"]);
     const done = client.next(idle);
     // The markdown cell goes; a code cell is added at the end (another gap,
     // so the matcher doesn't pair them as an edit).
@@ -73,6 +87,7 @@ describe("follow mode", () => {
 
   test("a cell replaced in the same place is an edit and re-runs", async () => {
     const { session, client } = setup();
+    await runFirst(session, client, ["c1", "c3", "c4"]);
     const done = client.next(idle);
     session.reload("# %%\na = 1\n\n# %%\nc = 3\n\n# %%\nb = a + 1\n\n# %%\nprint(b)\n");
     await done;
@@ -156,5 +171,26 @@ describe("follow mode", () => {
     expect(existsSync(path)).toBe(true);
     expect(readFileSync(path, "utf8")).toBe(NOTEBOOK);
     expect(client.got).toEqual([]); // our own save is not a reload
+  });
+
+  test("on a dead kernel a changed cell can't run and shows as stale (#92)", async () => {
+    const { session, client } = setup("# %%\nx = 1\n\n# %%\nimport os\nos._exit(1)\n");
+    await runFirst(session, client, ["c1"]);
+    const dead = client.next((m) => m.type === "kernel" && m.state === "dead");
+    session.apply(client, { type: "run", cellIds: ["c2"] });
+    await dead;
+    client.clear();
+    session.reload("# %%\nx = 2\n\n# %%\nimport os\nos._exit(1)\n");
+    expect(started(client)).toEqual([]);
+    expect(client.got).toContainEqual({ type: "freshness", cells: [{ cellId: "c1", state: "stale" }, { cellId: "c2", state: "order" }] });
+  });
+
+  test("a client joining late gets the freshness of non-fresh cells (#78)", async () => {
+    const { session, client } = setup();
+    await runFirst(session, client, ["c1", "c3"]);
+    session.apply(client, { type: "edit", cellId: "c1", source: "a = 5\n" });
+    const late = new FakeClient();
+    session.join(late);
+    expect(late.got.at(-1)).toEqual({ type: "freshness", cells: [{ cellId: "c1", state: "stale" }, { cellId: "c3", state: "order" }] });
   });
 });

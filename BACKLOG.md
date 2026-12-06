@@ -76,7 +76,7 @@ names its acceptance criterion. Spec details are in `docs/brief.md`.
   whose hash matches the server's last write. deps: sessions. Accept: test.
 - [x] **Follow mode.** On external change: reparse, match, broadcast, re-run only changed
   cells, mark cells below. deps: watcher, cell matching. Accept: test.
-- [ ] **Freshness.** Run sequence numbers; `stale` when a cell's hash differs from its
+- [x] **Freshness.** Run sequence numbers; `stale` when a cell's hash differs from its
   output's hash; `order` when a cell above changed or re-ran after it. deps: schema v1, sessions.
   Accept: table tests of the rules.
 - [ ] **Input-file staleness.** Watch paths reported in `done`; a change marks the cell and

@@ -71,17 +71,24 @@ test("running again is idempotent and keeps data", () => {
   expect(db.query<{ body: string }, []>("SELECT body FROM notes").all()).toEqual([{ body: "kept" }]);
 });
 
-test("two handles on one file migrate without conflict", () => {
+test("processes opening one new database at once all succeed", async () => {
+  // Each process opens the same fresh file and runs five migrations. Without
+  // the busy timeout first, or the version re-check inside the write lock,
+  // some of them fail with "database is locked" or "table already exists".
   const path = dbPath(project());
-  const a = track(openDb(path, []));
-  const b = track(new Database(path));
-  // `a` opened at version 0, then `b` migrated; `a` must not re-run the steps.
-  migrate(b, [one, two]);
-  b.run("INSERT INTO notes (body) VALUES (?)", ["from b"]);
-  expect(() => migrate(a, [one, two])).not.toThrow();
-  expect(schemaVersion(a)).toBe(2);
-  expect(a.query<{ body: string }, []>("SELECT body FROM notes").all()).toEqual([{ body: "from b" }]);
-});
+  const worker = join(import.meta.dir, "fixtures/open-db.ts");
+  for (let round = 0; round < 3; round++) {
+    rmSync(join(path, ".."), { recursive: true, force: true });
+    const procs = Array.from({ length: 6 }, () =>
+      Bun.spawn([process.execPath, worker, path], { stdout: "ignore", stderr: "pipe" }),
+    );
+    const results = await Promise.all(procs.map(async (p) => [await p.exited, await new Response(p.stderr).text()] as const));
+    expect(results).toEqual(Array.from({ length: 6 }, () => [0, ""] as const));
+    const db = new Database(path);
+    expect(schemaVersion(db)).toBe(5);
+    db.close();
+  }
+}, 30_000);
 
 test("an older database gets only the newer migrations", () => {
   const path = dbPath(project());

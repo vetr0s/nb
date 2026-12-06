@@ -26,9 +26,11 @@ export function openDb(path: string, migrations: readonly Migration[] = MIGRATIO
   if (path !== ":memory:") mkdirSync(dirname(path), { recursive: true });
   const db = new Database(path, { create: true, strict: true });
   try {
+    // The busy timeout comes first: switching a new file to WAL takes a lock,
+    // and a second process opening it at the same moment must wait, not fail.
+    db.exec("PRAGMA busy_timeout = 5000");
     db.exec("PRAGMA journal_mode = WAL");
     db.exec("PRAGMA foreign_keys = ON");
-    db.exec("PRAGMA busy_timeout = 5000");
     migrate(db, migrations);
   } catch (err) {
     db.close();

@@ -1,0 +1,137 @@
+# CLAUDE.md
+
+Guidance for any agent working in this repo. **Keep this file current** (see
+"Maintaining this file" at the bottom).
+
+## What this is
+
+`nb` (working name): a local-first notebook. Notebooks are `.nb.py` files
+(valid Python with `# %%` cell markers). A Bun server owns sessions, Python
+kernels, uv-managed project environments and a SQLite store. A web UI and a CLI
+are both clients of it. It's a design exercise: favor small, clear,
+well-reasoned code over feature count.
+
+## Layout
+
+```
+packages/protocol   shared message types: the contract between all parts
+packages/format     .nb.py parse/serialize + cell matching (pure, heavily tested)
+packages/server     Bun HTTP + WS server: sessions, kernels, SQLite, blobs, pins
+packages/cli        `nb` command (bun build --compile)
+packages/web        Vite + Preact + CodeMirror 6 frontend
+kernel/kernel.py    stdlib-only Python kernel, NDJSON over fd 3
+docs/wireframes/    approved v2 wireframes (reference for UI work)
+BACKLOG.md          the task list; implementation loops work from it
+DESIGN.md           design system: Modus tokens, primitives, layout rules
+```
+
+## Commands
+
+<!-- Fill in real commands once scaffolded; keep them accurate. -->
+- Install: `bun install`
+- Dev (server + web): `bun run dev`
+- Tests: `bun test` and `python -m unittest discover kernel`
+- Typecheck: `bun run typecheck`
+- Build CLI: `bun run build:cli`
+
+## Core rules
+
+1. **The file is the source of truth.** Only `packages/format` knows the
+   `.nb.py` syntax. Outputs, run counts, cell IDs and UI state are never
+   written to the notebook file.
+2. **The protocol is the contract.** Message changes go in
+   `packages/protocol` first, then kernel, server and clients in the same
+   change, with tests.
+3. **The server owns state.** Clients send operations and render what the
+   server broadcasts. The web app and CLI never touch kernels, venvs, SQLite or
+   blobs directly.
+4. **No JSON on disk for anything a person reads or anything stored long-term.**
+   JSON is only for messages between processes. Binary data never goes inside
+   a JSON message: blobs are files in `.nb/blobs/<sha256>`, and messages carry
+   the hash. Config lives in `pyproject.toml [tool.nb]`. Internal state lives
+   in SQLite.
+5. **Every GUI action writes code.** If a UI feature changes data or plots,
+   it does so by inserting a code cell, never through hidden state.
+6. **Nothing is auto-run except changed cells after an external save.** Cells
+   below a change, and cells whose input files changed, are marked stale only.
+7. **Security is not optional.** Bind 127.0.0.1, require the token on every
+   request, check Origin on WebSocket upgrades, and render HTML outputs in a
+   sandboxed iframe with no access to the app's page.
+8. **Keep the kernel stdlib-only and out of the venv.**
+9. **Change the database schema only through a new numbered migration.** Never
+   edit an applied migration.
+
+## Dependency policy
+
+Add a dependency only when writing it ourselves would be clearly worse. Record
+it below with a one-line reason **before** adding it. Prefer Bun, Web and Python
+built-ins. Never add a UI kit, CSS framework, state library, router, icon
+pack, utility belt, date library or ORM.
+
+| Package | Where | Why |
+|---|---|---|
+| preact, @preact/signals | web | small rendering and state |
+| @codemirror/* | web | code editing |
+| marked | web | markdown cells |
+| vite | web (dev) | dev server and bundling |
+
+## UI rules
+
+- `DESIGN.md` is the source of truth. Use only its tokens and the primitives
+  in `packages/web/src/ui/`. No ad-hoc colors, sizes or one-off components.
+- Both themes (Modus Operandi and Modus Vivendi) must work for every change.
+  Keep text contrast at 7:1 or better, matching Modus.
+- Minimal chrome: if a control isn't needed on screen, it goes in the ⌘K
+  minibuffer. Every action is reachable by keyboard and from the minibuffer.
+- Match the layout in `docs/wireframes/` (v2). If a change departs from them,
+  log the reason in the decisions log.
+
+## Conventions
+
+- TypeScript strict mode. Avoid `any`, and use explicit types at module boundaries.
+- Small modules, named exports, no default exports.
+- User-facing errors say what happened and what to do next.
+- Tests are required for: format (round-trip and matching), protocol,
+  freshness rules, migrations, pins. UI tests are optional.
+- One logical change per commit, with a message that explains why.
+
+## Working from the backlog
+
+- Pick the first unchecked item in `BACKLOG.md` whose dependencies are done.
+  Implement it, make the tests and typecheck pass, and tick it off in the same
+  change.
+- Found a bug or follow-up outside the current task? Add it to `BACKLOG.md`;
+  don't widen the current change.
+- A task is done only when its acceptance criterion is met and verified.
+
+## Decisions log
+
+Append one line per significant decision: date, decision, why.
+
+- 2026-12-06: Bun + TS server and CLI, Preact web, stdlib Python kernel. Small,
+  one language for app code, minimal deps.
+- 2026-12-06: Notebook format is `.nb.py` (valid Python, `# %%` markers, metadata
+  only on the marker line). Readable, diffable, works in any editor. Export to a
+  plain `.py` file is one command.
+- 2026-12-06: SQLite (`.nb/nb.db`) for runs, outputs, lineage, file history and
+  pins. Blobs are files named by content hash. Zero deps, and it enables
+  history, search and the run log.
+- 2026-12-06: Freshness markers (fresh/stale/order) replace execution counts.
+- 2026-12-06: External save re-runs only changed cells. Input-file changes mark
+  cells stale only.
+- 2026-12-06: Modus Operandi (light) and Modus Vivendi (dark), following the
+  system setting.
+- 2026-12-06: uv for environments, with a venv + pip fallback.
+
+## Open questions
+
+- Final product name.
+
+## Maintaining this file
+
+Any agent working here must update this file **in the same change** when it:
+adds or removes a dependency, changes a command, moves or adds a package,
+changes the protocol, schema or a core rule, or makes a decision worth
+remembering (log it). Resolve or remove open questions when they are settled.
+Keep it under ~170 lines: prune stale detail instead of letting it grow. If this
+file and the code disagree, fix whichever is wrong before finishing the task.

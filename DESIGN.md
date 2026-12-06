@@ -1,0 +1,118 @@
+# DESIGN.md
+
+The design system for nb. Every screen uses only these tokens and the
+primitives listed below. The approved layout is in `docs/wireframes/` (v2).
+
+> Color values come from the Modus themes (Protesilaos Stavrou). Verify each
+> one against the official modus-themes palette before release, and credit the
+> project in the README.
+
+## Principles
+
+- **A document, not an app.** One centered text column, no top bar, no gutter.
+- **Calm by default.** Most cells show no status at all, and markers only appear
+  when something needs attention.
+- **Low weight, never low contrast.** Secondary controls are made quiet by
+  removing borders, backgrounds and size, never by lightening text. Keep text
+  at 7:1 or better.
+- **Keyboard first.** Every action is in the ⌘K minibuffer, with its shortcut
+  shown there.
+
+## Theme
+
+- Follows `prefers-color-scheme` by default. The ⌘⇧T toggle switches theme and
+  remembers the choice (per browser).
+- Tokens are CSS custom properties on `:root[data-theme="operandi"]` and
+  `:root[data-theme="vivendi"]`.
+
+| Token | Operandi (light) | Vivendi (dark) | Use |
+|---|---|---|---|
+| `--bg` | #ffffff | #000000 | page |
+| `--fg` | #000000 | #ffffff | text |
+| `--fg-dim` | #595959 | #989898 | secondary text, toolbars, hints |
+| `--bg-dim` | #f2f2f2 | #1e1e1e | code cells, sidebar |
+| `--border` | #9f9f9f | #646464 | dividers, figure frames |
+| `--bg-mode-line` | #c8c8c8 | #505050 | mode line |
+| `--fg-mode-line` | #000000 | #ffffff | mode line text |
+| `--accent` | #0031a9 | #2fafff | focus, links, strings |
+| `--keyword` | #721045 | #feacd0 | keywords; the "order" marker |
+| `--warn` | #6f5500 | #d0bc00 | "stale" marker |
+| `--ok` | #006800 | #44bc44 | pin synced, success |
+| `--err` | #a60000 | #ff5f59 | errors |
+| `--bg-accent` | #ccdfff | #242679 | selection, active menu item |
+| `--bg-warn` | #f8f0d0 | #2f2a00 | stale chip |
+| `--bg-keyword` | #f8e6f5 | #3a1d33 | order chip |
+| `--bg-ok` | #e0f6e0 | #0f2a0f | pin chip |
+
+Check the subtle backgrounds (`--bg-*`) against the official palette.
+Syntax highlighting should follow Modus's own mapping for Python.
+
+## Type
+
+- UI and prose: `Inter, system-ui, sans-serif`. Code and mode line: `JetBrains
+  Mono, ui-monospace, monospace`. Self-host the fonts. No runtime font CDN.
+- Sizes: 12 (chips, toolbars, mode line), 13.5 (code), 15 (prose),
+  18 (h3), 22 (h2), 30 (h1). Line height 1.6 for prose and code.
+
+## Space and shape
+
+- 4px base scale: 4, 8, 12, 16, 20, 28, 40, 56.
+- Cells are 28px apart. Code cells have 12px × 14px padding.
+- Radius: 3px (chips), 4px (cells, inputs, buttons), 8px (popovers and dialogs).
+- One shadow, for floating layers only: `0 8px 24px rgba(0,0,0,.18)`.
+- Document column: max 760px wide, centered. Sidebar: 260–300px, hidden by default.
+
+## Layout
+
+```
+┌───────────────────────────────────────────────┐
+│ [sidebar ⌘B]   document column (≤760, centered)│
+│                                                │
+├────────────────────────────────────────────────┤
+│ mode line: nb · path · freshness · editor · env · kernel · terms · theme │
+│ minibuffer / echo area (⌘K opens completions upward)                     │
+└────────────────────────────────────────────────┘
+```
+
+## Primitives (`packages/web/src/ui/`)
+
+| Primitive | Notes |
+|---|---|
+| `Button` | Variants: solid (primary action, one per view), outline, quiet (text only, `--fg-dim`) |
+| `IconButton` | Always has an `aria-label` |
+| `Chip` | Freshness and pin status. Colored text on its subtle background, prefixed with ◆ or ● |
+| `Menu` | Popover list. The footer line explains side effects ("inserts a code cell") |
+| `Minibuffer` | Bottom input with completions above. Shows what it's acting on and shortcuts |
+| `ModeLine` | Monospace segments. Left: identity and state. Right: environment |
+| `Dialog` | Pin, export. Always shows the equivalent CLI command or file change |
+| `Toast` | Echo-area messages ("re-ran 1 cell · 0.6s"), not floating popups |
+
+## Cell anatomy
+
+- Code cell: a `--bg-dim` block. When focused, a 1.5px `--accent` outline.
+  Status chips sit above it on the right. A fresh cell shows nothing.
+- Prose cell: renders in place and becomes editable on click.
+- Output: below the code, no box (figures get a 1px `--border` frame). The
+  toolbar row below it is always visible, in quiet buttons: copy · format(s) ·
+  pin… on the right, and history (‹ v4/6 › compare) plus the pin chip on the left.
+- Inline variable hint: `--fg-dim` text after the first assignment line,
+  for example `df · DataFrame 150×5`.
+- Scratch section: after the last cell, behind a dashed divider, collapsed by
+  default. Entries show their time and a "promote ↑" action.
+
+## Status vocabulary
+
+| State | Marker | Color |
+|---|---|---|
+| fresh | none | — |
+| stale | `◆ stale` | warn |
+| out of order | `◆ order` | keyword |
+| running | spinner in the mode line + `running` chip | accent |
+| error | error block, with an inline fix when one is known | err |
+| pin synced / stale | `● synced` / `◆ stale` | ok / warn |
+
+## Don't
+
+- Gradients, emoji, left-border accent cards, animated decoration.
+- Gray text for anything a user needs to read.
+- New colors or sizes outside this file. Add a token here first.

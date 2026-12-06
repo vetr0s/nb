@@ -1,0 +1,127 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Notebook, Modus</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&amp;family=JetBrains+Mono:wght@400;500&amp;display=swap">
+<style>
+body{margin:0}
+</style>
+</helmet>
+<div style="min-height: 1460px; background: {{t.bg}}; color: {{t.fg}}; font-family: Inter, system-ui, sans-serif; font-size: 15px; display: flex; flex-direction: column">
+
+<main style="flex-grow: 1; padding: 56px 24px 40px">
+<div style="max-width: 760px; margin: 0 auto; display: flex; flex-direction: column; gap: 28px">
+
+<section>
+<h1 style="margin: 0 0 8px; font-size: 30px; font-weight: 600; letter-spacing: -0.01em">Iris quick look</h1>
+<p style="margin: 0; line-height: 1.6">Load the sample data and plot petal sizes. Prose cells render in place and become editable on click.</p>
+</section>
+
+<section style="display: flex; flex-direction: column; gap: 10px">
+<div style="background: {{t.alt}}; border-radius: 4px; padding: 12px 14px; font-family: 'JetBrains Mono', monospace; font-size: 13.5px; line-height: 1.6; white-space: pre; overflow-x: auto"><span style="color: {{t.magenta}}">import</span> pandas <span style="color: {{t.magenta}}">as</span> pd
+df = pd.read_csv(<span style="color: {{t.blue}}">"data/iris.csv"</span>)      <span style="color: {{t.dim}}">df · DataFrame 150×5</span></div>
+<div style="position: relative; overflow: visible">
+<table style="border-collapse: collapse; font-family: 'JetBrains Mono', monospace; font-size: 12.5px">
+<thead><tr><th style="text-align: left; padding: 4px 18px 6px 0; font-weight: 500; border-bottom: 1px solid {{t.border}}">sepal_length</th><th style="text-align: left; padding: 4px 18px 6px 0; font-weight: 500; border-bottom: 1px solid {{t.border}}">sepal_width</th><th style="text-align: left; padding: 4px 18px 6px 0; font-weight: 500; border-bottom: 1px solid {{t.border}}"><button style="border: 0; padding: 2px 6px; margin-left: -6px; font: inherit; font-weight: 500; background: {{t.bbg}}; color: {{t.fg}}; border-radius: 3px">petal_length ▾</button></th><th style="text-align: left; padding: 4px 18px 6px 0; font-weight: 500; border-bottom: 1px solid {{t.border}}">petal_width</th><th style="text-align: left; padding: 4px 0 6px; font-weight: 500; border-bottom: 1px solid {{t.border}}">species</th></tr></thead>
+<tbody>
+<tr><td style="padding: 3px 18px 3px 0">5.1</td><td>3.5</td><td>1.4</td><td>0.2</td><td>setosa</td></tr>
+<tr><td style="padding: 3px 18px 3px 0">4.9</td><td>3.0</td><td>1.4</td><td>0.2</td><td>setosa</td></tr>
+<tr><td style="padding: 3px 18px 3px 0">4.7</td><td>3.2</td><td>1.3</td><td>0.2</td><td>setosa</td></tr>
+<tr><td style="padding: 3px 18px 3px 0" colspan="5"><span style="color: {{t.dim}}">… 147 more rows</span></td></tr>
+</tbody>
+</table>
+<div role="menu" aria-label="Column actions" style="position: absolute; top: 30px; left: 236px; width: 260px; background: {{t.bg}}; border: 1px solid {{t.border}}; border-radius: 6px; box-shadow: 0 8px 24px rgba(0,0,0,0.18); padding: 4px; font-size: 13px; display: flex; flex-direction: column">
+<button role="menuitem" style="text-align: left; border: 0; padding: 7px 10px; font: inherit; background: {{t.bbg}}; color: {{t.fg}}; border-radius: 4px">Plot histogram</button>
+<button role="menuitem" style="text-align: left; border: 0; padding: 7px 10px; font: inherit; background: transparent; color: {{t.fg}}">Plot against column…</button>
+<button role="menuitem" style="text-align: left; border: 0; padding: 7px 10px; font: inherit; background: transparent; color: {{t.fg}}">Sort · Filter…</button>
+<div style="border-top: 1px solid {{t.border}}; margin-top: 4px; padding: 7px 10px 4px; font-size: 12px; color: {{t.dim}}">Each action inserts a code cell below</div>
+</div>
+</div>
+<div style="display: flex; gap: 14px; justify-content: flex-end; font-size: 12px">
+<button style="border: 0; padding: 4px 0; background: transparent; font: inherit; color: {{t.dim}}">copy csv</button>
+<button style="border: 0; padding: 4px 0; background: transparent; font: inherit; color: {{t.dim}}">copy md</button>
+<button style="border: 0; padding: 4px 0; background: transparent; font: inherit; color: {{t.dim}}">save</button>
+</div>
+</section>
+
+<section style="display: flex; flex-direction: column; gap: 10px">
+<div style="background: {{t.alt}}; outline: 1.5px solid {{t.blue}}; border-radius: 4px; padding: 12px 14px; font-family: 'JetBrains Mono', monospace; font-size: 13.5px; line-height: 1.6; white-space: pre; overflow-x: auto">fig = df.plot.scatter(x=<span style="color: {{t.blue}}">"petal_length"</span>, y=<span style="color: {{t.blue}}">"petal_width"</span>, logy=<span style="color: {{t.magenta}}">True</span>)</div>
+<div style="height: 280px; max-width: 520px; border: 1px solid {{t.border}}; position: relative; display: flex; align-items: center; justify-content: center">
+<svg aria-hidden="true" width="100%" height="100%" preserveAspectRatio="none" viewBox="0 0 100 100" style="position: absolute; inset: 0"><line x1="0" y1="0" x2="100" y2="100" stroke="{{t.border}}" stroke-width="0.3"></line><line x1="100" y1="0" x2="0" y2="100" stroke="{{t.border}}" stroke-width="0.3"></line></svg>
+<span style="position: relative; background: {{t.bg}}; padding: 2px 8px; font-family: 'JetBrains Mono', monospace; font-size: 12px; color: {{t.dim}}">figure · v4 of 6</span>
+</div>
+<div style="display: flex; gap: 16px; align-items: center; flex-wrap: wrap; font-size: 12px">
+<button aria-label="Previous version" style="border: 0; padding: 4px 2px; background: transparent; font: inherit; color: {{t.dim}}">‹</button>
+<span style="color: {{t.dim}}; font-family: 'JetBrains Mono', monospace">v4 / 6</span>
+<button aria-label="Next version" style="border: 0; padding: 4px 2px; background: transparent; font: inherit; color: {{t.dim}}">›</button>
+<button style="border: 0; padding: 4px 0; background: transparent; font: inherit; color: {{t.dim}}">compare</button>
+<span style="display: flex; align-items: center; gap: 6px; padding: 3px 8px; border-radius: 3px; background: {{t.gbg}}; color: {{t.green}}; font-family: 'JetBrains Mono', monospace"><svg aria-hidden="true" width="11" height="11" viewBox="0 0 12 12"><path d="M6 1 V7 M3 4 L6 1 L9 4 M2 10 H10" fill="none" stroke="currentColor" stroke-width="1.4"></path></svg>figures/petal.svg · synced</span>
+<span style="flex-grow: 1"></span>
+<button style="border: 0; padding: 4px 0; background: transparent; font: inherit; color: {{t.dim}}">copy</button>
+<button style="border: 0; padding: 4px 0; background: transparent; font: inherit; color: {{t.dim}}">png</button>
+<button style="border: 0; padding: 4px 0; background: transparent; font: inherit; color: {{t.dim}}">svg</button>
+<button style="border: 0; padding: 4px 0; background: transparent; font: inherit; color: {{t.dim}}">pin…</button>
+</div>
+</section>
+
+<section style="display: flex; flex-direction: column; gap: 10px">
+<div style="display: flex; justify-content: flex-end; font-size: 12px; margin-bottom: -4px"><span style="padding: 2px 8px; border-radius: 3px; background: {{t.ybg}}; color: {{t.yellow}}">◆ stale · source changed since this output</span></div>
+<div style="background: {{t.alt}}; border-radius: 4px; padding: 12px 14px; font-family: 'JetBrains Mono', monospace; font-size: 13.5px; line-height: 1.6; white-space: pre; overflow-x: auto">df.groupby(<span style="color: {{t.blue}}">"species"</span>).petal_length.median()</div>
+<div style="border-left: 2px dashed {{t.yellow}}; padding: 2px 0 2px 12px; font-family: 'JetBrains Mono', monospace; font-size: 12.5px; white-space: pre">setosa        1.462
+versicolor    4.260
+virginica     5.552</div>
+</section>
+
+<section style="display: flex; flex-direction: column; gap: 10px">
+<div style="display: flex; justify-content: flex-end; font-size: 12px; margin-bottom: -4px"><span style="padding: 2px 8px; border-radius: 3px; background: {{t.mbg}}; color: {{t.magenta}}">◆ out of order · an earlier cell changed after this ran</span></div>
+<div style="background: {{t.alt}}; border-radius: 4px; padding: 12px 14px; font-family: 'JetBrains Mono', monospace; font-size: 13.5px; line-height: 1.6; white-space: pre; overflow-x: auto">ratio = df.petal_length / df.sepal_length     <span style="color: {{t.dim}}">ratio · Series 150</span>
+ratio.describe()</div>
+<div style="font-family: 'JetBrains Mono', monospace; font-size: 12.5px; white-space: pre">mean     0.627    std   0.227
+min      0.239    max   0.973</div>
+</section>
+
+<section style="border-top: 1px dashed {{t.border}}; padding-top: 14px; display: flex; flex-direction: column; gap: 8px">
+<button style="align-self: flex-start; border: 0; padding: 0; background: transparent; font: inherit; font-size: 13px; color: {{t.fg}}; font-weight: 500">▾ Scratch <span style="color: {{t.dim}}; font-weight: 400">· 2 from nb attach</span></button>
+<div style="display: flex; gap: 14px; align-items: center; font-family: 'JetBrains Mono', monospace; font-size: 12.5px"><span style="color: {{t.dim}}">14:32</span><span style="flex-grow: 1">df.species.value_counts()</span><button style="border: 0; padding: 4px 0; background: transparent; font-family: Inter, sans-serif; font-size: 12px; color: {{t.dim}}">promote ↑</button></div>
+<div style="display: flex; gap: 14px; align-items: center; font-family: 'JetBrains Mono', monospace; font-size: 12.5px"><span style="color: {{t.dim}}">14:35</span><span style="flex-grow: 1">df.sepal_width.hist()</span><button style="border: 0; padding: 4px 0; background: transparent; font-family: Inter, sans-serif; font-size: 12px; color: {{t.dim}}">promote ↑</button></div>
+</section>
+
+</div>
+</main>
+
+<footer style="position: sticky; bottom: 0">
+<div style="height: 28px; padding: 0 12px; background: {{t.ml}}; color: {{t.mlfg}}; display: flex; align-items: center; gap: 18px; font-family: 'JetBrains Mono', monospace; font-size: 12.5px; white-space: nowrap; overflow: hidden">
+<span style="font-weight: 500">nb</span>
+<span>scratch-iris/analysis.py</span>
+<span>● 3 fresh  ◆ 1 stale  ◆ 1 order</span>
+<span style="flex-grow: 1"></span>
+<span>⌁ following vim</span>
+<span>uv · py3.12</span>
+<span>idle · 0.9s</span>
+<span>⇄ 1 term</span>
+<span>{{themeGlyph}}</span>
+</div>
+<div style="height: 26px; padding: 0 12px; background: {{t.bg}}; color: {{t.dim}}; display: flex; align-items: center; gap: 18px; font-size: 12px">
+<span>⌘K commands</span><span>⌘B files</span><span>⇧↵ run</span><span>re-ran 1 cell · 0.6s</span>
+</div>
+</footer>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"dark":{"editor":"boolean","default":false},"$preview":{"width":1280,"height":1460}}'>
+class Component extends DCLogic {
+renderVals() {
+const O = { bg: '#ffffff', fg: '#000000', dim: '#595959', alt: '#f2f2f2', border: '#9f9f9f', ml: '#c8c8c8', mlfg: '#000000', blue: '#0031a9', magenta: '#721045', yellow: '#6f5500', green: '#006800', bbg: '#ccdfff', ybg: '#f8f0d0', mbg: '#f8e6f5', gbg: '#e0f6e0' };
+const V = { bg: '#000000', fg: '#ffffff', dim: '#989898', alt: '#1e1e1e', border: '#646464', ml: '#505050', mlfg: '#ffffff', blue: '#2fafff', magenta: '#feacd0', yellow: '#d0bc00', green: '#44bc44', bbg: '#242679', ybg: '#2f2a00', mbg: '#3a1d33', gbg: '#0f2a0f' };
+const dark = this.props.dark ?? false;
+return { t: dark ? V : O, themeGlyph: dark ? '☾ vivendi' : '☀ operandi' };
+}
+}
+</script>
+</body>
+</html>

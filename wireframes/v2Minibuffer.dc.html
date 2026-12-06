@@ -1,0 +1,56 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Minibuffer palette</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&amp;family=JetBrains+Mono:wght@400;500&amp;display=swap">
+<style>
+body{margin:0}
+</style>
+</helmet>
+<div style="min-height: 820px; background: #ffffff; color: #000000; font-family: Inter, system-ui, sans-serif; font-size: 15px; display: flex; flex-direction: column">
+
+<main style="flex-grow: 1; padding: 56px 24px 24px">
+<div style="max-width: 760px; margin: 0 auto; display: flex; flex-direction: column; gap: 20px">
+<div style="height: 34px; width: 50%; background: #f2f2f2; border-radius: 4px"></div>
+<div style="height: 64px; background: #f2f2f2; border-radius: 4px"></div>
+<div style="height: 64px; background: #f2f2f2; border-radius: 4px; outline: 1.5px solid #0031a9"></div>
+<div style="height: 120px; background: #f2f2f2; border-radius: 4px"></div>
+</div>
+</main>
+
+<div style="border-top: 1px solid #9f9f9f; background: #ffffff">
+<div role="listbox" aria-label="Commands" style="max-width: 100%; padding: 6px 0; font-size: 14px">
+<div style="padding: 4px 16px; font-size: 11px; font-weight: 600; letter-spacing: 0.06em; color: #595959">ACTING ON · cell 2 · column petal_length</div>
+<div role="option" aria-selected="true" style="display: flex; gap: 16px; padding: 6px 16px; background: #c0deff"><span style="flex-grow: 1"><b>Plot</b> histogram of petal_length</span><span style="color: #595959; font-size: 12px">inserts code</span></div>
+<div role="option" style="display: flex; gap: 16px; padding: 6px 16px"><span style="flex-grow: 1"><b>Plot</b> petal_length against…</span><span style="color: #595959; font-size: 12px">inserts code</span></div>
+<div role="option" style="display: flex; gap: 16px; padding: 6px 16px"><span style="flex-grow: 1">Pin output to file…</span><span style="color: #595959; font-family: 'JetBrains Mono', monospace; font-size: 12px">⌘⇧P</span></div>
+<div role="option" style="display: flex; gap: 16px; padding: 6px 16px"><span style="flex-grow: 1">Compare output versions</span><span style="color: #595959; font-family: 'JetBrains Mono', monospace; font-size: 12px">⌘⇧H</span></div>
+<div role="option" style="display: flex; gap: 16px; padding: 6px 16px"><span style="flex-grow: 1">Theme: switch to Modus Vivendi</span><span style="color: #595959; font-family: 'JetBrains Mono', monospace; font-size: 12px">⌘⇧T</span></div>
+<div role="option" style="display: flex; gap: 16px; padding: 6px 16px"><span style="flex-grow: 1">Follow external editor</span><span style="color: #595959; font-size: 12px">on</span></div>
+</div>
+<div style="height: 28px; padding: 0 12px; background: #c8c8c8; display: flex; align-items: center; gap: 18px; font-family: 'JetBrains Mono', monospace; font-size: 12.5px; white-space: nowrap; overflow: hidden">
+<span style="font-weight: 500">nb</span><span>scratch-iris/analysis.py</span><span>● 3 fresh  ◆ 1 stale</span><span style="flex-grow: 1"></span><span>uv · py3.12</span><span>idle</span><span>☀ operandi</span>
+</div>
+<div style="height: 36px; padding: 0 12px; display: flex; align-items: center; gap: 8px; font-family: 'JetBrains Mono', monospace; font-size: 14px">
+<label for="mb" style="color: #0031a9; font-weight: 500">⌘K ›</label>
+<input id="mb" value="plot pet" style="flex-grow: 1; border: 0; outline: none; font: inherit; color: #000000; background: transparent">
+<span style="font-family: Inter, sans-serif; font-size: 12px; color: #595959">6 matches · ↑↓ · ↵ run · esc</span>
+</div>
+</div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1280,"height":820}}'>
+class Component extends DCLogic {
+renderVals() {
+return {};
+}
+}
+</script>
+</body>
+</html>

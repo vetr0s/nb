@@ -1,0 +1,74 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Follow external editor</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&amp;family=JetBrains+Mono:wght@400;500&amp;display=swap">
+<style>
+body{margin:0}
+</style>
+</helmet>
+<div style="width: 1400px; height: 820px; box-sizing: border-box; padding: 24px; background: #e6e6e6; font-family: Inter, system-ui, sans-serif; display: flex; gap: 20px">
+
+<div style="width: 640px; flex: none; background: #000000; color: #ffffff; border-radius: 8px; overflow: hidden; display: flex; flex-direction: column">
+<div style="height: 30px; padding: 0 12px; display: flex; align-items: center; border-bottom: 1px solid #646464; font-size: 12px; color: #989898">terminal · vim analysis.py</div>
+<div style="flex-grow: 1; padding: 14px 0; font-family: 'JetBrains Mono', monospace; font-size: 13px; line-height: 1.6; white-space: pre; overflow: hidden"><span style="color: #989898"> 1 </span><span style="color: #989898"># %% [md]</span>
+<span style="color: #989898"> 2 </span><span style="color: #989898"># # Iris quick look</span>
+<span style="color: #989898"> 3 </span><span style="color: #989898"># Load the sample data and plot petal sizes.</span>
+<span style="color: #989898"> 4 </span>
+<span style="color: #989898"> 5 </span><span style="color: #00d3d0"># %%</span>
+<span style="color: #989898"> 6 </span><span style="color: #feacd0">import</span> pandas <span style="color: #feacd0">as</span> pd
+<span style="color: #989898"> 7 </span>df = pd.read_csv(<span style="color: #79a8ff">"data/iris.csv"</span>)
+<span style="color: #989898"> 8 </span>
+<span style="color: #989898"> 9 </span><span style="color: #00d3d0"># %% pin="figures/petal.svg"</span>
+<span style="color: #989898">10 </span><span style="background: #242679">fig = df.plot.scatter(x=<span style="color: #79a8ff">"petal_length"</span>, y=<span style="color: #79a8ff">"petal_width"</span>, logy=<span style="color: #feacd0">True</span>)</span>
+<span style="color: #989898">11 </span>
+<span style="color: #989898">12 </span><span style="color: #00d3d0"># %%</span>
+<span style="color: #989898">13 </span>df.groupby(<span style="color: #79a8ff">"species"</span>).petal_length.median()
+<span style="color: #646464">~</span>
+<span style="color: #646464">~</span>
+<span style="color: #646464">~</span></div>
+<div style="height: 24px; padding: 0 12px; background: #505050; display: flex; align-items: center; font-family: 'JetBrains Mono', monospace; font-size: 12px">NORMAL  analysis.py                                  10,62</div>
+<div style="height: 26px; padding: 0 12px; display: flex; align-items: center; font-family: 'JetBrains Mono', monospace; font-size: 12px">"analysis.py" 13L written</div>
+</div>
+
+<div style="flex-grow: 1; min-width: 0; background: #ffffff; color: #000000; border-radius: 8px; overflow: hidden; display: flex; flex-direction: column">
+<div style="height: 30px; padding: 0 12px; display: flex; align-items: center; border-bottom: 1px solid #9f9f9f; font-size: 12px; color: #595959">browser · localhost · following analysis.py</div>
+<div style="flex-grow: 1; padding: 28px 32px; display: flex; flex-direction: column; gap: 18px; overflow: hidden">
+<div style="font-size: 22px; font-weight: 600">Iris quick look</div>
+<div style="display: flex; flex-direction: column; gap: 6px">
+<div style="font-size: 11px; color: #595959; text-align: right">unchanged · skipped</div>
+<div style="background: #f2f2f2; border-radius: 4px; padding: 10px 12px; font-family: 'JetBrains Mono', monospace; font-size: 12.5px; white-space: pre">import pandas as pd
+df = pd.read_csv("data/iris.csv")</div>
+</div>
+<div style="display: flex; flex-direction: column; gap: 6px">
+<div style="font-size: 11px; color: #0031a9; text-align: right; font-weight: 500">changed in vim · re-ran · 0.6s</div>
+<div style="background: #ccdfff; border-radius: 4px; padding: 10px 12px; font-family: 'JetBrains Mono', monospace; font-size: 12.5px; white-space: pre; overflow: hidden">fig = df.plot.scatter(…, logy=True)</div>
+<div style="height: 200px; max-width: 420px; border: 1px solid #9f9f9f; position: relative"><svg aria-hidden="true" width="100%" height="100%" preserveAspectRatio="none" viewBox="0 0 100 100" style="position: absolute; inset: 0"><line x1="0" y1="0" x2="100" y2="100" stroke="#9f9f9f" stroke-width="0.3"></line><line x1="100" y1="0" x2="0" y2="100" stroke="#9f9f9f" stroke-width="0.3"></line></svg></div>
+<div style="font-size: 12px; color: #006800; font-family: 'JetBrains Mono', monospace">figures/petal.svg · synced 14:33:05</div>
+</div>
+<div style="display: flex; flex-direction: column; gap: 6px">
+<div style="font-size: 11px; text-align: right"><span style="padding: 2px 6px; background: #f8e6f5; color: #721045; border-radius: 3px">◆ downstream · run? ⇧↵</span></div>
+<div style="background: #f2f2f2; border-radius: 4px; padding: 10px 12px; font-family: 'JetBrains Mono', monospace; font-size: 12.5px; white-space: pre">df.groupby("species").petal_length.median()</div>
+</div>
+</div>
+<div style="height: 28px; padding: 0 12px; background: #c8c8c8; display: flex; align-items: center; gap: 16px; font-family: 'JetBrains Mono', monospace; font-size: 12px; white-space: nowrap; overflow: hidden">
+<span style="font-weight: 500">nb</span><span>analysis.py</span><span style="flex-grow: 1"></span><span>⌁ following vim · saved 14:33:05</span><span>re-ran 1 of 4</span>
+</div>
+</div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1400,"height":820}}'>
+class Component extends DCLogic {
+renderVals() {
+return {};
+}
+}
+</script>
+</body>
+</html>

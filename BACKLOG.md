@@ -72,7 +72,7 @@ names its acceptance criterion. Spec details are in `docs/brief.md`.
 - [x] **Sessions.** One session per open notebook owns the document, watcher, kernel and
   clients. Clients send operations; the server applies them, last edit wins, and
   broadcasts. deps: protocol types, parse file, kernel execute. Accept: test with two fake clients.
-- [ ] **Atomic save and watcher.** Write temp file then rename. The watcher ignores writes
+- [x] **Atomic save and watcher.** Write temp file then rename. The watcher ignores writes
   whose hash matches the server's last write. deps: sessions. Accept: test.
 - [ ] **Follow mode.** On external change: reparse, match, broadcast, re-run only changed
   cells, mark cells below. deps: watcher, cell matching. Accept: test.
@@ -233,3 +233,14 @@ names its acceptance criterion. Spec details are in `docs/brief.md`.
 - [ ] **Skip the root-only test explicitly.** The blob permissions test returns
   early as root; use `test.skipIf` so the report shows the skip.
   deps: blob store. Accept: test (#76).
+- [ ] **Session registry and WebSocket.** Map a notebook path to its one
+  session and connect the WS endpoint to `join`/`apply`; a second `Session`
+  for a path would close the first one's live runs. deps: sessions, auth
+  complete. Accept: test that opening a notebook twice reuses the session (#79).
+- [ ] **Failed restart.** `void this.restart()` has no catch, and a restart that
+  can't find Python briefly reports `idle`. Catch it, report `dead` with what to
+  do, and report `idle` only once the new process started. deps: sessions.
+  Accept: test (#81, #82).
+- [ ] **Replay from SQLite.** `Session.lastRun` keeps the latest outputs in
+  memory and replays stale `vars` after a restart. Rebuild the replay from
+  SQLite and drop old vars after a restart or crash. deps: sessions. Accept: test (#83).

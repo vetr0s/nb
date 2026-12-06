@@ -46,7 +46,8 @@ export function schemaVersion(db: Database): number {
 /**
  * Apply every migration newer than the recorded version, each in its own
  * transaction together with the version bump, so a failed step leaves the
- * database at the previous version. Running it again does nothing.
+ * database at the previous version. Running it again does nothing, and so does
+ * a step another process applied after this one first read the version.
  */
 export function migrate(db: Database, migrations: readonly Migration[] = MIGRATIONS): void {
   checkOrder(migrations);
@@ -58,11 +59,15 @@ export function migrate(db: Database, migrations: readonly Migration[] = MIGRATI
     );
   }
   for (const m of migrations.slice(current)) {
+    // IMMEDIATE takes the write lock before reading the version, so when two
+    // processes open the same database at once, the second one waits and
+    // then sees the step as done instead of running it twice.
     db.transaction(() => {
+      if (schemaVersion(db) >= m.version) return;
       db.exec(m.sql);
       // PRAGMA can't take a bound parameter; version is a checked integer.
       db.exec(`PRAGMA user_version = ${m.version}`);
-    })();
+    }).immediate();
   }
 }
 

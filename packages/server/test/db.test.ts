@@ -71,6 +71,18 @@ test("running again is idempotent and keeps data", () => {
   expect(db.query<{ body: string }, []>("SELECT body FROM notes").all()).toEqual([{ body: "kept" }]);
 });
 
+test("two handles on one file migrate without conflict", () => {
+  const path = dbPath(project());
+  const a = track(openDb(path, []));
+  const b = track(new Database(path));
+  // `a` opened at version 0, then `b` migrated; `a` must not re-run the steps.
+  migrate(b, [one, two]);
+  b.run("INSERT INTO notes (body) VALUES (?)", ["from b"]);
+  expect(() => migrate(a, [one, two])).not.toThrow();
+  expect(schemaVersion(a)).toBe(2);
+  expect(a.query<{ body: string }, []>("SELECT body FROM notes").all()).toEqual([{ body: "from b" }]);
+});
+
 test("an older database gets only the newer migrations", () => {
   const path = dbPath(project());
   openDb(path, [one]).close();

@@ -72,6 +72,8 @@ const clientOps: Samples<ClientOp> = {
   move: [{ type: "move", cellId: "c2", after: null }],
   delete: [{ type: "delete", cellId: "c2" }],
   run: [{ type: "run", cellIds: ["c1", "c2"] }],
+  interrupt: [{ type: "interrupt" }],
+  restart: [{ type: "restart" }],
 };
 
 const broadcasts: Samples<ServerBroadcast> = {

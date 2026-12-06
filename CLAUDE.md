@@ -170,6 +170,8 @@ Append one line per significant decision: date, decision, why.
   start dir) and forces Agg. Text over 256 KiB also goes to a blob.
 - 2026-12-06: `done.reads` skips reads made during imports and under sys.prefix,
   /proc, /sys, /dev: config and fonts aren't data and must not mark cells stale.
+- 2026-12-06: SIGINT interrupts only user code (held while a line is written);
+  `KernelProcess` uses node:child_process, whose extra stdio pipe is duplex.
 
 ## Open questions
 

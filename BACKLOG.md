@@ -60,7 +60,7 @@ names its acceptance criterion. Spec details are in `docs/brief.md`.
   globals, with short summaries (shape, len, dtype). deps: kernel execute. Accept: unittest.
 - [x] **Kernel file reads.** Wrap `open` and pandas `read_*`, report paths read in `done`.
   deps: kernel execute. Accept: unittest.
-- [ ] **Interrupt and restart.** SIGINT raises KeyboardInterrupt in the running cell and
+- [x] **Interrupt and restart.** SIGINT raises KeyboardInterrupt in the running cell and
   the kernel keeps its state; restart respawns. deps: kernel execute. Accept: test.
 - [x] **SQLite and migrations.** `.nb/nb.db` in WAL mode; numbered migrations in
   `packages/server/src/db/migrations/`; runner records the applied version.
@@ -211,3 +211,9 @@ names its acceptance criterion. Spec details are in `docs/brief.md`.
 - [ ] **Wire `NB_BLOB_DIR`.** When the server spawns kernels, set it to the
   project's absolute `.nb/blobs` and test that a blob the kernel writes is
   served by hash. deps: environments, blob store. Accept: test (#57).
+- [ ] **Per-thread import depth.** `ReadTracker.importing` is shared by all
+  threads, so a background import hides the cell's reads. Keep it per thread
+  and record only the running cell's thread. deps: kernel file reads.
+  Accept: test (#62).
+- [ ] **`a+`/`w+` reads.** Decide whether `+` modes on an existing file count
+  as reads; document and test it. deps: kernel file reads. Accept: test (#63).

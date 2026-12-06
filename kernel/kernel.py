@@ -5,6 +5,12 @@ fd 3. Both directions carry newline-delimited JSON on that pipe, never on
 stdout, so user prints cannot corrupt the protocol. Message types are defined
 in packages/protocol. Interrupt is SIGINT; restart is a respawn.
 
+SIGINT raises KeyboardInterrupt only while user code runs (the cell, its
+value's reprs, figure rendering). Anywhere else, idle included, it is
+ignored, so the kernel's own bookkeeping and the closing `done` can't be cut
+short. A SIGINT that lands while the main thread is writing a message is
+held until the line is written, so the pipe never carries half a message.
+
 Every request gets an answer: `execute` always ends with `done`, `complete`
 and `inspect` always get their `*_reply` (empty when anything goes wrong), and
 a line that is not a valid request (including one without a string `exec_id`
@@ -40,6 +46,7 @@ as `<sha256>`, and the message carries the hash.
 import ast
 import base64
 import builtins
+import contextlib
 import functools
 import hashlib
 import inspect
@@ -48,8 +55,10 @@ import json
 import keyword
 import linecache
 import os
+import signal
 import sys
 import tempfile
+import threading
 import traceback
 import types
 
@@ -68,9 +77,22 @@ class Channel:
         # Invalid UTF-8 becomes U+FFFD and then fails as invalid JSON, not a crash.
         self.rx = os.fdopen(3, "r", encoding="utf-8", errors="replace")
         self.tx = os.fdopen(os.dup(3), "w", encoding="utf-8", buffering=1)
+        # Threads (a cell's background prints) must not interleave lines.
+        self.lock = threading.Lock()
+        # True while the main thread writes, so SIGINT waits for the line to end.
+        self.main_sending = False
 
     def send(self, msg):
-        self.tx.write(json.dumps(msg) + "\n")
+        line = json.dumps(msg) + "\n"
+        main = threading.current_thread() is threading.main_thread()
+        with self.lock:
+            if main:
+                self.main_sending = True
+            try:
+                self.tx.write(line)
+            finally:
+                if main:
+                    self.main_sending = False
 
 
 class StreamWriter(io.TextIOBase):
@@ -96,6 +118,7 @@ class StreamWriter(io.TextIOBase):
             getattr(sys, f"__{self.name}__").write(text)
         elif text:
             self.kernel.chan.send({"type": "stream", "exec_id": exec_id, "name": self.name, "text": text})
+            self.kernel.raise_held_interrupt()
         return len(text)
 
 
@@ -231,11 +254,40 @@ class Kernel:
         # name -> (id, type, summary) as last reported in `vars`.
         self.reported = {}
         self.reads = ReadTracker(self)
+        self.interruptible = False  # True only while user code runs
+        self.held_interrupt = False  # a SIGINT that arrived mid-write
+
+    # ── interrupts ───────────────────────────────────────────────────────────
+
+    def on_sigint(self, signum, frame):
+        if not self.interruptible:
+            return
+        if self.chan.main_sending:
+            self.held_interrupt = True
+            return
+        raise KeyboardInterrupt
+
+    def raise_held_interrupt(self):
+        """Raise a SIGINT held back during a write, once the write is done."""
+        if self.held_interrupt and self.interruptible and threading.current_thread() is threading.main_thread():
+            self.held_interrupt = False
+            raise KeyboardInterrupt
+
+    @contextlib.contextmanager
+    def user_code(self):
+        """Mark a stretch of user code as interruptible."""
+        self.held_interrupt = False
+        self.interruptible = True
+        try:
+            yield
+        finally:
+            self.interruptible = False
 
     def serve(self):
         sys.stdout = StreamWriter(self, "stdout")
         sys.stderr = StreamWriter(self, "stderr")
         self.reads.install()
+        signal.signal(signal.SIGINT, self.on_sigint)
         for line in self.chan.rx:
             if not line.strip():
                 continue
@@ -245,14 +297,22 @@ class Kernel:
             kind = msg.get("type")
             if kind == "shutdown":
                 return
-            if kind == "execute":
-                self.execute(msg)
-            elif kind == "complete":
-                self.complete(msg)
-            elif kind == "inspect":
-                self.inspect(msg)
-            else:
-                self.protocol_error(f"unknown message type {kind!r}")
+            try:
+                self.dispatch(kind, msg)
+            except KeyboardInterrupt:
+                # Only possible in the few instructions after user code ends;
+                # the run already got its done, and the kernel keeps its state.
+                self.interruptible = False
+
+    def dispatch(self, kind, msg):
+        if kind == "execute":
+            self.execute(msg)
+        elif kind == "complete":
+            self.complete(msg)
+        elif kind == "inspect":
+            self.inspect(msg)
+        else:
+            self.protocol_error(f"unknown message type {kind!r}")
 
     def read(self, line):
         """Decode one request line, or report it and return None."""
@@ -289,9 +349,12 @@ class Kernel:
         status = "ok"
         try:
             try:
-                value = self.run(code)
+                with self.user_code():
+                    value = self.run(code)
                 if value is not None:
-                    self.chan.send({"type": "result", "exec_id": exec_id, "data": self.mime_bundle(value)})
+                    with self.user_code():  # reprs are user code too
+                        data = self.mime_bundle(value)
+                    self.chan.send({"type": "result", "exec_id": exec_id, "data": data})
             except KeyboardInterrupt as e:
                 status = "interrupted"
                 self.send_error(exec_id, e)
@@ -311,6 +374,7 @@ class Kernel:
                 status = "interrupted"
                 self.send_error(exec_id, e)
         finally:
+            self.interruptible = False
             flush_streams()
             self.exec_id = None
             self.chan.send({"type": "done", "exec_id": exec_id, "status": status, "reads": self.reads.take()})
@@ -397,7 +461,8 @@ class Kernel:
                 try:
                     fig = plt.figure(number)
                     buf = io.BytesIO()
-                    fig.savefig(buf, format="png", bbox_inches="tight")
+                    with self.user_code():  # drawing can run user artists, and be slow
+                        fig.savefig(buf, format="png", bbox_inches="tight")
                     blob = self.blobs.put(buf.getvalue())
                     self.chan.send({"type": "display", "exec_id": exec_id,
                                     "data": [{"mime": "image/png", "blob": blob}]})

@@ -5,5 +5,8 @@
   "exports": "./src/server.ts",
   "scripts": {
     "dev": "bun --watch src/main.ts"
+  },
+  "dependencies": {
+    "@nb/protocol": "workspace:*"
   }
 }

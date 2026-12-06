@@ -44,7 +44,7 @@ names its acceptance criterion. Spec details are in `docs/brief.md`.
 
 ## Phase 2: Core
 
-- [ ] **Protocol types.** Kernel messages (`execute`, `complete`, `inspect`, `shutdown`,
+- [x] **Protocol types.** Kernel messages (`execute`, `complete`, `inspect`, `shutdown`,
   `stream`, `display`, `result`, `error`, `done`, `vars`) and client operations
   (edit, insert, move, delete, run) plus server broadcasts. deps: none.
   Accept: types in `packages/protocol`, a test that sample messages type-check and round-trip JSON.

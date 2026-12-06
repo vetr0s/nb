@@ -1,0 +1,168 @@
+import { expect, test } from "bun:test";
+import type { ClientOp, KernelMessage, KernelRequest, OutputData, ServerBroadcast } from "../src/index.ts";
+
+// At least one sample per message type. Keyed by `type`, so adding a variant
+// to a union without a sample here fails the typecheck, and a sample with a
+// wrong or missing field fails it too.
+type Samples<U extends { type: string }> = { [T in U["type"]]: Extract<U, { type: T }>[] };
+
+const kernelRequests: Samples<KernelRequest> = {
+  execute: [
+    { type: "execute", exec_id: "e1", code: "x = 1\nx" },
+    { type: "execute", exec_id: "e2", code: "df.plot()", pins: [{ path: "figures/petal.svg" }] },
+  ],
+  complete: [{ type: "complete", req_id: "c1", code: "import o", cursor: 8 }],
+  inspect: [{ type: "inspect", req_id: "i1", code: "len(", cursor: 3 }],
+  shutdown: [{ type: "shutdown" }],
+};
+
+const kernelMessages: Samples<KernelMessage> = {
+  stream: [
+    { type: "stream", exec_id: "e1", name: "stdout", text: "hello\n" },
+    { type: "stream", exec_id: "e1", name: "stderr", text: "warning: ünïcode ✓\n" },
+  ],
+  display: [
+    {
+      type: "display",
+      exec_id: "e2",
+      data: [
+        { mime: "image/png", blob: "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08" },
+        { mime: "text/plain", text: "<Figure size 640x480>" },
+      ],
+    },
+  ],
+  result: [
+    {
+      type: "result",
+      exec_id: "e1",
+      data: [
+        { mime: "text/html", text: "<table><tr><td>1</td></tr></table>" },
+        { mime: "text/csv", text: "a\n1\n" },
+      ],
+    },
+  ],
+  error: [
+    {
+      type: "error",
+      exec_id: "e1",
+      ename: "ZeroDivisionError",
+      evalue: "division by zero",
+      traceback: ['  File "<cell>", line 1, in <module>', "ZeroDivisionError: division by zero"],
+    },
+    { type: "error", exec_id: null, ename: "ProtocolError", evalue: "unknown message type 'bogus'", traceback: [] },
+  ],
+  done: [
+    { type: "done", exec_id: "e1", status: "ok", reads: ["data/iris.csv"] },
+    { type: "done", exec_id: "e2", status: "interrupted", reads: [] },
+  ],
+  vars: [{ type: "vars", exec_id: "e1", vars: [{ name: "df", type: "DataFrame", summary: "150×5" }] }],
+  complete_reply: [{ type: "complete_reply", req_id: "c1", matches: ["os", "operator"], start: 7, end: 8 }],
+  inspect_reply: [
+    { type: "inspect_reply", req_id: "i1", text: "Return the number of items in a container." },
+    { type: "inspect_reply", req_id: "i2", text: null },
+  ],
+};
+
+const clientOps: Samples<ClientOp> = {
+  edit: [{ type: "edit", cellId: "c1", source: "x = 2\n" }],
+  insert: [
+    { type: "insert", after: null, kind: "md", source: "# Title\n" },
+    { type: "insert", after: "c1", kind: "code", source: "" },
+  ],
+  move: [{ type: "move", cellId: "c2", after: null }],
+  delete: [{ type: "delete", cellId: "c2" }],
+  run: [{ type: "run", cellIds: ["c1", "c2"] }],
+};
+
+const broadcasts: Samples<ServerBroadcast> = {
+  snapshot: [
+    {
+      type: "snapshot",
+      path: "examples/iris/iris.nb.py",
+      cells: [
+        { id: "c1", kind: "code", source: "import pandas as pd\n", attrs: [] },
+        {
+          id: "c2",
+          kind: "code",
+          source: "df.plot()\n",
+          attrs: [
+            { key: "pin", value: "figures/petal.svg" },
+            { key: "hide", value: null },
+          ],
+        },
+      ],
+    },
+  ],
+  cellEdited: [{ type: "cellEdited", cellId: "c1", source: "x = 2\n" }],
+  cellInserted: [
+    { type: "cellInserted", after: "c1", cell: { id: "c3", kind: "md", source: "Notes\n", attrs: [] } },
+  ],
+  cellMoved: [{ type: "cellMoved", cellId: "c3", after: null }],
+  cellDeleted: [{ type: "cellDeleted", cellId: "c3" }],
+  runStarted: [{ type: "runStarted", cellId: "c1", seq: 7 }],
+  output: [
+    { type: "output", cellId: "c1", seq: 7, output: { kind: "stream", name: "stdout", text: "hi\n" } },
+    { type: "output", cellId: "c1", seq: 7, output: { kind: "result", data: [{ mime: "text/plain", text: "2" }] } },
+    {
+      type: "output",
+      cellId: "c1",
+      seq: 7,
+      output: { kind: "error", ename: "NameError", evalue: "name 'y' is not defined", traceback: [] },
+    },
+  ],
+  runFinished: [{ type: "runFinished", cellId: "c1", seq: 7, status: "error", reads: [] }],
+  vars: [{ type: "vars", cellId: "c1", vars: [{ name: "x", type: "int", summary: "2" }] }],
+  freshness: [
+    {
+      type: "freshness",
+      cells: [
+        { cellId: "c1", state: "fresh" },
+        { cellId: "c2", state: "order" },
+      ],
+    },
+  ],
+  kernel: [
+    { type: "kernel", state: "busy" },
+    { type: "kernel", state: "stopped", message: "Kernel stopped after 30 min idle; in-memory state was lost. Re-run cells to rebuild it." },
+  ],
+  rejected: [
+    { type: "rejected", op: { type: "edit", cellId: "gone", source: "" }, message: "That cell was deleted by another client. Reload to see the current notebook." },
+  ],
+};
+
+const groups = { kernelRequests, kernelMessages, clientOps, broadcasts };
+
+for (const [group, byType] of Object.entries(groups)) {
+  for (const [type, samples] of Object.entries(byType)) {
+    test(`${group}: ${type} samples are tagged correctly and round-trip JSON`, () => {
+      expect(samples.length).toBeGreaterThan(0);
+      for (const msg of samples as { type: string }[]) {
+        expect(msg.type).toBe(type);
+        expect(JSON.parse(JSON.stringify(msg))).toEqual(msg);
+      }
+    });
+  }
+}
+
+test("kernel messages fit on one NDJSON line", () => {
+  const all = [...Object.values(kernelRequests), ...Object.values(kernelMessages)].flat();
+  for (const msg of all) {
+    const line = JSON.stringify(msg);
+    expect(line).not.toContain("\n");
+    expect(JSON.parse(line)).toEqual(msg);
+  }
+});
+
+test("binary output carries only a sha256 hash", () => {
+  for (const msg of [...kernelMessages.display, ...kernelMessages.result]) {
+    for (const d of msg.data) {
+      if ("blob" in d) expect(d.blob).toMatch(/^[0-9a-f]{64}$/);
+    }
+  }
+});
+
+test("an output is inline text or a blob hash, never both", () => {
+  // @ts-expect-error: binary must not travel inline next to its hash
+  const both: OutputData = { mime: "image/png", text: "iVBORw0KGgo=", blob: "ab" };
+  expect(both.mime).toBe("image/png");
+});

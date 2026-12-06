@@ -139,6 +139,10 @@ Append one line per significant decision: date, decision, why.
 - 2026-12-06: The loop runs continuously and merges its own PRs, but only when a
   fresh reviewer subagent approved the current head commit and CI passed.
   Throughput over a human merge gate; the owner audits merged work afterwards.
+- 2026-12-06: Protocol messages are tagged unions on `type`. Kernel messages use
+  snake_case fields (the other end is Python); client/server messages use
+  camelCase. Clients anchor positions to cell ids, not indexes, so concurrent
+  edits don't shift them. `complete`/`inspect` get `*_reply` messages.
 - 2026-12-06: Vite 8 compiles Preact JSX through its built-in oxc options, so
   no `@preact/preset-vite` dependency.
 - 2026-12-06: A marker is `# %%` at column 0 followed by whitespace or end of line

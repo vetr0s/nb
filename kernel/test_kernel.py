@@ -144,6 +144,12 @@ class Execute(KernelTest):
         msgs = self.execute("import typing\nclass B:\n    x: A\ntyping.get_type_hints(B)['x'] is A")
         self.assertEqual(msgs[0]["data"][0]["text"], "True")
 
+    def test_exception_with_broken_str(self):
+        msgs = self.execute("class E(Exception):\n    def __str__(self):\n        raise RuntimeError('x')\nraise E()")
+        self.assertEqual([m["type"] for m in msgs], ["error", "done"])
+        self.assertEqual((msgs[0]["ename"], msgs[0]["evalue"]), ("E", "<str() failed: RuntimeError>"))
+        self.assertEqual(self.execute("1")[0]["data"][0]["text"], "1")
+
     def test_broken_repr(self):
         msgs = self.execute("class B:\n    def __repr__(self):\n        raise RuntimeError('no')\nB()")
         self.assertEqual(msgs[0]["type"], "result")
@@ -256,6 +262,8 @@ class ProtocolErrors(KernelTest):
         self.expect_protocol_error("complete needs a string req_id")
         self.send({"type": "inspect", "req_id": 7, "code": "x", "cursor": 0})
         self.expect_protocol_error("inspect needs a string req_id")
+        self.chan.sendall(b"\xff\xfe\n")
+        self.expect_protocol_error("invalid JSON")
         self.send_raw("")  # blank lines are ignored
         self.assertEqual(self.execute("2")[0]["data"][0]["text"], "2")
         self.shutdown()

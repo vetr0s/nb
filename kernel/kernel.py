@@ -32,7 +32,8 @@ class Channel:
 
     def __init__(self):
         # fd 3 may be a socket, which cannot be opened "r+", so read and write separately.
-        self.rx = os.fdopen(3, "r", encoding="utf-8")
+        # Invalid UTF-8 becomes U+FFFD and then fails as invalid JSON, not a crash.
+        self.rx = os.fdopen(3, "r", encoding="utf-8", errors="replace")
         self.tx = os.fdopen(os.dup(3), "w", encoding="utf-8", buffering=1)
 
     def send(self, msg):
@@ -161,8 +162,19 @@ class Kernel:
         return None
 
     def send_error(self, exec_id, exc):
+        # The exception is user code: its __str__ or traceback may fail too.
+        try:
+            evalue = str(exc)
+            if not isinstance(evalue, str):
+                raise TypeError("__str__ returned non-string")
+        except Exception as e:
+            evalue = f"<str() failed: {type(e).__name__}>"
+        try:
+            tb = cell_traceback(exc)
+        except Exception:
+            tb = []
         self.chan.send({"type": "error", "exec_id": exec_id, "ename": type(exc).__name__,
-                        "evalue": str(exc), "traceback": cell_traceback(exc)})
+                        "evalue": evalue, "traceback": tb})
 
     # ── complete and inspect ─────────────────────────────────────────────────
     # A failure here sends an empty reply, so the server can always pair a

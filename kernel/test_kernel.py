@@ -276,9 +276,6 @@ class ProtocolErrors(KernelTest):
         self.shutdown()
 
 
-if __name__ == "__main__":
-    unittest.main()
-
 
 PNG = b"\x89PNG\r\n\x1a\nfake"
 
@@ -383,6 +380,8 @@ class RichOutput(KernelTest):
     def test_other_classes_named_dataframe_get_no_csv(self):
         data = self.result("class DataFrame:\n    def to_csv(self): return 'x'\nDataFrame()")
         self.assertEqual([d["mime"] for d in data], ["text/plain"])
+        data = self.result("class DataFrame:\n    __module__ = None\n    def to_csv(self): return 'x'\nDataFrame()")
+        self.assertEqual([d["mime"] for d in data], ["text/plain"])
 
     @unittest.skipUnless(importlib.util.find_spec("pandas"), "pandas is not installed")
     def test_real_dataframe(self):
@@ -424,3 +423,22 @@ class Figures(KernelTest):
         msgs = self.execute("plt.plot([1])\n1 / 0", exec_id="e2")
         self.assertEqual([m["type"] for m in msgs], ["error", "display", "done"])
 
+    def test_interrupt_while_rendering_ends_the_run_and_closes_figures(self):
+        msgs = self.execute(
+            "import matplotlib.pyplot as plt\n"
+            "from matplotlib.artist import Artist\n"
+            "class Boom(Artist):\n"
+            "    def draw(self, renderer): raise KeyboardInterrupt\n"
+            "plt.figure().add_artist(Boom())\n"
+            "plt.figure()\n"
+            "_ = plt.plot([1])")
+        self.assertEqual([m["type"] for m in msgs if m["type"] != "stream"], ["error", "done"])
+        self.assertEqual(msgs[-2]["ename"], "KeyboardInterrupt")
+        self.assertEqual(msgs[-1]["status"], "interrupted")
+        again = self.execute("print(plt.get_fignums())", exec_id="e2")
+        self.assertEqual("".join(m["text"] for m in again if m["type"] == "stream"), "[]\n")
+        self.assertEqual(again[-1]["status"], "ok")
+
+
+if __name__ == "__main__":
+    unittest.main()

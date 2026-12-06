@@ -167,18 +167,25 @@ class Kernel:
         self.exec_id = exec_id
         status = "ok"
         try:
-            value = self.run(code)
-            if value is not None:
-                self.chan.send({"type": "result", "exec_id": exec_id, "data": self.mime_bundle(value)})
-        except KeyboardInterrupt as e:
-            status = "interrupted"
-            self.send_error(exec_id, e)
-        except BaseException as e:  # SystemExit too: a cell must not end the kernel.
-            status = "error"
-            self.send_error(exec_id, e)
+            try:
+                value = self.run(code)
+                if value is not None:
+                    self.chan.send({"type": "result", "exec_id": exec_id, "data": self.mime_bundle(value)})
+            except KeyboardInterrupt as e:
+                status = "interrupted"
+                self.send_error(exec_id, e)
+            except BaseException as e:  # SystemExit too: a cell must not end the kernel.
+                status = "error"
+                self.send_error(exec_id, e)
+            # Figures are sent even after an error. Rendering one can be slow,
+            # so an interrupt can land here too.
+            try:
+                self.send_figures(exec_id)
+            except KeyboardInterrupt as e:
+                status = "interrupted"
+                self.send_error(exec_id, e)
         finally:
             flush_streams()
-            self.send_figures(exec_id)
             self.exec_id = None
             self.chan.send({"type": "done", "exec_id": exec_id, "status": status, "reads": []})
 
@@ -250,7 +257,8 @@ class Kernel:
 
     def send_figures(self, exec_id):
         """Send each open matplotlib figure as a PNG and close it. Only if the
-        cell imported pyplot: the kernel never imports matplotlib itself."""
+        cell imported pyplot: the kernel never imports matplotlib itself.
+        Every figure is closed even when an interrupt stops the sending."""
         plt = sys.modules.get("matplotlib.pyplot")
         if plt is None:
             return
@@ -258,18 +266,20 @@ class Kernel:
             numbers = plt.get_fignums()
         except Exception:
             return
-        for number in numbers:
-            try:
-                fig = plt.figure(number)
-                buf = io.BytesIO()
-                fig.savefig(buf, format="png", bbox_inches="tight")
-                blob = self.blobs.put(buf.getvalue())
-                self.chan.send({"type": "display", "exec_id": exec_id,
-                                "data": [{"mime": "image/png", "blob": blob}]})
-            except Exception as e:
-                # The run itself succeeded, so this is a warning on stderr, not an error.
-                sys.stderr.write(f"Figure {number} could not be rendered: {type(e).__name__}: {e}\n")
-            finally:
+        try:
+            for number in numbers:
+                try:
+                    fig = plt.figure(number)
+                    buf = io.BytesIO()
+                    fig.savefig(buf, format="png", bbox_inches="tight")
+                    blob = self.blobs.put(buf.getvalue())
+                    self.chan.send({"type": "display", "exec_id": exec_id,
+                                    "data": [{"mime": "image/png", "blob": blob}]})
+                except Exception as e:
+                    # The cell's code ran fine, so this is a warning on stderr, not an error.
+                    sys.stderr.write(f"Figure {number} could not be rendered: {type(e).__name__}: {e}\n")
+        finally:
+            for number in numbers:
                 try:
                     plt.close(number)
                 except Exception:
@@ -435,7 +445,8 @@ def call_repr(value, method):
 def is_dataframe(value):
     """A pandas DataFrame, checked by type name so pandas is never imported."""
     klass = type(value)
-    return klass.__name__ == "DataFrame" and klass.__module__.split(".")[0] == "pandas"
+    module = getattr(klass, "__module__", None)
+    return klass.__name__ == "DataFrame" and isinstance(module, str) and module.split(".")[0] == "pandas"
 
 
 def safe_repr(value):

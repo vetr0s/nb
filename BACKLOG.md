@@ -67,7 +67,7 @@ names its acceptance criterion. Spec details are in `docs/brief.md`.
   deps: none. Accept: test applies all migrations to a fresh db and is idempotent.
 - [x] **Schema v1.** `runs`, `outputs`, `lineage`, `file_history`, `pins`. deps: migrations.
   Accept: migration test and a round-trip insert per table.
-- [ ] **Blob store.** Write and read `.nb/blobs/<sha256>`; same content stored once.
+- [x] **Blob store.** Write and read `.nb/blobs/<sha256>`; same content stored once.
   deps: none. Accept: test.
 - [ ] **Sessions.** One session per open notebook owns the document, watcher, kernel and
   clients. Clients send operations; the server applies them, last edit wins, and
@@ -223,3 +223,7 @@ names its acceptance criterion. Spec details are in `docs/brief.md`.
 - [ ] **Restart during shutdown.** A `restart()` that starts after `shutdown()`
   began spawns a process that leaks. Add a closed flag that makes `restart()`
   and `send()` no-ops. deps: interrupt and restart. Accept: test (#68).
+- [ ] **Blame only new FK violations.** `foreign_key_check` checks the whole
+  database, so an older violation fails a migration step and blames it.
+  Compare with the violations before the step, or reword the error.
+  deps: schema v1. Accept: test (#72).

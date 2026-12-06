@@ -30,8 +30,8 @@ export function openDb(path: string, migrations: readonly Migration[] = MIGRATIO
     // and a second process opening it at the same moment must wait, not fail.
     db.exec("PRAGMA busy_timeout = 5000");
     enableWal(db);
-    db.exec("PRAGMA foreign_keys = ON");
     migrate(db, migrations);
+    db.exec("PRAGMA foreign_keys = ON");
   } catch (err) {
     db.close();
     throw err;
@@ -72,9 +72,23 @@ export function schemaVersion(db: Database): number {
  * transaction together with the version bump, so a failed step leaves the
  * database at the previous version. Running it again does nothing, and so does
  * a step another process applied after this one first read the version.
+ *
+ * Foreign keys are off while migrating (SQLite ignores that pragma inside a
+ * transaction, so it is set around them), which lets a step rebuild a table.
+ * Each step is checked with `PRAGMA foreign_key_check` before it commits.
  */
 export function migrate(db: Database, migrations: readonly Migration[] = MIGRATIONS): void {
   checkOrder(migrations);
+  const foreignKeys = db.query<{ foreign_keys: number }, []>("PRAGMA foreign_keys").get()?.foreign_keys === 1;
+  db.exec("PRAGMA foreign_keys = OFF");
+  try {
+    applyMigrations(db, migrations);
+  } finally {
+    if (foreignKeys) db.exec("PRAGMA foreign_keys = ON");
+  }
+}
+
+function applyMigrations(db: Database, migrations: readonly Migration[]): void {
   const current = schemaVersion(db);
   const latest = migrations.length;
   if (current > latest) {
@@ -89,6 +103,13 @@ export function migrate(db: Database, migrations: readonly Migration[] = MIGRATI
     db.transaction(() => {
       if (schemaVersion(db) >= m.version) return;
       db.exec(m.sql);
+      const broken = db.query<{ table: string }, []>("PRAGMA foreign_key_check").all();
+      if (broken.length > 0) {
+        const tables = [...new Set(broken.map((row) => row.table))].join(", ");
+        throw new Error(
+          `Migration "${m.name}" left rows in ${tables} that point at missing rows. Fix the migration so every reference has a target.`,
+        );
+      }
       // PRAGMA can't take a bound parameter; version is a checked integer.
       db.exec(`PRAGMA user_version = ${m.version}`);
     }).immediate();

@@ -104,6 +104,15 @@ describe("CRLF", () => {
     expect(result.cells).toEqual([code("x = 1\n"), code("s = 'a'\r\nb = 2\n")]);
   });
 
+  test("mixed files drop a marker's CR and don't see a CRLF separator (#24)", () => {
+    const result = parse("# %% hide\r\nx\r\n\r\n# %%\nb\n");
+    expect(result.eol).toBe("\n");
+    expect(result.cells).toEqual([
+      code("x\r\n\r\n", [{ key: "hide", value: null, raw: "hide" }]),
+      code("b\n"),
+    ]);
+  });
+
   test("a lone CR is kept as text", () => {
     expect(parse("# %%\r\na\rb\r\n").cells).toEqual([code("a\rb\n")]);
   });

@@ -150,8 +150,9 @@ Append one line per significant decision: date, decision, why.
   none; a bad marker tail is reported as an error with a column, not dropped.
 - 2026-12-06: A cell's source keeps each line's newline; the one blank line nb
   writes between cells is dropped on parse. An all-CRLF file becomes LF in
-  sources and keeps its line ending; mixed endings stay as they are. A malformed marker still opens a cell and keeps
-  its line in `invalidMarker`; parse reports it and never rejects the file.
+  sources and keeps its line ending; a mixed file is LF and only its body lines
+  keep their CRs. A malformed marker still opens a cell and keeps its line in
+  `invalidMarker`; parse reports it and never rejects the file.
 
 ## Open questions
 

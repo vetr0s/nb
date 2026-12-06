@@ -3,8 +3,9 @@
 // Layout rules (the inverse of what serialize writes):
 // - Line endings: if every "\n" is preceded by "\r" the file is CRLF; every
 //   "\r\n" becomes "\n" in cell sources, and `eol` records the style to write
-//   back. A file with mixed endings is LF and keeps its "\r" characters in the
-//   sources, so serialize doesn't rewrite lines the user never touched.
+//   back. A file with mixed endings is LF, so a stray CRLF line doesn't turn
+//   the whole file into CRLF. Body lines keep their "\r", but a marker line's
+//   "\r" and a "\r\n" separator line are not preserved in that case (#24).
 // - Text before the first `# %%` marker becomes a leading code cell with no
 //   marker (`hasMarker: false`). A file that starts with a marker has none.
 // - A cell's body is the text from the end of its marker line to the start of

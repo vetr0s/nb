@@ -74,7 +74,7 @@ names its acceptance criterion. Spec details are in `docs/brief.md`.
   broadcasts. deps: protocol types, parse file, kernel execute. Accept: test with two fake clients.
 - [x] **Atomic save and watcher.** Write temp file then rename. The watcher ignores writes
   whose hash matches the server's last write. deps: sessions. Accept: test.
-- [ ] **Follow mode.** On external change: reparse, match, broadcast, re-run only changed
+- [x] **Follow mode.** On external change: reparse, match, broadcast, re-run only changed
   cells, mark cells below. deps: watcher, cell matching. Accept: test.
 - [ ] **Freshness.** Run sequence numbers; `stale` when a cell's hash differs from its
   output's hash; `order` when a cell above changed or re-ran after it. deps: schema v1, sessions.
@@ -256,3 +256,6 @@ names its acceptance criterion. Spec details are in `docs/brief.md`.
 - [ ] **Save conflicts.** An outside edit just before a server save is dropped
   and overwritten. Compare the disk hash with the known hash before writing
   and report a conflict. deps: atomic save and watcher. Accept: test (#89).
+- [ ] **Lineage links.** Store an `old_hash → new_hash` row in `lineage` when
+  `reload` matches an edited cell, and for client `edit`s, so output history
+  follows a cell (docs/brief.md). deps: follow mode, schema v1. Accept: test (#94).

@@ -4,27 +4,353 @@ The server spawns it as `<project>/.venv/bin/python kernel.py` with a pipe on
 fd 3. Both directions carry newline-delimited JSON on that pipe, never on
 stdout, so user prints cannot corrupt the protocol. Message types are defined
 in packages/protocol. Interrupt is SIGINT; restart is a respawn.
+
+Every request gets an answer: `execute` always ends with `done`, `complete`
+and `inspect` always get their `*_reply` (empty when anything goes wrong), and
+a line that is not a valid request (including one without a string `exec_id`
+or `req_id`) gets an `error` with `exec_id: null`. Completion and inspection
+never run user code.
 """
 
+import ast
+import builtins
+import inspect
+import io
 import json
+import keyword
+import linecache
 import os
+import sys
+import traceback
+import types
+
+CELL_PREFIX = "<cell-"
+
+
+class Channel:
+    """The fd 3 pipe: one JSON object per line in each direction."""
+
+    def __init__(self):
+        # fd 3 may be a socket, which cannot be opened "r+", so read and write separately.
+        # Invalid UTF-8 becomes U+FFFD and then fails as invalid JSON, not a crash.
+        self.rx = os.fdopen(3, "r", encoding="utf-8", errors="replace")
+        self.tx = os.fdopen(os.dup(3), "w", encoding="utf-8", buffering=1)
+
+    def send(self, msg):
+        self.tx.write(json.dumps(msg) + "\n")
+
+
+class StreamWriter(io.TextIOBase):
+    """Stands in for sys.stdout/stderr and turns writes into `stream` messages."""
+
+    def __init__(self, kernel, name):
+        self.kernel = kernel
+        self.name = name
+
+    @property
+    def encoding(self):
+        return "utf-8"
+
+    def writable(self):
+        return True
+
+    def write(self, text):
+        if not isinstance(text, str):
+            raise TypeError(f"write() argument must be str, not {type(text).__name__}")
+        exec_id = self.kernel.exec_id
+        if exec_id is None:
+            # Output from a background thread after its run ended: keep it off the pipe.
+            getattr(sys, f"__{self.name}__").write(text)
+        elif text:
+            self.kernel.chan.send({"type": "stream", "exec_id": exec_id, "name": self.name, "text": text})
+        return len(text)
+
+
+class Kernel:
+    def __init__(self, chan):
+        self.chan = chan
+        # Cells run in a real __main__ module, so pickle, typing and
+        # `import __main__` see the cell's names, not the kernel's.
+        main = types.ModuleType("__main__")
+        main.__builtins__ = builtins
+        sys.modules["__main__"] = main
+        self.ns = main.__dict__
+        self.exec_id = None
+        self.cells = 0
+
+    def serve(self):
+        sys.stdout = StreamWriter(self, "stdout")
+        sys.stderr = StreamWriter(self, "stderr")
+        for line in self.chan.rx:
+            if not line.strip():
+                continue
+            msg = self.read(line)
+            if msg is None:
+                continue
+            kind = msg.get("type")
+            if kind == "shutdown":
+                return
+            if kind == "execute":
+                self.execute(msg)
+            elif kind == "complete":
+                self.complete(msg)
+            elif kind == "inspect":
+                self.inspect(msg)
+            else:
+                self.protocol_error(f"unknown message type {kind!r}")
+
+    def read(self, line):
+        """Decode one request line, or report it and return None."""
+        try:
+            msg = json.loads(line)
+        except ValueError as e:
+            self.protocol_error(f"invalid JSON: {e}")
+            return None
+        if not isinstance(msg, dict):
+            self.protocol_error(f"expected a JSON object, got {type(msg).__name__}")
+            return None
+        return msg
+
+    def protocol_error(self, evalue):
+        self.chan.send({"type": "error", "exec_id": None, "ename": "ProtocolError",
+                        "evalue": evalue, "traceback": []})
+
+    # ── execute ──────────────────────────────────────────────────────────────
+
+    def execute(self, msg):
+        exec_id, code = msg.get("exec_id"), msg.get("code")
+        if not isinstance(exec_id, str):
+            self.protocol_error("execute needs a string exec_id")
+            return
+        if not isinstance(code, str):
+            # The run has an id, so it still gets its error and done.
+            self.chan.send({"type": "error", "exec_id": exec_id, "ename": "ProtocolError",
+                            "evalue": "execute needs a string code", "traceback": []})
+            self.chan.send({"type": "done", "exec_id": exec_id, "status": "error", "reads": []})
+            return
+        self.exec_id = exec_id
+        status = "ok"
+        try:
+            value = self.run(code)
+            if value is not None:
+                self.chan.send({"type": "result", "exec_id": exec_id,
+                                "data": [{"mime": "text/plain", "text": safe_repr(value)}]})
+        except KeyboardInterrupt as e:
+            status = "interrupted"
+            self.send_error(exec_id, e)
+        except BaseException as e:  # SystemExit too: a cell must not end the kernel.
+            status = "error"
+            self.send_error(exec_id, e)
+        finally:
+            flush_streams()
+            self.exec_id = None
+            self.chan.send({"type": "done", "exec_id": exec_id, "status": status, "reads": []})
+
+    def run(self, code):
+        """Run a cell in the shared namespace. Returns the last expression's value, else None."""
+        self.cells += 1
+        filename = f"{CELL_PREFIX}{self.cells}>"
+        # Register the source so tracebacks can show the failing line.
+        linecache.cache[filename] = (len(code), None, code.splitlines(True), filename)
+        tree = ast.parse(code, filename, "exec")
+        last = None
+        if tree.body and isinstance(tree.body[-1], ast.Expr):
+            last = ast.Expression(tree.body.pop().value)
+        exec(compile(tree, filename, "exec"), self.ns)
+        if last is not None:
+            return eval(compile(last, filename, "eval"), self.ns)
+        return None
+
+    def send_error(self, exec_id, exc):
+        # The exception is user code: its __str__ or traceback may fail too.
+        try:
+            evalue = str(exc)
+            if not isinstance(evalue, str):
+                raise TypeError("__str__ returned non-string")
+        except Exception as e:
+            evalue = f"<str() failed: {type(e).__name__}>"
+        try:
+            tb = cell_traceback(exc)
+        except Exception:
+            tb = []
+        self.chan.send({"type": "error", "exec_id": exec_id, "ename": type(exc).__name__,
+                        "evalue": evalue, "traceback": tb})
+
+    # ── complete and inspect ─────────────────────────────────────────────────
+    # A failure here sends an empty reply, so the server can always pair a
+    # request with its answer by req_id.
+
+    def complete(self, msg):
+        req_id = self.req_id(msg)
+        if req_id is None:
+            return
+        cursor = msg.get("cursor")
+        at = cursor if isinstance(cursor, int) else 0
+        reply = {"type": "complete_reply", "req_id": req_id, "matches": [], "start": at, "end": at}
+        try:
+            code, cursor = request_text(msg)
+            token = code[token_start(code, cursor):cursor]
+            if not token:
+                raise ValueError("nothing to complete")
+            prefix, dot, partial = token.rpartition(".")
+            names = attr_names(self.lookup(prefix)) if dot else self.global_names()
+            hide_private = not partial.startswith("_")
+            matches = sorted({n for n in names if n.startswith(partial) and not (hide_private and n.startswith("_"))})
+            reply.update(matches=matches, start=cursor - len(partial), end=cursor)
+        except Exception:
+            pass
+        self.chan.send(reply)
+
+    def global_names(self):
+        return [*self.ns, *dir(builtins), *keyword.kwlist]
+
+    def inspect(self, msg):
+        req_id = self.req_id(msg)
+        if req_id is None:
+            return
+        reply = {"type": "inspect_reply", "req_id": req_id, "text": None}
+        try:
+            code, cursor = request_text(msg)
+            name = code[token_start(code, cursor):token_end(code, cursor)]
+            reply["text"] = describe(self.lookup(name))
+        except Exception:
+            pass
+        self.chan.send(reply)
+
+    def req_id(self, msg):
+        """The request's req_id, or None after reporting it missing (no reply could be paired)."""
+        req_id = msg.get("req_id")
+        if not isinstance(req_id, str):
+            self.protocol_error(f"{msg.get('type')} needs a string req_id")
+            return None
+        return req_id
+
+    def lookup(self, dotted):
+        """Resolve `a.b.c` without running user code: no eval, and static attribute
+        lookup so properties and __getattr__ hooks are not called."""
+        head, *rest = dotted.split(".")
+        if head in self.ns:
+            obj = self.ns[head]
+        else:
+            obj = inspect.getattr_static(builtins, head)
+        for part in rest:
+            obj = inspect.getattr_static(obj, part)
+        return obj
+
+
+def request_text(msg):
+    code, cursor = msg.get("code"), msg.get("cursor")
+    if not isinstance(code, str) or not isinstance(cursor, int) or not 0 <= cursor <= len(code):
+        raise ValueError("bad code or cursor")
+    return code, cursor
+
+
+def is_name_char(c):
+    return c.isalnum() or c in "_."
+
+
+def token_start(code, cursor):
+    i = cursor
+    while i > 0 and is_name_char(code[i - 1]):
+        i -= 1
+    return i
+
+
+def token_end(code, cursor):
+    i = cursor
+    while i < len(code) and (code[i].isalnum() or code[i] == "_"):
+        i += 1
+    return i
+
+
+# Static reads of type internals: these never reach user-defined hooks.
+TYPE_MRO = type.__dict__["__mro__"]
+TYPE_DICT = type.__dict__["__dict__"]
+TYPE_QUALNAME = type.__dict__["__qualname__"]
+FUNCTIONS = (types.FunctionType, types.BuiltinFunctionType, types.MethodType)
+
+
+def is_a(obj, kinds):
+    # isinstance can consult a user-defined __class__; type() can't.
+    return issubclass(type(obj), kinds)
+
+
+def attr_names(obj):
+    """Attribute names from the instance dict and the class hierarchy, without
+    calling a user __dir__ or __getattr__ (same reads as inspect.getattr_static)."""
+    names = set()
+    try:
+        names.update(object.__getattribute__(obj, "__dict__"))
+    except Exception:
+        pass
+    classes = TYPE_MRO.__get__(obj) if is_a(obj, type) else ()
+    for klass in (*classes, *TYPE_MRO.__get__(type(obj))):
+        names.update(TYPE_DICT.__get__(klass))
+    return names
+
+
+def describe(obj):
+    """Signature and docstring for the inspect reply, read without running user
+    code. A plain instance is described by its class."""
+    if is_a(obj, type):
+        title = TYPE_QUALNAME.__get__(obj)
+        title += signature(inspect.getattr_static(obj, "__init__", None), drop_self=True)
+        doc = TYPE_DICT.__get__(obj).get("__doc__")
+    elif is_a(obj, FUNCTIONS):
+        title = obj.__qualname__ + signature(obj)
+        doc = obj.__doc__
+    elif is_a(obj, types.ModuleType):
+        attrs = object.__getattribute__(obj, "__dict__")
+        title = attrs.get("__name__", "module")
+        doc = attrs.get("__doc__")
+    else:
+        return describe(type(obj))
+    doc = inspect.cleandoc(doc) if isinstance(doc, str) else ""
+    return f"{title}\n\n{doc}" if doc else title
+
+
+def signature(func, drop_self=False):
+    """`(a, b)` for a function, or "" when it can't be read statically."""
+    if is_a(func, types.MethodType):
+        func, drop_self = func.__func__, True
+    if not is_a(func, (types.FunctionType, types.BuiltinFunctionType)):
+        return ""
+    try:
+        sig = inspect.signature(func, follow_wrapped=False)
+    except (TypeError, ValueError):
+        return ""
+    if drop_self:
+        sig = sig.replace(parameters=list(sig.parameters.values())[1:])
+    return str(sig)
+
+
+def safe_repr(value):
+    try:
+        return repr(value)
+    except Exception as e:
+        return f"<repr failed: {type(e).__name__}: {e}>"
+
+
+def cell_traceback(exc):
+    """Traceback lines with the kernel's own frames cut off, so it starts in the cell."""
+    tb = exc.__traceback__
+    while tb is not None and not tb.tb_frame.f_code.co_filename.startswith(CELL_PREFIX):
+        tb = tb.tb_next
+    if tb is None:  # raised before the cell ran, e.g. a SyntaxError
+        return traceback.format_exception_only(type(exc), exc)
+    return traceback.format_exception(type(exc), exc, tb)
+
+
+def flush_streams():
+    for stream in (sys.stdout, sys.stderr):
+        try:
+            stream.flush()
+        except Exception:
+            pass
 
 
 def main():
-    # fd 3 may be a socket, which cannot be opened "r+", so read and write separately.
-    rx = os.fdopen(3, "r")
-    tx = os.fdopen(os.dup(3), "w", buffering=1)
-    for line in rx:
-        msg = json.loads(line)
-        if msg.get("type") == "shutdown":
-            return
-        tx.write(json.dumps({
-            "type": "error",
-            "exec_id": None,
-            "ename": "ProtocolError",
-            "evalue": f"unknown message type {msg.get('type')!r}",
-            "traceback": [],
-        }) + "\n")
+    Kernel(Channel()).serve()
 
 
 if __name__ == "__main__":

@@ -28,6 +28,11 @@ names its acceptance criterion. Spec details are in `docs/brief.md`.
 - [ ] **Serialize.** Inverse of parse. deps: parse file.
   Accept: `serialize(parse(t)) === t` for every fixture nb writes, and a property
   test over generated notebooks.
+- [ ] **Jupytext markdown alias.** Accept `# %% [markdown]` as an alias for `[md]`
+  (docs/brief.md, file format). A cell keeps the spelling it was read with;
+  new cells use `[md]`. deps: marker parse; serialize for the round-trip part.
+  Accept: marker tests for `[markdown]` with and without attributes, and a
+  Jupytext-style fixture that round-trips byte for byte. Closes #10.
 - [ ] **Plain .py.** A file with no markers loads as one code cell and round-trips.
   deps: parse file. Accept: test.
 - [ ] **Cell matching.** Match new cells to old ones: exact content-hash pass, then the

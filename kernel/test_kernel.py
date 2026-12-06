@@ -492,16 +492,44 @@ class Vars(KernelTest):
             "class Sneaky(list, metaclass=Meta):\n"
             "    def __len__(self): calls.append('len'); return 0\n"
             "    def __repr__(self): calls.append('repr'); return 'x'\n"
-            "class Frame:\n"
-            "    __module__ = 'pandas.core.frame'\n"
+            "class DataFrame:\n"
+            "    __module__ = 'pandas'\n"
             "    @property\n"
             "    def shape(self): calls.append('shape'); return (1, 1)\n"
+            "class ndarray:\n"
+            "    __module__ = 'numpy'\n"
+            "    @property\n"
+            "    def shape(self): calls.append('shape'); return (1,)\n"
+            "    @property\n"
+            "    def dtype(self): calls.append('dtype'); return 'x'\n"
+            "try:\n"
+            "    import pandas, numpy  # the spoofs must not pass for the real classes\n"
+            "except ImportError:\n"
+            "    pass\n"
             "sneaky = Sneaky()\n"
-            "frame = Frame()")
+            "frame = DataFrame()\n"
+            "array = ndarray()")
         self.assertEqual(got["sneaky"], ("Sneaky", ""))
-        self.assertEqual(got["frame"], ("Frame", ""))
+        self.assertEqual(got["frame"], ("DataFrame", ""))
+        self.assertEqual(got["array"], ("ndarray", ""))
         msgs = self.execute("calls", "e2")
         self.assertEqual(msgs[0]["data"], [{"mime": "text/plain", "text": "[]"}])
+
+    def test_an_interrupt_while_reporting_vars_ends_the_run_as_interrupted(self):
+        # Reach the kernel through its stdout writer and make the next report
+        # raise KeyboardInterrupt once, as a SIGINT landing there would.
+        msgs = self.execute(
+            "import sys\n"
+            "_kernel = sys.stdout.kernel\n"
+            "def once(exec_id):\n"
+            "    del _kernel.send_vars\n"
+            "    raise KeyboardInterrupt\n"
+            "_kernel.send_vars = once")
+        self.assertEqual([m["type"] for m in msgs], ["error", "done"])
+        self.assertEqual(msgs[0]["ename"], "KeyboardInterrupt")
+        self.assertEqual(msgs[1]["status"], "interrupted")
+        # The kernel and its state survive, and reporting works again.
+        self.assertEqual(self.vars("x = 1", "e2"), {"x": ("int", "1")})
 
     def test_vars_are_sent_after_an_error_too(self):
         msgs = self.execute("kept = 1\n1 / 0")

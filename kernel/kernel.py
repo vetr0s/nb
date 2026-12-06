@@ -195,7 +195,11 @@ class Kernel:
             except KeyboardInterrupt as e:
                 status = "interrupted"
                 self.send_error(exec_id, e)
-            self.send_vars(exec_id)
+            try:
+                self.send_vars(exec_id)
+            except KeyboardInterrupt as e:
+                status = "interrupted"
+                self.send_error(exec_id, e)
         finally:
             flush_streams()
             self.exec_id = None
@@ -471,11 +475,9 @@ CONTAINERS = (list, tuple, dict, set, frozenset, bytearray, range)
 
 def summarize(value):
     """A short summary for the inline hint, without calling user code: only
-    exact built-in, numpy and pandas types are looked into."""
+    exact built-in, numpy and pandas types are looked into, compared by
+    identity with the real classes (a user class can fake a name)."""
     klass = type(value)
-    module = getattr(klass, "__module__", None)
-    root = module.split(".")[0] if isinstance(module, str) else ""
-    name = klass.__name__
     # `is`, not `in`: a user metaclass could define __eq__.
     if any(klass is t for t in SCALARS):
         if klass is str or klass is bytes:
@@ -483,13 +485,19 @@ def summarize(value):
         return clip(repr(value))
     if any(klass is t for t in CONTAINERS):
         return f"len {len(value)}"
-    if root == "numpy" and name == "ndarray":
+    if klass is library_class("numpy", "ndarray"):
         return f"{shape_text(value.shape)} {value.dtype}"
-    if root == "pandas" and name == "DataFrame":
+    if klass is library_class("pandas", "DataFrame"):
         return shape_text(value.shape)
-    if root == "pandas" and name == "Series":
+    if klass is library_class("pandas", "Series"):
         return f"{len(value)} {value.dtype}"
     return ""
+
+
+def library_class(module, name):
+    """A class from a library the cell already imported, else None. Never imports."""
+    lib = sys.modules.get(module)
+    return getattr(lib, name, None) if lib is not None else None
 
 
 def shape_text(shape):

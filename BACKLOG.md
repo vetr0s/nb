@@ -256,3 +256,6 @@ names its acceptance criterion. Spec details are in `docs/brief.md`.
 - [ ] **Save conflicts.** An outside edit just before a server save is dropped
   and overwritten. Compare the disk hash with the known hash before writing
   and report a conflict. deps: atomic save and watcher. Accept: test (#89).
+- [ ] **Lineage links.** Store an `old_hash → new_hash` row in `lineage` when
+  `reload` matches an edited cell, and for client `edit`s, so output history
+  follows a cell (docs/brief.md). deps: follow mode, schema v1. Accept: test (#94).

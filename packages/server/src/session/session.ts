@@ -165,6 +165,8 @@ export class Session {
     }
     this.cells = next;
     this.eol = parsed.eol;
+    // A queued run of a changed cell holds code that is no longer in the file.
+    this.removeQueued((run) => changed.has(run.cellId));
     this.broadcast({ type: "snapshot", path: this.path, cells: this.cells.map(view) });
 
     const first = this.cells.findIndex((c) => changed.has(c.id));

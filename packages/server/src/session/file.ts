@@ -2,7 +2,7 @@
 // then rename it over the original, so an editor or `git` never sees half a
 // notebook. The watcher reports changes made by other programs and ignores
 // the server's own writes, recognized by content hash (docs/brief.md, "Cell
-// identity and external edits"). Follow mode (a later item) reacts to them.
+// identity and external edits"). `Session.follow` reacts to them.
 import { createHash, randomUUID } from "node:crypto";
 import { watch, type FSWatcher } from "node:fs";
 import { chmod, readFile, rename, rm, stat, writeFile } from "node:fs/promises";

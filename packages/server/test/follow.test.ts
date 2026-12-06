@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { ServerBroadcast } from "@nb/protocol";
@@ -87,6 +87,21 @@ describe("follow mode", () => {
     });
   });
 
+  test("a queued cell edited on disk runs once, with the new code", async () => {
+    const { session, client } = setup("# %%\nimport time\nprint('go')\ntime.sleep(0.3)\n\n# %%\nprint('old')\n");
+    const going = client.next((m) => m.type === "output" && m.cellId === "c1");
+    const done = client.next(idle);
+    session.apply(client, { type: "run", cellIds: ["c1", "c2"] });
+    await going;
+    session.reload("# %%\nimport time\nprint('go')\ntime.sleep(0.3)\n\n# %%\nprint('new')\n");
+    await done;
+    expect(started(client)).toEqual(["c1", "c2"]);
+    const printed = client.got.flatMap((m) =>
+      m.type === "output" && m.cellId === "c2" && m.output.kind === "stream" ? [m.output.text] : [],
+    );
+    expect(printed.join("")).toBe("new\n");
+  });
+
   test("markdown edits run nothing", () => {
     const { session, client } = setup();
     session.reload(NOTEBOOK.replace("# Notes", "# More notes"));
@@ -123,5 +138,23 @@ describe("follow mode", () => {
     await done;
     expect(started(client)).toEqual(["c4"]);
     expect(client.got).toContainEqual(expect.objectContaining({ type: "output", cellId: "c4" }));
+  });
+
+  test("a deleted file leaves the document alone, and the next save writes it back (#86)", async () => {
+    const { session, client, dir } = setup();
+    const path = join(dir, "demo.nb.py");
+    writeFileSync(path, NOTEBOOK);
+    const file = new NotebookFile(path);
+    await file.read();
+    session.follow(file);
+    rmSync(path);
+    await Bun.sleep(300);
+    expect(client.got).toEqual([]);
+    expect(session.text()).toBe(NOTEBOOK);
+    await file.save(session.text());
+    await Bun.sleep(300);
+    expect(existsSync(path)).toBe(true);
+    expect(readFileSync(path, "utf8")).toBe(NOTEBOOK);
+    expect(client.got).toEqual([]); // our own save is not a reload
   });
 });

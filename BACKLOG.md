@@ -35,7 +35,7 @@ names its acceptance criterion. Spec details are in `docs/brief.md`.
   Jupytext-style fixture that round-trips byte for byte. Closes #10.
 - [x] **Plain .py.** A file with no markers loads as one code cell and round-trips.
   deps: parse file. Accept: test.
-- [ ] **Cell matching.** Match new cells to old ones: exact content-hash pass, then the
+- [x] **Cell matching.** Match new cells to old ones: exact content-hash pass, then the
   rest by position and similarity. Report each as kept, edited (old hash to new hash),
   added or removed. deps: parse file.
   Accept: tests for reorder, edit in place, insert, delete, duplicate cells.

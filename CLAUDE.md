@@ -164,6 +164,8 @@ Append one line per significant decision: date, decision, why.
   `invalidMarker`; parse reports it and never rejects the file.
 - 2026-12-06: Serialize keeps an attr's `raw` only if it reads back as its value;
   marker whitespace isn't kept; a body line that reads as a marker throws (#21).
+- 2026-12-06: `matchCells` takes hashes from the caller (format stays crypto-free):
+  exact hash, then bigram similarity >= 0.5, then same gap by position.
 
 ## Open questions
 

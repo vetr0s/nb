@@ -1,19 +1,19 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import { mkdtempSync, rmSync } from "node:fs";
+import { copyFileSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { KernelMessage } from "@nb/protocol";
-import { KernelProcess } from "../src/kernel/process.ts";
+import { KERNEL_PATH, KernelProcess } from "../src/kernel/process.ts";
 
 // Drives a real kernel with the system python, as a session will.
 const python = process.env.NB_TEST_PYTHON ?? "python3";
 const kernels: KernelProcess[] = [];
 const dirs: string[] = [];
 
-function start(): KernelProcess {
+function start(options: { python?: string; kernelPath?: string } = {}): KernelProcess {
   const cwd = mkdtempSync(join(tmpdir(), "nb-kernel-"));
   dirs.push(cwd);
-  const kernel = new KernelProcess({ python, cwd, env: { NB_BLOB_DIR: join(cwd, "blobs") } });
+  const kernel = new KernelProcess({ python, cwd, env: { NB_BLOB_DIR: join(cwd, "blobs") }, ...options });
   kernels.push(kernel);
   return kernel;
 }
@@ -99,5 +99,29 @@ describe("KernelProcess", () => {
     const exited = new Promise<number | null>((resolve) => kernel.onExit((code) => resolve(code)));
     kernel.send({ type: "execute", exec_id: "e1", code: "import os\nos._exit(3)" });
     expect(await exited).toBe(3);
+  });
+
+  test("concurrent restarts leave exactly one live process", async () => {
+    // A kernel file only this test uses, so its processes can be counted.
+    const dir = mkdtempSync(join(tmpdir(), "nb-kernel-copy-"));
+    dirs.push(dir);
+    const kernelPath = join(dir, "kernel.py");
+    copyFileSync(KERNEL_PATH, kernelPath);
+    const kernel = start({ kernelPath });
+    await Promise.all([kernel.restart(), kernel.restart(), kernel.restart()]);
+    expect(textResult(await run(kernel, "e1", "1 + 1"))).toBe("2");
+    const live = (): number =>
+      Bun.spawnSync(["ps", "-eo", "args"]).stdout.toString().split("\n").filter((l) => l.includes(kernelPath)).length;
+    expect(live()).toBe(1);
+    await kernel.shutdown();
+    expect(live()).toBe(0);
+  });
+
+  test("a missing interpreter is reported, not thrown", async () => {
+    const kernel = start({ python: "/nonexistent/nb-test/python" });
+    const exited = new Promise<string | undefined>((resolve) => kernel.onExit((_code, _signal, error) => resolve(error)));
+    kernel.send({ type: "execute", exec_id: "e1", code: "1" }); // dropped, not a crash
+    expect(await exited).toContain("Python was not found at /nonexistent/nb-test/python");
+    await kernel.shutdown();
   });
 });

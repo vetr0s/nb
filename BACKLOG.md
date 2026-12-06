@@ -39,7 +39,7 @@ names its acceptance criterion. Spec details are in `docs/brief.md`.
   rest by position and similarity. Report each as kept, edited (old hash to new hash),
   added or removed. deps: parse file.
   Accept: tests for reorder, edit in place, insert, delete, duplicate cells.
-- [ ] **Export to py.** Drop markers, optionally keep markdown as comments, drop `skip`
+- [x] **Export to py.** Drop markers, optionally keep markdown as comments, drop `skip`
   cells. deps: serialize. Accept: tests, and the output of `examples/iris` runs with python.
 
 ## Phase 2: Core
@@ -200,3 +200,7 @@ names its acceptance criterion. Spec details are in `docs/brief.md`.
 - [ ] **Titles that look like flags.** `# %% skip setup` silently sets `skip`.
   Warn about unknown bare flags next to known ones, or read a run of unknown
   bare words as a title. deps: Jupytext markdown alias. Accept: test (#47).
+- [ ] **Bound matching cost.** `matchCells` scores every unpaired old/new pair
+  (O(n·m·len)); a whole-file reformat leaves most cells unpaired. Benchmark a
+  300-cell all-edited notebook; if slow, limit pass 2 to a window or per gap.
+  deps: cell matching. Accept: benchmark or test (#51).

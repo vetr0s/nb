@@ -19,6 +19,8 @@
 // - A malformed marker still opens a cell, so no text moves into the cell
 //   above. The cell keeps the marker line verbatim in `invalidMarker`, and
 //   the problem is reported in `errors`. The file is never rejected.
+//   Its body is kept verbatim as code, with no markdown stripping, even when
+//   the marker says `[md]`, so the file still round-trips.
 
 import type { Cell, CellKind } from "./cell.ts";
 import { isMarkerLine, parseMarker } from "./marker.ts";

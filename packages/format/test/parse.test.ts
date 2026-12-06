@@ -136,6 +136,12 @@ describe("malformed markers", () => {
     ]);
   });
 
+  test("a malformed markdown marker keeps its body verbatim as code", () => {
+    const result = parse("# %% [md] pin=\n# hi\n");
+    expect(result.cells).toEqual([invalid("# %% [md] pin=", "# hi\n")]);
+    expect(result.errors.map((e) => [e.line, e.column])).toEqual([[1, 11]]);
+  });
+
   test("the CR of a CRLF file is not part of the kept marker", () => {
     const result = parse("# %% pin=\r\nx\r\n");
     expect(result.cells).toEqual([invalid("# %% pin=", "x\n")]);

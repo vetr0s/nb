@@ -11,6 +11,14 @@ a line that is not a valid request (including one without a string `exec_id`
 or `req_id`) gets an `error` with `exec_id: null`. Completion and inspection
 never run user code.
 
+Variables: after each run (before `done`) a `vars` message lists the globals
+that are new or whose type, identity or summary changed, for the inline hints.
+Names starting with `_`, modules, functions and classes are left out.
+Summaries are short and never call user code: a shape and dtype for numpy
+arrays and pandas objects, `len N` for built-in containers, a clipped repr
+for built-in scalars and strings, and nothing for other objects. A deleted
+global is not reported.
+
 Rich output: a cell's value is sent as every representation it offers
 (`_repr_html_`, `_repr_svg_`, `_repr_png_`, CSV for a pandas DataFrame, and
 always text/plain), and matplotlib figures still open at the end of a run are
@@ -37,6 +45,7 @@ import types
 
 CELL_PREFIX = "<cell-"
 TEXT_INLINE_LIMIT = 256 * 1024
+SUMMARY_LIMIT = 60
 
 
 class Channel:
@@ -113,6 +122,8 @@ class Kernel:
         self.ns = main.__dict__
         self.exec_id = None
         self.cells = 0
+        # name -> (id, type, summary) as last reported in `vars`.
+        self.reported = {}
 
     def serve(self):
         sys.stdout = StreamWriter(self, "stdout")
@@ -184,6 +195,7 @@ class Kernel:
             except KeyboardInterrupt as e:
                 status = "interrupted"
                 self.send_error(exec_id, e)
+            self.send_vars(exec_id)
         finally:
             flush_streams()
             self.exec_id = None
@@ -284,6 +296,25 @@ class Kernel:
                     plt.close(number)
                 except Exception:
                     pass
+
+    # ── vars ─────────────────────────────────────────────────────────────────
+
+    def send_vars(self, exec_id):
+        """Report globals that are new or changed since the last report."""
+        changed = []
+        for name, value in list(self.ns.items()):
+            if name.startswith("_") or is_a(value, HIDDEN_VARS):
+                continue
+            try:
+                info = {"name": name, "type": TYPE_QUALNAME.__get__(type(value)), "summary": summarize(value)}
+            except Exception:
+                continue
+            key = (id(value), info["type"], info["summary"])
+            if self.reported.get(name) != key:
+                self.reported[name] = key
+                changed.append(info)
+        if changed:
+            self.chan.send({"type": "vars", "exec_id": exec_id, "vars": changed})
 
     # ── complete and inspect ─────────────────────────────────────────────────
     # A failure here sends an empty reply, so the server can always pair a
@@ -431,6 +462,42 @@ def signature(func, drop_self=False):
     if drop_self:
         sig = sig.replace(parameters=list(sig.parameters.values())[1:])
     return str(sig)
+
+
+HIDDEN_VARS = (types.ModuleType, types.FunctionType, types.BuiltinFunctionType, type)
+SCALARS = (bool, int, float, complex, str, bytes, type(None))
+CONTAINERS = (list, tuple, dict, set, frozenset, bytearray, range)
+
+
+def summarize(value):
+    """A short summary for the inline hint, without calling user code: only
+    exact built-in, numpy and pandas types are looked into."""
+    klass = type(value)
+    module = getattr(klass, "__module__", None)
+    root = module.split(".")[0] if isinstance(module, str) else ""
+    name = klass.__name__
+    # `is`, not `in`: a user metaclass could define __eq__.
+    if any(klass is t for t in SCALARS):
+        if klass is str or klass is bytes:
+            value = value[:SUMMARY_LIMIT]  # don't repr a huge string just to clip it
+        return clip(repr(value))
+    if any(klass is t for t in CONTAINERS):
+        return f"len {len(value)}"
+    if root == "numpy" and name == "ndarray":
+        return f"{shape_text(value.shape)} {value.dtype}"
+    if root == "pandas" and name == "DataFrame":
+        return shape_text(value.shape)
+    if root == "pandas" and name == "Series":
+        return f"{len(value)} {value.dtype}"
+    return ""
+
+
+def shape_text(shape):
+    return "×".join(str(n) for n in shape)
+
+
+def clip(text):
+    return text if len(text) <= SUMMARY_LIMIT else text[:SUMMARY_LIMIT - 1] + "…"
 
 
 def call_repr(value, method):

@@ -89,6 +89,7 @@ class Execute(KernelTest):
 
     def test_statement_only_cell_has_no_result(self):
         self.assertEqual(self.execute("y = 1\n"), [
+            {"type": "vars", "exec_id": "e1", "vars": [{"name": "y", "type": "int", "summary": "1"}]},
             {"type": "done", "exec_id": "e1", "status": "ok", "reads": []},
         ])
 
@@ -391,7 +392,7 @@ class RichOutput(KernelTest):
 
     def test_no_figures_without_pyplot(self):
         msgs = self.execute("x = 1")
-        self.assertEqual([m["type"] for m in msgs], ["done"])
+        self.assertEqual([m["type"] for m in msgs], ["vars", "done"])
         self.assertFalse(self.blob_dir.exists())
 
 
@@ -438,6 +439,90 @@ class Figures(KernelTest):
         again = self.execute("print(plt.get_fignums())", exec_id="e2")
         self.assertEqual("".join(m["text"] for m in again if m["type"] == "stream"), "[]\n")
         self.assertEqual(again[-1]["status"], "ok")
+
+
+class Vars(KernelTest):
+    def vars(self, code, exec_id="e1"):
+        """The vars reported by one run, as {name: (type, summary)}; {} if none."""
+        msgs = self.execute(code, exec_id)
+        found = [m for m in msgs if m["type"] == "vars"]
+        self.assertLessEqual(len(found), 1, msgs)
+        if found:
+            self.assertEqual(msgs.index(found[0]), len(msgs) - 2, "vars comes right before done")
+            self.assertEqual(found[0]["exec_id"], exec_id)
+        return {v["name"]: (v["type"], v["summary"]) for v in (found[0]["vars"] if found else [])}
+
+    def test_new_globals_with_short_summaries(self):
+        got = self.vars(
+            "n = 42\nf = 1.5\nb = True\nnothing = None\ns = 'hi'\nraw = b'ab'\n"
+            "xs = [1, 2, 3]\nd = {'a': 1}\nt = (1,)\nst = {1, 2}\nr = range(10)\n"
+            "class Point: pass\np = Point()")
+        self.assertEqual(got, {
+            "n": ("int", "42"), "f": ("float", "1.5"), "b": ("bool", "True"),
+            "nothing": ("NoneType", "None"), "s": ("str", "'hi'"), "raw": ("bytes", "b'ab'"),
+            "xs": ("list", "len 3"), "d": ("dict", "len 1"), "t": ("tuple", "len 1"),
+            "st": ("set", "len 2"), "r": ("range", "len 10"), "p": ("Point", ""),
+        })
+
+    def test_only_new_or_changed_globals_are_reported(self):
+        self.vars("a = 1\nb = [1]\nc = 'same'")
+        self.assertEqual(self.vars("x = a + 1", "e2"), {"x": ("int", "2")})
+        self.assertEqual(self.vars("b.append(2)\nc = 'same'", "e3"), {"b": ("list", "len 2")})
+        self.assertEqual(self.vars("a = 'now a str'", "e4"), {"a": ("str", "'now a str'")})
+        self.assertEqual(self.vars("b = [9, 9]", "e5"), {"b": ("list", "len 2")})  # rebound: new object
+        msgs = self.execute("a", "e6")
+        self.assertNotIn("vars", [m["type"] for m in msgs])
+
+    def test_private_names_modules_functions_and_classes_are_left_out(self):
+        got = self.vars("import os\n_hidden = 1\ndef f(): pass\nclass K: pass\ng = len\nshown = 2")
+        self.assertEqual(got, {"shown": ("int", "2")})
+
+    def test_long_values_are_clipped(self):
+        got = self.vars("s = 'x' * 10_000_000\nn = 10 ** 100")
+        self.assertLessEqual(len(got["s"][1]), 60)
+        self.assertTrue(got["s"][1].endswith("…"))
+        self.assertEqual(len(got["n"][1]), 60)
+
+    def test_summaries_never_run_user_code(self):
+        got = self.vars(
+            "calls = []\n"
+            "class Meta(type):\n"
+            "    def __eq__(cls, other): calls.append('eq'); return True\n"
+            "    __hash__ = type.__hash__\n"
+            "class Sneaky(list, metaclass=Meta):\n"
+            "    def __len__(self): calls.append('len'); return 0\n"
+            "    def __repr__(self): calls.append('repr'); return 'x'\n"
+            "class Frame:\n"
+            "    __module__ = 'pandas.core.frame'\n"
+            "    @property\n"
+            "    def shape(self): calls.append('shape'); return (1, 1)\n"
+            "sneaky = Sneaky()\n"
+            "frame = Frame()")
+        self.assertEqual(got["sneaky"], ("Sneaky", ""))
+        self.assertEqual(got["frame"], ("Frame", ""))
+        msgs = self.execute("calls", "e2")
+        self.assertEqual(msgs[0]["data"], [{"mime": "text/plain", "text": "[]"}])
+
+    def test_vars_are_sent_after_an_error_too(self):
+        msgs = self.execute("kept = 1\n1 / 0")
+        self.assertEqual([m["type"] for m in msgs], ["error", "vars", "done"])
+        self.assertEqual(msgs[1]["vars"], [{"name": "kept", "type": "int", "summary": "1"}])
+
+    def test_a_value_that_cannot_be_summarized_is_skipped(self):
+        # repr of an int this long raises ValueError (int max str digits).
+        got = self.vars("import sys\nhuge = 10 ** (sys.get_int_max_str_digits() + 1)\nok = 1")
+        self.assertEqual(got, {"ok": ("int", "1")})
+
+    @unittest.skipUnless(importlib.util.find_spec("numpy"), "numpy is not installed")
+    def test_numpy_array_shape_and_dtype(self):
+        got = self.vars("import numpy as np\na = np.zeros((3, 4))\nv = np.arange(5)")
+        self.assertEqual(got["a"], ("ndarray", "3×4 float64"))
+        self.assertEqual(got["v"], ("ndarray", "5 int64"))
+
+    @unittest.skipUnless(importlib.util.find_spec("pandas"), "pandas is not installed")
+    def test_pandas_shapes(self):
+        got = self.vars("import pandas as pd\ndf = pd.DataFrame({'a': [1, 2], 'b': [3.0, 4.0]})\ns = df['b']")
+        self.assertEqual(got, {"df": ("DataFrame", "2×2"), "s": ("Series", "2 float64")})
 
 
 if __name__ == "__main__":

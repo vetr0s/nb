@@ -1,8 +1,10 @@
 // Split a .nb.py file into cells.
 //
 // Layout rules (the inverse of what serialize writes):
-// - Line endings: if the text contains "\r\n" the file is CRLF; every "\r\n"
-//   becomes "\n" in cell sources, and `eol` records the style to write back.
+// - Line endings: if every "\n" is preceded by "\r" the file is CRLF; every
+//   "\r\n" becomes "\n" in cell sources, and `eol` records the style to write
+//   back. A file with mixed endings is LF and keeps its "\r" characters in the
+//   sources, so serialize doesn't rewrite lines the user never touched.
 // - Text before the first `# %%` marker becomes a leading code cell with no
 //   marker (`hasMarker: false`). A file that starts with a marker has none.
 // - A cell's body is the text from the end of its marker line to the start of
@@ -42,7 +44,7 @@ interface Header {
 
 /** Parse a whole notebook file. Never throws; marker problems go in `errors`. */
 export function parse(text: string): ParsedNotebook {
-  const eol: Eol = text.includes("\r\n") ? "\r\n" : "\n";
+  const eol: Eol = isCrlf(text) ? "\r\n" : "\n";
   const normalized = eol === "\r\n" ? text.replaceAll("\r\n", "\n") : text;
   const lines = splitLines(normalized);
 
@@ -82,6 +84,12 @@ export function parse(text: string): ParsedNotebook {
   flush(true);
 
   return { cells, eol, errors };
+}
+
+/** True when the text has line breaks and every one of them is "\r\n". */
+function isCrlf(text: string): boolean {
+  const lf = text.split("\n").length - 1;
+  return lf > 0 && text.split("\r\n").length - 1 === lf;
 }
 
 /** Split into lines that keep their "\n". The last line may lack one. */

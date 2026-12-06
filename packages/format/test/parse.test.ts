@@ -98,8 +98,14 @@ describe("CRLF", () => {
     }
   });
 
+  test("mixed line endings parse as LF and keep their CRs", () => {
+    const result = parse("# %%\nx = 1\n\n# %%\ns = 'a'\r\nb = 2\n");
+    expect(result.eol).toBe("\n");
+    expect(result.cells).toEqual([code("x = 1\n"), code("s = 'a'\r\nb = 2\n")]);
+  });
+
   test("a lone CR is kept as text", () => {
-    expect(parse("# %%\na\rb\r\n").cells).toEqual([code("a\rb\n")]);
+    expect(parse("# %%\r\na\rb\r\n").cells).toEqual([code("a\rb\n")]);
   });
 });
 

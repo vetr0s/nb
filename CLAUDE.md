@@ -148,6 +148,9 @@ Append one line per significant decision: date, decision, why.
 - 2026-12-06: A marker is `# %%` at column 0 followed by whitespace or end of line
   (`#%%`, `# %%%` are comments). `pin`/`name` need a value, `hide`/`skip` take
   none; a bad marker tail is reported as an error with a column, not dropped.
+- 2026-12-06: Every kernel request gets an answer: `execute` always ends with
+  `done`, a failed `complete`/`inspect` sends an empty reply with its `req_id`,
+  and an unreadable line gets a `ProtocolError` with `exec_id: null` (#15).
 
 ## Open questions
 

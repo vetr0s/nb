@@ -48,7 +48,7 @@ names its acceptance criterion. Spec details are in `docs/brief.md`.
   `stream`, `display`, `result`, `error`, `done`, `vars`) and client operations
   (edit, insert, move, delete, run) plus server broadcasts. deps: none.
   Accept: types in `packages/protocol`, a test that sample messages type-check and round-trip JSON.
-- [ ] **Kernel execute.** `execute {exec_id, code}` runs in a persistent namespace;
+- [x] **Kernel execute.** `execute {exec_id, code}` runs in a persistent namespace;
   stdout and stderr become `stream`; the last expression becomes `result`; exceptions
   become `error`; every run ends with `done`. deps: protocol types.
   Accept: unittest drives the kernel over fd 3.
@@ -154,3 +154,13 @@ names its acceptance criterion. Spec details are in `docs/brief.md`.
 - [ ] `nb out <file> <cell> > fig.png` and `nb cp <cell>`.
 - [ ] Data file previews in the Files tab with "load in new cell".
 - [ ] Precise downstream marking from `ast` name analysis.
+
+## Review follow-ups
+
+- [ ] **UTF-8 BOM before the first marker.** A leading BOM hides the first marker
+  inside a leading cell. Strip it before splitting, record it next to `eol` so
+  serialize writes it back. deps: parse file, serialize. Accept: test (#25).
+- [ ] **Parse error line numbers.** `ParseError.line` counts only `\n`; editors that
+  treat a lone `\r` as a break show other numbers. Match the editor or document
+  the convention when the error display is built. deps: parse file. Accept: test
+  or a documented convention (#26).

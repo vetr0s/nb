@@ -90,6 +90,7 @@ function readAttr(line: string, start: number): AttrRead {
   }
   let i = start + key.length;
   let value: string | null = null;
+  const shape = isKnownKey(key) ? KNOWN_SHAPE[key] : undefined;
 
   if (line[i] === "=") {
     i += 1;
@@ -105,6 +106,10 @@ function readAttr(line: string, start: number): AttrRead {
       const end = tokenEnd(line, i);
       value = line.slice(i, end);
       if (value === "") {
+        // Known keys get the message for their shape, so the suggested fix
+        // doesn't lead straight into another error.
+        if (shape === "flag") return flagError(start, key);
+        if (shape === "value") return needsValueError(start, key);
         return fail(start, `"${key}=" has no value. Give it a value, quote an empty one (${key}=""), or drop the "=".`);
       }
       const q = value.search(/["']/);
@@ -119,13 +124,8 @@ function readAttr(line: string, start: number): AttrRead {
     return fail(i, `Unexpected "${line[i]}" after "${line.slice(start, i)}". Separate marker attributes with spaces.`);
   }
 
-  const shape = isKnownKey(key) ? KNOWN_SHAPE[key] : undefined;
-  if (shape === "value" && (value === null || value === "")) {
-    return fail(start, `"${key}" needs a value, e.g. ${key}="...".`);
-  }
-  if (shape === "flag" && value !== null) {
-    return fail(start, `"${key}" is a flag and takes no value. Write just "${key}".`);
-  }
+  if (shape === "value" && (value === null || value === "")) return needsValueError(start, key);
+  if (shape === "flag" && value !== null) return flagError(start, key);
   return { ok: true, attr: { key, value, raw: line.slice(start, i) }, end: i };
 }
 
@@ -162,6 +162,14 @@ function atTokenEnd(line: string, i: number): boolean {
 function tokenEnd(line: string, i: number): number {
   while (i < line.length && !isWs(line[i])) i++;
   return i;
+}
+
+function needsValueError(column: number, key: string): MarkerError {
+  return fail(column, `"${key}" needs a value, e.g. ${key}="...".`);
+}
+
+function flagError(column: number, key: string): MarkerError {
+  return fail(column, `"${key}" is a flag and takes no value. Write just "${key}".`);
 }
 
 function fail(column: number, message: string): MarkerError {

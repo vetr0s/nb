@@ -96,8 +96,12 @@ const malformed: [string, string, number, string][] = [
   ["unclosed double quote", '# %% pin="a.svg', 9, "Unclosed"],
   ["unclosed single quote", "# %% pin='a.svg hide", 9, "Unclosed"],
   ["escaped closing quote never closes", '# %% name="a\\"', 10, "Unclosed"],
-  ["empty value", "# %% name=", 5, "has no value"],
+  ["unknown key with empty value suggests quoting", "# %% note=", 5, 'note=""'],
   ["empty value before next attr", "# %% note= hide", 5, "has no value"],
+  ["flag with empty value", "# %% hide=", 5, '"hide" is a flag'],
+  ["flag with empty value before next attr", "# %% skip= hide", 5, '"skip" is a flag'],
+  ["value key with empty value", "# %% pin=", 5, '"pin" needs a value'],
+  ["value key with empty value in md", "# %% [md] name=", 10, '"name" needs a value'],
   ["text after closing quote", '# %% pin="a"b', 12, "Separate marker attributes"],
   ["stray quote in bare value", '# %% pin=a"b', 10, "Stray quote"],
   ["missing key", "# %% =x", 5, "not a valid marker attribute"],
@@ -147,4 +151,13 @@ test("raw is the exact source slice of each attribute", () => {
   if (got === null || !got.ok) throw new Error("expected a parsed marker");
   for (const a of got.attrs) expect(line).toContain(a.raw);
   expect(got.attrs.map((a) => a.raw).join(" ")).toBe(`pin='a b.svg' owner="x \\" y" hide`);
+});
+
+test("the fix suggested for an empty known-key value does not lead to another error", () => {
+  for (const line of ["# %% hide=", "# %% skip=", "# %% pin=", "# %% name="]) {
+    const got = parseMarker(line) as MarkerError;
+    expect(got.ok).toBe(false);
+    expect(got.message).not.toContain('=""');
+  }
+  expect(parseMarker("# %% hide")?.ok).toBe(true);
 });

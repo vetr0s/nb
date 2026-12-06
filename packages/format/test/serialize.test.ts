@@ -118,6 +118,13 @@ describe("cells built in code", () => {
     expect(serialize({ cells, eol: "\n" })).toBe("a\n\n# %%\nb\n");
   });
 
+  test("a first cell without a marker gets one when it is markdown or has attrs", () => {
+    const mdLead = cell("a\n", { kind: "md", hasMarker: false });
+    const attrLead = cell("x\n", { hasMarker: false, attrs: [makeAttr("hide", null)] });
+    expect(serialize({ cells: [mdLead], eol: "\n" })).toBe("# %% [md]\n# a\n");
+    expect(serialize({ cells: [attrLead], eol: "\n" })).toBe("# %% hide\nx\n");
+  });
+
   test("new markdown cells are written with [md]", () => {
     expect(serialize({ cells: [cell("Hi\n", { kind: "md" })], eol: "\n" })).toBe("# %% [md]\n# Hi\n");
   });
@@ -161,6 +168,10 @@ describe("marker attributes", () => {
   });
 
   test("makeAttr rejects what a marker line can't hold", () => {
+    expect(() => makeAttr("pin", null)).toThrow(/"pin" needs a non-empty value/);
+    expect(() => makeAttr("name", "")).toThrow(/"name" needs a non-empty value/);
+    expect(() => makeAttr("hide", "1")).toThrow(/"hide" is a flag/);
+    expect(() => makeAttr("skip", "")).toThrow(/"skip" is a flag/);
     expect(() => makeAttr("bad key", "x")).toThrow(/can't be a marker attribute key/);
     expect(() => makeAttr("1st", "x")).toThrow(/can't be a marker attribute key/);
     expect(() => makeAttr("k", "a\nb")).toThrow(/line break/);
@@ -171,6 +182,10 @@ describe("marker attributes", () => {
     expect(formatAttr({ key: "pin", value: "b.svg", raw: "pin='a.svg'" })).toBe("pin=b.svg");
     expect(formatAttr({ key: "name", value: "x", raw: "pin=x" })).toBe("name=x");
     expect(formatAttr({ key: "k", value: "a", raw: "k=a extra" })).toBe("k=a");
+    // raw must be exactly one attribute token, with nothing around it.
+    expect(formatAttr({ key: "x", value: null, raw: "[md] x" })).toBe("x");
+    expect(formatAttr({ key: "x", value: null, raw: "x\n" })).toBe("x");
+    expect(formatAttr({ key: "x", value: null, raw: " x" })).toBe("x");
   });
 
   test("property: any single-line value round-trips through makeAttr", () => {
@@ -238,7 +253,8 @@ describe("property: generated notebooks", () => {
 
   /** Whether a body line of this cell would be written as a marker line. */
   function unsafe(cell: Cell, index: number): boolean {
-    const prefixed = cell.kind === "md" && cell.invalidMarker === undefined && (cell.hasMarker || index > 0);
+    const marked = cell.hasMarker || index > 0 || cell.kind === "md" || cell.attrs.length > 0;
+    const prefixed = cell.kind === "md" && cell.invalidMarker === undefined && marked;
     return cell.source.split("\n").some((line) => isMarkerLine(prefixed && line !== "" ? `# ${line}` : line));
   }
 

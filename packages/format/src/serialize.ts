@@ -4,9 +4,10 @@
 // - Each marked cell starts with its marker line: `# %%`, then ` [md]` for
 //   markdown, then each attribute after one space (see `formatAttr`). A cell
 //   whose marker couldn't be read writes `invalidMarker` verbatim instead.
-// - Only the first cell may have no marker (leading text). A later cell with
-//   `hasMarker: false` gets a plain marker, since without one its text would
-//   join the cell above.
+// - Only the first cell may have no marker (leading text), and only as plain
+//   code. Any other cell with `hasMarker: false` gets a marker anyway, since
+//   without one its text would join the cell above, or its kind and attrs
+//   would be lost.
 // - Markdown lines get the `# ` prefix, and an empty line becomes `#`.
 //   A cell with an invalid marker keeps its body verbatim, as parse read it.
 // - One blank line follows every cell but the last. A body before it that
@@ -36,7 +37,7 @@ export interface Notebook {
 export function serialize(notebook: Notebook): string {
   const { cells } = notebook;
   const parts = cells.map((cell, index) => {
-    const marker = index === 0 && !cell.hasMarker ? "" : markerLine(cell) + "\n";
+    const marker = needsMarker(cell, index) ? markerLine(cell) + "\n" : "";
     let body = cell.invalidMarker === undefined && cell.kind === "md" && marker !== ""
       ? addMarkdownPrefix(cell.source)
       : cell.source;
@@ -49,6 +50,11 @@ export function serialize(notebook: Notebook): string {
   });
   const text = parts.join("");
   return notebook.eol === "\r\n" ? text.replace(/\r?\n/g, "\r\n") : text;
+}
+
+function needsMarker(cell: Cell, index: number): boolean {
+  if (cell.hasMarker || index > 0) return true;
+  return cell.kind === "md" || cell.attrs.length > 0 || cell.invalidMarker !== undefined;
 }
 
 function markerLine(cell: Cell): string {

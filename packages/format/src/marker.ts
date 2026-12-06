@@ -179,8 +179,9 @@ function fail(column: number, message: string): MarkerError {
 /**
  * Build an attribute from a key and value, with `raw` spelled the way nb
  * writes it, so the two can't drift apart (#6). Throws when the attribute
- * can't be written on a marker line: a key outside the grammar, or a value
- * with a line break.
+ * can't be written on a marker line or wouldn't read back: a key outside the
+ * grammar, a value with a line break, or a known key in the wrong shape
+ * (`pin`/`name` without a value, `hide`/`skip` with one).
  */
 export function makeAttr(key: string, value: string | null): MarkerAttr {
   if (KEY_RE.exec(key)?.[0] !== key) {
@@ -189,18 +190,26 @@ export function makeAttr(key: string, value: string | null): MarkerAttr {
   if (value !== null && value.includes("\n")) {
     throw new Error(`The value of "${key}" has a line break, which can't go on a marker line. Remove the line break.`);
   }
+  const shape = isKnownKey(key) ? KNOWN_SHAPE[key] : undefined;
+  if (shape === "value" && (value === null || value === "")) {
+    throw new Error(`"${key}" needs a non-empty value. Give it one, or remove the attribute.`);
+  }
+  if (shape === "flag" && value !== null) {
+    throw new Error(`"${key}" is a flag and takes no value. Pass null as its value.`);
+  }
   return { key, value, raw: value === null ? key : `${key}=${quoteValue(value)}` };
 }
 
 /**
- * The text serialize writes for an attribute. `raw` wins when it still reads
- * back as the same key and value, so hand-written spelling survives; when code
- * changed `value` without `raw`, the attribute is spelled anew from `value`.
+ * The text serialize writes for an attribute. `raw` wins when it is exactly one
+ * attribute token that reads back as the same key and value, so hand-written
+ * spelling survives; otherwise (code changed `value` without `raw`, or `raw`
+ * carries extra text) the attribute is spelled anew from `value`.
  */
 export function formatAttr(attr: MarkerAttr): string {
   const read = parseMarker(`${PREFIX} ${attr.raw}`);
-  const same = read !== null && read.ok && read.attrs.length === 1 &&
-    read.attrs[0]?.key === attr.key && read.attrs[0]?.value === attr.value;
+  const only = read !== null && read.ok && read.kind === "code" && read.attrs.length === 1 ? read.attrs[0] : undefined;
+  const same = only !== undefined && only.raw === attr.raw && only.key === attr.key && only.value === attr.value;
   return same ? attr.raw : makeAttr(attr.key, attr.value).raw;
 }
 

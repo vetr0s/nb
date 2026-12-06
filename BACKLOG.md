@@ -62,7 +62,7 @@ names its acceptance criterion. Spec details are in `docs/brief.md`.
   deps: kernel execute. Accept: unittest.
 - [ ] **Interrupt and restart.** SIGINT raises KeyboardInterrupt in the running cell and
   the kernel keeps its state; restart respawns. deps: kernel execute. Accept: test.
-- [ ] **SQLite and migrations.** `.nb/nb.db` in WAL mode; numbered migrations in
+- [x] **SQLite and migrations.** `.nb/nb.db` in WAL mode; numbered migrations in
   `packages/server/src/db/migrations/`; runner records the applied version.
   deps: none. Accept: test applies all migrations to a fresh db and is idempotent.
 - [ ] **Schema v1.** `runs`, `outputs`, `lineage`, `file_history`, `pins`. deps: migrations.
@@ -154,3 +154,23 @@ names its acceptance criterion. Spec details are in `docs/brief.md`.
 - [ ] `nb out <file> <cell> > fig.png` and `nb cp <cell>`.
 - [ ] Data file previews in the Files tab with "load in new cell".
 - [ ] Precise downstream marking from `ast` name analysis.
+
+## Review follow-ups
+
+- [ ] **Stdout rebinding.** A cell that rebinds `sys.stdout` and never restores it
+  loses every later cell's prints. Reinstall the writers per run or warn.
+  deps: kernel execute. Accept: test (#28).
+- [ ] **Offset units.** State that `cursor`/`start`/`end` are UTF-16 code units
+  (CodeMirror's) and convert in the kernel. deps: kernel execute.
+  Accept: test with an astral character before the cursor (#30).
+- [ ] **Buffered streams.** One `stream` message per `write()` floods the pipe;
+  buffer per run and flush before `result`, `error` and `done`.
+  deps: kernel execute. Accept: test that order is kept (#31).
+- [ ] **Clamp empty completions.** Empty complete replies echo an out-of-range
+  cursor; clamp `start`/`end` to the code. deps: kernel execute. Accept: test (#32).
+- [ ] **No stdin.** `input()` in a cell blocks the kernel forever; give it an
+  empty stdin so it raises EOFError. deps: kernel execute. Accept: test (#33).
+- [ ] **Static signatures.** Inspect formats defaults with `repr()`, running user
+  code; format them without user reprs. deps: kernel execute. Accept: test (#34).
+- [ ] **Trailing kernel frames.** Cell tracebacks still show `kernel.py` frames
+  when kernel code raises; drop them. deps: kernel execute. Accept: test (#35).

@@ -1,0 +1,151 @@
+# Backlog
+
+Work top to bottom. Take the first unchecked item whose deps are done. Each item
+names its acceptance criterion. Spec details are in `docs/brief.md`.
+
+## Phase 0: Scaffold
+
+- [x] **Workspace skeleton.** Bun workspace, five packages, kernel, root tsconfig.
+  Accept: `bun install`, `bun test`, `python -m unittest discover kernel`,
+  `bun run typecheck`, `bun run build:cli` and `bun run dev` all succeed.
+- [x] **Design tokens.** `packages/web/src/ui/tokens.css` holds every DESIGN.md token
+  for both themes, and the theme follows `prefers-color-scheme`.
+- [x] **Token-gated server.** Binds 127.0.0.1 and rejects requests without the bearer token.
+  Accept: `packages/server/test/auth.test.ts` passes.
+- [x] **Docs.** `docs/wireframes/`, `docs/brief.md`, README, this file, `examples/iris/`.
+
+## Phase 1: Format (`packages/format`)
+
+- [ ] **Cell model.** `Cell` type: kind (code, md), source, marker attributes as an
+  ordered list preserving unknown keys and original spelling. deps: none.
+  Accept: types exported and used by the parser tests.
+- [ ] **Marker parse.** Parse `# %%` [`[md]`] then `key=value` pairs (quoted or bare) and
+  bare flags. Known keys: `pin`, `name`, `hide`, `skip`. deps: cell model.
+  Accept: table tests cover each form, quoting, unknown keys and malformed markers.
+- [ ] **Parse file.** Split text into cells; text before the first marker becomes a
+  leading cell; markdown cells strip the `# ` prefix. deps: marker parse.
+  Accept: tests for leading text, empty cells, trailing newline variants, CRLF.
+- [ ] **Serialize.** Inverse of parse. deps: parse file.
+  Accept: `serialize(parse(t)) === t` for every fixture nb writes, and a property
+  test over generated notebooks.
+- [ ] **Plain .py.** A file with no markers loads as one code cell and round-trips.
+  deps: parse file. Accept: test.
+- [ ] **Cell matching.** Match new cells to old ones: exact content-hash pass, then the
+  rest by position and similarity. Report each as kept, edited (old hash to new hash),
+  added or removed. deps: parse file.
+  Accept: tests for reorder, edit in place, insert, delete, duplicate cells.
+- [ ] **Export to py.** Drop markers, optionally keep markdown as comments, drop `skip`
+  cells. deps: serialize. Accept: tests, and the output of `examples/iris` runs with python.
+
+## Phase 2: Core
+
+- [ ] **Protocol types.** Kernel messages (`execute`, `complete`, `inspect`, `shutdown`,
+  `stream`, `display`, `result`, `error`, `done`, `vars`) and client operations
+  (edit, insert, move, delete, run) plus server broadcasts. deps: none.
+  Accept: types in `packages/protocol`, a test that sample messages type-check and round-trip JSON.
+- [ ] **Kernel execute.** `execute {exec_id, code}` runs in a persistent namespace;
+  stdout and stderr become `stream`; the last expression becomes `result`; exceptions
+  become `error`; every run ends with `done`. deps: protocol types.
+  Accept: unittest drives the kernel over fd 3.
+- [ ] **Kernel rich output.** matplotlib figures (Agg) at cell end, `_repr_html_`,
+  `_repr_png_`, `_repr_svg_`, DataFrames as HTML plus CSV. Binary output is written
+  to `.nb/blobs/<sha256>` and the message carries the hash. deps: kernel execute.
+  Accept: unittest with a fake object for each repr; matplotlib test skipped when absent.
+- [ ] **Kernel vars.** After each run send `vars {name, type, summary}` for new or changed
+  globals, with short summaries (shape, len, dtype). deps: kernel execute. Accept: unittest.
+- [ ] **Kernel file reads.** Wrap `open` and pandas `read_*`, report paths read in `done`.
+  deps: kernel execute. Accept: unittest.
+- [ ] **Interrupt and restart.** SIGINT raises KeyboardInterrupt in the running cell and
+  the kernel keeps its state; restart respawns. deps: kernel execute. Accept: test.
+- [ ] **SQLite and migrations.** `.nb/nb.db` in WAL mode; numbered migrations in
+  `packages/server/src/db/migrations/`; runner records the applied version.
+  deps: none. Accept: test applies all migrations to a fresh db and is idempotent.
+- [ ] **Schema v1.** `runs`, `outputs`, `lineage`, `file_history`, `pins`. deps: migrations.
+  Accept: migration test and a round-trip insert per table.
+- [ ] **Blob store.** Write and read `.nb/blobs/<sha256>`; same content stored once.
+  deps: none. Accept: test.
+- [ ] **Sessions.** One session per open notebook owns the document, watcher, kernel and
+  clients. Clients send operations; the server applies them, last edit wins, and
+  broadcasts. deps: protocol types, parse file, kernel execute. Accept: test with two fake clients.
+- [ ] **Atomic save and watcher.** Write temp file then rename. The watcher ignores writes
+  whose hash matches the server's last write. deps: sessions. Accept: test.
+- [ ] **Follow mode.** On external change: reparse, match, broadcast, re-run only changed
+  cells, mark cells below. deps: watcher, cell matching. Accept: test.
+- [ ] **Freshness.** Run sequence numbers; `stale` when a cell's hash differs from its
+  output's hash; `order` when a cell above changed or re-ran after it. deps: schema v1, sessions.
+  Accept: table tests of the rules.
+- [ ] **Input-file staleness.** Watch paths reported in `done`; a change marks the cell and
+  cells below stale and never runs them. deps: kernel file reads, freshness. Accept: test.
+- [ ] **Auth complete.** Token also accepted as a query parameter for the first page load,
+  `Origin` checked on WebSocket upgrade, `~/.local/state/nb/server.json` holds port,
+  token and pid. deps: none. Accept: tests for bad Origin and missing token on WS.
+- [ ] **Environments.** Create `.venv` with uv when present, else `python -m venv` + pip;
+  spawn the kernel as `.venv/bin/python kernel.py`. deps: kernel execute. Accept: test with uv mocked out.
+- [ ] **Idle shutdown.** Kernels stop after the `[tool.nb]` idle timeout; outputs stay and
+  clients are told in-memory state was lost. deps: sessions. Accept: test with a short timeout.
+- [ ] **Missing module install.** `ModuleNotFoundError` offers an install using the alias
+  map (sklearn, cv2, PIL, yaml). deps: environments. Accept: test of the alias map and message.
+
+## Phase 3: CLI
+
+- [ ] **`nb server start|stop|status`.** Uses `server.json`; `start` is idempotent.
+  deps: auth complete. Accept: manual run plus test of status output.
+- [ ] **`nb` (no args).** Starts the server if needed and opens the web UI for the
+  current folder. deps: server start, web WS client.
+- [ ] **`nb run <file> [--cell N]`.** Headless run that prints text outputs and updates the
+  cache and pins. deps: sessions. Accept: runs `examples/iris` and exits 0.
+- [ ] **`nb attach <file>`.** REPL on the live kernel; entries land in Scratch.
+  deps: sessions, scratch. Accept: manual run.
+- [ ] **`nb add <pkg...>`.** Installs into the project env. deps: environments.
+- [ ] **`nb export <file> --to html|py|md [--hide-code]`.** deps: export to py, rich output.
+  Accept: snapshot tests for each format.
+- [ ] **`nb ls`.** Lists known projects from `~/.local/state/nb/index.db`. deps: server start.
+- [ ] **`nb new [name]`.** Scratch project in `~/nb-scratch/` with numpy, pandas,
+  matplotlib. deps: environments.
+
+## Phase 4: Web
+
+- [ ] **Self-hosted fonts.** Inter and JetBrains Mono served from the app, no CDN.
+- [ ] **WS client.** Connects with the token, applies broadcasts to signals (add
+  `@preact/signals`). deps: auth complete.
+- [ ] **Document column.** Cells render in order, 28px apart, per DESIGN.md cell anatomy.
+  deps: WS client.
+- [ ] **Code editing.** CodeMirror 6 with Modus syntax colors (add `@codemirror/*`).
+  deps: document column.
+- [ ] **Markdown cells.** Render in place with `marked`, editable on click. deps: document column.
+- [ ] **Outputs and toolbar.** Text, images, tables; quiet toolbar always visible.
+  deps: document column, rich output.
+- [ ] **Sandboxed HTML.** HTML outputs in an iframe with `sandbox` and no same-origin
+  access. Accept: an output script cannot read the token.
+- [ ] **UI primitives.** `Button`, `IconButton`, `Chip`, `Menu`, `Minibuffer`, `ModeLine`,
+  `Dialog`, `Toast` in `src/ui/`, tokens only.
+- [ ] **Mode line.** Segments: nb, path, freshness, editor, env, kernel, theme. deps: primitives.
+- [ ] **Minibuffer.** ⌘K palette with every action and its shortcut. deps: primitives.
+- [ ] **Theme toggle.** ⌘⇧T switches theme and remembers it per browser.
+- [ ] **Sidebar.** Hidden until ⌘B; tabs Files and Packages.
+- [ ] **Follow mode UI.** External edits appear live with stale and order chips. deps: follow mode.
+- [ ] **Inline var hints.** `--fg-dim` hint after the first assignment line. deps: kernel vars.
+- [ ] **Column actions.** Table column menu inserts a code cell (core rule 5). deps: outputs.
+- [ ] **Long-run notification.** Browser Notification when a long run finishes.
+
+## Phase 5: Batteries v1
+
+- [ ] **Pins.** `pin="path"` rewrites the file after every run, including `nb run`;
+  pin dialog shows the marker change. deps: rich output, schema v1.
+- [ ] **Output history UI.** Step through and compare past outputs, restore the code that
+  produced one. deps: lineage, outputs.
+- [ ] **File history.** Every autosave kept in SQLite; restore from the palette or
+  `nb history`. deps: schema v1.
+- [ ] **`nb check`.** Run top to bottom in a fresh kernel and compare output hashes with
+  the live session. deps: sessions.
+- [ ] **Scratch.** Code from `nb attach` lands in a collapsed Scratch section; one key
+  promotes an entry to a real cell. deps: sessions.
+- [ ] **`nb gc` and pruning.** Keep the last N versions per lineage (`[tool.nb]`, default 20).
+  deps: schema v1, blob store.
+
+## Later
+
+- [ ] Full-text search across projects (SQLite FTS5).
+- [ ] `nb out <file> <cell> > fig.png` and `nb cp <cell>`.
+- [ ] Data file previews in the Files tab with "load in new cell".
+- [ ] Precise downstream marking from `ast` name analysis.

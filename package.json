@@ -1,0 +1,15 @@
+{
+  "name": "nb",
+  "private": true,
+  "type": "module",
+  "workspaces": ["packages/*"],
+  "scripts": {
+    "dev": "bun run --filter @nb/server --filter @nb/web dev",
+    "typecheck": "tsc --noEmit",
+    "build:cli": "bun build --compile packages/cli/src/main.ts --outfile dist/nb"
+  },
+  "devDependencies": {
+    "@types/bun": "^1.4.5",
+    "typescript": "^7.0.2"
+  }
+}

@@ -1,0 +1,5 @@
+node_modules/
+dist/
+.nb/
+.venv/
+__pycache__/

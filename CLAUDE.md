@@ -20,16 +20,17 @@ packages/server     Bun HTTP + WS server: sessions, kernels, SQLite, blobs, pins
 packages/cli        `nb` command (bun build --compile)
 packages/web        Vite + Preact + CodeMirror 6 frontend
 kernel/kernel.py    stdlib-only Python kernel, NDJSON over fd 3
+docs/brief.md       the full product spec that backlog items refer to
 docs/wireframes/    approved v2 wireframes (reference for UI work)
+examples/iris/      sample project and notebook
 BACKLOG.md          the task list; implementation loops work from it
 DESIGN.md           design system: Modus tokens, primitives, layout rules
 ```
 
 ## Commands
 
-<!-- Fill in real commands once scaffolded; keep them accurate. -->
 - Install: `bun install`
-- Dev (server + web): `bun run dev`
+- Dev (server + web): `bun run dev` (server 127.0.0.1:7878, web :5173)
 - Tests: `bun test` and `python -m unittest discover kernel`
 - Typecheck: `bun run typecheck`
 - Build CLI: `bun run build:cli`
@@ -74,6 +75,8 @@ pack, utility belt, date library or ORM.
 | @codemirror/* | web | code editing |
 | marked | web | markdown cells |
 | vite | web (dev) | dev server and bundling |
+| typescript | root (dev) | `bun run typecheck` |
+| @types/bun | root (dev) | Bun API types for typecheck |
 
 ## UI rules
 
@@ -122,6 +125,10 @@ Append one line per significant decision: date, decision, why.
 - 2026-12-06: Modus Operandi (light) and Modus Vivendi (dark), following the
   system setting.
 - 2026-12-06: uv for environments, with a venv + pip fallback.
+- 2026-12-06: One root `tsconfig.json` for every package. One typecheck, no
+  per-package config to keep in sync.
+- 2026-12-06: Vite 8 compiles Preact JSX through its built-in oxc options, so
+  no `@preact/preset-vite` dependency.
 
 ## Open questions
 

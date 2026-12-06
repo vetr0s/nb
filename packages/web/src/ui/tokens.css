@@ -1,0 +1,70 @@
+/* Design tokens from DESIGN.md. Add a token there before adding one here. */
+:root {
+  --font-ui: Inter, system-ui, sans-serif;
+  --font-code: "JetBrains Mono", ui-monospace, monospace;
+
+  --size-small: 12px;
+  --size-code: 13.5px;
+  --size-prose: 15px;
+  --size-h3: 18px;
+  --size-h2: 22px;
+  --size-h1: 30px;
+  --line-height: 1.6;
+
+  --space-4: 4px;
+  --space-8: 8px;
+  --space-12: 12px;
+  --space-16: 16px;
+  --space-20: 20px;
+  --space-28: 28px;
+  --space-40: 40px;
+  --space-56: 56px;
+
+  --radius-chip: 3px;
+  --radius-control: 4px;
+  --radius-float: 8px;
+  --shadow-float: 0 8px 24px rgba(0, 0, 0, 0.18);
+
+  --column-width: 760px;
+  --sidebar-width: 280px;
+}
+
+:root[data-theme="operandi"] {
+  color-scheme: light;
+  --bg: #ffffff;
+  --fg: #000000;
+  --fg-dim: #595959;
+  --bg-dim: #f2f2f2;
+  --border: #9f9f9f;
+  --bg-mode-line: #c8c8c8;
+  --fg-mode-line: #000000;
+  --accent: #0031a9;
+  --keyword: #721045;
+  --warn: #6f5500;
+  --ok: #006800;
+  --err: #a60000;
+  --bg-accent: #ccdfff;
+  --bg-warn: #f8f0d0;
+  --bg-keyword: #f8e6f5;
+  --bg-ok: #e0f6e0;
+}
+
+:root[data-theme="vivendi"] {
+  color-scheme: dark;
+  --bg: #000000;
+  --fg: #ffffff;
+  --fg-dim: #989898;
+  --bg-dim: #1e1e1e;
+  --border: #646464;
+  --bg-mode-line: #505050;
+  --fg-mode-line: #ffffff;
+  --accent: #2fafff;
+  --keyword: #feacd0;
+  --warn: #d0bc00;
+  --ok: #44bc44;
+  --err: #ff5f59;
+  --bg-accent: #242679;
+  --bg-warn: #2f2a00;
+  --bg-keyword: #3a1d33;
+  --bg-ok: #0f2a0f;
+}

@@ -1,0 +1,31 @@
+html,
+body {
+  margin: 0;
+  height: 100%;
+  background: var(--bg);
+  color: var(--fg);
+  font: var(--size-prose) / var(--line-height) var(--font-ui);
+}
+
+.shell {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+}
+
+.document {
+  flex-grow: 1;
+  overflow-y: auto;
+  width: 100%;
+  max-width: var(--column-width);
+  margin: 0 auto;
+  padding: var(--space-56) var(--space-20) var(--space-40);
+  box-sizing: border-box;
+}
+
+.mode-line {
+  padding: var(--space-4) var(--space-12);
+  background: var(--bg-mode-line);
+  color: var(--fg-mode-line);
+  font: var(--size-small) / var(--line-height) var(--font-code);
+}

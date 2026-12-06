@@ -81,7 +81,7 @@ names its acceptance criterion. Spec details are in `docs/brief.md`.
   Accept: table tests of the rules.
 - [x] **Input-file staleness.** Watch paths reported in `done`; a change marks the cell and
   cells below stale and never runs them. deps: kernel file reads, freshness. Accept: test.
-- [ ] **Auth complete.** Token also accepted as a query parameter for the first page load,
+- [x] **Auth complete.** Token also accepted as a query parameter for the first page load,
   `Origin` checked on WebSocket upgrade, `~/.local/state/nb/server.json` holds port,
   token and pid. deps: none. Accept: tests for bad Origin and missing token on WS.
 - [ ] **Environments.** Create `.venv` with uv when present, else `python -m venv` + pip;

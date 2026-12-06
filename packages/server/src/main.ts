@@ -1,5 +1,15 @@
 import { createServer } from "./server.ts";
+import { removeServerInfo, stateDir, writeServerInfo } from "./state.ts";
 
 const token = crypto.randomUUID();
-const server = createServer({ port: 7878, token });
-console.log(`nb server on ${server.url} token ${token}`);
+// The Vite dev server (bun run dev) serves the web app from another port.
+const server = createServer({ port: 7878, token, allowedOrigins: ["http://127.0.0.1:5173", "http://localhost:5173"] });
+const dir = stateDir();
+await writeServerInfo(dir, { port: server.port ?? 7878, token, pid: process.pid });
+console.log(`nb server on ${server.url} (token in ${dir}/server.json)`);
+
+for (const signal of ["SIGINT", "SIGTERM"] as const) {
+  process.on(signal, () => {
+    void removeServerInfo(dir).finally(() => process.exit(0));
+  });
+}

@@ -179,6 +179,9 @@ Append one line per significant decision: date, decision, why.
   run replayed (#12). A cell's hash covers kind, source and `pin` (#50).
 - 2026-12-06: Freshness measures time in run seqs: edits/inserts stamp a cell and
   deleting a code cell stamps those below; cells as loaded carry no stamp.
+- 2026-12-06: `?token=` works only on a page load: it becomes an HttpOnly SameSite
+  cookie and is redirected away. `/ws` refuses foreign Origins. server.json (0600)
+  is a process handoff, so JSON is allowed there (core rule 4).
 
 ## Open questions
 

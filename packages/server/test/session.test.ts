@@ -1,0 +1,249 @@
+import { afterEach, describe, expect, test } from "bun:test";
+import { Database } from "bun:sqlite";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import type { ClientOp, ServerBroadcast } from "@nb/protocol";
+import { openDb } from "../src/db/db.ts";
+import { KernelProcess } from "../src/kernel/process.ts";
+import { Session, type SessionClient } from "../src/session/session.ts";
+
+const python = process.env.NB_TEST_PYTHON ?? "python3";
+const cleanups: (() => Promise<void> | void)[] = [];
+afterEach(async () => {
+  for (const cleanup of cleanups.splice(0).reverse()) await cleanup();
+});
+
+/** A client that keeps everything it is sent. */
+class FakeClient implements SessionClient {
+  readonly got: ServerBroadcast[] = [];
+  private waiters: { match: (m: ServerBroadcast) => boolean; resolve: (m: ServerBroadcast) => void }[] = [];
+
+  send(message: ServerBroadcast): void {
+    this.got.push(message);
+    for (const waiter of this.waiters.filter((w) => w.match(message))) {
+      this.waiters.splice(this.waiters.indexOf(waiter), 1);
+      waiter.resolve(message);
+    }
+  }
+
+  /** The next message (from now on) that matches. */
+  next(match: (m: ServerBroadcast) => boolean): Promise<ServerBroadcast> {
+    return new Promise((resolve) => this.waiters.push({ match, resolve }));
+  }
+
+  types(): string[] {
+    return this.got.map((m) => m.type);
+  }
+
+  clear(): void {
+    this.got.length = 0;
+  }
+}
+
+const NOTEBOOK = "# %%\nx = 1\n\n# %% [md]\n# Notes\n\n# %%\nprint(x)\n";
+
+function setup(text = NOTEBOOK, db: Database = openDb(":memory:")): { session: Session; a: FakeClient; b: FakeClient; kernel: KernelProcess; db: Database } {
+  const cwd = mkdtempSync(join(tmpdir(), "nb-session-"));
+  const kernel = new KernelProcess({ python, cwd, env: { NB_BLOB_DIR: join(cwd, "blobs") } });
+  cleanups.push(() => rmSync(cwd, { recursive: true, force: true }));
+  cleanups.push(() => kernel.shutdown());
+  const session = new Session({ path: "demo.nb.py", text, kernel, db });
+  const a = new FakeClient();
+  const b = new FakeClient();
+  session.join(a);
+  session.join(b);
+  return { session, a, b, kernel, db };
+}
+
+const finished = (cellId: string) => (m: ServerBroadcast) => m.type === "runFinished" && m.cellId === cellId;
+
+describe("Session with two clients", () => {
+  test("each client gets a snapshot and the kernel state on join", () => {
+    const { a, b } = setup();
+    for (const client of [a, b]) {
+      expect(client.got[0]).toEqual({
+        type: "snapshot",
+        path: "demo.nb.py",
+        cells: [
+          { id: "c1", kind: "code", source: "x = 1\n", attrs: [] },
+          { id: "c2", kind: "md", source: "Notes\n", attrs: [] },
+          { id: "c3", kind: "code", source: "print(x)\n", attrs: [] },
+        ],
+      });
+      expect(client.got[1]).toEqual({ type: "kernel", state: "idle" });
+    }
+  });
+
+  test("an edit from one client is broadcast to both, and the last edit wins", () => {
+    const { session, a, b } = setup();
+    a.clear();
+    b.clear();
+    session.apply(a, { type: "edit", cellId: "c1", source: "x = 2\n" });
+    session.apply(b, { type: "edit", cellId: "c1", source: "x = 3\n" });
+    const edits: ServerBroadcast[] = [
+      { type: "cellEdited", cellId: "c1", source: "x = 2\n" },
+      { type: "cellEdited", cellId: "c1", source: "x = 3\n" },
+    ];
+    expect(a.got).toEqual(edits);
+    expect(b.got).toEqual(edits);
+    expect(session.text()).toBe("# %%\nx = 3\n\n# %% [md]\n# Notes\n\n# %%\nprint(x)\n");
+  });
+
+  test("insert, move and delete change the document for everyone", () => {
+    const { session, a, b } = setup();
+    b.clear();
+    session.apply(a, { type: "insert", after: null, kind: "code", source: "import os\n" });
+    session.apply(a, { type: "move", cellId: "c3", after: "c4" });
+    session.apply(b, { type: "delete", cellId: "c2" });
+    expect(b.got).toEqual([
+      { type: "cellInserted", after: null, cell: { id: "c4", kind: "code", source: "import os\n", attrs: [] } },
+      { type: "cellMoved", cellId: "c3", after: "c4" },
+      { type: "cellDeleted", cellId: "c2" },
+    ]);
+    expect(session.cellIds()).toEqual(["c4", "c3", "c1"]);
+    expect(session.text()).toBe("# %%\nimport os\n\n# %%\nprint(x)\n\n# %%\nx = 1\n");
+  });
+
+  test("a refused op is answered to its sender only, with what to do", () => {
+    const { session, a, b } = setup();
+    a.clear();
+    b.clear();
+    const bad: ClientOp[] = [
+      { type: "edit", cellId: "c99", source: "" },
+      { type: "move", cellId: "c1", after: "c1" },
+      { type: "run", cellIds: ["c2"] },
+      { type: "insert", after: "c99", kind: "code", source: "" },
+    ];
+    for (const op of bad) session.apply(a, op);
+    expect(a.types()).toEqual(["rejected", "rejected", "rejected", "rejected"]);
+    expect(a.got.map((m) => (m.type === "rejected" ? m.message : ""))).toEqual([
+      expect.stringContaining("Reload the notebook"),
+      expect.stringContaining("can't be moved after itself"),
+      expect.stringContaining("Run code cells only"),
+      expect.stringContaining("Reload the notebook"),
+    ]);
+    expect(b.got).toEqual([]);
+  });
+
+  test("a run is broadcast to both clients and recorded in the database", async () => {
+    const { session, a, b, db } = setup();
+    a.clear();
+    b.clear();
+    const done = b.next(finished("c3"));
+    session.apply(a, { type: "run", cellIds: ["c1", "c3"] });
+    await done;
+    for (const client of [a, b]) {
+      expect(client.got.filter((m) => m.type !== "vars")).toEqual([
+        { type: "kernel", state: "busy" },
+        { type: "runStarted", cellId: "c1", seq: 1 },
+        { type: "runFinished", cellId: "c1", seq: 1, status: "ok", reads: [] },
+        { type: "runStarted", cellId: "c3", seq: 2 },
+        { type: "output", cellId: "c3", seq: 2, output: { kind: "stream", name: "stdout", text: "1" } },
+        { type: "output", cellId: "c3", seq: 2, output: { kind: "stream", name: "stdout", text: "\n" } },
+        { type: "runFinished", cellId: "c3", seq: 2, status: "ok", reads: [] },
+        { type: "kernel", state: "idle" },
+      ]);
+    }
+    expect(a.got).toContainEqual({ type: "vars", cellId: "c1", vars: [{ name: "x", type: "int", summary: "1" }] });
+    expect(db.query("SELECT seq, notebook, status FROM runs ORDER BY seq").all()).toEqual([
+      { seq: 1, notebook: "demo.nb.py", status: "ok" },
+      { seq: 2, notebook: "demo.nb.py", status: "ok" },
+    ]);
+    expect(db.query("SELECT run, idx, kind, name, text FROM outputs ORDER BY idx").all()).toEqual([
+      { run: 2, idx: 0, kind: "stream", name: "stdout", text: "1" },
+      { run: 2, idx: 1, kind: "stream", name: "stdout", text: "\n" },
+    ]);
+  });
+
+  test("a client that joins late sees the latest run of each cell (#12)", async () => {
+    const { session, a } = setup();
+    const done = a.next(finished("c3"));
+    session.apply(a, { type: "run", cellIds: ["c1", "c3"] });
+    await done;
+    const late = new FakeClient();
+    session.join(late);
+    expect(late.types()).toEqual([
+      "snapshot",
+      "kernel",
+      "runStarted",
+      "vars",
+      "runFinished",
+      "runStarted",
+      "output",
+      "output",
+      "runFinished",
+    ]);
+    // Running a cell again replaces its replayed run.
+    const again = a.next(finished("c1"));
+    session.apply(a, { type: "run", cellIds: ["c1"] });
+    await again;
+    const later = new FakeClient();
+    session.join(later);
+    expect(later.got.filter((m) => m.type === "runStarted")).toEqual([
+      { type: "runStarted", cellId: "c1", seq: 3 },
+      { type: "runStarted", cellId: "c3", seq: 2 },
+    ]);
+  });
+
+  test("interrupt stops the running cell, drops the queue and keeps state", async () => {
+    const { session, a } = setup("# %%\nimport time\nprint('go')\nwhile True: time.sleep(0.01)\n\n# %%\ny = 1\n\n# %%\nx = 5\n");
+    const started = a.next((m) => m.type === "output" && m.cellId === "c1");
+    const interrupted = a.next(finished("c1"));
+    session.apply(a, { type: "run", cellIds: ["c3"] });
+    await a.next(finished("c3"));
+    session.apply(a, { type: "run", cellIds: ["c1", "c2"] });
+    await started;
+    const idle = a.next((m) => m.type === "kernel" && m.state === "idle");
+    session.apply(a, { type: "interrupt" });
+    expect(await interrupted).toMatchObject({ status: "interrupted" });
+    await idle;
+    expect(a.got.some((m) => m.type === "runStarted" && m.cellId === "c2")).toBe(false);
+    session.apply(a, { type: "edit", cellId: "c2", source: "print(x)\n" });
+    session.apply(a, { type: "run", cellIds: ["c2"] });
+    const out = await a.next((m) => m.type === "output" && m.cellId === "c2");
+    expect(out).toMatchObject({ output: { kind: "stream", text: "5" } });
+  });
+
+  test("restart ends the running cell and runs requested meanwhile wait for the new kernel (#65)", async () => {
+    const { session, a, db } = setup("# %%\nprint('go')\nwhile True: pass\n\n# %%\nprint('fresh', 'x' in dir())\n");
+    const started = a.next((m) => m.type === "output" && m.cellId === "c1");
+    session.apply(a, { type: "run", cellIds: ["c1"] });
+    await started;
+    const ended = a.next(finished("c1"));
+    session.apply(a, { type: "restart" });
+    expect(await ended).toMatchObject({ status: "interrupted" });
+    session.apply(a, { type: "run", cellIds: ["c2"] }); // during the restart
+    const out = await a.next((m) => m.type === "output" && m.cellId === "c2");
+    expect(out).toMatchObject({ output: { kind: "stream", text: "fresh" } });
+    expect(a.got).toContainEqual({
+      type: "kernel",
+      state: "idle",
+      message: "The kernel was restarted, so variables and imports from earlier runs are gone.",
+    });
+    expect(db.query("SELECT status FROM runs WHERE seq = 1").get()).toEqual({ status: "interrupted" });
+  });
+
+  test("a kernel that dies mid-run ends the run with an error and refuses new runs", async () => {
+    const { session, a, b } = setup("# %%\nimport os\nos._exit(3)\n");
+    const ended = b.next(finished("c1"));
+    session.apply(a, { type: "run", cellIds: ["c1"] });
+    expect(await ended).toMatchObject({ status: "error" });
+    expect(b.got).toContainEqual(expect.objectContaining({ type: "kernel", state: "dead" }));
+    expect(b.got).toContainEqual(expect.objectContaining({ type: "output", output: expect.objectContaining({ ename: "KernelDied" }) }));
+    a.clear();
+    session.apply(a, { type: "run", cellIds: ["c1"] });
+    expect(a.got).toEqual([expect.objectContaining({ type: "rejected", message: expect.stringContaining("Restart it") })]);
+  });
+
+  test("runs left 'running' by an earlier server are closed when the notebook opens (#71)", () => {
+    const db = openDb(":memory:");
+    db.run("INSERT INTO runs (notebook, cell_hash, started_at, status) VALUES ('demo.nb.py', 'h', 1, 'running')");
+    db.run("INSERT INTO runs (notebook, cell_hash, started_at, status) VALUES ('other.nb.py', 'h', 1, 'running')");
+    setup(NOTEBOOK, db);
+    expect(db.query("SELECT notebook, status FROM runs ORDER BY seq").all()).toEqual([
+      { notebook: "demo.nb.py", status: "interrupted" },
+      { notebook: "other.nb.py", status: "running" },
+    ]);
+  });
+});

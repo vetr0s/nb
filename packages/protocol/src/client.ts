@@ -86,7 +86,12 @@ export type ClientOp = EditOp | InsertOp | MoveOp | DeleteOp | RunOp | Interrupt
 
 // ── server → clients ─────────────────────────────────────────────────────────
 
-/** The whole document: sent on connect and after an external change is reparsed. */
+/**
+ * The whole document: sent on connect and after an external change is
+ * reparsed. On connect it is followed by the kernel state, then each cell's
+ * latest run replayed (runStarted, output..., vars, runFinished), so a client
+ * that joins late sees what the others see.
+ */
 export interface SnapshotBroadcast {
   readonly type: "snapshot";
   readonly path: string;

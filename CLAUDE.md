@@ -161,6 +161,8 @@ Append one line per significant decision: date, decision, why.
   sources and keeps its line ending; a mixed file is LF and only its body lines
   keep their CRs. A malformed marker still opens a cell and keeps its line in
   `invalidMarker`; parse reports it and never rejects the file.
+- 2026-12-06: Serialize keeps an attr's `raw` only if it reads back as its value;
+  marker whitespace isn't kept; a body line that reads as a marker throws (#21).
 
 ## Open questions
 

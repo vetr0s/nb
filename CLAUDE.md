@@ -177,6 +177,8 @@ Append one line per significant decision: date, decision, why.
   Migrations run with foreign keys off and end with `foreign_key_check` (#37).
 - 2026-12-06: A joining client gets snapshot, kernel state, then each cell's last
   run replayed (#12). A cell's hash covers kind, source and `pin` (#50).
+- 2026-12-06: Freshness measures time in run seqs: edits/inserts stamp a cell and
+  deleting a code cell stamps those below; cells as loaded carry no stamp.
 
 ## Open questions
 

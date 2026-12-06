@@ -1,0 +1,53 @@
+// Freshness replaces execution counts (docs/brief.md, "Freshness"). Pure
+// rules over the document; the session feeds them and broadcasts changes.
+//
+// Time is measured in run sequence numbers. The session stamps a change with
+// the newest seq issued so far ("clock"), so `stamp >= run.seq` means the
+// change happened after that run started.
+//
+// For a code cell whose shown output came from run `run` ({seq, hash}):
+// - stale: the cell's current hash differs from the hash its output came from.
+// - order: a code cell above it ran after it (a higher seq), or was changed
+//   (edited, inserted, added by an outside edit) at or after its run, or a
+//   cell above it was deleted at or after its run (`orderedAt`).
+// - fresh: neither, or the cell has no output (nothing to show).
+// stale wins over order. Markdown cells are always fresh and never mark
+// others. Cells as loaded from the file carry no change stamp, so opening a
+// notebook and running one cell doesn't mark it.
+import type { CellId, Freshness } from "@nb/protocol";
+
+export interface FreshnessCell {
+  readonly id: CellId;
+  readonly kind: "code" | "md";
+  /** The cell's current content hash. */
+  readonly hash: string;
+  /** The run its shown output came from, if any. */
+  readonly run?: { readonly seq: number; readonly hash: string };
+  /** When the cell itself was last changed; absent if unchanged since the file was loaded. */
+  readonly changedAt?: number;
+  /** When a cell above it was last deleted; absent if none was. */
+  readonly orderedAt?: number;
+}
+
+export function computeFreshness(cells: readonly FreshnessCell[]): Map<CellId, Freshness> {
+  const states = new Map<CellId, Freshness>();
+  let latestRunAbove = -Infinity; // highest run seq of the code cells above
+  let latestChangeAbove = -Infinity; // latest change stamp of the code cells above
+  for (const cell of cells) {
+    if (cell.kind !== "code") {
+      states.set(cell.id, "fresh");
+      continue;
+    }
+    const run = cell.run;
+    if (run === undefined) states.set(cell.id, "fresh");
+    else if (run.hash !== cell.hash) states.set(cell.id, "stale");
+    else {
+      const newer =
+        latestRunAbove > run.seq || latestChangeAbove >= run.seq || (cell.orderedAt ?? -Infinity) >= run.seq;
+      states.set(cell.id, newer ? "order" : "fresh");
+    }
+    if (run !== undefined) latestRunAbove = Math.max(latestRunAbove, run.seq);
+    if (cell.changedAt !== undefined) latestChangeAbove = Math.max(latestChangeAbove, cell.changedAt);
+  }
+  return states;
+}

@@ -76,7 +76,7 @@ names its acceptance criterion. Spec details are in `docs/brief.md`.
   whose hash matches the server's last write. deps: sessions. Accept: test.
 - [x] **Follow mode.** On external change: reparse, match, broadcast, re-run only changed
   cells, mark cells below. deps: watcher, cell matching. Accept: test.
-- [ ] **Freshness.** Run sequence numbers; `stale` when a cell's hash differs from its
+- [x] **Freshness.** Run sequence numbers; `stale` when a cell's hash differs from its
   output's hash; `order` when a cell above changed or re-ran after it. deps: schema v1, sessions.
   Accept: table tests of the rules.
 - [ ] **Input-file staleness.** Watch paths reported in `done`; a change marks the cell and
@@ -259,3 +259,9 @@ names its acceptance criterion. Spec details are in `docs/brief.md`.
 - [ ] **Lineage links.** Store an `old_hash → new_hash` row in `lineage` when
   `reload` matches an edited cell, and for client `edit`s, so output history
   follows a cell (docs/brief.md). deps: follow mode, schema v1. Accept: test (#94).
+- [ ] **Cache cell hashes.** `updateFreshness` re-hashes every cell on every op
+  (each keystroke). Keep the hash on the cell and update it on change.
+  deps: freshness. Accept: test (#100).
+- [ ] **Freshness after a restart.** Outputs from a lost kernel still show
+  `fresh`. Decide whether a restart or crash marks them `order`; record it in
+  freshness.ts. deps: freshness. Accept: test or decision (#101).

@@ -1,32 +1,37 @@
-# Implementation / review loop
+# Implementation loop
 
-Two cloud scheduled tasks work through `BACKLOG.md`. You stay in control by
-merging PRs. Nothing reaches `main` without you.
+One scheduled task, the **driver**, works through `BACKLOG.md` continuously:
+it implements a task, has it reviewed by a fresh reviewer subagent, waits for
+CI, merges, and moves on to the next task, until the backlog runs dry, a run
+hits its time budget, or the account's usage limit ends the session. It fires
+every hour; a lock makes extra firings exit at once while a run is active, so
+the next run starts soon after the previous one ends.
 
 ```
-  every 2h                     on PR opened / updated
-┌─────────────┐  opens PR   ┌──────────────┐
-│ implementer │ ──────────▶ │   reviewer   │
-│ (1 task/run)│ ◀────────── │ (comments +  │
-└─────────────┘   labels    │   labels)    │
-       ▲                    └──────────────┘
-       │ you merge approved PRs
+ hourly fire ─▶ take lock ─▶ finish open loop PRs ─▶ next task ─▶ implement
+                                   ▲                                │
+                                   │      merge ◀─ CI green ◀─ fresh reviewer
+                                   └──────────────────────────────── approves
 ```
 
-## Labels (create these once in GitHub)
+You audit merged work afterwards instead of merging each PR yourself. The
+merge gate is: reviewer APPROVE for the exact head commit, CI success, and no
+`loop:needs-human` label.
+
+## Labels
 
 | Label | Meaning |
 |---|---|
-| `loop` | PR made by the loop (the reviewer trigger filters on it) |
-| `loop:needs-review` | waiting for the reviewer |
-| `loop:changes-requested` | reviewer found BLOCKING or SHOULD-FIX items; implementer fixes next run |
-| `loop:approved` | ready for you to merge |
-| `loop:needs-human` | 3 review rounds without approval, or the loop is stuck |
+| `loop` | PR made by the loop |
+| `loop:needs-review` | open PR with no verdict for its current head commit |
+| `loop:changes-requested` | last verdict was CHANGES_REQUESTED; the driver fixes it |
+| `loop:approved` | approved for its head commit; merges once CI is green |
+| `loop:needs-human` | the loop gave up on it (3 review rounds, CI it can't fix, protected files); it stays open for you |
 | `loop:follow-up` | an issue holding a review note for a later backlog item |
+| `loop:lock` | an issue that marks a driver run in progress |
 
-Labels and comments are used instead of GitHub's approve or request-changes
-reviews, because GitHub doesn't let an account review its own PR, and both
-tasks act as you.
+Labels and comments are used instead of GitHub reviews because GitHub doesn't
+let an account review its own PR, and the loop acts as you.
 
 ## Review notes: nothing lives only in a PR comment
 
@@ -35,8 +40,8 @@ The reviewer sorts every finding into one bucket (format in
 
 | Bucket | What happens |
 |---|---|
-| BLOCKING | PR goes back; implementer fixes it before merge |
-| SHOULD-FIX | small, in-scope improvement; PR goes back, implementer fixes it before merge |
+| BLOCKING | PR goes back; driver fixes it before merge |
+| SHOULD-FIX | small, in-scope improvement; PR goes back, driver fixes it before merge |
 | FOLLOW-UP | belongs to a later backlog item or is out of scope; filed as a GitHub issue |
 
 Follow-up issue format: title `Follow-up: <short summary>`, label
@@ -44,7 +49,7 @@ Follow-up issue format: title `Follow-up: <short summary>`, label
 (or `Target: standalone`), then the note, the `file:line` it refers to, and the
 PR link. Before filing, check the open follow-up issues and skip duplicates.
 
-The implementer reads the open follow-up issues targeting a backlog item before
+The driver reads the open follow-up issues targeting a backlog item before
 starting it, handles each one, and closes them through `Closes #<n>` lines in
 its PR body. It turns `standalone` issues into new unchecked BACKLOG.md items
 under "Review follow-ups" in its next PR, also with `Closes #<n>`.
@@ -77,6 +82,15 @@ gh api "$R/pulls/<n>/comments?per_page=100"
 gh api "$R/issues?state=open&labels=loop:follow-up&per_page=100" --jq '.[] | select(.pull_request == null) | {number, title, body}'
 gh api $R/issues -f title='Follow-up: <summary>' -F body=@issue.md -f 'labels[]=loop:follow-up' --jq .number
 gh api $R/issues/<n>/comments -F body=@comment.md
+# merge (squash) once approved and CI is green, then delete the branch
+gh api -X PUT $R/pulls/<n>/merge -f merge_method=squash -f sha=<head sha>
+gh api -X DELETE $R/git/refs/heads/<branch>
+# CI status of a commit (all check runs must be completed + success)
+gh api "$R/commits/<sha>/check-runs" --jq '.check_runs[] | {name, status, conclusion}'
+# lock: find / take / release
+gh api "$R/issues?state=open&labels=loop:lock" --jq '.[] | {number, created_at}'
+gh api $R/issues -f title='Loop run in progress' -f body='<session summary>' -f 'labels[]=loop:lock' --jq .number
+gh api -X PATCH $R/issues/<n> -f state=closed
 # create a missing label
 gh api $R/labels -f name='<name>'
 ```
@@ -87,94 +101,95 @@ Push branches with `git push -u origin <branch>`. Check out a PR branch with
 
 ## Limits
 
-- **One backlog task per implementer run.**
-- **At most 2 open `loop` PRs.** If two are open, the implementer only fixes
-  them, so unreviewed work can't pile up.
-- **After 3 review rounds,** the PR gets `loop:needs-human`, and the loop
-  leaves it alone.
+- **Time budget:** don't start a new task after 90 minutes of run time; finish
+  the current one and stop. A lock older than 2 hours is treated as stale.
+- **Review rounds:** at most 3 reviewer rounds per PR, then `loop:needs-human`.
+- **Give-ups:** after 3 PRs are labeled `loop:needs-human` in one run, stop.
+- **Protected files:** a change touching `docs/LOOP.md`, `.claude/agents/` or
+  `.github/workflows/` is never merged by the loop: label it `loop:needs-human`.
 
 ---
 
-## Task 1: implementer (schedule trigger, every 4 hours)
+## Task 1: driver (schedule: hourly)
 
 ```
-You are the implementer for the nb repo. Do ONE unit of work, then stop.
+You are the driver for the nb repo. Work continuously through the steps below
+until a stop condition is reached. Read CLAUDE.md and BACKLOG.md first and
+follow them. Use only the REST commands in "GitHub access" above.
 
-Read CLAUDE.md and BACKLOG.md first and follow them. Use only the REST
-commands in the "GitHub access" section of docs/LOOP.md (no gh pr / gh label).
+0. LOCK. List open issues labeled `loop:lock`. If one exists and is less than
+   2 hours old, stop at once ("another run is active"). If it is older, close
+   it (stale). Create a new lock issue and remember its number. Release it
+   (close it) when you stop for ANY reason, including errors.
 
-1. Fix requested changes first. List open PRs and find one labeled
-   `loop:changes-requested`. If there is one:
-   check out its branch, read every review comment since the last push, fix each
-   BLOCKING and SHOULD-FIX item, run `bun run typecheck`, `bun test` and the kernel tests until they
-   pass, push, replace the label with `loop:needs-review`, and reply to the review
-   comment summarizing what changed. Then stop.
-   If the PR already has 3 or more reviewer comments starting with "VERDICT:", label it
-   `loop:needs-human` instead, comment why, and stop.
+1. FINISH OPEN LOOP PRs, oldest first. Skip any labeled `loop:needs-human`.
+   - If it touches a protected file: label `loop:needs-human`, comment why, next.
+   - Check out its branch (fetch it). If the last "VERDICT:" comment says
+     APPROVE and names the current head commit (or, for older comments without
+     a HEAD line, was posted after the head commit), go to MERGE.
+   - Otherwise run REVIEW (fixing CHANGES_REQUESTED items first if the last
+     verdict asked for them), then MERGE if approved.
 
-2. Respect the work-in-progress limit. If there are 2 or more open PRs labeled `loop`, stop and report that.
+2. NEXT TASK. Fetch main. Take the first unchecked BACKLOG.md item whose
+   dependencies are merged into main and that no open PR already covers. If
+   none, stop ("backlog has nothing ready"). If 90 minutes have passed, stop.
+   - Create branch `claude/<short-slug>` from main (if it exists without a PR,
+     reuse it). List open `loop:follow-up` issues; those targeting this item
+     are part of the task. Add `standalone` ones as unchecked items under
+     "Review follow-ups" in BACKLOG.md.
+   - Implement the item with tests. Run `bun run typecheck`, `bun test` and
+     `python -m unittest discover kernel` until they pass. Tick the item;
+     update CLAUDE.md if its rules require it.
+   - Push and open a PR to main (title: the backlog item; body: acceptance
+     criterion, how it was verified, `Closes #<n>` per follow-up handled).
+     Label it `loop` and `loop:needs-review`.
+   - Run REVIEW, then MERGE if approved. Then repeat step 2.
 
-3. Otherwise take the first unchecked BACKLOG.md item whose dependencies are done
-   (merged into main). Create branch `claude/<short-slug>` from main.
-   List the open `loop:follow-up` issues. Those whose Target is this item are part
-   of the task: handle each one (or explain in the PR why it no longer applies).
-   Add any `standalone` ones as new unchecked items under "Review follow-ups" at
-   the end of BACKLOG.md. Implement the item with tests. Run typecheck and all tests until they pass.
-   Tick the item in BACKLOG.md and update CLAUDE.md if the rules there require it.
+REVIEW (up to 3 rounds per PR, counting earlier "VERDICT:" comments):
+   a. Start a NEW `reviewer` subagent each round (never reuse one; it must not
+      see your reasoning). Give it only: the backlog item, its acceptance
+      criterion, the follow-up issues the PR should handle, and the diff range
+      `origin/main...HEAD`.
+   b. File its FOLLOW-UP items as issues (format above; skip duplicates).
+   c. Post its reply as ONE PR comment, verbatim, with a first line
+      `HEAD: <full head sha>` followed by its VERDICT block, and each FOLLOW-UP
+      line ending in its issue number.
+   d. APPROVE: label `loop:approved` (remove the other review labels).
+      CHANGES_REQUESTED: fix every BLOCKING and SHOULD-FIX item, rerun the
+      checks, push, and start the next round. After round 3 without APPROVE:
+      label `loop:needs-human`, comment a short summary, and move on.
 
-4. Before opening the PR, have the `reviewer` subagent check your branch
-   against main, giving it the backlog item, its acceptance criterion and the
-   follow-up issues you handled. Fix every BLOCKING and SHOULD-FIX item it
-   reports, then run it again, up to 3 times in total. File its FOLLOW-UP items
-   as issues (format above).
+MERGE:
+   - Poll the head commit's check runs every 60 seconds for up to 20 minutes.
+   - All completed and successful, last verdict APPROVE for this exact head,
+     no `loop:needs-human`, no protected files: squash-merge with the head sha,
+     delete the branch, fetch main.
+   - CI failed: read the failure, fix it, push, and go back to REVIEW (it
+     counts as a round). CI still pending after 20 minutes: leave the PR
+     labeled `loop:approved` (the next run merges it) and continue.
 
-5. Push the branch, open a PR to main, then add labels `loop` and `loop:needs-review`
-   (two REST calls: create the PR, then add labels). Title: the backlog item.
-   Body: the acceptance criterion, how it was verified (commands + results), the
-   reviewer's final verdict, the follow-up issues you filed, and one
-   `Closes #<n>` line per follow-up issue this PR handles or moves into BACKLOG.md.
+STOP when: nothing is ready, the 90-minute budget is used, 3 PRs were given
+up on in this run, or something outside the repo is broken (setup, GitHub
+access). Before stopping: release the lock, then end with a summary: PRs
+merged, PRs left open and why, follow-up issues filed, and anything that needs
+the owner.
 
-Never merge or push to main. Never change the reviewer agent, CI or this loop's files.
-If you're blocked (unclear requirement, missing decision), add a note under
-"Open questions" in CLAUDE.md on a branch, open a PR labeled `loop:needs-human`, and stop.
+Never push directly to main. Never edit docs/LOOP.md, .claude/agents/ or
+.github/workflows/. Never merge a PR without a fresh APPROVE for its head
+commit and green CI.
 ```
 
-## Task 2: reviewer (GitHub trigger)
+## Task 2: reviewer (retired)
 
-Trigger: **Pull request**, actions **opened** and **synchronize** only (not
-"labeled", or every label change would re-trigger it). Filter: labels include
-`loop`, base branch `main`.
-
-```
-You are the independent reviewer for a PR in the nb repo. You review; you never
-edit code, push, approve or merge.
-
-0. Use only the REST commands in the "GitHub access" section of docs/LOOP.md
-   (no gh pr / gh label). Pick the PR to review: the one whose event started this
-   run; if there is none, every open PR labeled `loop:needs-review`, one after
-   another. If no PR qualifies, stop.
-1. Check out the PR's head. Read CLAUDE.md, DESIGN.md and the BACKLOG.md item
-   named in the PR title/body.
-2. Ignore the PR description's claims; verify everything yourself. Run
-   `bun run typecheck`, `bun test` and `python -m unittest discover kernel`.
-3. Review the full diff against main using the checklist and output format in
-   .claude/agents/reviewer.md (follow it yourself; don't delegate).
-   Also check that the PR handled the open follow-up issues targeting its backlog
-   item; an unhandled one is SHOULD-FIX.
-4. File each FOLLOW-UP item as an issue (format in "Review notes" above; skip
-   duplicates). Then post the result as ONE PR comment starting with "VERDICT:",
-   with each FOLLOW-UP line ending in its issue number. Add inline comments only
-   for BLOCKING and SHOULD-FIX items, each with what to change.
-5. Set labels: remove `loop:needs-review`; add `loop:approved` if APPROVE, otherwise
-   `loop:changes-requested`. APPROVE only when BLOCKING and SHOULD-FIX are both empty. If this is the 3rd "VERDICT:" comment on the PR and it is
-   still CHANGES_REQUESTED, add `loop:needs-human` instead.
-```
+Reviews now happen inside the driver run, so re-reviews no longer depend on a
+GitHub event. Pause the "nb: reviewer" scheduled task. If it fires anyway:
+stop immediately and report "reviewer task is retired; see docs/LOOP.md".
 
 ## Your part
 
-- Merge `loop:approved` PRs. Squash-merging keeps the history tidy.
-- Skim new `loop:follow-up` issues now and then. Close any you disagree with,
-  or edit their Target.
-- Handle `loop:needs-human` PRs, then remove the label or close the PR.
-- Every few days, read a couple of merged diffs closely. Tighten CLAUDE.md or
-  the reviewer checklist where the loop drifts.
+- Skim merged PRs once or twice a day. Anything wrong becomes an issue labeled
+  `loop:follow-up` with `Target: standalone`; the driver picks it up.
+- Handle `loop:needs-human` PRs: fix, merge, or close them, then remove the label.
+- Close follow-up issues you disagree with, or edit their Target.
+- If a run's summary says the lock was stale or setup failed, look at that
+  run's session first.

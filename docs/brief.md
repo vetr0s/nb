@@ -56,6 +56,10 @@ fig = df.plot.scatter(x="petal_length", y="petal_width", logy=True)
 - Marker grammar: `# %%` [`[md]`] then zero or more `key=value` pairs or bare
   flags. Known keys: `pin`, `name`, `hide` (hide in report exports), `skip`
   (excluded from run-all). Unknown keys are preserved untouched.
+- `[markdown]` (Jupytext's spelling) is accepted as an alias for `[md]`, so
+  Jupytext percent-format `.py` files open as-is. A cell keeps the spelling its
+  file used when serialized, so those files round-trip unchanged. New cells are
+  written with `[md]`.
 - Markdown cells are `# `-prefixed comment lines. The serializer adds and
   removes the prefix.
 - Never stored in the file: outputs, run counts, cell IDs or UI state.

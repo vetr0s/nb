@@ -166,6 +166,8 @@ Append one line per significant decision: date, decision, why.
   marker whitespace isn't kept; a body line that reads as a marker throws (#21).
 - 2026-12-06: `matchCells` takes hashes from the caller (format stays crypto-free):
   exact hash, then bigram similarity >= 0.5, then same gap by position.
+- 2026-12-06: The kernel writes blobs to `$NB_BLOB_DIR` (default `.nb/blobs` in its
+  start dir) and forces Agg. Text over 256 KiB also goes to a blob.
 
 ## Open questions
 

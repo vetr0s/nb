@@ -11,7 +11,8 @@ export type BlobHash = string;
 
 /**
  * One representation of an output. Text formats (text/plain, text/html,
- * text/csv, image/svg+xml) travel inline; binary ones (image/png) as a blob hash.
+ * text/csv, image/svg+xml) travel inline unless they are over 256 KiB;
+ * binary ones (image/png) and large text travel as a blob hash.
  */
 export type OutputData =
   | { readonly mime: string; readonly text: string; readonly blob?: never }
@@ -69,7 +70,10 @@ export interface DisplayMessage {
   readonly data: readonly OutputData[];
 }
 
-/** The value of the cell's last expression, when it is not None. */
+/**
+ * The value of the cell's last expression, when it is not None: every
+ * representation it offers, richest first, text/plain always last.
+ */
 export interface ResultMessage {
   readonly type: "result";
   readonly exec_id: ExecId;

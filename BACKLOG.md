@@ -52,7 +52,7 @@ names its acceptance criterion. Spec details are in `docs/brief.md`.
   stdout and stderr become `stream`; the last expression becomes `result`; exceptions
   become `error`; every run ends with `done`. deps: protocol types.
   Accept: unittest drives the kernel over fd 3.
-- [ ] **Kernel rich output.** matplotlib figures (Agg) at cell end, `_repr_html_`,
+- [x] **Kernel rich output.** matplotlib figures (Agg) at cell end, `_repr_html_`,
   `_repr_png_`, `_repr_svg_`, DataFrames as HTML plus CSV. Binary output is written
   to `.nb/blobs/<sha256>` and the message carries the hash. deps: kernel execute.
   Accept: unittest with a fake object for each repr; matplotlib test skipped when absent.

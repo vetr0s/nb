@@ -10,10 +10,20 @@ and `inspect` always get their `*_reply` (empty when anything goes wrong), and
 a line that is not a valid request (including one without a string `exec_id`
 or `req_id`) gets an `error` with `exec_id: null`. Completion and inspection
 never run user code.
+
+Rich output: a cell's value is sent as every representation it offers
+(`_repr_html_`, `_repr_svg_`, `_repr_png_`, CSV for a pandas DataFrame, and
+always text/plain), and matplotlib figures still open at the end of a run are
+sent as PNG `display` messages and closed. matplotlib uses the Agg backend.
+Binary data, and text over TEXT_INLINE_LIMIT bytes, is written to the blob
+directory (`$NB_BLOB_DIR`, default `.nb/blobs` under the starting directory)
+as `<sha256>`, and the message carries the hash.
 """
 
 import ast
+import base64
 import builtins
+import hashlib
 import inspect
 import io
 import json
@@ -21,10 +31,12 @@ import keyword
 import linecache
 import os
 import sys
+import tempfile
 import traceback
 import types
 
 CELL_PREFIX = "<cell-"
+TEXT_INLINE_LIMIT = 256 * 1024
 
 
 class Channel:
@@ -66,9 +78,33 @@ class StreamWriter(io.TextIOBase):
         return len(text)
 
 
+class BlobStore:
+    """Content-addressed files: each blob is written once, as `<dir>/<sha256>`."""
+
+    def __init__(self, path):
+        self.path = path
+
+    def put(self, data):
+        digest = hashlib.sha256(data).hexdigest()
+        target = os.path.join(self.path, digest)
+        if not os.path.exists(target):
+            os.makedirs(self.path, exist_ok=True)
+            # Write a temp file and rename it, so a reader never sees half a blob.
+            fd, tmp = tempfile.mkstemp(dir=self.path, prefix=".tmp-")
+            try:
+                with os.fdopen(fd, "wb") as f:
+                    f.write(data)
+                os.replace(tmp, target)
+            except BaseException:
+                os.unlink(tmp)
+                raise
+        return digest
+
+
 class Kernel:
-    def __init__(self, chan):
+    def __init__(self, chan, blobs):
         self.chan = chan
+        self.blobs = blobs
         # Cells run in a real __main__ module, so pickle, typing and
         # `import __main__` see the cell's names, not the kernel's.
         main = types.ModuleType("__main__")
@@ -131,16 +167,23 @@ class Kernel:
         self.exec_id = exec_id
         status = "ok"
         try:
-            value = self.run(code)
-            if value is not None:
-                self.chan.send({"type": "result", "exec_id": exec_id,
-                                "data": [{"mime": "text/plain", "text": safe_repr(value)}]})
-        except KeyboardInterrupt as e:
-            status = "interrupted"
-            self.send_error(exec_id, e)
-        except BaseException as e:  # SystemExit too: a cell must not end the kernel.
-            status = "error"
-            self.send_error(exec_id, e)
+            try:
+                value = self.run(code)
+                if value is not None:
+                    self.chan.send({"type": "result", "exec_id": exec_id, "data": self.mime_bundle(value)})
+            except KeyboardInterrupt as e:
+                status = "interrupted"
+                self.send_error(exec_id, e)
+            except BaseException as e:  # SystemExit too: a cell must not end the kernel.
+                status = "error"
+                self.send_error(exec_id, e)
+            # Figures are sent even after an error. Rendering one can be slow,
+            # so an interrupt can land here too.
+            try:
+                self.send_figures(exec_id)
+            except KeyboardInterrupt as e:
+                status = "interrupted"
+                self.send_error(exec_id, e)
         finally:
             flush_streams()
             self.exec_id = None
@@ -175,6 +218,72 @@ class Kernel:
             tb = []
         self.chan.send({"type": "error", "exec_id": exec_id, "ename": type(exc).__name__,
                         "evalue": evalue, "traceback": tb})
+
+    # ── rich output ──────────────────────────────────────────────────────────
+    # Repr methods are user code: one that raises or returns the wrong type is
+    # skipped, and text/plain is always there to fall back on.
+
+    def mime_bundle(self, value):
+        """Every representation of a value, richest first, text/plain last."""
+        data = []
+        for mime, method in (("text/html", "_repr_html_"), ("image/svg+xml", "_repr_svg_")):
+            text = call_repr(value, method)
+            if isinstance(text, str):
+                data.append(self.output(mime, text))
+        png = call_repr(value, "_repr_png_")
+        if isinstance(png, str):  # IPython allows base64 text
+            try:
+                png = base64.b64decode(png, validate=True)
+            except ValueError:
+                png = None
+        if isinstance(png, bytes):
+            data.append({"mime": "image/png", "blob": self.blobs.put(png)})
+        if is_dataframe(value):
+            try:
+                csv = value.to_csv()
+                if isinstance(csv, str):
+                    data.append(self.output("text/csv", csv))
+            except Exception:
+                pass
+        data.append(self.output("text/plain", safe_repr(value)))
+        return data
+
+    def output(self, mime, text):
+        """Text inline, or as a blob when it is too big for a message."""
+        raw = text.encode("utf-8", "surrogatepass")
+        if len(raw) > TEXT_INLINE_LIMIT:
+            return {"mime": mime, "blob": self.blobs.put(raw)}
+        return {"mime": mime, "text": text}
+
+    def send_figures(self, exec_id):
+        """Send each open matplotlib figure as a PNG and close it. Only if the
+        cell imported pyplot: the kernel never imports matplotlib itself.
+        Every figure is closed even when an interrupt stops the sending."""
+        plt = sys.modules.get("matplotlib.pyplot")
+        if plt is None:
+            return
+        try:
+            numbers = plt.get_fignums()
+        except Exception:
+            return
+        try:
+            for number in numbers:
+                try:
+                    fig = plt.figure(number)
+                    buf = io.BytesIO()
+                    fig.savefig(buf, format="png", bbox_inches="tight")
+                    blob = self.blobs.put(buf.getvalue())
+                    self.chan.send({"type": "display", "exec_id": exec_id,
+                                    "data": [{"mime": "image/png", "blob": blob}]})
+                except Exception as e:
+                    # The cell's code ran fine, so this is a warning on stderr, not an error.
+                    sys.stderr.write(f"Figure {number} could not be rendered: {type(e).__name__}: {e}\n")
+        finally:
+            for number in numbers:
+                try:
+                    plt.close(number)
+                except Exception:
+                    pass
 
     # ── complete and inspect ─────────────────────────────────────────────────
     # A failure here sends an empty reply, so the server can always pair a
@@ -324,6 +433,22 @@ def signature(func, drop_self=False):
     return str(sig)
 
 
+def call_repr(value, method):
+    """Call a `_repr_*_` method if the value's class has one; None on any failure."""
+    try:
+        func = getattr(value, method, None)
+        return func() if callable(func) else None
+    except Exception:
+        return None
+
+
+def is_dataframe(value):
+    """A pandas DataFrame, checked by type name so pandas is never imported."""
+    klass = type(value)
+    module = getattr(klass, "__module__", None)
+    return klass.__name__ == "DataFrame" and isinstance(module, str) and module.split(".")[0] == "pandas"
+
+
 def safe_repr(value):
     try:
         return repr(value)
@@ -350,7 +475,10 @@ def flush_streams():
 
 
 def main():
-    Kernel(Channel()).serve()
+    # Figures render off-screen and are sent at the end of each run.
+    os.environ["MPLBACKEND"] = "Agg"
+    blob_dir = os.path.abspath(os.environ.get("NB_BLOB_DIR") or os.path.join(".nb", "blobs"))
+    Kernel(Channel(), BlobStore(blob_dir)).serve()
 
 
 if __name__ == "__main__":

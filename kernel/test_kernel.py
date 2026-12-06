@@ -136,6 +136,14 @@ class Execute(KernelTest):
         msgs = self.execute("raise KeyboardInterrupt")
         self.assertEqual((msgs[0]["ename"], msgs[1]["status"]), ("KeyboardInterrupt", "interrupted"))
 
+    def test_cells_run_in_a_real_main_module(self):
+        msgs = self.execute("import pickle\nclass A:\n    pass\ntype(pickle.loads(pickle.dumps(A()))).__name__")
+        self.assertEqual(msgs[0]["data"][0]["text"], "'A'")
+        msgs = self.execute("import __main__\nhasattr(__main__, 'A'), hasattr(__main__, 'Kernel')")
+        self.assertEqual(msgs[0]["data"][0]["text"], "(True, False)")
+        msgs = self.execute("import typing\nclass B:\n    x: A\ntyping.get_type_hints(B)['x'] is A")
+        self.assertEqual(msgs[0]["data"][0]["text"], "True")
+
     def test_broken_repr(self):
         msgs = self.execute("class B:\n    def __repr__(self):\n        raise RuntimeError('no')\nB()")
         self.assertEqual(msgs[0]["type"], "result")
@@ -174,6 +182,24 @@ class CompleteAndInspect(KernelTest):
         self.assertEqual(self.recv()["type"], "complete_reply")
         self.shutdown()
         self.assertEqual(self.proc.stdout.read(), b"")  # the getter never ran
+
+    def test_hooks_never_run_during_complete_or_inspect(self):
+        self.execute(
+            "class G:\n"
+            "    'A gadget.'\n"
+            "    def __init__(self, size):\n        self.size = size\n"
+            "    def __getattr__(self, n):\n        print('RAN getattr', n)\n        return 1\n"
+            "    def __dir__(self):\n        print('RAN dir')\n        return ['zz']\n"
+            "g = G(3)"
+        )
+        self.send({"type": "inspect", "req_id": "i5", "code": "g", "cursor": 1})
+        self.assertEqual(self.recv()["text"], "G(size)\n\nA gadget.")
+        self.send({"type": "complete", "req_id": "c11", "code": "g.si", "cursor": 4})
+        self.assertEqual(self.recv()["matches"], ["size"])
+        self.send({"type": "inspect", "req_id": "i6", "code": "g.nothing", "cursor": 4})
+        self.assertIsNone(self.recv()["text"])
+        self.shutdown()
+        self.assertEqual(self.proc.stdout.read(), b"")  # no hook ran
 
     def test_inspect_gives_signature_and_doc(self):
         self.execute("def area(w, h):\n    'Area of a rectangle.'\n    return w * h")
@@ -221,7 +247,11 @@ class ProtocolErrors(KernelTest):
         self.send_raw("[1, 2]")
         self.expect_protocol_error("expected a JSON object")
         self.send({"type": "execute", "code": "1"})
-        self.expect_protocol_error("execute needs")
+        self.expect_protocol_error("execute needs a string exec_id")
+        self.send({"type": "execute", "exec_id": "e9"})
+        self.assertEqual(self.recv(), {"type": "error", "exec_id": "e9", "ename": "ProtocolError",
+                                       "evalue": "execute needs a string code", "traceback": []})
+        self.assertEqual(self.recv(), {"type": "done", "exec_id": "e9", "status": "error", "reads": []})
         self.send({"type": "complete", "code": "pri", "cursor": 3})
         self.expect_protocol_error("complete needs a string req_id")
         self.send({"type": "inspect", "req_id": 7, "code": "x", "cursor": 0})

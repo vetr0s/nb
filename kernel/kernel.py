@@ -22,6 +22,7 @@ import linecache
 import os
 import sys
 import traceback
+import types
 
 CELL_PREFIX = "<cell-"
 
@@ -67,7 +68,12 @@ class StreamWriter(io.TextIOBase):
 class Kernel:
     def __init__(self, chan):
         self.chan = chan
-        self.ns = {"__name__": "__main__", "__builtins__": builtins}
+        # Cells run in a real __main__ module, so pickle, typing and
+        # `import __main__` see the cell's names, not the kernel's.
+        main = types.ModuleType("__main__")
+        main.__builtins__ = builtins
+        sys.modules["__main__"] = main
+        self.ns = main.__dict__
         self.exec_id = None
         self.cells = 0
 
@@ -112,8 +118,14 @@ class Kernel:
 
     def execute(self, msg):
         exec_id, code = msg.get("exec_id"), msg.get("code")
-        if not isinstance(exec_id, str) or not isinstance(code, str):
-            self.protocol_error("execute needs a string exec_id and code")
+        if not isinstance(exec_id, str):
+            self.protocol_error("execute needs a string exec_id")
+            return
+        if not isinstance(code, str):
+            # The run has an id, so it still gets its error and done.
+            self.chan.send({"type": "error", "exec_id": exec_id, "ename": "ProtocolError",
+                            "evalue": "execute needs a string code", "traceback": []})
+            self.chan.send({"type": "done", "exec_id": exec_id, "status": "error", "reads": []})
             return
         self.exec_id = exec_id
         status = "ok"
@@ -169,7 +181,7 @@ class Kernel:
             if not token:
                 raise ValueError("nothing to complete")
             prefix, dot, partial = token.rpartition(".")
-            names = dir(self.lookup(prefix)) if dot else self.global_names()
+            names = attr_names(self.lookup(prefix)) if dot else self.global_names()
             hide_private = not partial.startswith("_")
             matches = sorted({n for n in names if n.startswith(partial) and not (hide_private and n.startswith("_"))})
             reply.update(matches=matches, start=cursor - len(partial), end=cursor)
@@ -239,15 +251,65 @@ def token_end(code, cursor):
     return i
 
 
-def describe(obj):
-    """Signature and docstring of an object, for the inspect reply."""
-    title = getattr(obj, "__qualname__", None) or type(obj).__name__
+# Static reads of type internals: these never reach user-defined hooks.
+TYPE_MRO = type.__dict__["__mro__"]
+TYPE_DICT = type.__dict__["__dict__"]
+TYPE_QUALNAME = type.__dict__["__qualname__"]
+FUNCTIONS = (types.FunctionType, types.BuiltinFunctionType, types.MethodType)
+
+
+def is_a(obj, kinds):
+    # isinstance can consult a user-defined __class__; type() can't.
+    return issubclass(type(obj), kinds)
+
+
+def attr_names(obj):
+    """Attribute names from the instance dict and the class hierarchy, without
+    calling a user __dir__ or __getattr__ (same reads as inspect.getattr_static)."""
+    names = set()
     try:
-        title += str(inspect.signature(obj))
-    except (TypeError, ValueError):
+        names.update(object.__getattribute__(obj, "__dict__"))
+    except Exception:
         pass
-    doc = inspect.getdoc(obj)
+    classes = TYPE_MRO.__get__(obj) if is_a(obj, type) else ()
+    for klass in (*classes, *TYPE_MRO.__get__(type(obj))):
+        names.update(TYPE_DICT.__get__(klass))
+    return names
+
+
+def describe(obj):
+    """Signature and docstring for the inspect reply, read without running user
+    code. A plain instance is described by its class."""
+    if is_a(obj, type):
+        title = TYPE_QUALNAME.__get__(obj)
+        title += signature(inspect.getattr_static(obj, "__init__", None), drop_self=True)
+        doc = TYPE_DICT.__get__(obj).get("__doc__")
+    elif is_a(obj, FUNCTIONS):
+        title = obj.__qualname__ + signature(obj)
+        doc = obj.__doc__
+    elif is_a(obj, types.ModuleType):
+        attrs = object.__getattribute__(obj, "__dict__")
+        title = attrs.get("__name__", "module")
+        doc = attrs.get("__doc__")
+    else:
+        return describe(type(obj))
+    doc = inspect.cleandoc(doc) if isinstance(doc, str) else ""
     return f"{title}\n\n{doc}" if doc else title
+
+
+def signature(func, drop_self=False):
+    """`(a, b)` for a function, or "" when it can't be read statically."""
+    if is_a(func, types.MethodType):
+        func, drop_self = func.__func__, True
+    if not is_a(func, (types.FunctionType, types.BuiltinFunctionType)):
+        return ""
+    try:
+        sig = inspect.signature(func, follow_wrapped=False)
+    except (TypeError, ValueError):
+        return ""
+    if drop_self:
+        sig = sig.replace(parameters=list(sig.parameters.values())[1:])
+    return str(sig)
 
 
 def safe_repr(value):

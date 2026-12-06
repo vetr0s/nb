@@ -4,3 +4,5 @@
 // serialize(parse(text)) === text for every file nb wrote. See docs/brief.md.
 export type { Cell, CellKind, KnownKey, MarkerAttr } from "./cell.ts";
 export { KNOWN_KEYS, getAttr, hasAttr, isKnownKey } from "./cell.ts";
+export type { MarkerError, MarkerResult, ParsedMarker } from "./marker.ts";
+export { isMarkerLine, parseMarker } from "./marker.ts";

@@ -19,7 +19,7 @@ names its acceptance criterion. Spec details are in `docs/brief.md`.
 - [x] **Cell model.** `Cell` type: kind (code, md), source, marker attributes as an
   ordered list preserving unknown keys and original spelling. deps: none.
   Accept: types exported and used by the parser tests.
-- [ ] **Marker parse.** Parse `# %%` [`[md]`] then `key=value` pairs (quoted or bare) and
+- [x] **Marker parse.** Parse `# %%` [`[md]`] then `key=value` pairs (quoted or bare) and
   bare flags. Known keys: `pin`, `name`, `hide`, `skip`. deps: cell model.
   Accept: table tests cover each form, quoting, unknown keys and malformed markers.
 - [ ] **Parse file.** Split text into cells; text before the first marker becomes a

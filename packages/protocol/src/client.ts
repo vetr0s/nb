@@ -1,0 +1,169 @@
+// Messages between the server and its clients (web app, CLI) over the
+// session's WebSocket, tagged by `type`. Clients send operations; the server
+// applies them (last edit wins), then broadcasts the result to every client,
+// the sender included. Clients render broadcasts and never assume an op worked.
+import type { DoneMessage, ErrorMessage, OutputData, RunStatus, VarInfo } from "./kernel.ts";
+
+/** Server-assigned id of a cell. Lives in memory only, never in the file. */
+export type CellId = string;
+
+export type CellKind = "code" | "md";
+
+/** A marker attribute as clients see it; `value` is null for a bare flag. */
+export interface CellAttr {
+  readonly key: string;
+  readonly value: string | null;
+}
+
+export interface CellView {
+  readonly id: CellId;
+  readonly kind: CellKind;
+  readonly source: string;
+  readonly attrs: readonly CellAttr[];
+}
+
+/** fresh: nothing to show. stale: source changed since the output. order: a cell above changed or re-ran. */
+export type Freshness = "fresh" | "stale" | "order";
+
+/** One output of a run, in the order the kernel produced it. */
+export type Output =
+  | { readonly kind: "stream"; readonly name: "stdout" | "stderr"; readonly text: string }
+  | { readonly kind: "display" | "result"; readonly data: readonly OutputData[] }
+  | {
+      readonly kind: "error";
+      readonly ename: ErrorMessage["ename"];
+      readonly evalue: ErrorMessage["evalue"];
+      readonly traceback: ErrorMessage["traceback"];
+    };
+
+export type KernelState = "starting" | "idle" | "busy" | "stopped" | "dead";
+
+// ── client → server ──────────────────────────────────────────────────────────
+// Positions are anchored to a cell id, not an index, so concurrent edits from
+// another client don't shift them. `after: null` means the top of the notebook.
+
+export interface EditOp {
+  readonly type: "edit";
+  readonly cellId: CellId;
+  readonly source: string;
+}
+
+export interface InsertOp {
+  readonly type: "insert";
+  readonly after: CellId | null;
+  readonly kind: CellKind;
+  readonly source: string;
+}
+
+export interface MoveOp {
+  readonly type: "move";
+  readonly cellId: CellId;
+  readonly after: CellId | null;
+}
+
+export interface DeleteOp {
+  readonly type: "delete";
+  readonly cellId: CellId;
+}
+
+/** Run these cells in the order given. */
+export interface RunOp {
+  readonly type: "run";
+  readonly cellIds: readonly CellId[];
+}
+
+export type ClientOp = EditOp | InsertOp | MoveOp | DeleteOp | RunOp;
+
+// ── server → clients ─────────────────────────────────────────────────────────
+
+/** The whole document: sent on connect and after an external change is reparsed. */
+export interface SnapshotBroadcast {
+  readonly type: "snapshot";
+  readonly path: string;
+  readonly cells: readonly CellView[];
+}
+
+export interface CellEditedBroadcast {
+  readonly type: "cellEdited";
+  readonly cellId: CellId;
+  readonly source: string;
+}
+
+export interface CellInsertedBroadcast {
+  readonly type: "cellInserted";
+  readonly after: CellId | null;
+  readonly cell: CellView;
+}
+
+export interface CellMovedBroadcast {
+  readonly type: "cellMoved";
+  readonly cellId: CellId;
+  readonly after: CellId | null;
+}
+
+export interface CellDeletedBroadcast {
+  readonly type: "cellDeleted";
+  readonly cellId: CellId;
+}
+
+/** A run began. `seq` is the run's increasing sequence number. */
+export interface RunStartedBroadcast {
+  readonly type: "runStarted";
+  readonly cellId: CellId;
+  readonly seq: number;
+}
+
+export interface OutputBroadcast {
+  readonly type: "output";
+  readonly cellId: CellId;
+  readonly seq: number;
+  readonly output: Output;
+}
+
+export interface RunFinishedBroadcast {
+  readonly type: "runFinished";
+  readonly cellId: CellId;
+  readonly seq: number;
+  readonly status: RunStatus;
+  readonly reads: DoneMessage["reads"];
+}
+
+export interface VarsBroadcast {
+  readonly type: "vars";
+  readonly cellId: CellId;
+  readonly vars: readonly VarInfo[];
+}
+
+/** Freshness of the listed cells; cells not listed keep their state. */
+export interface FreshnessBroadcast {
+  readonly type: "freshness";
+  readonly cells: readonly { readonly cellId: CellId; readonly state: Freshness }[];
+}
+
+/** Kernel state. `message` explains a stop, e.g. that in-memory state was lost. */
+export interface KernelBroadcast {
+  readonly type: "kernel";
+  readonly state: KernelState;
+  readonly message?: string;
+}
+
+/** Sent only to the client whose op the server refused, saying why and what to do. */
+export interface RejectedBroadcast {
+  readonly type: "rejected";
+  readonly op: ClientOp;
+  readonly message: string;
+}
+
+export type ServerBroadcast =
+  | SnapshotBroadcast
+  | CellEditedBroadcast
+  | CellInsertedBroadcast
+  | CellMovedBroadcast
+  | CellDeletedBroadcast
+  | RunStartedBroadcast
+  | OutputBroadcast
+  | RunFinishedBroadcast
+  | VarsBroadcast
+  | FreshnessBroadcast
+  | KernelBroadcast
+  | RejectedBroadcast;

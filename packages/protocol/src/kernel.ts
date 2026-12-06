@@ -1,0 +1,139 @@
+// Messages between the server and a kernel: NDJSON on fd 3, one object per
+// line, tagged by `type`. Field names are snake_case because the other end is
+// Python. Binary output never rides in a message: the kernel writes it to
+// `.nb/blobs/<sha256>` and sends only the hash.
+
+/** Server-chosen id of one execute request; every kernel reply to it carries it. */
+export type ExecId = string;
+
+/** Hex sha256 of a blob in `.nb/blobs/`. */
+export type BlobHash = string;
+
+/**
+ * One representation of an output. Text formats (text/plain, text/html,
+ * text/csv, image/svg+xml) travel inline; binary ones (image/png) as a blob hash.
+ */
+export type OutputData =
+  | { readonly mime: string; readonly text: string }
+  | { readonly mime: string; readonly blob: BlobHash };
+
+/** A pinned file the kernel renders for this run. Format comes from the extension. */
+export interface PinRequest {
+  readonly path: string;
+}
+
+// ── server → kernel ──────────────────────────────────────────────────────────
+
+export interface ExecuteRequest {
+  readonly type: "execute";
+  readonly exec_id: ExecId;
+  readonly code: string;
+  readonly pins?: readonly PinRequest[];
+}
+
+/** Completions at `cursor` (a character offset into `code`). */
+export interface CompleteRequest {
+  readonly type: "complete";
+  readonly req_id: string;
+  readonly code: string;
+  readonly cursor: number;
+}
+
+/** Help text for the name at `cursor`. */
+export interface InspectRequest {
+  readonly type: "inspect";
+  readonly req_id: string;
+  readonly code: string;
+  readonly cursor: number;
+}
+
+export interface ShutdownRequest {
+  readonly type: "shutdown";
+}
+
+export type KernelRequest = ExecuteRequest | CompleteRequest | InspectRequest | ShutdownRequest;
+
+// ── kernel → server ──────────────────────────────────────────────────────────
+
+export interface StreamMessage {
+  readonly type: "stream";
+  readonly exec_id: ExecId;
+  readonly name: "stdout" | "stderr";
+  readonly text: string;
+}
+
+/** An output shown during a run (a figure, a displayed object): alternatives of one output. */
+export interface DisplayMessage {
+  readonly type: "display";
+  readonly exec_id: ExecId;
+  readonly data: readonly OutputData[];
+}
+
+/** The value of the cell's last expression, when it is not None. */
+export interface ResultMessage {
+  readonly type: "result";
+  readonly exec_id: ExecId;
+  readonly data: readonly OutputData[];
+}
+
+/**
+ * An exception. `exec_id` is null when the error is not tied to a run, such as
+ * a malformed or unknown request.
+ */
+export interface ErrorMessage {
+  readonly type: "error";
+  readonly exec_id: ExecId | null;
+  readonly ename: string;
+  readonly evalue: string;
+  readonly traceback: readonly string[];
+}
+
+export type RunStatus = "ok" | "error" | "interrupted";
+
+/** Ends every run. `reads` lists the file paths the cell opened. */
+export interface DoneMessage {
+  readonly type: "done";
+  readonly exec_id: ExecId;
+  readonly status: RunStatus;
+  readonly reads: readonly string[];
+}
+
+/** One global, summarized for the inline hints (shape, len, dtype; kept short). */
+export interface VarInfo {
+  readonly name: string;
+  readonly type: string;
+  readonly summary: string;
+}
+
+/** Globals that are new or changed after a run, sent before its `done`. */
+export interface VarsMessage {
+  readonly type: "vars";
+  readonly exec_id: ExecId;
+  readonly vars: readonly VarInfo[];
+}
+
+/** Reply to `complete`: `matches` replace `code[start, end)`. */
+export interface CompleteReply {
+  readonly type: "complete_reply";
+  readonly req_id: string;
+  readonly matches: readonly string[];
+  readonly start: number;
+  readonly end: number;
+}
+
+/** Reply to `inspect`: null when nothing is known about the name. */
+export interface InspectReply {
+  readonly type: "inspect_reply";
+  readonly req_id: string;
+  readonly text: string | null;
+}
+
+export type KernelMessage =
+  | StreamMessage
+  | DisplayMessage
+  | ResultMessage
+  | ErrorMessage
+  | DoneMessage
+  | VarsMessage
+  | CompleteReply
+  | InspectReply;

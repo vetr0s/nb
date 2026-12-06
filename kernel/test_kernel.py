@@ -34,7 +34,13 @@ class Channel(unittest.TestCase):
     def test_unknown_message_gets_error(self):
         proc, chan = self.spawn()
         chan.sendall(b'{"type": "bogus"}\n')
-        self.assertEqual(json.loads(chan.makefile().readline())["type"], "error")
+        reply = json.loads(chan.makefile().readline())
+        # Same shape as ErrorMessage in packages/protocol/src/kernel.ts.
+        self.assertEqual(
+            reply,
+            {"type": "error", "exec_id": None, "ename": "ProtocolError",
+             "evalue": "unknown message type 'bogus'", "traceback": []},
+        )
         chan.sendall(b'{"type": "shutdown"}\n')
         self.assertEqual(proc.wait(timeout=5), 0)
 

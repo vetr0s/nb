@@ -39,7 +39,7 @@ names its acceptance criterion. Spec details are in `docs/brief.md`.
 
 ## Phase 2: Core
 
-- [ ] **Protocol types.** Kernel messages (`execute`, `complete`, `inspect`, `shutdown`,
+- [x] **Protocol types.** Kernel messages (`execute`, `complete`, `inspect`, `shutdown`,
   `stream`, `display`, `result`, `error`, `done`, `vars`) and client operations
   (edit, insert, move, delete, run) plus server broadcasts. deps: none.
   Accept: types in `packages/protocol`, a test that sample messages type-check and round-trip JSON.
@@ -149,3 +149,10 @@ names its acceptance criterion. Spec details are in `docs/brief.md`.
 - [ ] `nb out <file> <cell> > fig.png` and `nb cp <cell>`.
 - [ ] Data file previews in the Files tab with "load in new cell".
 - [ ] Precise downstream marking from `ast` name analysis.
+
+## Review follow-ups
+
+- [ ] **Jupytext markdown markers.** `# %% [markdown]` is rejected today, so `.py`
+  files from Jupytext don't open cleanly. Decide whether to accept it as an alias
+  for `[md]` or offer a conversion, and log the decision. deps: marker parse.
+  Accept: the decision is logged and tested (#10).

@@ -131,6 +131,10 @@ Append one line per significant decision: date, decision, why.
 - 2026-12-06: Review findings are BLOCKING, SHOULD-FIX (both fixed before merge)
   or FOLLOW-UP (filed as `loop:follow-up` issues targeting a backlog item), so
   no review note is lost when a PR merges.
+- 2026-12-06: Protocol messages are tagged unions on `type`. Kernel messages use
+  snake_case fields (the other end is Python); client/server messages use
+  camelCase. Clients anchor positions to cell ids, not indexes, so concurrent
+  edits don't shift them. `complete`/`inspect` get `*_reply` messages.
 - 2026-12-06: Vite 8 compiles Preact JSX through its built-in oxc options, so
   no `@preact/preset-vite` dependency.
 

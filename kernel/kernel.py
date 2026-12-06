@@ -18,7 +18,13 @@ def main():
         msg = json.loads(line)
         if msg.get("type") == "shutdown":
             return
-        tx.write(json.dumps({"type": "error", "message": f"unknown message type {msg.get('type')!r}"}) + "\n")
+        tx.write(json.dumps({
+            "type": "error",
+            "exec_id": None,
+            "ename": "ProtocolError",
+            "evalue": f"unknown message type {msg.get('type')!r}",
+            "traceback": [],
+        }) + "\n")
 
 
 if __name__ == "__main__":

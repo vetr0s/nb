@@ -33,7 +33,7 @@ names its acceptance criterion. Spec details are in `docs/brief.md`.
   new cells use `[md]`. deps: marker parse; serialize for the round-trip part.
   Accept: marker tests for `[markdown]` with and without attributes, and a
   Jupytext-style fixture that round-trips byte for byte. Closes #10.
-- [ ] **Plain .py.** A file with no markers loads as one code cell and round-trips.
+- [x] **Plain .py.** A file with no markers loads as one code cell and round-trips.
   deps: parse file. Accept: test.
 - [ ] **Cell matching.** Match new cells to old ones: exact content-hash pass, then the
   rest by position and similarity. Report each as kept, edited (old hash to new hash),

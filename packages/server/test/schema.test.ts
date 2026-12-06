@@ -1,0 +1,165 @@
+import { afterEach, describe, expect, test } from "bun:test";
+import { Database } from "bun:sqlite";
+import { migrate, openDb, schemaVersion, type Migration } from "../src/db/db.ts";
+
+const open: Database[] = [];
+afterEach(() => {
+  for (const db of open.splice(0)) db.close();
+});
+
+function fresh(): Database {
+  const db = openDb(":memory:");
+  open.push(db);
+  return db;
+}
+
+function tables(db: Database): string[] {
+  return db
+    .query<{ name: string }, []>("SELECT name FROM sqlite_master WHERE type = 'table' ORDER BY name")
+    .all()
+    .map((r) => r.name);
+}
+
+function addRun(db: Database, seq = 1): void {
+  db.run("INSERT INTO runs (seq, notebook, cell_hash, started_at, duration_ms, status) VALUES (?, ?, ?, ?, ?, ?)", [
+    seq,
+    "iris.nb.py",
+    "h1",
+    1_765_000_000_000,
+    1200,
+    "ok",
+  ]);
+}
+
+describe("schema v1", () => {
+  test("creates the v1 tables", () => {
+    const db = fresh();
+    expect(schemaVersion(db)).toBe(1);
+    expect(tables(db)).toEqual(["file_history", "lineage", "output_data", "outputs", "pins", "runs"]);
+  });
+
+  test("runs round-trip", () => {
+    const db = fresh();
+    addRun(db);
+    db.run("INSERT INTO runs (seq, notebook, cell_hash, started_at, status) VALUES (2, 'a.nb.py', 'h2', 5, 'running')");
+    expect(db.query("SELECT * FROM runs ORDER BY seq").all()).toEqual([
+      { seq: 1, notebook: "iris.nb.py", cell_hash: "h1", started_at: 1_765_000_000_000, duration_ms: 1200, status: "ok" },
+      { seq: 2, notebook: "a.nb.py", cell_hash: "h2", started_at: 5, duration_ms: null, status: "running" },
+    ]);
+  });
+
+  test("outputs and their data round-trip", () => {
+    const db = fresh();
+    addRun(db);
+    db.run("INSERT INTO outputs (run, idx, kind, name, text) VALUES (1, 0, 'stream', 'stdout', 'hi\n')");
+    db.run("INSERT INTO outputs (run, idx, kind) VALUES (1, 1, 'result')");
+    db.run("INSERT INTO output_data (run, idx, pos, mime, text) VALUES (1, 1, 0, 'text/html', '<b>x</b>')");
+    db.run("INSERT INTO output_data (run, idx, pos, mime, blob) VALUES (1, 1, 1, 'image/png', 'abc123')");
+    db.run(
+      "INSERT INTO outputs (run, idx, kind, ename, evalue, text) VALUES (1, 2, 'error', 'ValueError', 'bad', 'Traceback...\nValueError: bad\n')",
+    );
+    expect(db.query("SELECT * FROM outputs ORDER BY idx").all()).toEqual([
+      { run: 1, idx: 0, kind: "stream", name: "stdout", ename: null, evalue: null, text: "hi\n" },
+      { run: 1, idx: 1, kind: "result", name: null, ename: null, evalue: null, text: null },
+      { run: 1, idx: 2, kind: "error", name: null, ename: "ValueError", evalue: "bad", text: "Traceback...\nValueError: bad\n" },
+    ]);
+    expect(db.query("SELECT * FROM output_data ORDER BY pos").all()).toEqual([
+      { run: 1, idx: 1, pos: 0, mime: "text/html", text: "<b>x</b>", blob: null },
+      { run: 1, idx: 1, pos: 1, mime: "image/png", text: null, blob: "abc123" },
+    ]);
+  });
+
+  test("lineage, file history and pins round-trip", () => {
+    const db = fresh();
+    db.run("INSERT INTO lineage (notebook, old_hash, new_hash, at) VALUES ('iris.nb.py', 'h1', 'h2', 10)");
+    db.run("INSERT INTO file_history (path, saved_at, hash, content) VALUES ('iris.nb.py', 11, 'f1', '# %%\nx = 1\n')");
+    db.run("INSERT INTO pins (path, notebook, cell_hash, status) VALUES ('figures/a.svg', 'iris.nb.py', 'h2', 'pending')");
+    db.run(
+      "INSERT INTO pins (path, notebook, cell_hash, last_written, status, message) VALUES ('b.png', 'iris.nb.py', 'h3', 12, 'failed', 'No figure.')",
+    );
+    expect(db.query("SELECT * FROM lineage").all()).toEqual([
+      { id: 1, notebook: "iris.nb.py", old_hash: "h1", new_hash: "h2", at: 10 },
+    ]);
+    expect(db.query("SELECT * FROM file_history").all()).toEqual([
+      { id: 1, path: "iris.nb.py", saved_at: 11, hash: "f1", content: "# %%\nx = 1\n" },
+    ]);
+    expect(db.query("SELECT * FROM pins ORDER BY path").all()).toEqual([
+      { path: "b.png", notebook: "iris.nb.py", cell_hash: "h3", last_written: 12, status: "failed", message: "No figure." },
+      { path: "figures/a.svg", notebook: "iris.nb.py", cell_hash: "h2", last_written: null, status: "pending", message: null },
+    ]);
+  });
+
+  test("deleting a run deletes its outputs and their data", () => {
+    const db = fresh();
+    addRun(db);
+    db.run("INSERT INTO outputs (run, idx, kind) VALUES (1, 0, 'display')");
+    db.run("INSERT INTO output_data (run, idx, pos, mime, blob) VALUES (1, 0, 0, 'image/png', 'abc')");
+    db.run("DELETE FROM runs WHERE seq = 1");
+    expect(db.query("SELECT count(*) AS n FROM outputs").get()).toEqual({ n: 0 });
+    expect(db.query("SELECT count(*) AS n FROM output_data").get()).toEqual({ n: 0 });
+  });
+
+  test("constraints reject rows that don't make sense", () => {
+    const db = fresh();
+    addRun(db);
+    const bad = [
+      "INSERT INTO runs (notebook, cell_hash, started_at, status) VALUES ('a', 'h', 1, 'done')",
+      "INSERT INTO runs (notebook, cell_hash, started_at, status) VALUES ('a', 'h', 'soon', 'ok')", // STRICT types
+      "INSERT INTO outputs (run, idx, kind, text) VALUES (1, 0, 'stream', 'no name')",
+      "INSERT INTO outputs (run, idx, kind, ename, evalue) VALUES (1, 0, 'error', 'E', 'no traceback')",
+      "INSERT INTO outputs (run, idx, kind, text) VALUES (1, 0, 'result', 'text belongs in output_data')",
+      "INSERT INTO outputs (run, idx, kind) VALUES (99, 0, 'result')", // no such run
+      "INSERT INTO output_data (run, idx, pos, mime) VALUES (1, 0, 0, 'text/plain')", // no such output
+      "INSERT INTO pins (path, notebook, cell_hash, status) VALUES ('p', 'n', 'h', 'failed')", // no message
+    ];
+    db.run("INSERT INTO outputs (run, idx, kind) VALUES (1, 5, 'result')");
+    bad.push("INSERT INTO output_data (run, idx, pos, mime, text, blob) VALUES (1, 5, 0, 'image/png', 'x', 'y')");
+    bad.push("INSERT INTO output_data (run, idx, pos, mime) VALUES (1, 5, 0, 'image/png')");
+    for (const sql of bad) expect(() => db.run(sql), sql).toThrow();
+  });
+});
+
+// #37: migrations run with foreign keys off, so a step can rebuild a table.
+describe("migrations and foreign keys", () => {
+  const parent: Migration = {
+    version: 1,
+    name: "parent",
+    sql: "CREATE TABLE parent (id INTEGER PRIMARY KEY, label TEXT) STRICT;\nCREATE TABLE child (p INTEGER NOT NULL REFERENCES parent (id)) STRICT;",
+  };
+  const rebuild: Migration = {
+    version: 2,
+    name: "rebuild_parent",
+    sql: [
+      "CREATE TABLE parent_new (id INTEGER PRIMARY KEY, label TEXT NOT NULL DEFAULT '') STRICT;",
+      "INSERT INTO parent_new (id, label) SELECT id, coalesce(label, '') FROM parent;",
+      "DROP TABLE parent;",
+      "ALTER TABLE parent_new RENAME TO parent;",
+    ].join("\n"),
+  };
+  const dangling: Migration = { version: 2, name: "dangling", sql: "DELETE FROM parent;" };
+
+  function seeded(): Database {
+    const db = openDb(":memory:", [parent]);
+    open.push(db);
+    db.run("INSERT INTO parent (id, label) VALUES (1, NULL)");
+    db.run("INSERT INTO child (p) VALUES (1)");
+    return db;
+  }
+
+  test("a step can rebuild a referenced table, and foreign keys come back on", () => {
+    const db = seeded();
+    migrate(db, [parent, rebuild]);
+    expect(schemaVersion(db)).toBe(2);
+    expect(db.query("SELECT * FROM parent").all()).toEqual([{ id: 1, label: "" }]);
+    expect(db.query("SELECT * FROM child").all()).toEqual([{ p: 1 }]);
+    expect(db.query<{ foreign_keys: number }, []>("PRAGMA foreign_keys").get()?.foreign_keys).toBe(1);
+  });
+
+  test("a step that leaves dangling references rolls back", () => {
+    const db = seeded();
+    expect(() => migrate(db, [parent, dangling])).toThrow(/Migration "dangling" left rows in child that point at missing rows/);
+    expect(schemaVersion(db)).toBe(1);
+    expect(db.query("SELECT count(*) AS n FROM parent").get()).toEqual({ n: 1 });
+    expect(db.query<{ foreign_keys: number }, []>("PRAGMA foreign_keys").get()?.foreign_keys).toBe(1);
+  });
+});

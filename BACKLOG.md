@@ -65,7 +65,7 @@ names its acceptance criterion. Spec details are in `docs/brief.md`.
 - [x] **SQLite and migrations.** `.nb/nb.db` in WAL mode; numbered migrations in
   `packages/server/src/db/migrations/`; runner records the applied version.
   deps: none. Accept: test applies all migrations to a fresh db and is idempotent.
-- [ ] **Schema v1.** `runs`, `outputs`, `lineage`, `file_history`, `pins`. deps: migrations.
+- [x] **Schema v1.** `runs`, `outputs`, `lineage`, `file_history`, `pins`. deps: migrations.
   Accept: migration test and a round-trip insert per table.
 - [ ] **Blob store.** Write and read `.nb/blobs/<sha256>`; same content stored once.
   deps: none. Accept: test.
@@ -217,3 +217,9 @@ names its acceptance criterion. Spec details are in `docs/brief.md`.
   Accept: test (#62).
 - [ ] **`a+`/`w+` reads.** Decide whether `+` modes on an existing file count
   as reads; document and test it. deps: kernel file reads. Accept: test (#63).
+- [ ] **Interruptible bookkeeping?** `send_vars`, `complete` and `inspect` run
+  outside `user_code()`, so SIGINT can't stop them if a user hook is ever
+  reached. Decide and log it. deps: interrupt and restart. Accept: decision (#66).
+- [ ] **Restart during shutdown.** A `restart()` that starts after `shutdown()`
+  began spawns a process that leaks. Add a closed flag that makes `restart()`
+  and `send()` no-ops. deps: interrupt and restart. Accept: test (#68).

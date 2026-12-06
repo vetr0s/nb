@@ -104,6 +104,8 @@ pack, utility belt, date library or ORM.
   Before starting, read the open GitHub issues labeled `loop:follow-up` whose
   target is that item: they are review notes it must handle. Implement it,
   make the tests and typecheck pass, and tick it off in the same change.
+- An item already done by another change (or duplicated, e.g. under "Review
+  follow-ups")? Tick it with a short note naming the change; don't redo it.
 - Found a bug or follow-up outside the current task? Add it to `BACKLOG.md`;
   don't widen the current change.
 - A task is done only when its acceptance criterion is met and verified.
@@ -131,6 +133,12 @@ Append one line per significant decision: date, decision, why.
 - 2026-12-06: Review findings are BLOCKING, SHOULD-FIX (both fixed before merge)
   or FOLLOW-UP (filed as `loop:follow-up` issues targeting a backlog item), so
   no review note is lost when a PR merges.
+- 2026-12-06: `# %% [markdown]` is an alias for `[md]`, and each cell keeps the
+  spelling it was read with. Jupytext files open and round-trip unchanged, at
+  the cost of a second spelling for the same marker (#10).
+- 2026-12-06: The loop runs continuously and merges its own PRs, but only when a
+  fresh reviewer subagent approved the current head commit and CI passed.
+  Throughput over a human merge gate; the owner audits merged work afterwards.
 - 2026-12-06: Vite 8 compiles Preact JSX through its built-in oxc options, so
   no `@preact/preset-vite` dependency.
 

@@ -2,4 +2,5 @@
 // across reparses. Pure functions with no I/O. A .nb.py file is valid Python with
 // cells split by `# %%` markers; metadata lives only on the marker line, and
 // serialize(parse(text)) === text for every file nb wrote. See docs/brief.md.
-export {};
+export type { Cell, CellKind, KnownKey, MarkerAttr } from "./cell.ts";
+export { KNOWN_KEYS, getAttr, hasAttr, isKnownKey } from "./cell.ts";

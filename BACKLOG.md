@@ -16,7 +16,7 @@ names its acceptance criterion. Spec details are in `docs/brief.md`.
 
 ## Phase 1: Format (`packages/format`)
 
-- [ ] **Cell model.** `Cell` type: kind (code, md), source, marker attributes as an
+- [x] **Cell model.** `Cell` type: kind (code, md), source, marker attributes as an
   ordered list preserving unknown keys and original spelling. deps: none.
   Accept: types exported and used by the parser tests.
 - [ ] **Marker parse.** Parse `# %%` [`[md]`] then `key=value` pairs (quoted or bare) and

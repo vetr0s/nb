@@ -6,40 +6,14 @@ import { join } from "node:path";
 import type { ClientOp, ServerBroadcast } from "@nb/protocol";
 import { openDb } from "../src/db/db.ts";
 import { KernelProcess } from "../src/kernel/process.ts";
-import { Session, type SessionClient } from "../src/session/session.ts";
+import { Session } from "../src/session/session.ts";
+import { FakeClient } from "./fixtures/fake-client.ts";
 
 const python = process.env.NB_TEST_PYTHON ?? "python3";
 const cleanups: (() => Promise<void> | void)[] = [];
 afterEach(async () => {
   for (const cleanup of cleanups.splice(0).reverse()) await cleanup();
 });
-
-/** A client that keeps everything it is sent. */
-class FakeClient implements SessionClient {
-  readonly got: ServerBroadcast[] = [];
-  private waiters: { match: (m: ServerBroadcast) => boolean; resolve: (m: ServerBroadcast) => void }[] = [];
-
-  send(message: ServerBroadcast): void {
-    this.got.push(message);
-    for (const waiter of this.waiters.filter((w) => w.match(message))) {
-      this.waiters.splice(this.waiters.indexOf(waiter), 1);
-      waiter.resolve(message);
-    }
-  }
-
-  /** The next message (from now on) that matches. */
-  next(match: (m: ServerBroadcast) => boolean): Promise<ServerBroadcast> {
-    return new Promise((resolve) => this.waiters.push({ match, resolve }));
-  }
-
-  types(): string[] {
-    return this.got.map((m) => m.type);
-  }
-
-  clear(): void {
-    this.got.length = 0;
-  }
-}
 
 const NOTEBOOK = "# %%\nx = 1\n\n# %% [md]\n# Notes\n\n# %%\nprint(x)\n";
 

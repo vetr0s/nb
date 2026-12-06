@@ -176,7 +176,7 @@ Append one line per significant decision: date, decision, why.
   (`output_data`, text or blob hash), never JSON; `runs.seq` is AUTOINCREMENT.
   Migrations run with foreign keys off and end with `foreign_key_check` (#37).
 - 2026-12-06: A joining client gets snapshot, kernel state, then each cell's last
-  run replayed (#12). A session's cell hash is sha256 of kind and source.
+  run replayed (#12). A cell's hash covers kind, source and `pin` (#50).
 
 ## Open questions
 

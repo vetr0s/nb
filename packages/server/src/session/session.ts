@@ -14,11 +14,16 @@
 // cell (as interrupted / error) so every runStarted gets its runFinished;
 // runs requested during a restart wait for the new kernel (#65).
 //
-// The file on disk is not this module's concern: `text()` gives the notebook
-// to save, and the watcher (a later item) feeds external changes back in.
+// Follow mode: `follow(file)` watches the notebook file. When another program
+// changes it, the session reparses it, matches the new cells to the old ones
+// (so cells keep their ids and outputs), broadcasts a snapshot, re-runs only
+// the changed code cells (edited or added), and marks the code cells below the
+// first change as `order` without running them (core rule 6). A deleted cell
+// marks nothing; freshness (a later item) owns the finer rules. If the file
+// is deleted, the session keeps its document; the next save writes it back.
 import { createHash } from "node:crypto";
 import type { Database } from "bun:sqlite";
-import { parse, serialize, type Cell, type Eol } from "@nb/format";
+import { matchCells, parse, serialize, type Cell, type Eol } from "@nb/format";
 import type {
   CellId,
   CellView,
@@ -30,6 +35,7 @@ import type {
   RunStatus,
   ServerBroadcast,
 } from "@nb/protocol";
+import type { NotebookFile } from "./file.ts";
 import { RunStore } from "./runs.ts";
 
 /** A connected client: the session only ever sends to it. */
@@ -74,9 +80,14 @@ interface ActiveRun extends QueuedRun {
   outputs: number;
 }
 
-/** A content hash for a cell: kind and source, so a kind change is an edit. */
-export function cellHash(cell: Pick<Cell, "kind" | "source">): string {
-  return createHash("sha256").update(`${cell.kind}\n${cell.source}`).digest("hex");
+/**
+ * A content hash for a cell: everything that changes what a run does. Kind
+ * and source, and the `pin` target, since a run writes the pinned file (#50).
+ * Other attrs (`name`, `hide`, `skip`) don't change a run.
+ */
+export function cellHash(cell: Pick<Cell, "kind" | "source" | "attrs">): string {
+  const pin = cell.attrs.find((a) => a.key === "pin")?.value ?? "";
+  return createHash("sha256").update(`${cell.kind}\n${pin}\n${cell.source}`).digest("hex");
 }
 
 export class Session {
@@ -84,7 +95,8 @@ export class Session {
   private readonly kernel: SessionKernel;
   private readonly runs: RunStore;
   private readonly now: () => number;
-  private readonly eol: Eol;
+  private eol: Eol;
+  private file: NotebookFile | null = null;
   private cells: DocCell[];
   private nextId = 1;
   private readonly clients = new Set<SessionClient>();
@@ -112,6 +124,60 @@ export class Session {
   /** The notebook as it should be saved. */
   text(): string {
     return serialize({ cells: this.cells.map((c) => c.cell), eol: this.eol });
+  }
+
+  /** Watch the notebook file and apply changes other programs make to it. */
+  follow(file: NotebookFile): void {
+    this.unfollow();
+    this.file = file;
+    file.watch((text) => this.reload(text));
+  }
+
+  unfollow(): void {
+    this.file?.close();
+    this.file = null;
+  }
+
+  /** Apply an external change: reparse, match, broadcast, re-run what changed. */
+  reload(text: string): void {
+    const parsed = parse(text);
+    const before = this.cells;
+    const matches = matchCells(
+      before.map(({ cell }) => ({ hash: cellHash(cell), source: cell.source })),
+      parsed.cells.map((cell) => ({ hash: cellHash(cell), source: cell.source })),
+    );
+    const next: DocCell[] = [];
+    const changed = new Set<CellId>();
+    for (const match of matches) {
+      if (match.status === "removed") {
+        const gone = before[match.oldIndex];
+        if (gone === undefined) continue;
+        this.lastRun.delete(gone.id);
+        this.removeQueued((run) => run.cellId === gone.id);
+        continue;
+      }
+      const cell = parsed.cells[match.newIndex];
+      if (cell === undefined) continue;
+      const old = match.status === "added" ? undefined : before[match.oldIndex];
+      const id = old?.id ?? this.newId();
+      if (match.status !== "kept") changed.add(id);
+      next[match.newIndex] = { id, cell };
+    }
+    this.cells = next;
+    this.eol = parsed.eol;
+    this.broadcast({ type: "snapshot", path: this.path, cells: this.cells.map(view) });
+
+    const first = this.cells.findIndex((c) => changed.has(c.id));
+    if (first === -1) return;
+    const rerun = this.cells.filter((c) => changed.has(c.id) && c.cell.kind === "code");
+    const below = this.cells.slice(first + 1).filter((c) => !changed.has(c.id) && c.cell.kind === "code");
+    if (below.length > 0) {
+      this.broadcast({ type: "freshness", cells: below.map((c) => ({ cellId: c.id, state: "order" as const })) });
+    }
+    if (rerun.length > 0 && this.kernelState !== "dead") {
+      for (const { id, cell } of rerun) this.queue.push({ cellId: id, code: cell.source, hash: cellHash(cell) });
+      this.pump();
+    }
   }
 
   /** Cell ids in document order. */

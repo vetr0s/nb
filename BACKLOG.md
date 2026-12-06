@@ -74,7 +74,7 @@ names its acceptance criterion. Spec details are in `docs/brief.md`.
   broadcasts. deps: protocol types, parse file, kernel execute. Accept: test with two fake clients.
 - [x] **Atomic save and watcher.** Write temp file then rename. The watcher ignores writes
   whose hash matches the server's last write. deps: sessions. Accept: test.
-- [ ] **Follow mode.** On external change: reparse, match, broadcast, re-run only changed
+- [x] **Follow mode.** On external change: reparse, match, broadcast, re-run only changed
   cells, mark cells below. deps: watcher, cell matching. Accept: test.
 - [ ] **Freshness.** Run sequence numbers; `stale` when a cell's hash differs from its
   output's hash; `order` when a cell above changed or re-ran after it. deps: schema v1, sessions.

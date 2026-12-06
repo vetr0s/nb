@@ -2,8 +2,11 @@ import ast
 import json
 import os
 import socket
+import hashlib
+import importlib.util
 import subprocess
 import sys
+import tempfile
 import unittest
 from pathlib import Path
 
@@ -23,12 +26,16 @@ class KernelTest(unittest.TestCase):
     """Drives a real kernel process over fd 3, as the server does."""
 
     def setUp(self):
+        blobs = tempfile.TemporaryDirectory()
+        self.addCleanup(blobs.cleanup)
+        self.blob_dir = Path(blobs.name) / "blobs"
         ours, theirs = socket.socketpair()
         self.proc = subprocess.Popen(
             [sys.executable, str(KERNEL)],
             pass_fds=(3,),
             preexec_fn=lambda: os.dup2(theirs.fileno(), 3),
             stdout=subprocess.PIPE,
+            env={**os.environ, "NB_BLOB_DIR": str(self.blob_dir)},
         )
         theirs.close()
         ours.settimeout(10)
@@ -271,3 +278,149 @@ class ProtocolErrors(KernelTest):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+PNG = b"\x89PNG\r\n\x1a\nfake"
+
+
+class RichOutput(KernelTest):
+    def result(self, code):
+        msgs = self.execute(code)
+        self.assertEqual(msgs[-1]["status"], "ok", msgs)
+        results = [m for m in msgs if m["type"] == "result"]
+        self.assertEqual(len(results), 1, msgs)
+        return results[0]["data"]
+
+    def blob(self, digest):
+        data = (self.blob_dir / digest).read_bytes()
+        self.assertEqual(hashlib.sha256(data).hexdigest(), digest)
+        return data
+
+    def test_html_repr(self):
+        data = self.result(
+            "class T:\n"
+            "    def _repr_html_(self): return '<b>hi</b>'\n"
+            "    def __repr__(self): return 'T()'\n"
+            "T()")
+        self.assertEqual(data, [{"mime": "text/html", "text": "<b>hi</b>"}, {"mime": "text/plain", "text": "T()"}])
+
+    def test_svg_repr(self):
+        data = self.result(
+            "class S:\n"
+            "    def _repr_svg_(self): return '<svg/>'\n"
+            "    def __repr__(self): return 'S()'\n"
+            "S()")
+        self.assertEqual(data, [{"mime": "image/svg+xml", "text": "<svg/>"}, {"mime": "text/plain", "text": "S()"}])
+
+    def test_png_repr_is_a_blob(self):
+        data = self.result(
+            "class P:\n"
+            f"    def _repr_png_(self): return {PNG!r}\n"
+            "    def __repr__(self): return 'P()'\n"
+            "P()")
+        self.assertEqual([d["mime"] for d in data], ["image/png", "text/plain"])
+        self.assertNotIn("text", data[0])
+        self.assertEqual(self.blob(data[0]["blob"]), PNG)
+
+    def test_png_repr_as_base64_text(self):
+        import base64
+        data = self.result(
+            "class P:\n"
+            f"    def _repr_png_(self): return {base64.b64encode(PNG).decode()!r}\n"
+            "P()")
+        self.assertEqual(self.blob(data[0]["blob"]), PNG)
+
+    def test_same_blob_is_stored_once(self):
+        code = f"class P:\n    def _repr_png_(self): return {PNG!r}\nP()"
+        first = self.result(code)[0]["blob"]
+        second = self.result(code)[0]["blob"]
+        self.assertEqual(first, second)
+        self.assertEqual(os.listdir(self.blob_dir), [first])  # no temp files left either
+
+    def test_all_reprs_richest_first(self):
+        data = self.result(
+            "class A:\n"
+            "    def _repr_html_(self): return '<i>a</i>'\n"
+            "    def _repr_svg_(self): return '<svg/>'\n"
+            f"    def _repr_png_(self): return {PNG!r}\n"
+            "A()")
+        self.assertEqual([d["mime"] for d in data], ["text/html", "image/svg+xml", "image/png", "text/plain"])
+
+    def test_broken_or_wrong_reprs_are_skipped(self):
+        data = self.result(
+            "class B:\n"
+            "    def _repr_html_(self): raise ValueError('no')\n"
+            "    def _repr_svg_(self): return 42\n"
+            "    def _repr_png_(self): return 'not base64!'\n"
+            "    def __repr__(self): return 'B()'\n"
+            "B()")
+        self.assertEqual(data, [{"mime": "text/plain", "text": "B()"}])
+
+    def test_a_class_is_not_asked_for_its_instances_reprs(self):
+        data = self.result("class C:\n    def _repr_html_(self): return '<b/>'\nC")
+        self.assertEqual([d["mime"] for d in data], ["text/plain"])
+
+    def test_large_text_goes_to_a_blob(self):
+        data = self.result(f"class H:\n    def _repr_html_(self): return 'x' * {300 * 1024}\nH()")
+        self.assertEqual(data[0]["mime"], "text/html")
+        self.assertEqual(self.blob(data[0]["blob"]), b"x" * (300 * 1024))
+
+    def test_dataframe_gives_html_and_csv(self):
+        # A stand-in with pandas' module name: the kernel never imports pandas.
+        data = self.result(
+            "class DataFrame:\n"
+            "    __module__ = 'pandas.core.frame'\n"
+            "    def _repr_html_(self): return '<table></table>'\n"
+            "    def to_csv(self): return 'a,b\\n1,2\\n'\n"
+            "    def __repr__(self): return 'df'\n"
+            "DataFrame()")
+        self.assertEqual(data, [
+            {"mime": "text/html", "text": "<table></table>"},
+            {"mime": "text/csv", "text": "a,b\n1,2\n"},
+            {"mime": "text/plain", "text": "df"},
+        ])
+
+    def test_other_classes_named_dataframe_get_no_csv(self):
+        data = self.result("class DataFrame:\n    def to_csv(self): return 'x'\nDataFrame()")
+        self.assertEqual([d["mime"] for d in data], ["text/plain"])
+
+    @unittest.skipUnless(importlib.util.find_spec("pandas"), "pandas is not installed")
+    def test_real_dataframe(self):
+        data = self.result("import pandas as pd\npd.DataFrame({'a': [1, 2]})")
+        self.assertEqual([d["mime"] for d in data], ["text/html", "text/csv", "text/plain"])
+        self.assertEqual(data[1]["text"], ",a\n0,1\n1,2\n")
+
+    def test_no_figures_without_pyplot(self):
+        msgs = self.execute("x = 1")
+        self.assertEqual([m["type"] for m in msgs], ["done"])
+        self.assertFalse(self.blob_dir.exists())
+
+
+@unittest.skipUnless(importlib.util.find_spec("matplotlib"), "matplotlib is not installed")
+class Figures(KernelTest):
+    def test_open_figures_are_sent_as_png_at_cell_end(self):
+        msgs = self.execute(
+            "import matplotlib\n"
+            "import matplotlib.pyplot as plt\n"
+            "plt.plot([1, 2])\n"
+            "plt.figure()\n"
+            "plt.plot([2, 1])\n"
+            "backend = matplotlib.get_backend()")
+        displays = [m for m in msgs if m["type"] == "display"]
+        self.assertEqual(len(displays), 2, msgs)
+        for d in displays:
+            [png] = d["data"]
+            self.assertEqual(png["mime"], "image/png")
+            self.assertTrue((self.blob_dir / png["blob"]).read_bytes().startswith(b"\x89PNG"))
+        self.assertEqual(msgs[-1]["status"], "ok")
+        # Figures are closed once sent, and the backend is Agg.
+        again = self.execute("print(plt.get_fignums(), backend.lower())", exec_id="e2")
+        printed = "".join(m["text"] for m in again if m["type"] == "stream")
+        self.assertEqual(printed, "[] agg\n")
+
+    def test_figures_are_sent_after_the_result_and_after_an_error(self):
+        msgs = self.execute("import matplotlib.pyplot as plt\nplt.plot([1])\n1 + 1")
+        self.assertEqual([m["type"] for m in msgs], ["result", "display", "done"])
+        msgs = self.execute("plt.plot([1])\n1 / 0", exec_id="e2")
+        self.assertEqual([m["type"] for m in msgs], ["error", "display", "done"])
+

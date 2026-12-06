@@ -69,11 +69,13 @@ export class BlobStore {
   }
 }
 
+/** False only when the file is missing; any other failure (permissions, I/O) is thrown, as in get(). */
 async function exists(path: string): Promise<boolean> {
   try {
     await stat(path);
     return true;
-  } catch {
-    return false;
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code === "ENOENT") return false;
+    throw err;
   }
 }

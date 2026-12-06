@@ -64,16 +64,33 @@ describe("BlobStore", () => {
     }
   });
 
-  test("reads blobs the kernel wrote", async () => {
-    // The kernel names files by hashlib.sha256(data).hexdigest(): the same name.
+  test("reads blobs the kernel wrote, under the hash the kernel returned", async () => {
+    // Uses the kernel's own BlobStore, so a change to its layout fails here.
     const blobs = store();
+    const kernelDir = join(import.meta.dir, "../../../kernel");
     const python = Bun.spawnSync([
       "python3",
       "-c",
-      "import hashlib, os, sys\nd = b'kernel bytes'\nos.makedirs(sys.argv[1], exist_ok=True)\nopen(os.path.join(sys.argv[1], hashlib.sha256(d).hexdigest()), 'wb').write(d)",
+      "import sys\nsys.path.insert(0, sys.argv[1])\nfrom kernel import BlobStore\nprint(BlobStore(sys.argv[2]).put(b'kernel bytes'))",
+      kernelDir,
       blobs.dir,
     ]);
-    expect(python.exitCode).toBe(0);
-    expect(await blobs.get(hashBytes(bytes("kernel bytes")))).toEqual(bytes("kernel bytes"));
+    expect(python.stderr.toString()).toBe("");
+    const hash = python.stdout.toString().trim();
+    expect(hash).toBe(hashBytes(bytes("kernel bytes")));
+    expect(await blobs.get(hash)).toEqual(bytes("kernel bytes"));
+  });
+
+  test("has() reports a failure other than a missing file instead of hiding it", async () => {
+    const blobs = store();
+    const hash = await blobs.put(bytes("locked"));
+    const { chmodSync } = await import("node:fs");
+    chmodSync(blobs.dir, 0o000);
+    try {
+      if (process.getuid?.() === 0) return; // root ignores permissions
+      await expect(blobs.has(hash)).rejects.toThrow();
+    } finally {
+      chmodSync(blobs.dir, 0o755);
+    }
   });
 });

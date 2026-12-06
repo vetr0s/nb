@@ -14,8 +14,8 @@ export type BlobHash = string;
  * text/csv, image/svg+xml) travel inline; binary ones (image/png) as a blob hash.
  */
 export type OutputData =
-  | { readonly mime: string; readonly text: string }
-  | { readonly mime: string; readonly blob: BlobHash };
+  | { readonly mime: string; readonly text: string; readonly blob?: never }
+  | { readonly mime: string; readonly blob: BlobHash; readonly text?: never };
 
 /** A pinned file the kernel renders for this run. Format comes from the extension. */
 export interface PinRequest {
@@ -78,7 +78,7 @@ export interface ResultMessage {
 
 /**
  * An exception. `exec_id` is null when the error is not tied to a run, such as
- * a malformed or unknown request.
+ * a request with an unknown `type`.
  */
 export interface ErrorMessage {
   readonly type: "error";

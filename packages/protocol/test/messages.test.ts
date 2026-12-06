@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import type { ClientOp, KernelMessage, KernelRequest, ServerBroadcast } from "../src/index.ts";
+import type { ClientOp, KernelMessage, KernelRequest, OutputData, ServerBroadcast } from "../src/index.ts";
 
 // At least one sample per message type. Keyed by `type`, so adding a variant
 // to a union without a sample here fails the typecheck, and a sample with a
@@ -159,4 +159,10 @@ test("binary output carries only a sha256 hash", () => {
       if ("blob" in d) expect(d.blob).toMatch(/^[0-9a-f]{64}$/);
     }
   }
+});
+
+test("an output is inline text or a blob hash, never both", () => {
+  // @ts-expect-error: binary must not travel inline next to its hash
+  const both: OutputData = { mime: "image/png", text: "iVBORw0KGgo=", blob: "ab" };
+  expect(both.mime).toBe("image/png");
 });

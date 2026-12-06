@@ -56,7 +56,7 @@ names its acceptance criterion. Spec details are in `docs/brief.md`.
   `_repr_png_`, `_repr_svg_`, DataFrames as HTML plus CSV. Binary output is written
   to `.nb/blobs/<sha256>` and the message carries the hash. deps: kernel execute.
   Accept: unittest with a fake object for each repr; matplotlib test skipped when absent.
-- [ ] **Kernel vars.** After each run send `vars {name, type, summary}` for new or changed
+- [x] **Kernel vars.** After each run send `vars {name, type, summary}` for new or changed
   globals, with short summaries (shape, len, dtype). deps: kernel execute. Accept: unittest.
 - [ ] **Kernel file reads.** Wrap `open` and pandas `read_*`, report paths read in `done`.
   deps: kernel execute. Accept: unittest.
@@ -204,3 +204,9 @@ names its acceptance criterion. Spec details are in `docs/brief.md`.
   (O(n·m·len)); a whole-file reformat leaves most cells unpaired. Benchmark a
   300-cell all-edited notebook; if slow, limit pass 2 to a window or per gap.
   deps: cell matching. Accept: benchmark or test (#51).
+- [ ] **Cap DataFrame CSV.** `to_csv()` renders the whole frame on every
+  display. Cap it (rows or bytes) or produce it lazily on export/download.
+  deps: kernel rich output. Accept: test (#55).
+- [ ] **Wire `NB_BLOB_DIR`.** When the server spawns kernels, set it to the
+  project's absolute `.nb/blobs` and test that a blob the kernel writes is
+  served by hash. deps: environments, blob store. Accept: test (#57).

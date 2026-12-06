@@ -143,6 +143,8 @@ Append one line per significant decision: date, decision, why.
   snake_case fields (the other end is Python); client/server messages use
   camelCase. Clients anchor positions to cell ids, not indexes, so concurrent
   edits don't shift them. `complete`/`inspect` get `*_reply` messages.
+- 2026-12-06: Review rounds after the first are delta reviews (fixes plus changed
+  lines only), with at most 3 SHOULD-FIX items, so reviews converge (#20, #27).
 - 2026-12-06: Vite 8 compiles Preact JSX through its built-in oxc options, so
   no `@preact/preset-vite` dependency.
 - 2026-12-06: A marker is `# %%` at column 0 followed by whitespace or end of line

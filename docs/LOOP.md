@@ -103,7 +103,11 @@ Push branches with `git push -u origin <branch>`. Check out a PR branch with
 
 - **Time budget:** don't start a new task after 90 minutes of run time; finish
   the current one and stop. A lock older than 2 hours is treated as stale.
-- **Review rounds:** at most 3 reviewer rounds per PR, then `loop:needs-human`.
+- **Review rounds:** round 1 is a full review; rounds 2–4 are delta reviews
+  that check the fixes and only the lines changed since the last verdict (see
+  REVIEW). Still not approved after round 4: `loop:needs-human`.
+- **SHOULD-FIX cap:** at most 3 per verdict, and only inside the backlog item's
+  acceptance criterion. Anything else is a FOLLOW-UP.
 - **Give-ups:** after 3 PRs are labeled `loop:needs-human` in one run, stop.
 - **Protected files:** a change touching `docs/LOOP.md`, `.claude/agents/` or
   `.github/workflows/` is never merged by the loop: label it `loop:needs-human`.
@@ -145,18 +149,26 @@ follow them. Use only the REST commands in "GitHub access" above.
      Label it `loop` and `loop:needs-review`.
    - Run REVIEW, then MERGE if approved. Then repeat step 2.
 
-REVIEW (up to 3 rounds per PR, counting earlier "VERDICT:" comments):
+REVIEW (up to 4 rounds per PR, counting earlier "VERDICT:" comments):
    a. Start a NEW `reviewer` subagent each round (never reuse one; it must not
       see your reasoning). Give it only: the backlog item, its acceptance
       criterion, the follow-up issues the PR should handle, and the diff range
       `origin/main...HEAD`.
+      Round 1 is a FULL review. From round 2 on, ask for a DELTA review and
+      also give it the previous verdict comment and the range
+      `<previous HEAD sha>..HEAD`. In a delta review the reviewer confirms each
+      earlier BLOCKING and SHOULD-FIX item is fixed and reviews only the lines
+      changed since then. A new BLOCKING bug anywhere still counts; a new
+      SHOULD-FIX must be on a changed line; everything else it notices is a
+      FOLLOW-UP. This makes reviews converge instead of finding new nits on
+      untouched code every round.
    b. File its FOLLOW-UP items as issues (format above; skip duplicates).
    c. Post its reply as ONE PR comment, verbatim, with a first line
       `HEAD: <full head sha>` followed by its VERDICT block, and each FOLLOW-UP
       line ending in its issue number.
    d. APPROVE: label `loop:approved` (remove the other review labels).
       CHANGES_REQUESTED: fix every BLOCKING and SHOULD-FIX item, rerun the
-      checks, push, and start the next round. After round 3 without APPROVE:
+      checks, push, and start the next round. After round 4 without APPROVE:
       label `loop:needs-human`, comment a short summary, and move on.
 
 MERGE:

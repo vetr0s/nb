@@ -186,6 +186,28 @@ describe("Session with two clients", () => {
     ]);
   });
 
+  test("deleting a cell drops its queued run and its replay", async () => {
+    const { session, a, b } = setup("# %%\nimport time\nprint('go')\ntime.sleep(0.3)\n\n# %%\nx = 1\n\n# %%\ny = 2\n");
+    const started = a.next((m) => m.type === "output" && m.cellId === "c1");
+    const lastDone = a.next(finished("c3"));
+    // c2 runs once now, so it has a run to replay; then it is queued again.
+    session.apply(a, { type: "run", cellIds: ["c2"] });
+    await a.next(finished("c2"));
+    session.apply(a, { type: "run", cellIds: ["c1", "c2", "c3"] });
+    await started;
+    session.apply(b, { type: "delete", cellId: "c2" });
+    await lastDone;
+    const startedCells = a.got.filter((m) => m.type === "runStarted").map((m) => (m.type === "runStarted" ? m.cellId : ""));
+    expect(startedCells).toEqual(["c2", "c1", "c3"]); // the queued c2 never started
+    const late = new FakeClient();
+    session.join(late);
+    expect(late.got.some((m) => "cellId" in m && m.cellId === "c2")).toBe(false);
+    expect(late.got.filter((m) => m.type === "runStarted")).toEqual([
+      { type: "runStarted", cellId: "c1", seq: 2 },
+      { type: "runStarted", cellId: "c3", seq: 3 },
+    ]);
+  });
+
   test("interrupt stops the running cell, drops the queue and keeps state", async () => {
     const { session, a } = setup("# %%\nimport time\nprint('go')\nwhile True: time.sleep(0.01)\n\n# %%\ny = 1\n\n# %%\nx = 5\n");
     const started = a.next((m) => m.type === "output" && m.cellId === "c1");

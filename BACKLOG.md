@@ -172,8 +172,9 @@ names its acceptance criterion. Spec details are in `docs/brief.md`.
   empty stdin so it raises EOFError. deps: kernel execute. Accept: test (#33).
 - [ ] **Static signatures.** Inspect formats defaults with `repr()`, running user
   code; format them without user reprs. deps: kernel execute. Accept: test (#34).
-- [ ] **Trailing kernel frames.** Cell tracebacks still show `kernel.py` frames
+- [x] **Trailing kernel frames.** Cell tracebacks still show `kernel.py` frames
   when kernel code raises; drop them. deps: kernel execute. Accept: test (#35).
+  Done in the Kernel file reads change: `cell_traceback` drops every kernel frame.
 - [ ] **UTF-8 BOM before the first marker.** A leading BOM hides the first marker
   inside a leading cell. Strip it before splitting, record it next to `eol` so
   serialize writes it back. deps: parse file, serialize. Accept: test (#25).

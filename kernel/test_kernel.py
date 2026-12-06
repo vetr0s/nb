@@ -647,6 +647,28 @@ class FileReads(KernelTest):
             "if os.path.exists('/proc/self/status'): open('/proc/self/status').close()")
         self.assertEqual(reads, [])
 
+    def assert_no_kernel_frames(self, code, ename):
+        msgs = self.execute(code, "tb")
+        [error] = [m for m in msgs if m["type"] == "error"]
+        self.assertEqual(error["ename"], ename)
+        self.assertTrue(any("<cell-" in line for line in error["traceback"]), error["traceback"])
+        self.assertFalse(any("kernel.py" in line for line in error["traceback"]), error["traceback"])
+
+    def test_tracebacks_leave_out_the_wrappers(self):
+        self.assert_no_kernel_frames("open('missing.txt')", "FileNotFoundError")
+        self.assert_no_kernel_frames("import nonexistent_module_for_nb", "ModuleNotFoundError")
+        self.execute(
+            "import sys, types\n"
+            "fake = types.ModuleType('pandas')\n"
+            "def read_csv(path): raise ValueError('bad csv')\n"
+            "fake.read_csv = read_csv\n"
+            "sys.modules['pandas'] = fake", "fake")
+        self.assert_no_kernel_frames("import pandas\npandas.read_csv('b.csv')", "ValueError")
+        # Chained exceptions are cleaned too.
+        self.assert_no_kernel_frames(
+            "try:\n    open('missing.txt')\nexcept OSError as e:\n    raise RuntimeError('wrapped') from e",
+            "RuntimeError")
+
     @unittest.skipUnless(importlib.util.find_spec("pandas"), "pandas is not installed")
     def test_real_pandas_read_csv(self):
         self.assertEqual(self.reads("import pandas as pd\ndf = pd.read_csv('b.csv')"), [self.path("b.csv")])

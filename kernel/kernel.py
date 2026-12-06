@@ -54,6 +54,8 @@ import traceback
 import types
 
 CELL_PREFIX = "<cell-"
+# This file, as its frames name it, so tracebacks can leave them out.
+KERNEL_FILE = inspect.currentframe().f_code.co_filename
 TEXT_INLINE_LIMIT = 256 * 1024
 SUMMARY_LIMIT = 60
 
@@ -640,13 +642,30 @@ def safe_repr(value):
 
 
 def cell_traceback(exc):
-    """Traceback lines with the kernel's own frames cut off, so it starts in the cell."""
+    """Traceback lines that start in the cell and leave out every frame of the
+    kernel itself: the runner above the cell, and wrappers such as the
+    tracked `open` that sit between user and library frames."""
     tb = exc.__traceback__
     while tb is not None and not tb.tb_frame.f_code.co_filename.startswith(CELL_PREFIX):
         tb = tb.tb_next
     if tb is None:  # raised before the cell ran, e.g. a SyntaxError
         return traceback.format_exception_only(type(exc), exc)
-    return traceback.format_exception(type(exc), exc, tb)
+    report = traceback.TracebackException(type(exc), exc, tb)
+    drop_kernel_frames(report, set())
+    return list(report.format())
+
+
+def drop_kernel_frames(report, seen):
+    """Remove kernel frames from a TracebackException and the ones chained to it."""
+    if report is None or id(report) in seen:
+        return
+    seen.add(id(report))
+    report.stack = traceback.StackSummary.from_list(
+        [frame for frame in report.stack if frame.filename != KERNEL_FILE])
+    drop_kernel_frames(report.__cause__, seen)
+    drop_kernel_frames(report.__context__, seen)
+    for inner in getattr(report, "exceptions", None) or ():
+        drop_kernel_frames(inner, seen)
 
 
 def flush_streams():

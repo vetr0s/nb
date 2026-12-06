@@ -1,0 +1,105 @@
+// The project database, `.nb/nb.db`: runs, outputs, lineage, file history and
+// pins. WAL mode so readers never block the writer. The schema only changes
+// through numbered migrations; the applied version is SQLite's `user_version`.
+import { Database } from "bun:sqlite";
+import { mkdirSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { MIGRATIONS } from "./migrations/index.ts";
+
+/** One schema step. `version` is its number (1, 2, 3...); `sql` may hold several statements. */
+export interface Migration {
+  readonly version: number;
+  readonly name: string;
+  readonly sql: string;
+}
+
+/** Path of a project's database. */
+export function dbPath(projectDir: string): string {
+  return join(projectDir, ".nb", "nb.db");
+}
+
+/**
+ * Open (creating if needed) a database and bring it up to date. Use ":memory:"
+ * in tests. Throws if the file was written by a newer nb.
+ */
+export function openDb(path: string, migrations: readonly Migration[] = MIGRATIONS): Database {
+  if (path !== ":memory:") mkdirSync(dirname(path), { recursive: true });
+  const db = new Database(path, { create: true, strict: true });
+  try {
+    // The busy timeout comes first: switching a new file to WAL takes a lock,
+    // and a second process opening it at the same moment must wait, not fail.
+    db.exec("PRAGMA busy_timeout = 5000");
+    enableWal(db);
+    db.exec("PRAGMA foreign_keys = ON");
+    migrate(db, migrations);
+  } catch (err) {
+    db.close();
+    throw err;
+  }
+  return db;
+}
+
+/**
+ * Switch to WAL. Converting a new file needs an exclusive lock, and when two
+ * processes race for it SQLite can report SQLITE_BUSY at once without calling
+ * the busy handler (it would deadlock otherwise), so retry here for up to 5s.
+ */
+function enableWal(db: Database): void {
+  const deadline = Date.now() + 5000;
+  for (;;) {
+    try {
+      db.exec("PRAGMA journal_mode = WAL");
+      return;
+    } catch (err) {
+      if (!isBusy(err) || Date.now() > deadline) throw err;
+      Bun.sleepSync(5 + Math.random() * 20);
+    }
+  }
+}
+
+function isBusy(err: unknown): boolean {
+  return err instanceof Error && /SQLITE_BUSY|database is locked/.test(`${(err as { code?: string }).code ?? ""} ${err.message}`);
+}
+
+/** The schema version recorded in the database (0 for a fresh one). */
+export function schemaVersion(db: Database): number {
+  const row = db.query<{ user_version: number }, []>("PRAGMA user_version").get();
+  return row?.user_version ?? 0;
+}
+
+/**
+ * Apply every migration newer than the recorded version, each in its own
+ * transaction together with the version bump, so a failed step leaves the
+ * database at the previous version. Running it again does nothing, and so does
+ * a step another process applied after this one first read the version.
+ */
+export function migrate(db: Database, migrations: readonly Migration[] = MIGRATIONS): void {
+  checkOrder(migrations);
+  const current = schemaVersion(db);
+  const latest = migrations.length;
+  if (current > latest) {
+    throw new Error(
+      `This project's database (.nb/nb.db) is at schema version ${current}, but this nb only knows up to ${latest}. Update nb to open it.`,
+    );
+  }
+  for (const m of migrations.slice(current)) {
+    // IMMEDIATE takes the write lock before reading the version, so when two
+    // processes open the same database at once, the second one waits and
+    // then sees the step as done instead of running it twice.
+    db.transaction(() => {
+      if (schemaVersion(db) >= m.version) return;
+      db.exec(m.sql);
+      // PRAGMA can't take a bound parameter; version is a checked integer.
+      db.exec(`PRAGMA user_version = ${m.version}`);
+    }).immediate();
+  }
+}
+
+/** Migrations must be numbered 1, 2, 3... with no gaps or repeats. */
+function checkOrder(migrations: readonly Migration[]): void {
+  migrations.forEach((m, i) => {
+    if (m.version !== i + 1 || !Number.isInteger(m.version)) {
+      throw new Error(`Migration "${m.name}" has version ${m.version} but is number ${i + 1} in the list. Number migrations 1, 2, 3... in order.`);
+    }
+  });
+}

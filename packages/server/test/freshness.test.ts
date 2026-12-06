@@ -2,18 +2,19 @@ import { describe, expect, test } from "bun:test";
 import type { Freshness } from "@nb/protocol";
 import { computeFreshness, type FreshnessCell } from "../src/session/freshness.ts";
 
-// Shorthand: [id, kind, current hash, run seq, run hash, changedAt, orderedAt].
+// Shorthand: [id, kind, current hash, run seq, run hash, changedAt, orderedAt, inputsChangedAt].
 // No run when seq is undefined; the run hash defaults to the current hash.
-type Row = [string, "code" | "md", string, number?, string?, number?, number?];
+type Row = [string, "code" | "md", string, number?, string?, number?, number?, number?];
 
 function cells(rows: Row[]): FreshnessCell[] {
-  return rows.map(([id, kind, hash, seq, runHash, changedAt, orderedAt]) => ({
+  return rows.map(([id, kind, hash, seq, runHash, changedAt, orderedAt, inputsChangedAt]) => ({
     id,
     kind,
     hash,
     ...(seq === undefined ? {} : { run: { seq, hash: runHash ?? hash } }),
     ...(changedAt === undefined ? {} : { changedAt }),
     ...(orderedAt === undefined ? {} : { orderedAt }),
+    ...(inputsChangedAt === undefined ? {} : { inputsChangedAt }),
   }));
 }
 
@@ -33,6 +34,9 @@ const table: [string, Row[], Freshness[]][] = [
   ["markdown is always fresh and never marks", [["m", "md", "hm", u, u, 5], ["a", "code", "h1", 1]], ["fresh", "fresh"]],
   ["an edit above, then edited back: still order", [["a", "code", "h1", 1, u, 3], ["b", "code", "h2", 2]], ["fresh", "order"]],
   ["a cell above deleted after it ran: order", [["a", "code", "h1", 1], ["c", "code", "h3", 3, u, u, 3]], ["fresh", "order"]],
+  ["an input file changed after its run: stale, and stale below", [["a", "code", "h1", 1, u, u, u, 2], ["b", "code", "h2", 2]], ["stale", "stale"]],
+  ["cells that ran after the input changed stay fresh", [["a", "code", "h1", 3, u, u, u, 2], ["b", "code", "h2", 4]], ["fresh", "fresh"]],
+  ["an input change below doesn't reach up", [["a", "code", "h1", 1], ["b", "code", "h2", 2, u, u, u, 2]], ["fresh", "stale"]],
   ["a deletion before it ran doesn't matter", [["a", "code", "h1", 1], ["c", "code", "h3", 4, u, u, 3]], ["fresh", "fresh"]],
 ];
 

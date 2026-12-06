@@ -79,7 +79,7 @@ names its acceptance criterion. Spec details are in `docs/brief.md`.
 - [x] **Freshness.** Run sequence numbers; `stale` when a cell's hash differs from its
   output's hash; `order` when a cell above changed or re-ran after it. deps: schema v1, sessions.
   Accept: table tests of the rules.
-- [ ] **Input-file staleness.** Watch paths reported in `done`; a change marks the cell and
+- [x] **Input-file staleness.** Watch paths reported in `done`; a change marks the cell and
   cells below stale and never runs them. deps: kernel file reads, freshness. Accept: test.
 - [ ] **Auth complete.** Token also accepted as a query parameter for the first page load,
   `Origin` checked on WebSocket upgrade, `~/.local/state/nb/server.json` holds port,
@@ -265,3 +265,10 @@ names its acceptance criterion. Spec details are in `docs/brief.md`.
 - [ ] **Freshness after a restart.** Outputs from a lost kernel still show
   `fresh`. Decide whether a restart or crash marks them `order`; record it in
   freshness.ts. deps: freshness. Accept: test or decision (#101).
+- [ ] **Input changes during a first run.** Watches start at `done`, so a file
+  changed mid-run after the read is missed. Compare mtimes with the run start
+  or watch from run start. deps: input-file staleness. Accept: test (#103).
+- [ ] **Input watch upkeep.** Refresh the watch set when a cell is deleted or
+  reloaded away, ignore `set` after `close`, watch realpaths and re-arm when a
+  folder is replaced; log the ignored-folders rule. deps: input-file
+  staleness. Accept: tests (#104, #105, #106).

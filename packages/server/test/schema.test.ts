@@ -35,7 +35,8 @@ describe("schema v1", () => {
   test("creates the v1 tables", () => {
     const db = fresh();
     expect(schemaVersion(db)).toBe(1);
-    expect(tables(db)).toEqual(["file_history", "lineage", "output_data", "outputs", "pins", "runs"]);
+    // sqlite_sequence is SQLite's own table behind AUTOINCREMENT.
+    expect(tables(db)).toEqual(["file_history", "lineage", "output_data", "outputs", "pins", "runs", "sqlite_sequence"]);
   });
 
   test("runs round-trip", () => {
@@ -48,6 +49,16 @@ describe("schema v1", () => {
     ]);
   });
 
+  test("a run's seq is never reused, even after the newest run is deleted", () => {
+    const db = fresh();
+    const insert = (): number =>
+      Number(db.run("INSERT INTO runs (notebook, cell_hash, started_at, status) VALUES ('a', 'h', 1, 'ok')").lastInsertRowid);
+    insert();
+    const second = insert();
+    db.run("DELETE FROM runs WHERE seq = ?", [second]);
+    expect(insert()).toBeGreaterThan(second);
+  });
+
   test("outputs and their data round-trip", () => {
     const db = fresh();
     addRun(db);
@@ -55,13 +66,15 @@ describe("schema v1", () => {
     db.run("INSERT INTO outputs (run, idx, kind) VALUES (1, 1, 'result')");
     db.run("INSERT INTO output_data (run, idx, pos, mime, text) VALUES (1, 1, 0, 'text/html', '<b>x</b>')");
     db.run("INSERT INTO output_data (run, idx, pos, mime, blob) VALUES (1, 1, 1, 'image/png', 'abc123')");
-    db.run(
-      "INSERT INTO outputs (run, idx, kind, ename, evalue, text) VALUES (1, 2, 'error', 'ValueError', 'bad', 'Traceback...\nValueError: bad\n')",
-    );
+    // A traceback is stored as its entries concatenated as they are.
+    const traceback = ["Traceback (most recent call last):\n", '  File "<cell-1>", line 1, in <module>\n    f()\n', "ValueError: bad\n"];
+    db.run("INSERT INTO outputs (run, idx, kind, ename, evalue, text) VALUES (1, 2, 'error', 'ValueError', 'bad', ?)", [
+      traceback.join(""),
+    ]);
     expect(db.query("SELECT * FROM outputs ORDER BY idx").all()).toEqual([
       { run: 1, idx: 0, kind: "stream", name: "stdout", ename: null, evalue: null, text: "hi\n" },
       { run: 1, idx: 1, kind: "result", name: null, ename: null, evalue: null, text: null },
-      { run: 1, idx: 2, kind: "error", name: null, ename: "ValueError", evalue: "bad", text: "Traceback...\nValueError: bad\n" },
+      { run: 1, idx: 2, kind: "error", name: null, ename: "ValueError", evalue: "bad", text: traceback.join("") },
     ]);
     expect(db.query("SELECT * FROM output_data ORDER BY pos").all()).toEqual([
       { run: 1, idx: 1, pos: 0, mime: "text/html", text: "<b>x</b>", blob: null },

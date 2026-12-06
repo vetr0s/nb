@@ -172,6 +172,9 @@ Append one line per significant decision: date, decision, why.
   /proc, /sys, /dev: config and fonts aren't data and must not mark cells stale.
 - 2026-12-06: SIGINT interrupts only user code (held while a line is written);
   `KernelProcess` uses node:child_process, whose extra stdio pipe is duplex.
+- 2026-12-06: Schema v1 tables are STRICT; display/result data is relational
+  (`output_data`, text or blob hash), never JSON; `runs.seq` is AUTOINCREMENT.
+  Migrations run with foreign keys off and end with `foreign_key_check` (#37).
 
 ## Open questions
 

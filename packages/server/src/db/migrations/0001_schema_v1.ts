@@ -9,9 +9,9 @@ export const migration: Migration = {
   name: "schema_v1",
   sql: `
 -- One execution of one cell. seq is the run sequence number that freshness
--- compares; it only grows.
+-- compares; AUTOINCREMENT keeps it growing even after old runs are deleted.
 CREATE TABLE runs (
-  seq         INTEGER PRIMARY KEY,
+  seq         INTEGER PRIMARY KEY AUTOINCREMENT,
   notebook    TEXT    NOT NULL,
   cell_hash   TEXT    NOT NULL,
   started_at  INTEGER NOT NULL,
@@ -21,8 +21,10 @@ CREATE TABLE runs (
 CREATE INDEX runs_by_cell ON runs (notebook, cell_hash, seq);
 
 -- What a run produced, in order. stream: name and text. error: ename, evalue
--- and the traceback lines joined in text. display and result: their
--- representations are in output_data.
+-- and, in text, the traceback entries concatenated as they are (each entry
+-- ends in a newline and may span several lines); it reads back as a
+-- one-entry traceback. display and result: their representations are in
+-- output_data.
 CREATE TABLE outputs (
   run    INTEGER NOT NULL REFERENCES runs (seq) ON DELETE CASCADE,
   idx    INTEGER NOT NULL,

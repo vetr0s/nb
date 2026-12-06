@@ -77,7 +77,7 @@ test("processes opening one new database at once all succeed", async () => {
   // some of them fail with "database is locked" or "table already exists".
   const path = dbPath(project());
   const worker = join(import.meta.dir, "fixtures/open-db.ts");
-  for (let round = 0; round < 3; round++) {
+  for (let round = 0; round < 10; round++) {
     rmSync(join(path, ".."), { recursive: true, force: true });
     const procs = Array.from({ length: 6 }, () =>
       Bun.spawn([process.execPath, worker, path], { stdout: "ignore", stderr: "pipe" }),

@@ -29,7 +29,7 @@ export function openDb(path: string, migrations: readonly Migration[] = MIGRATIO
     // The busy timeout comes first: switching a new file to WAL takes a lock,
     // and a second process opening it at the same moment must wait, not fail.
     db.exec("PRAGMA busy_timeout = 5000");
-    db.exec("PRAGMA journal_mode = WAL");
+    enableWal(db);
     db.exec("PRAGMA foreign_keys = ON");
     migrate(db, migrations);
   } catch (err) {
@@ -37,6 +37,28 @@ export function openDb(path: string, migrations: readonly Migration[] = MIGRATIO
     throw err;
   }
   return db;
+}
+
+/**
+ * Switch to WAL. Converting a new file needs an exclusive lock, and when two
+ * processes race for it SQLite can report SQLITE_BUSY at once without calling
+ * the busy handler (it would deadlock otherwise), so retry here for up to 5s.
+ */
+function enableWal(db: Database): void {
+  const deadline = Date.now() + 5000;
+  for (;;) {
+    try {
+      db.exec("PRAGMA journal_mode = WAL");
+      return;
+    } catch (err) {
+      if (!isBusy(err) || Date.now() > deadline) throw err;
+      Bun.sleepSync(5 + Math.random() * 20);
+    }
+  }
+}
+
+function isBusy(err: unknown): boolean {
+  return err instanceof Error && /SQLITE_BUSY|database is locked/.test(`${(err as { code?: string }).code ?? ""} ${err.message}`);
 }
 
 /** The schema version recorded in the database (0 for a fresh one). */

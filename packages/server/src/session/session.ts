@@ -398,8 +398,10 @@ export class Session {
     this.runs.finish(run.seq, status, this.now() - run.startedAt);
     this.active = null;
     this.readsOf.set(run.cellId, reads);
+    // An input change stamped before this run started is answered by it; one
+    // stamped during the run (stamp >= seq) still makes it stale.
     const cell = this.find(run.cellId);
-    if (cell !== undefined) delete cell.inputsChangedAt; // this run read the current files
+    if (cell?.inputsChangedAt !== undefined && cell.inputsChangedAt < run.seq) delete cell.inputsChangedAt;
     this.inputs.set(new Set([...this.readsOf.values()].flat()));
     this.record(run.cellId, { type: "runFinished", cellId: run.cellId, seq: run.seq, status, reads });
     this.pump();

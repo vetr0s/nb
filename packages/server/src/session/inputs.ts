@@ -15,10 +15,11 @@ const SETTLE_MS = 50;
  * stale (#61).
  */
 const IGNORED_PREFIXES = [
+  // Not /opt or all of /var: projects live there (and macOS temp is /var/folders).
   "/usr/",
   "/etc/",
-  "/opt/",
-  "/var/",
+  "/var/cache/",
+  "/var/lib/",
   "/proc/",
   "/sys/",
   "/dev/",

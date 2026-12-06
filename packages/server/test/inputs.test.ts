@@ -72,6 +72,22 @@ describe("input-file staleness", () => {
     expect(Object.fromEntries(states)).toEqual({ c2: "fresh", c3: "fresh" });
   });
 
+  test("a file changed while the run that read it is still going stays stale", async () => {
+    const { session, client, dir } = setup("# %%\nimport time\nrows = open('data.csv').read()\nprint('read')\ntime.sleep(0.6)\n");
+    await runAll(session, client, ["c1"]); // watch data.csv
+    const read = client.next((m) => m.type === "output" && m.cellId === "c1");
+    const done = client.next(idle);
+    session.apply(client, { type: "run", cellIds: ["c1"] });
+    await read;
+    writeFileSync(join(dir, "data.csv"), "changed during the run\n");
+    await done;
+    // Any later change recomputes freshness; the cell must still be stale.
+    session.apply(client, { type: "insert", after: "c1", kind: "md", source: "note\n" });
+    const states = new Map<string, string>();
+    for (const m of client.got) if (m.type === "freshness") for (const c of m.cells) states.set(c.cellId, c.state);
+    expect(states.get("c1")).toBe("stale");
+  });
+
   test("files no cell read don't mark anything", async () => {
     const { session, client, dir } = setup(NOTEBOOK);
     await runAll(session, client, ["c1", "c2", "c3"]);
@@ -81,10 +97,13 @@ describe("input-file staleness", () => {
   });
 
   test("system, cache and config folders are never watched (#61)", () => {
-    expect(isWatchable("/home/me/project/data.csv")).toBe(true);
+    for (const path of ["/home/me/project/data.csv", "/opt/project/data.csv", "/var/www/app/data.csv", "/var/folders/xy/T/nb/data.csv"]) {
+      expect(isWatchable(path)).toBe(true);
+    }
     for (const path of [
       "/usr/share/fonts/opentype/inter/Inter-Regular.otf",
       "/etc/localtime",
+      "/var/cache/fontconfig/x.cache",
       "/sys/fs/cgroup/cpu.max",
       join(homedir(), ".cache", "matplotlib", "fontlist.json"),
       join(homedir(), ".config", "matplotlib", "matplotlibrc"),

@@ -11,6 +11,15 @@ a line that is not a valid request (including one without a string `exec_id`
 or `req_id`) gets an `error` with `exec_id: null`. Completion and inspection
 never run user code.
 
+File reads: while a cell runs, every file it opens for reading through
+`open`, `io.open` (and so pathlib) or a pandas `read_*` function is recorded
+by absolute path, and the list goes out in `done` as `reads`. Only paths that
+exist are kept, so URLs, SQL and inline text passed to pandas are ignored.
+Reads made while a module imports (config, fonts, time zones), files under
+the Python installation (sys.prefix and friends) and /proc, /sys and /dev are
+not data and are left out.
+pandas is wrapped when a cell imports it; the kernel never imports it.
+
 Variables: after each run (before `done`) a `vars` message lists the globals
 that are new or whose type, identity or summary changed, for the inline hints.
 Names starting with `_`, modules, functions and classes are left out.
@@ -31,6 +40,7 @@ as `<sha256>`, and the message carries the hash.
 import ast
 import base64
 import builtins
+import functools
 import hashlib
 import inspect
 import io
@@ -110,6 +120,100 @@ class BlobStore:
         return digest
 
 
+# pandas readers whose first argument is not a file path.
+PANDAS_NOT_FILES = {"read_sql", "read_sql_query", "read_sql_table", "read_clipboard", "read_gbq"}
+# Keyword names pandas readers use for their path argument.
+PANDAS_PATH_KWARGS = ("filepath_or_buffer", "path_or_buf", "path_or_buffer", "path", "io")
+
+
+class ReadTracker:
+    """Records the files a running cell reads, for `done.reads`."""
+
+    def __init__(self, kernel):
+        self.kernel = kernel
+        self.paths = {}  # an ordered set
+        self.importing = 0  # depth of `import` statements in progress
+        prefixes = {sys.prefix, sys.base_prefix, sys.exec_prefix, sys.base_exec_prefix}
+        installed = tuple(os.path.join(os.path.abspath(p), "") for p in prefixes if p)
+        # Kernel interfaces libraries read for CPU counts and the like: never data.
+        self.ignored = installed + ("/proc/", "/sys/", "/dev/")
+
+    def install(self):
+        real_open = io.open
+
+        @functools.wraps(real_open)
+        def tracked_open(file, mode="r", *args, **kwargs):
+            handle = real_open(file, mode, *args, **kwargs)
+            if isinstance(mode, str) and "r" in mode:
+                self.record(file)
+            return handle
+
+        # pathlib calls io.open, cells call the builtin; they are the same function.
+        builtins.open = io.open = tracked_open
+
+        real_import = builtins.__import__
+
+        def tracked_import(name, globals=None, locals=None, fromlist=(), level=0):
+            self.importing += 1
+            try:
+                module = real_import(name, globals, locals, fromlist, level)
+            finally:
+                self.importing -= 1
+            if level == 0 and name.partition(".")[0] == "pandas":
+                self.wrap_pandas()
+            return module
+
+        builtins.__import__ = tracked_import
+
+    def wrap_pandas(self):
+        """Wrap pandas' top-level read_* functions, once each. Safe to call
+        again, e.g. while pandas is still importing itself."""
+        try:
+            pd = sys.modules.get("pandas")
+            if pd is None:
+                return
+            for name, func in list(vars(pd).items()):
+                if name.startswith("read_") and name not in PANDAS_NOT_FILES and callable(func) \
+                        and not getattr(func, "_nb_tracked", False):
+                    setattr(pd, name, self.wrap_reader(func))
+        except Exception:
+            pass  # tracking must never break a cell or an import
+
+    def wrap_reader(self, func):
+        @functools.wraps(func)
+        def tracked(*args, **kwargs):
+            result = func(*args, **kwargs)
+            source = args[0] if args else next((kwargs[k] for k in PANDAS_PATH_KWARGS if k in kwargs), None)
+            if source is not None:
+                self.record(source)
+            return result
+
+        tracked._nb_tracked = True
+        return tracked
+
+    def record(self, file):
+        """Remember a path read during a run. Anything else (a file descriptor,
+        a buffer, a URL, a path that doesn't exist, a read during an import or
+        under the Python installation, a read from a thread after the run
+        ended) is ignored."""
+        if self.kernel.exec_id is None or self.importing or isinstance(file, int):
+            return
+        try:
+            path = os.fspath(file)
+            if isinstance(path, bytes):
+                path = os.fsdecode(path)
+            path = os.path.abspath(path)
+            if os.path.exists(path) and not path.startswith(self.ignored):
+                self.paths[path] = None
+        except Exception:
+            pass
+
+    def take(self):
+        paths = list(self.paths)
+        self.paths.clear()
+        return paths
+
+
 class Kernel:
     def __init__(self, chan, blobs):
         self.chan = chan
@@ -124,10 +228,12 @@ class Kernel:
         self.cells = 0
         # name -> (id, type, summary) as last reported in `vars`.
         self.reported = {}
+        self.reads = ReadTracker(self)
 
     def serve(self):
         sys.stdout = StreamWriter(self, "stdout")
         sys.stderr = StreamWriter(self, "stderr")
+        self.reads.install()
         for line in self.chan.rx:
             if not line.strip():
                 continue
@@ -176,6 +282,8 @@ class Kernel:
             self.chan.send({"type": "done", "exec_id": exec_id, "status": "error", "reads": []})
             return
         self.exec_id = exec_id
+        self.reads.take()  # start the run with an empty list
+        self.reads.wrap_pandas()  # in case pandas came in without an import statement
         status = "ok"
         try:
             try:
@@ -203,7 +311,7 @@ class Kernel:
         finally:
             flush_streams()
             self.exec_id = None
-            self.chan.send({"type": "done", "exec_id": exec_id, "status": status, "reads": []})
+            self.chan.send({"type": "done", "exec_id": exec_id, "status": status, "reads": self.reads.take()})
 
     def run(self, code):
         """Run a cell in the shared namespace. Returns the last expression's value, else None."""

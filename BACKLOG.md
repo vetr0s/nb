@@ -58,7 +58,7 @@ names its acceptance criterion. Spec details are in `docs/brief.md`.
   Accept: unittest with a fake object for each repr; matplotlib test skipped when absent.
 - [x] **Kernel vars.** After each run send `vars {name, type, summary}` for new or changed
   globals, with short summaries (shape, len, dtype). deps: kernel execute. Accept: unittest.
-- [ ] **Kernel file reads.** Wrap `open` and pandas `read_*`, report paths read in `done`.
+- [x] **Kernel file reads.** Wrap `open` and pandas `read_*`, report paths read in `done`.
   deps: kernel execute. Accept: unittest.
 - [ ] **Interrupt and restart.** SIGINT raises KeyboardInterrupt in the running cell and
   the kernel keeps its state; restart respawns. deps: kernel execute. Accept: test.

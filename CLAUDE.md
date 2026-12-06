@@ -168,6 +168,8 @@ Append one line per significant decision: date, decision, why.
   exact hash, then bigram similarity >= 0.5, then same gap by position.
 - 2026-12-06: The kernel writes blobs to `$NB_BLOB_DIR` (default `.nb/blobs` in its
   start dir) and forces Agg. Text over 256 KiB also goes to a blob.
+- 2026-12-06: `done.reads` skips reads made during imports and under sys.prefix,
+  /proc, /sys, /dev: config and fonts aren't data and must not mark cells stale.
 
 ## Open questions
 

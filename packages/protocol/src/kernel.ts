@@ -97,7 +97,10 @@ export interface ErrorMessage {
 
 export type RunStatus = "ok" | "error" | "interrupted";
 
-/** Ends every run. `reads` lists the file paths the cell opened. */
+/**
+ * Ends every run. `reads` lists, once each and as absolute paths, the existing
+ * files the cell read (not those read while importing or inside Python's install).
+ */
 export interface DoneMessage {
   readonly type: "done";
   readonly exec_id: ExecId;

@@ -553,5 +553,104 @@ class Vars(KernelTest):
         self.assertEqual(got, {"df": ("DataFrame", "2×2"), "s": ("Series", "2 float64")})
 
 
+class FileReads(KernelTest):
+    def setUp(self):
+        super().setUp()
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.dir = Path(tmp.name).resolve()
+        for name in ("a.txt", "b.csv"):
+            (self.dir / name).write_text("x,y\n1,2\n")
+        self.execute(f"import os\nos.chdir({str(self.dir)!r})", "setup")
+
+    def reads(self, code, exec_id="e1"):
+        msgs = self.execute(code, exec_id)
+        self.assertEqual(msgs[-1]["type"], "done")
+        return msgs[-1]["reads"]
+
+    def path(self, name):
+        return str(self.dir / name)
+
+    def test_open_for_reading_is_recorded_by_absolute_path(self):
+        reads = self.reads("open('a.txt').read()\nopen('b.csv', 'rb').close()")
+        self.assertEqual(reads, [self.path("a.txt"), self.path("b.csv")])
+
+    def test_each_path_once_and_reset_per_run(self):
+        self.assertEqual(self.reads("for _ in range(3): open('a.txt').close()"), [self.path("a.txt")])
+        self.assertEqual(self.reads("x = 1", "e2"), [])
+
+    def test_writes_fds_and_missing_files_are_not_reads(self):
+        reads = self.reads(
+            "open('new.txt', 'w').close()\n"
+            "open('a.txt', 'a').close()\n"
+            "fd = os.open('a.txt', os.O_RDONLY)\n"
+            "open(fd).close()\n"
+            "try:\n"
+            "    open('missing.txt')\n"
+            "except FileNotFoundError:\n"
+            "    pass")
+        self.assertEqual(reads, [])
+
+    def test_pathlib_and_bytes_paths(self):
+        reads = self.reads("import pathlib\npathlib.Path('a.txt').read_text()\nopen(b'b.csv').close()")
+        self.assertEqual(reads, [self.path("a.txt"), self.path("b.csv")])
+
+    def test_reads_in_a_failing_run_are_still_reported(self):
+        msgs = self.execute("open('a.txt').close()\n1 / 0")
+        self.assertEqual(msgs[-1]["status"], "error")
+        self.assertEqual(msgs[-1]["reads"], [self.path("a.txt")])
+
+    def test_open_still_looks_like_open(self):
+        msgs = self.execute("open.__name__, open is __import__('io').open")
+        self.assertEqual(msgs[0]["data"][-1]["text"], "('open', True)")
+
+    def fake_pandas(self):
+        # A stand-in whose readers never open the file, so only the wrapper can record it.
+        self.execute(
+            "import sys, types\n"
+            "fake = types.ModuleType('pandas')\n"
+            "def read_csv(filepath_or_buffer, **kw): return 'frame'\n"
+            "def read_parquet(path, **kw): return 'frame'\n"
+            "def read_sql(sql, con): return 'frame'\n"
+            "fake.read_csv, fake.read_parquet, fake.read_sql = read_csv, read_parquet, read_sql\n"
+            "sys.modules['pandas'] = fake", "fake")
+
+    def test_pandas_readers_are_recorded(self):
+        self.fake_pandas()
+        reads = self.reads(
+            "import pandas as pd\n"
+            "pd.read_csv('b.csv')\n"
+            "pd.read_parquet(path='a.txt')\n"
+            "pd.read_csv('https://example.com/x.csv')\n"
+            "pd.read_sql('a.txt', None)")
+        self.assertEqual(reads, [self.path("b.csv"), self.path("a.txt")])
+
+    def test_from_import_and_importlib_get_wrapped_readers(self):
+        self.fake_pandas()
+        self.assertEqual(self.reads("from pandas import read_csv\nread_csv('b.csv')"), [self.path("b.csv")])
+        reads = self.reads("import importlib\nimportlib.import_module('pandas').read_parquet('a.txt')", "e2")
+        self.assertEqual(reads, [self.path("a.txt")])
+
+    def test_wrapped_readers_keep_their_name_and_are_wrapped_once(self):
+        self.fake_pandas()
+        msgs = self.execute("import pandas\nimport pandas\npandas.read_csv.__name__, pandas.read_csv.__wrapped__.__name__")
+        self.assertEqual(msgs[0]["data"][-1]["text"], "('read_csv', 'read_csv')")
+
+    def test_reads_during_an_import_and_inside_python_are_left_out(self):
+        (self.dir / "loader.py").write_text("open('a.txt').close()\n")
+        reads = self.reads(
+            "import sys\n"
+            "sys.path.insert(0, '.')\n"
+            "import loader\n"
+            "import os.path\n"
+            "open(os.__file__).close()\n"
+            "if os.path.exists('/proc/self/status'): open('/proc/self/status').close()")
+        self.assertEqual(reads, [])
+
+    @unittest.skipUnless(importlib.util.find_spec("pandas"), "pandas is not installed")
+    def test_real_pandas_read_csv(self):
+        self.assertEqual(self.reads("import pandas as pd\ndf = pd.read_csv('b.csv')"), [self.path("b.csv")])
+
+
 if __name__ == "__main__":
     unittest.main()

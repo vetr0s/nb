@@ -27,6 +27,38 @@ Labels and comments are used instead of GitHub's approve or request-changes
 reviews, because GitHub doesn't let an account review its own PR, and both
 tasks act as you.
 
+## GitHub access: REST only
+
+GitHub's GraphQL API is blocked in Claude Code cloud sessions, so `gh pr list`,
+`gh pr create`, `gh pr edit`, `gh pr view` and `gh label list` fail with HTTP 403.
+Use `gh api` with REST paths instead (`R=repos/vetr0s/nb`):
+
+```sh
+R=repos/vetr0s/nb
+# open PRs with their labels
+gh api "$R/pulls?state=open&per_page=100" --jq '.[] | {number, title, head: .head.ref, labels: [.labels[].name]}'
+# one PR / its changed files
+gh api $R/pulls/<n>
+gh api "$R/pulls/<n>/files?per_page=100" --jq '.[].filename'
+# open a PR (prints its number), then label it
+gh api $R/pulls -f title='<t>' -f head='<branch>' -f base=main -F body=@body.md --jq .number
+gh api $R/issues/<n>/labels -f 'labels[]=loop' -f 'labels[]=loop:needs-review'
+# remove a label
+gh api -X DELETE $R/issues/<n>/labels/loop:needs-review
+# PR conversation comments: post / read
+gh api $R/issues/<n>/comments -F body=@comment.md
+gh api "$R/issues/<n>/comments?per_page=100" --jq '.[] | {user: .user.login, created_at, body}'
+# inline review comments: post / read
+gh api $R/pulls/<n>/comments -f body='<text>' -f commit_id=<head sha> -f path=<file> -F line=<n> -f side=RIGHT
+gh api "$R/pulls/<n>/comments?per_page=100"
+# create a missing label
+gh api $R/labels -f name='<name>'
+```
+
+Write long bodies to a file and pass them with `-F body=@file.md`.
+Push branches with `git push -u origin <branch>`. Check out a PR branch with
+`git fetch --depth=50 origin <branch> && git checkout -B <branch> FETCH_HEAD`.
+
 ## Limits
 
 - **One backlog task per implementer run.**
@@ -42,10 +74,11 @@ tasks act as you.
 ```
 You are the implementer for the nb repo. Do ONE unit of work, then stop.
 
-Read CLAUDE.md and BACKLOG.md first and follow them.
+Read CLAUDE.md and BACKLOG.md first and follow them. Use only the REST
+commands in the "GitHub access" section of docs/LOOP.md (no gh pr / gh label).
 
-1. Fix requested changes first. List open PRs with label
-   `loop:changes-requested` (gh pr list --label loop:changes-requested). If there is one:
+1. Fix requested changes first. List open PRs and find one labeled
+   `loop:changes-requested`. If there is one:
    check out its branch, read every review comment since the last push, fix each
    BLOCKING item, run `bun run typecheck`, `bun test` and the kernel tests until they
    pass, push, replace the label with `loop:needs-review`, and reply to the review
@@ -64,7 +97,8 @@ Read CLAUDE.md and BACKLOG.md first and follow them.
    against main, giving it the backlog item and its acceptance criterion. Fix
    every BLOCKING item it reports, then run it again, up to 3 times in total.
 
-5. Open a PR to main with labels `loop` and `loop:needs-review`. Title: the backlog item.
+5. Push the branch, open a PR to main, then add labels `loop` and `loop:needs-review`
+   (two REST calls: create the PR, then add labels). Title: the backlog item.
    Body: the acceptance criterion, how it was verified (commands + results), the
    reviewer's final verdict, and any follow-ups you added to BACKLOG.md.
 
@@ -83,8 +117,12 @@ Trigger: **Pull request**, actions **opened** and **synchronize** only (not
 You are the independent reviewer for a PR in the nb repo. You review; you never
 edit code, push, approve or merge.
 
-1. Identify the PR that triggered this run and check out its head. Read CLAUDE.md,
-   DESIGN.md and the BACKLOG.md item named in the PR title/body.
+0. Use only the REST commands in the "GitHub access" section of docs/LOOP.md
+   (no gh pr / gh label). Pick the PR to review: the one whose event started this
+   run; if there is none, every open PR labeled `loop:needs-review`, one after
+   another. If no PR qualifies, stop.
+1. Check out the PR's head. Read CLAUDE.md, DESIGN.md and the BACKLOG.md item
+   named in the PR title/body.
 2. Ignore the PR description's claims; verify everything yourself. Run
    `bun run typecheck`, `bun test` and `python -m unittest discover kernel`.
 3. Review the full diff against main using the checklist and output format in

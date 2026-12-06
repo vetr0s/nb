@@ -63,7 +63,8 @@ function markerLine(cell: Cell): string {
   return [head, ...cell.attrs.map(formatAttr)].join(" ");
 }
 
-function addMarkdownPrefix(source: string): string {
+/** Comment out markdown lines: `# ` before each line, `#` for an empty one. */
+export function addMarkdownPrefix(source: string): string {
   const lines = source.split("\n");
   return lines
     .map((line, i) => {

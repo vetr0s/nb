@@ -12,3 +12,5 @@ export type { Notebook } from "./serialize.ts";
 export { serialize } from "./serialize.ts";
 export type { CellMatch, MatchCell } from "./match.ts";
 export { SIMILAR, matchCells, similarity } from "./match.ts";
+export type { ExportPyOptions } from "./export.ts";
+export { exportPy } from "./export.ts";

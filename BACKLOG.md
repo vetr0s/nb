@@ -244,3 +244,9 @@ names its acceptance criterion. Spec details are in `docs/brief.md`.
 - [ ] **Replay from SQLite.** `Session.lastRun` keeps the latest outputs in
   memory and replays stale `vars` after a restart. Rebuild the replay from
   SQLite and drop old vars after a restart or crash. deps: sessions. Accept: test (#83).
+- [ ] **Durable saves.** fsync the temp file and folder around the rename, and
+  resolve a symlinked notebook with `realpath` so saving keeps the link.
+  deps: atomic save and watcher. Accept: test (#85).
+- [ ] **Event-driven watcher tests.** Replace the fixed 300 ms waits in
+  `file.test.ts` with waits for the expected event plus a timeout.
+  deps: atomic save and watcher. Accept: tests (#87).

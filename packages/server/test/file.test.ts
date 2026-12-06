@@ -51,6 +51,42 @@ describe("NotebookFile", () => {
     expect(changes).toEqual([]);
   });
 
+  test("fast back-to-back saves are never reported as outside edits", async () => {
+    const { path, file, changes } = setup();
+    await file.read();
+    file.watch((text) => changes.push(text));
+    for (let i = 0; i < 30; i++) {
+      void file.save(`v${i}\n`);
+      await Bun.sleep(i % 4 === 0 ? 0 : (i * 7) % 60);
+    }
+    await file.save("last\n");
+    await settle();
+    expect(changes).toEqual([]);
+    expect(readFileSync(path, "utf8")).toBe("last\n");
+  });
+
+  test("an outside write after our saves is still reported", async () => {
+    const { path, file, changes } = setup();
+    await file.read();
+    file.watch((text) => changes.push(text));
+    for (let i = 0; i < 5; i++) await file.save(`v${i}\n`);
+    writeFileSync(path, "theirs\n");
+    await settle();
+    expect(changes).toEqual(["theirs\n"]);
+  });
+
+  test("a failed save keeps the old known content", async () => {
+    const { dir, path, file, changes } = setup();
+    await file.read();
+    file.watch((text) => changes.push(text));
+    const broken = new NotebookFile(join(dir, "missing-dir", "x.nb.py"));
+    await expect(broken.save("x\n")).rejects.toThrow();
+    // The original file is untouched and an outside write is still noticed.
+    writeFileSync(path, "theirs\n");
+    await settle();
+    expect(changes).toEqual(["theirs\n"]);
+  });
+
   test("the watcher reports another program's write", async () => {
     const { path, file, changes } = setup();
     await file.read();

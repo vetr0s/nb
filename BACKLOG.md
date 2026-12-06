@@ -22,7 +22,7 @@ names its acceptance criterion. Spec details are in `docs/brief.md`.
 - [x] **Marker parse.** Parse `# %%` [`[md]`] then `key=value` pairs (quoted or bare) and
   bare flags. Known keys: `pin`, `name`, `hide`, `skip`. deps: cell model.
   Accept: table tests cover each form, quoting, unknown keys and malformed markers.
-- [ ] **Parse file.** Split text into cells; text before the first marker becomes a
+- [x] **Parse file.** Split text into cells; text before the first marker becomes a
   leading cell; markdown cells strip the `# ` prefix. deps: marker parse.
   Accept: tests for leading text, empty cells, trailing newline variants, CRLF.
 - [ ] **Serialize.** Inverse of parse. deps: parse file.

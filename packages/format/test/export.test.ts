@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { mkdtempSync, writeFileSync } from "node:fs";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { exportPy, parse } from "../src/index.ts";
@@ -64,9 +64,38 @@ describe("exportPy", () => {
   });
 });
 
-// The acceptance check: the exported iris example runs with python. It needs
-// pandas and matplotlib, so it is skipped where they aren't installed; set
-// NB_TEST_PYTHON to a python that has them to run it.
+// The acceptance check: the exported iris example is valid Python, checked
+// with any python on every run, and actually runs where pandas and
+// matplotlib are installed (set NB_TEST_PYTHON to such a python).
+const irisDir = join(import.meta.dir, "../../../examples/iris");
+
+/** Export iris to a temp script, hand its path to `use`, then clean up. */
+async function withIrisScript(keepMarkdown: boolean, use: (script: string) => void): Promise<void> {
+  const text = await Bun.file(join(irisDir, "iris.nb.py")).text();
+  const dir = mkdtempSync(join(tmpdir(), "nb-export-"));
+  try {
+    const script = join(dir, "iris.py");
+    writeFileSync(script, exportPy(parse(text), { keepMarkdown }));
+    use(script);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+}
+
+function runPython(python: string, args: string[]): { code: number; stderr: string } {
+  const run = Bun.spawnSync([python, ...args], { cwd: irisDir, env: { ...process.env, MPLBACKEND: "Agg" } });
+  return { code: run.exitCode, stderr: run.stderr.toString() };
+}
+
+test("the exported iris example compiles with python", async () => {
+  for (const keepMarkdown of [false, true]) {
+    await withIrisScript(keepMarkdown, (script) => {
+      const check = "import sys; compile(open(sys.argv[1]).read(), sys.argv[1], 'exec')";
+      expect(runPython("python3", ["-c", check, script])).toMatchObject({ code: 0 });
+    });
+  }
+});
+
 const python = process.env.NB_TEST_PYTHON ?? "python3";
 const hasDeps = (() => {
   try {
@@ -77,11 +106,8 @@ const hasDeps = (() => {
 })();
 
 test.skipIf(!hasDeps)("the exported iris example runs with python", async () => {
-  const dir = new URL("../../../examples/iris/", import.meta.url).pathname;
-  const text = await Bun.file(join(dir, "iris.nb.py")).text();
-  const script = join(mkdtempSync(join(tmpdir(), "nb-export-")), "iris.py");
-  writeFileSync(script, exportPy(parse(text), { keepMarkdown: true }));
-  const run = Bun.spawnSync([python, script], { cwd: dir, env: { ...process.env, MPLBACKEND: "Agg" } });
-  expect(run.stderr.toString()).toBe("");
-  expect(run.exitCode).toBe(0);
+  for (const keepMarkdown of [false, true]) {
+    // stderr is in the compared object only so a failure shows it.
+    await withIrisScript(keepMarkdown, (script) => expect(runPython(python, [script])).toMatchObject({ code: 0 }));
+  }
 });

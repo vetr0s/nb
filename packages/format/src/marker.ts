@@ -1,0 +1,169 @@
+// Parse one `# %%` marker line into a cell kind and its attributes.
+//
+// Grammar (docs/brief.md, "Marker grammar"):
+//   marker  = "# %%" [ws "[md]"] { ws attr } [ws]
+//   attr    = key [ "=" value ]
+//   key     = letter or "_", then letters, digits, "_" or "-"
+//   value   = quoted | bare
+//   quoted  = '"' ... '"' | "'" ... "'"   (backslash escapes the quote or a backslash)
+//   bare    = one or more characters other than whitespace and quotes
+//
+// The marker must start at column 0 and `# %%` must be followed by whitespace
+// or the end of the line. Anything else (`#%%`, `# %%%`, an indented `# %%`)
+// is an ordinary comment, so this returns null for it.
+
+import { isKnownKey, type CellKind, type KnownKey, type MarkerAttr } from "./cell.ts";
+
+export interface ParsedMarker {
+  readonly ok: true;
+  readonly kind: CellKind;
+  readonly attrs: readonly MarkerAttr[];
+}
+
+/**
+ * A line that is a marker but whose tail can't be read. `column` is the
+ * 0-based offset in the line where the problem starts. `message` says what is
+ * wrong and how to fix it, for showing to the user.
+ */
+export interface MarkerError {
+  readonly ok: false;
+  readonly column: number;
+  readonly message: string;
+}
+
+export type MarkerResult = ParsedMarker | MarkerError;
+
+const PREFIX = "# %%";
+const MD_TAG = "[md]";
+const KEY_RE = /^[A-Za-z_][A-Za-z0-9_-]*/;
+const WS_RE = /[ \t\r\n\f\v]/;
+
+/** Whether a known key takes a value (`pin`, `name`) or is a bare flag (`hide`, `skip`). */
+const KNOWN_SHAPE: Record<KnownKey, "value" | "flag"> = {
+  pin: "value",
+  name: "value",
+  hide: "flag",
+  skip: "flag",
+};
+
+/** True when the line opens a cell. Malformed markers still count. */
+export function isMarkerLine(line: string): boolean {
+  return line.startsWith(PREFIX) && (line.length === PREFIX.length || isWs(line[PREFIX.length]));
+}
+
+/**
+ * Parse a single line (without its line ending). Returns null when the line is
+ * not a marker, a `ParsedMarker` when it is, and a `MarkerError` when it is a
+ * marker whose attributes can't be read.
+ */
+export function parseMarker(line: string): MarkerResult | null {
+  if (!isMarkerLine(line)) return null;
+
+  let i = skipWs(line, PREFIX.length);
+  let kind: CellKind = "code";
+  if (line.startsWith("[", i)) {
+    if (!line.startsWith(MD_TAG, i) || !atTokenEnd(line, i + MD_TAG.length)) {
+      const tag = line.slice(i, tokenEnd(line, i));
+      return fail(i, `Unknown cell type "${tag}" in marker. Use "[md]" for markdown, or remove it for code.`);
+    }
+    kind = "md";
+    i = skipWs(line, i + MD_TAG.length);
+  }
+
+  const attrs: MarkerAttr[] = [];
+  while (i < line.length) {
+    const attr = readAttr(line, i);
+    if (!attr.ok) return attr;
+    attrs.push(attr.attr);
+    i = skipWs(line, attr.end);
+  }
+  return { ok: true, kind, attrs };
+}
+
+type AttrRead = { ok: true; attr: MarkerAttr; end: number } | MarkerError;
+
+function readAttr(line: string, start: number): AttrRead {
+  const key = KEY_RE.exec(line.slice(start))?.[0];
+  if (key === undefined) {
+    const token = line.slice(start, tokenEnd(line, start));
+    return fail(start, `"${token}" is not a valid marker attribute. Write key=value or a bare flag, with a key made of letters, digits, "_" or "-".`);
+  }
+  let i = start + key.length;
+  let value: string | null = null;
+
+  if (line[i] === "=") {
+    i += 1;
+    const quote = line[i];
+    if (quote === '"' || quote === "'") {
+      const read = readQuoted(line, i, quote);
+      if (read === null) {
+        return fail(i, `Unclosed ${quote} in the value of "${key}". Add the closing quote.`);
+      }
+      value = read.value;
+      i = read.end;
+    } else {
+      const end = tokenEnd(line, i);
+      value = line.slice(i, end);
+      if (value === "") {
+        return fail(start, `"${key}=" has no value. Give it a value, quote an empty one (${key}=""), or drop the "=".`);
+      }
+      const q = value.search(/["']/);
+      if (q !== -1) {
+        return fail(i + q, `Stray quote in the value of "${key}". Quote the whole value, e.g. ${key}="...".`);
+      }
+      i = end;
+    }
+  }
+
+  if (!atTokenEnd(line, i)) {
+    return fail(i, `Unexpected "${line[i]}" after "${line.slice(start, i)}". Separate marker attributes with spaces.`);
+  }
+
+  const shape = isKnownKey(key) ? KNOWN_SHAPE[key] : undefined;
+  if (shape === "value" && (value === null || value === "")) {
+    return fail(start, `"${key}" needs a value, e.g. ${key}="...".`);
+  }
+  if (shape === "flag" && value !== null) {
+    return fail(start, `"${key}" is a flag and takes no value. Write just "${key}".`);
+  }
+  return { ok: true, attr: { key, value, raw: line.slice(start, i) }, end: i };
+}
+
+/** Read a quoted value starting at the opening quote. Null if it never closes. */
+function readQuoted(line: string, open: number, quote: string): { value: string; end: number } | null {
+  let value = "";
+  for (let i = open + 1; i < line.length; i++) {
+    const c = line[i];
+    if (c === quote) return { value, end: i + 1 };
+    const next = line[i + 1];
+    if (c === "\\" && (next === quote || next === "\\")) {
+      value += next;
+      i += 1;
+    } else {
+      value += c;
+    }
+  }
+  return null;
+}
+
+function isWs(c: string | undefined): boolean {
+  return c !== undefined && WS_RE.test(c);
+}
+
+function skipWs(line: string, i: number): number {
+  while (isWs(line[i])) i++;
+  return i;
+}
+
+function atTokenEnd(line: string, i: number): boolean {
+  return i >= line.length || isWs(line[i]);
+}
+
+function tokenEnd(line: string, i: number): number {
+  while (i < line.length && !isWs(line[i])) i++;
+  return i;
+}
+
+function fail(column: number, message: string): MarkerError {
+  return { ok: false, column, message };
+}

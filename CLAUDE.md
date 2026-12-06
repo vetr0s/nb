@@ -133,6 +133,9 @@ Append one line per significant decision: date, decision, why.
   no review note is lost when a PR merges.
 - 2026-12-06: Vite 8 compiles Preact JSX through its built-in oxc options, so
   no `@preact/preset-vite` dependency.
+- 2026-12-06: A marker is `# %%` at column 0 followed by whitespace or end of line
+  (`#%%`, `# %%%` are comments). `pin`/`name` need a value, `hide`/`skip` take
+  none; a bad marker tail is reported as an error with a column, not dropped.
 
 ## Open questions
 

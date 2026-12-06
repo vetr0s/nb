@@ -240,7 +240,8 @@ describe("property: generated notebooks", () => {
         if (count === 1 && text === "") text = "x\n"; // an empty file has no cells
         cells.push({ kind: "code", source: text, attrs: [], hasMarker: false });
       } else if (roll < 0.3) {
-        cells.push({ kind: "md", source: source(random, mdLines, last), attrs: attrs(random), hasMarker: true });
+        const md: Cell = { kind: "md", source: source(random, mdLines, last), attrs: attrs(random), hasMarker: true };
+        cells.push(random() < 0.3 ? { ...md, mdTag: "[markdown]" } : md);
       } else if (roll < 0.35) {
         const marker = pick(random, invalidMarkers);
         cells.push({ kind: "code", source: source(random, codeLines, last), attrs: [], hasMarker: true, invalidMarker: marker });
@@ -268,7 +269,8 @@ describe("property: generated notebooks", () => {
         attrs: cell.attrs.map((a) => ({ key: a.key, value: a.value, raw: formatAttr(a) })),
         hasMarker: cell.hasMarker,
       };
-      return cell.invalidMarker === undefined ? out : { ...out, invalidMarker: cell.invalidMarker };
+      if (cell.invalidMarker !== undefined) return { ...out, invalidMarker: cell.invalidMarker };
+      return cell.kind === "md" && cell.mdTag !== undefined ? { ...out, mdTag: cell.mdTag } : out;
     });
   }
 

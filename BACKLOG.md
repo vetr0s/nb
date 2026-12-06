@@ -193,3 +193,10 @@ names its acceptance criterion. Spec details are in `docs/brief.md`.
   (decided in #41). deps: none. Accept: decisions log line (#43).
 - [ ] **Prune CLAUDE.md.** Bring it back under ~170 lines, e.g. by merging the
   format decision entries. deps: none. Accept: line count (#44).
+- [ ] **Jupytext titles and options.** `# %% Intro [markdown]` and
+  `# %% [markdown] tags=["a"]` make an invalid marker, so the cell opens as
+  code. Decide whether to keep titles and `[...]`/`{...}` options as raw text so
+  these cells stay markdown. deps: Jupytext markdown alias. Accept: test (#46).
+- [ ] **Titles that look like flags.** `# %% skip setup` silently sets `skip`.
+  Warn about unknown bare flags next to known ones, or read a run of unknown
+  bare words as a title. deps: Jupytext markdown alias. Accept: test (#47).

@@ -19,7 +19,7 @@ names its acceptance criterion. Spec details are in `docs/brief.md`.
 - [x] **Cell model.** `Cell` type: kind (code, md), source, marker attributes as an
   ordered list preserving unknown keys and original spelling. deps: none.
   Accept: types exported and used by the parser tests.
-- [ ] **Marker parse.** Parse `# %%` [`[md]`] then `key=value` pairs (quoted or bare) and
+- [x] **Marker parse.** Parse `# %%` [`[md]`] then `key=value` pairs (quoted or bare) and
   bare flags. Known keys: `pin`, `name`, `hide`, `skip`. deps: cell model.
   Accept: table tests cover each form, quoting, unknown keys and malformed markers.
 - [ ] **Parse file.** Split text into cells; text before the first marker becomes a
@@ -28,6 +28,11 @@ names its acceptance criterion. Spec details are in `docs/brief.md`.
 - [ ] **Serialize.** Inverse of parse. deps: parse file.
   Accept: `serialize(parse(t)) === t` for every fixture nb writes, and a property
   test over generated notebooks.
+- [ ] **Jupytext markdown alias.** Accept `# %% [markdown]` as an alias for `[md]`
+  (docs/brief.md, file format). A cell keeps the spelling it was read with;
+  new cells use `[md]`. deps: marker parse; serialize for the round-trip part.
+  Accept: marker tests for `[markdown]` with and without attributes, and a
+  Jupytext-style fixture that round-trips byte for byte. Closes #10.
 - [ ] **Plain .py.** A file with no markers loads as one code cell and round-trips.
   deps: parse file. Accept: test.
 - [ ] **Cell matching.** Match new cells to old ones: exact content-hash pass, then the
@@ -149,10 +154,3 @@ names its acceptance criterion. Spec details are in `docs/brief.md`.
 - [ ] `nb out <file> <cell> > fig.png` and `nb cp <cell>`.
 - [ ] Data file previews in the Files tab with "load in new cell".
 - [ ] Precise downstream marking from `ast` name analysis.
-
-## Review follow-ups
-
-- [ ] **Jupytext markdown markers.** `# %% [markdown]` is rejected today, so `.py`
-  files from Jupytext don't open cleanly. Decide whether to accept it as an alias
-  for `[md]` or offer a conversion, and log the decision. deps: marker parse.
-  Accept: the decision is logged and tested (#10).

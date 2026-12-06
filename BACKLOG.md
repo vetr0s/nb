@@ -250,3 +250,9 @@ names its acceptance criterion. Spec details are in `docs/brief.md`.
 - [ ] **Event-driven watcher tests.** Replace the fixed 300 ms waits in
   `file.test.ts` with waits for the expected event plus a timeout.
   deps: atomic save and watcher. Accept: tests (#87).
+- [ ] **One watcher check at a time.** Two `check()` calls can overlap and
+  report older text after newer. Keep one in flight plus a dirty flag.
+  deps: atomic save and watcher. Accept: test (#88).
+- [ ] **Save conflicts.** An outside edit just before a server save is dropped
+  and overwritten. Compare the disk hash with the known hash before writing
+  and report a conflict. deps: atomic save and watcher. Accept: test (#89).

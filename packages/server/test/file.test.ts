@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import { mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync, chmodSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync, chmodSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { NotebookFile } from "../src/session/file.ts";
@@ -76,15 +76,19 @@ describe("NotebookFile", () => {
   });
 
   test("a failed save keeps the old known content", async () => {
-    const { dir, path, file, changes } = setup();
+    const { path, file, changes } = setup();
     await file.read();
     file.watch((text) => changes.push(text));
-    const broken = new NotebookFile(join(dir, "missing-dir", "x.nb.py"));
-    await expect(broken.save("x\n")).rejects.toThrow();
-    // The original file is untouched and an outside write is still noticed.
-    writeFileSync(path, "theirs\n");
+    // Make this file's own save fail: a rename can't replace a non-empty folder.
+    rmSync(path);
+    mkdirSync(path);
+    writeFileSync(join(path, "inside"), "x");
+    await expect(file.save("failed\n")).rejects.toThrow();
+    rmSync(path, { recursive: true });
+    // The text that never got saved, written by someone else, is a real change.
+    writeFileSync(path, "failed\n");
     await settle();
-    expect(changes).toEqual(["theirs\n"]);
+    expect(changes).toEqual(["failed\n"]);
   });
 
   test("the watcher reports another program's write", async () => {

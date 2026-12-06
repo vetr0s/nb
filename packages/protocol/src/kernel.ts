@@ -79,8 +79,9 @@ export interface ResultMessage {
 /**
  * An exception. `exec_id` is null when the error is not tied to a run: a line
  * that isn't JSON, isn't an object, has an unknown `type` or lacks required
- * fields (`ename` is then "ProtocolError"). `complete` and `inspect` never
- * produce one: a failure there sends an empty `*_reply` with the same `req_id`.
+ * fields such as a string `exec_id` or `req_id` (`ename` is then
+ * "ProtocolError"). Otherwise a failing `complete` or `inspect` sends an empty
+ * `*_reply` with its `req_id`, never an error.
  */
 export interface ErrorMessage {
   readonly type: "error";

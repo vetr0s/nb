@@ -154,6 +154,27 @@ class CompleteAndInspect(KernelTest):
         self.assertEqual((reply["start"], reply["end"]), (3, 5))
         self.assertIn("path", reply["matches"])
 
+    def test_matches_are_bare_names(self):
+        # Matches replace code[start, end), so no "(" or trailing space is added.
+        self.execute("s = 'text'")
+        for req_id, code, expected in [("c5", "pri", "print"), ("c6", "whi", "while"), ("c7", "s.up", "upper")]:
+            self.send({"type": "complete", "req_id": req_id, "code": code, "cursor": len(code)})
+            self.assertEqual(self.recv()["matches"], [expected])
+
+    def test_private_names_only_when_asked(self):
+        self.execute("class C:\n    _hidden = 1\n    shown = 2\nc = C()")
+        self.send({"type": "complete", "req_id": "c8", "code": "c.", "cursor": 2})
+        self.assertEqual(self.recv()["matches"], ["shown"])
+        self.send({"type": "complete", "req_id": "c9", "code": "c._h", "cursor": 4})
+        self.assertEqual(self.recv()["matches"], ["_hidden"])
+
+    def test_complete_never_runs_code(self):
+        self.execute("class P:\n    @property\n    def boom(self):\n        print('ran')\n        return 'x'\np = P()")
+        self.send({"type": "complete", "req_id": "c10", "code": "p.boom.up", "cursor": 9})
+        self.assertEqual(self.recv()["type"], "complete_reply")
+        self.shutdown()
+        self.assertEqual(self.proc.stdout.read(), b"")  # the getter never ran
+
     def test_inspect_gives_signature_and_doc(self):
         self.execute("def area(w, h):\n    'Area of a rectangle.'\n    return w * h")
         self.send({"type": "inspect", "req_id": "i1", "code": "area(2, 3)", "cursor": 2})
@@ -201,6 +222,10 @@ class ProtocolErrors(KernelTest):
         self.expect_protocol_error("expected a JSON object")
         self.send({"type": "execute", "code": "1"})
         self.expect_protocol_error("execute needs")
+        self.send({"type": "complete", "code": "pri", "cursor": 3})
+        self.expect_protocol_error("complete needs a string req_id")
+        self.send({"type": "inspect", "req_id": 7, "code": "x", "cursor": 0})
+        self.expect_protocol_error("inspect needs a string req_id")
         self.send_raw("")  # blank lines are ignored
         self.assertEqual(self.execute("2")[0]["data"][0]["text"], "2")
         self.shutdown()

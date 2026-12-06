@@ -7,7 +7,9 @@ in packages/protocol. Interrupt is SIGINT; restart is a respawn.
 
 Every request gets an answer: `execute` always ends with `done`, `complete`
 and `inspect` always get their `*_reply` (empty when anything goes wrong), and
-a line that is not a valid request gets an `error` with `exec_id: null`.
+a line that is not a valid request (including one without a string `exec_id`
+or `req_id`) gets an `error` with `exec_id: null`. Completion and inspection
+never run user code.
 """
 
 import ast
@@ -15,9 +17,9 @@ import builtins
 import inspect
 import io
 import json
+import keyword
 import linecache
 import os
-import rlcompleter
 import sys
 import traceback
 
@@ -155,29 +157,34 @@ class Kernel:
     # request with its answer by req_id.
 
     def complete(self, msg):
-        req_id = msg.get("req_id")
+        req_id = self.req_id(msg)
+        if req_id is None:
+            return
         cursor = msg.get("cursor")
-        reply = {"type": "complete_reply", "req_id": req_id, "matches": [],
-                 "start": cursor if isinstance(cursor, int) else 0, "end": cursor if isinstance(cursor, int) else 0}
+        at = cursor if isinstance(cursor, int) else 0
+        reply = {"type": "complete_reply", "req_id": req_id, "matches": [], "start": at, "end": at}
         try:
             code, cursor = request_text(msg)
-            start = token_start(code, cursor)
-            token = code[start:cursor]
+            token = code[token_start(code, cursor):cursor]
             if not token:
                 raise ValueError("nothing to complete")
-            completer = rlcompleter.Completer(self.ns)
-            matches = []
-            while (match := completer.complete(token, len(matches))) is not None:
-                matches.append(match)
-            # Report only the last dotted part as the replaced range.
-            dot = token.rfind(".") + 1
-            reply.update(matches=[m[dot:] for m in matches], start=start + dot, end=cursor)
+            prefix, dot, partial = token.rpartition(".")
+            names = dir(self.lookup(prefix)) if dot else self.global_names()
+            hide_private = not partial.startswith("_")
+            matches = sorted({n for n in names if n.startswith(partial) and not (hide_private and n.startswith("_"))})
+            reply.update(matches=matches, start=cursor - len(partial), end=cursor)
         except Exception:
             pass
         self.chan.send(reply)
 
+    def global_names(self):
+        return [*self.ns, *dir(builtins), *keyword.kwlist]
+
     def inspect(self, msg):
-        reply = {"type": "inspect_reply", "req_id": msg.get("req_id"), "text": None}
+        req_id = self.req_id(msg)
+        if req_id is None:
+            return
+        reply = {"type": "inspect_reply", "req_id": req_id, "text": None}
         try:
             code, cursor = request_text(msg)
             name = code[token_start(code, cursor):token_end(code, cursor)]
@@ -185,6 +192,14 @@ class Kernel:
         except Exception:
             pass
         self.chan.send(reply)
+
+    def req_id(self, msg):
+        """The request's req_id, or None after reporting it missing (no reply could be paired)."""
+        req_id = msg.get("req_id")
+        if not isinstance(req_id, str):
+            self.protocol_error(f"{msg.get('type')} needs a string req_id")
+            return None
+        return req_id
 
     def lookup(self, dotted):
         """Resolve `a.b.c` without running user code: no eval, and static attribute

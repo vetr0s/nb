@@ -1,12 +1,14 @@
 import ast
 import json
 import os
+import signal
 import socket
 import hashlib
 import importlib.util
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 from pathlib import Path
 
@@ -672,6 +674,66 @@ class FileReads(KernelTest):
     @unittest.skipUnless(importlib.util.find_spec("pandas"), "pandas is not installed")
     def test_real_pandas_read_csv(self):
         self.assertEqual(self.reads("import pandas as pd\ndf = pd.read_csv('b.csv')"), [self.path("b.csv")])
+
+
+class Interrupt(KernelTest):
+    def start(self, code, exec_id="run"):
+        """Start a run and wait until it prints its first output."""
+        self.send({"type": "execute", "exec_id": exec_id, "code": code})
+        msg = self.recv()
+        self.assertEqual(msg["type"], "stream", msg)
+        return [msg]
+
+    def finish(self, msgs):
+        while msgs[-1]["type"] != "done":
+            msgs.append(self.recv())  # recv parses JSON: a torn line would fail here
+        return msgs
+
+    def test_sigint_interrupts_the_cell_and_keeps_state(self):
+        self.execute("x = 41")
+        msgs = self.start("import time\nprint('go')\nwhile True: time.sleep(0.01)")
+        self.proc.send_signal(signal.SIGINT)
+        msgs = self.finish(msgs)
+        errors = [m for m in msgs if m["type"] == "error"]
+        self.assertEqual([e["ename"] for e in errors], ["KeyboardInterrupt"])
+        self.assertEqual(msgs[-1]["status"], "interrupted")
+        self.assertEqual(self.execute("x + 1", "after")[0]["data"], [{"mime": "text/plain", "text": "42"}])
+
+    def test_sigint_interrupts_a_busy_loop(self):
+        msgs = self.start("print('go')\nwhile True: pass")
+        self.proc.send_signal(signal.SIGINT)
+        self.assertEqual(self.finish(msgs)[-1]["status"], "interrupted")
+
+    def test_sigint_while_idle_is_ignored(self):
+        self.execute("x = 1")
+        self.proc.send_signal(signal.SIGINT)
+        time.sleep(0.2)
+        self.assertIsNone(self.proc.poll(), "the kernel must survive an idle SIGINT")
+        msgs = self.execute("x", "after")
+        self.assertEqual(msgs[0]["data"], [{"mime": "text/plain", "text": "1"}])
+
+    def test_sigints_during_heavy_printing_never_tear_a_message(self):
+        msgs = self.start("print('go')\nwhile True:\n    print('x' * 200)")
+        for _ in range(20):
+            self.proc.send_signal(signal.SIGINT)
+            time.sleep(0.005)
+        msgs = self.finish(msgs)
+        self.assertEqual(msgs[-1]["status"], "interrupted")
+        self.assertEqual(self.execute("1 + 1", "after")[-1]["status"], "ok")
+
+    def test_threads_printing_together_never_interleave_lines(self):
+        msgs = self.execute(
+            "import threading\n"
+            "def spam(n):\n"
+            "    for _ in range(300): print(str(n) * 500)\n"
+            "threads = [threading.Thread(target=spam, args=(n,)) for n in range(4)]\n"
+            "for t in threads: t.start()\n"
+            "for t in threads: t.join()")
+        # print() writes the text and the newline separately; each write must
+        # arrive whole, as its own message.
+        texts = {m["text"] for m in msgs if m["type"] == "stream"}
+        self.assertEqual(texts, {"0" * 500, "1" * 500, "2" * 500, "3" * 500, "\n"})
+        self.assertEqual(msgs[-1]["status"], "ok")
 
 
 if __name__ == "__main__":

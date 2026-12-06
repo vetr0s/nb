@@ -72,7 +72,17 @@ export interface RunOp {
   readonly cellIds: readonly CellId[];
 }
 
-export type ClientOp = EditOp | InsertOp | MoveOp | DeleteOp | RunOp;
+/** Stop the running cell (SIGINT). The kernel keeps its state; queued runs are dropped. */
+export interface InterruptOp {
+  readonly type: "interrupt";
+}
+
+/** Replace the kernel with a fresh process. In-memory state is lost; outputs stay. */
+export interface RestartOp {
+  readonly type: "restart";
+}
+
+export type ClientOp = EditOp | InsertOp | MoveOp | DeleteOp | RunOp | InterruptOp | RestartOp;
 
 // ── server → clients ─────────────────────────────────────────────────────────
 

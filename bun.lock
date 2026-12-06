@@ -20,6 +20,9 @@
     },
     "packages/server": {
       "name": "@nb/server",
+      "dependencies": {
+        "@nb/protocol": "workspace:*",
+      },
     },
     "packages/web": {
       "name": "@nb/web",

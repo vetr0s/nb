@@ -1,0 +1,144 @@
+// One kernel process: `python kernel.py` with NDJSON on fd 3 (see
+// kernel/kernel.py and packages/protocol). The session that owns it sends
+// requests and listens for messages. Interrupt is SIGINT; restart kills the
+// process and spawns a fresh one, so all in-memory state is lost.
+
+import { spawn, type ChildProcess } from "node:child_process";
+import type { Socket } from "node:net";
+import { fileURLToPath } from "node:url";
+import type { KernelMessage, KernelRequest } from "@nb/protocol";
+
+/** kernel/kernel.py in this repository. */
+export const KERNEL_PATH = fileURLToPath(new URL("../../../../kernel/kernel.py", import.meta.url));
+
+export interface KernelOptions {
+  /** The interpreter to run, e.g. `<project>/.venv/bin/python`. */
+  readonly python: string;
+  /** Working directory of the kernel: the project folder. */
+  readonly cwd: string;
+  readonly kernelPath?: string;
+  /** Extra environment variables, e.g. NB_BLOB_DIR. */
+  readonly env?: Readonly<Record<string, string>>;
+}
+
+export type MessageListener = (message: KernelMessage) => void;
+/** Called when a process ends on its own (not through restart or shutdown). */
+export type ExitListener = (code: number | null, signal: NodeJS.Signals | null) => void;
+
+const SHUTDOWN_GRACE_MS = 2000;
+
+export class KernelProcess {
+  private child: ChildProcess;
+  private readonly messageListeners = new Set<MessageListener>();
+  private readonly exitListeners = new Set<ExitListener>();
+  /** Processes being stopped on purpose: their exit is not reported. */
+  private readonly stopping = new Set<ChildProcess>();
+
+  constructor(private readonly options: KernelOptions) {
+    this.child = this.spawn();
+  }
+
+  /** The current process id; it changes on restart. */
+  get pid(): number | undefined {
+    return this.child.pid;
+  }
+
+  onMessage(listener: MessageListener): () => void {
+    this.messageListeners.add(listener);
+    return () => this.messageListeners.delete(listener);
+  }
+
+  onExit(listener: ExitListener): () => void {
+    this.exitListeners.add(listener);
+    return () => this.exitListeners.delete(listener);
+  }
+
+  send(request: KernelRequest): void {
+    channelOf(this.child).write(`${JSON.stringify(request)}\n`);
+  }
+
+  /** Raise KeyboardInterrupt in the running cell. Ignored by an idle kernel. */
+  interrupt(): void {
+    this.child.kill("SIGINT");
+  }
+
+  /** Kill the process and start a fresh one. Messages from the old one stop. */
+  async restart(): Promise<void> {
+    await this.stop(this.child, "SIGKILL");
+    this.child = this.spawn();
+  }
+
+  /** Ask the kernel to exit, and kill it if it doesn't within a grace period. */
+  async shutdown(): Promise<void> {
+    const child = this.child;
+    if (child.exitCode !== null || child.signalCode !== null) return;
+    this.stopping.add(child);
+    const exited = waitForExit(child);
+    this.send({ type: "shutdown" });
+    const timer = setTimeout(() => child.kill("SIGKILL"), SHUTDOWN_GRACE_MS);
+    await exited;
+    clearTimeout(timer);
+  }
+
+  private spawn(): ChildProcess {
+    const child = spawn(this.options.python, [this.options.kernelPath ?? KERNEL_PATH], {
+      cwd: this.options.cwd,
+      env: { ...process.env, ...this.options.env },
+      // stdout and stderr are the user's terminal-level output (crashes,
+      // C-level prints), not protocol; fd 3 is a duplex socket.
+      stdio: ["ignore", "inherit", "inherit", "pipe"],
+    });
+    let buffered = "";
+    const channel = channelOf(child);
+    channel.setEncoding("utf8");
+    channel.on("data", (chunk: string) => {
+      if (child !== this.child) return; // a restarted-away process
+      buffered += chunk;
+      let newline = buffered.indexOf("\n");
+      while (newline !== -1) {
+        const line = buffered.slice(0, newline);
+        buffered = buffered.slice(newline + 1);
+        this.deliver(line);
+        newline = buffered.indexOf("\n");
+      }
+    });
+    channel.on("error", () => {}); // the exit event reports a dead kernel
+    child.on("exit", (code, signal) => {
+      if (child !== this.child || this.stopping.has(child)) return;
+      for (const listener of this.exitListeners) listener(code, signal);
+    });
+    return child;
+  }
+
+  private async stop(child: ChildProcess, signal: NodeJS.Signals): Promise<void> {
+    if (child.exitCode !== null || child.signalCode !== null) return;
+    this.stopping.add(child);
+    const exited = waitForExit(child);
+    child.kill(signal);
+    await exited;
+  }
+
+  private deliver(line: string): void {
+    if (line.trim() === "") return;
+    let message: KernelMessage;
+    try {
+      message = JSON.parse(line) as KernelMessage;
+    } catch {
+      return; // the kernel only writes JSON lines; anything else is not a message
+    }
+    for (const listener of this.messageListeners) listener(message);
+  }
+}
+
+function channelOf(child: ChildProcess): Socket {
+  const channel = child.stdio[3];
+  if (channel === null || channel === undefined) throw new Error("The kernel process has no fd 3 channel.");
+  return channel as Socket;
+}
+
+function waitForExit(child: ChildProcess): Promise<void> {
+  return new Promise((resolve) => {
+    if (child.exitCode !== null || child.signalCode !== null) resolve();
+    else child.once("exit", () => resolve());
+  });
+}

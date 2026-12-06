@@ -69,7 +69,7 @@ names its acceptance criterion. Spec details are in `docs/brief.md`.
   Accept: migration test and a round-trip insert per table.
 - [x] **Blob store.** Write and read `.nb/blobs/<sha256>`; same content stored once.
   deps: none. Accept: test.
-- [ ] **Sessions.** One session per open notebook owns the document, watcher, kernel and
+- [x] **Sessions.** One session per open notebook owns the document, watcher, kernel and
   clients. Clients send operations; the server applies them, last edit wins, and
   broadcasts. deps: protocol types, parse file, kernel execute. Accept: test with two fake clients.
 - [ ] **Atomic save and watcher.** Write temp file then rename. The watcher ignores writes
@@ -227,3 +227,9 @@ names its acceptance criterion. Spec details are in `docs/brief.md`.
   database, so an older violation fails a migration step and blames it.
   Compare with the violations before the step, or reword the error.
   deps: schema v1. Accept: test (#72).
+- [ ] **Blob cleanup.** Remove stale `.tmp-*` files left in `.nb/blobs` by a
+  crashed writer, and collect blobs no `output_data` row references.
+  deps: blob store, schema v1. Accept: test (#75).
+- [ ] **Skip the root-only test explicitly.** The blob permissions test returns
+  early as root; use `test.skipIf` so the report shows the skip.
+  deps: blob store. Accept: test (#76).

@@ -21,6 +21,7 @@
     "packages/server": {
       "name": "@nb/server",
       "dependencies": {
+        "@nb/format": "workspace:*",
         "@nb/protocol": "workspace:*",
       },
     },

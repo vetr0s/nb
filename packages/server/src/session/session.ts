@@ -1,0 +1,359 @@
+// One session per open notebook. It owns the document (cells with in-memory
+// ids), the kernel, the connected clients and the run queue. Clients send
+// operations; the session applies them (last edit wins, no merging) and
+// broadcasts the result to every client, the sender included. A refused
+// operation gets a `rejected` reply sent to its sender only.
+//
+// A client that joins gets a snapshot, then the kernel state, then each
+// cell's latest run replayed as runStarted / output / vars / runFinished, so a
+// second tab or `nb attach` sees the same outputs (#12).
+//
+// Runs go one at a time, in the order requested; the code is taken when the
+// run is requested. Each run is recorded in SQLite. Interrupt stops the running
+// cell and drops the queue. Restart and a kernel crash also end the running
+// cell (as interrupted / error) so every runStarted gets its runFinished;
+// runs requested during a restart wait for the new kernel (#65).
+//
+// The file on disk is not this module's concern: `text()` gives the notebook
+// to save, and the watcher (a later item) feeds external changes back in.
+import { createHash } from "node:crypto";
+import type { Database } from "bun:sqlite";
+import { parse, serialize, type Cell, type Eol } from "@nb/format";
+import type {
+  CellId,
+  CellView,
+  ClientOp,
+  KernelMessage,
+  KernelRequest,
+  KernelState,
+  Output,
+  RunStatus,
+  ServerBroadcast,
+} from "@nb/protocol";
+import { RunStore } from "./runs.ts";
+
+/** A connected client: the session only ever sends to it. */
+export interface SessionClient {
+  send(message: ServerBroadcast): void;
+}
+
+/** What the session needs from a kernel; KernelProcess provides it. */
+export interface SessionKernel {
+  send(request: KernelRequest): void;
+  onMessage(listener: (message: KernelMessage) => void): () => void;
+  onExit(listener: (code: number | null, signal: NodeJS.Signals | null, error?: string) => void): () => void;
+  interrupt(): void;
+  restart(): Promise<void>;
+}
+
+export interface SessionOptions {
+  /** Notebook path relative to the project; also its key in the database. */
+  readonly path: string;
+  /** The notebook file's text. */
+  readonly text: string;
+  readonly kernel: SessionKernel;
+  readonly db: Database;
+  readonly now?: () => number;
+}
+
+interface DocCell {
+  readonly id: CellId;
+  cell: Cell;
+}
+
+interface QueuedRun {
+  readonly cellId: CellId;
+  readonly code: string;
+  readonly hash: string;
+}
+
+interface ActiveRun extends QueuedRun {
+  readonly seq: number;
+  readonly execId: string;
+  readonly startedAt: number;
+  outputs: number;
+}
+
+/** A content hash for a cell: kind and source, so a kind change is an edit. */
+export function cellHash(cell: Pick<Cell, "kind" | "source">): string {
+  return createHash("sha256").update(`${cell.kind}\n${cell.source}`).digest("hex");
+}
+
+export class Session {
+  readonly path: string;
+  private readonly kernel: SessionKernel;
+  private readonly runs: RunStore;
+  private readonly now: () => number;
+  private readonly eol: Eol;
+  private cells: DocCell[];
+  private nextId = 1;
+  private readonly clients = new Set<SessionClient>();
+  private readonly queue: QueuedRun[] = [];
+  private active: ActiveRun | null = null;
+  private restarting = false;
+  private kernelState: KernelState = "idle";
+  private kernelMessage: string | undefined;
+  /** Each cell's latest run, as broadcasts to replay to a joining client. */
+  private readonly lastRun = new Map<CellId, ServerBroadcast[]>();
+
+  constructor(options: SessionOptions) {
+    this.path = options.path;
+    this.kernel = options.kernel;
+    this.runs = new RunStore(options.db);
+    this.now = options.now ?? Date.now;
+    const parsed = parse(options.text);
+    this.eol = parsed.eol;
+    this.cells = parsed.cells.map((cell) => ({ id: this.newId(), cell }));
+    this.runs.closeStale(this.path);
+    this.kernel.onMessage((message) => this.onKernelMessage(message));
+    this.kernel.onExit((code, signal, error) => this.onKernelExit(code, signal, error));
+  }
+
+  /** The notebook as it should be saved. */
+  text(): string {
+    return serialize({ cells: this.cells.map((c) => c.cell), eol: this.eol });
+  }
+
+  /** Cell ids in document order. */
+  cellIds(): CellId[] {
+    return this.cells.map((c) => c.id);
+  }
+
+  /** Connect a client: it gets the current state at once. Returns a function that disconnects it. */
+  join(client: SessionClient): () => void {
+    this.clients.add(client);
+    client.send({ type: "snapshot", path: this.path, cells: this.cells.map(view) });
+    client.send(this.kernelBroadcast());
+    for (const { id } of this.cells) {
+      for (const message of this.lastRun.get(id) ?? []) client.send(message);
+    }
+    return () => this.clients.delete(client);
+  }
+
+  /** Apply one operation from `from`. */
+  apply(from: SessionClient, op: ClientOp): void {
+    const problem = this.check(op);
+    if (problem !== null) {
+      from.send({ type: "rejected", op, message: problem });
+      return;
+    }
+    switch (op.type) {
+      case "edit": {
+        const target = this.find(op.cellId);
+        if (target === undefined) return;
+        target.cell = { ...target.cell, source: op.source };
+        this.broadcast({ type: "cellEdited", cellId: op.cellId, source: op.source });
+        return;
+      }
+      case "insert": {
+        const cell: DocCell = {
+          id: this.newId(),
+          cell: { kind: op.kind, source: op.source, attrs: [], hasMarker: true },
+        };
+        this.cells.splice(this.indexAfter(op.after), 0, cell);
+        this.broadcast({ type: "cellInserted", after: op.after, cell: view(cell) });
+        return;
+      }
+      case "move": {
+        const index = this.cells.findIndex((c) => c.id === op.cellId);
+        const [moved] = this.cells.splice(index, 1);
+        if (moved === undefined) return;
+        this.cells.splice(this.indexAfter(op.after), 0, moved);
+        this.broadcast({ type: "cellMoved", cellId: op.cellId, after: op.after });
+        return;
+      }
+      case "delete": {
+        this.cells = this.cells.filter((c) => c.id !== op.cellId);
+        this.removeQueued((run) => run.cellId === op.cellId);
+        this.lastRun.delete(op.cellId);
+        this.broadcast({ type: "cellDeleted", cellId: op.cellId });
+        return;
+      }
+      case "run": {
+        for (const cellId of op.cellIds) {
+          const target = this.find(cellId);
+          if (target === undefined) continue;
+          this.queue.push({ cellId, code: target.cell.source, hash: cellHash(target.cell) });
+        }
+        this.pump();
+        return;
+      }
+      case "interrupt": {
+        this.queue.length = 0;
+        if (this.active !== null) this.kernel.interrupt();
+        return;
+      }
+      case "restart": {
+        void this.restart();
+        return;
+      }
+    }
+  }
+
+  /** Why an operation can't be applied, or null when it can. */
+  private check(op: ClientOp): string | null {
+    const missing = (id: CellId): string =>
+      `Cell ${id} no longer exists; it was probably deleted by another client. Reload the notebook and try again.`;
+    switch (op.type) {
+      case "edit":
+      case "delete":
+        return this.find(op.cellId) === undefined ? missing(op.cellId) : null;
+      case "insert":
+        return op.after !== null && this.find(op.after) === undefined ? missing(op.after) : null;
+      case "move":
+        if (this.find(op.cellId) === undefined) return missing(op.cellId);
+        if (op.after === op.cellId) return "A cell can't be moved after itself. Pick another cell, or null for the top.";
+        return op.after !== null && this.find(op.after) === undefined ? missing(op.after) : null;
+      case "run": {
+        if (this.kernelState === "dead") return "The kernel isn't running. Restart it, then run the cell again.";
+        for (const id of op.cellIds) {
+          const target = this.find(id);
+          if (target === undefined) return missing(id);
+          if (target.cell.kind !== "code") return `Cell ${id} is markdown, which doesn't run. Run code cells only.`;
+        }
+        return null;
+      }
+      case "interrupt":
+      case "restart":
+        return null;
+    }
+  }
+
+  // ── runs ──────────────────────────────────────────────────────────────────
+
+  /** Start the next queued run if the kernel is free. */
+  private pump(): void {
+    if (this.active !== null || this.restarting) return;
+    const next = this.queue.shift();
+    if (next === undefined) {
+      this.setKernelState("idle");
+      return;
+    }
+    const startedAt = this.now();
+    const seq = this.runs.start(this.path, next.hash, startedAt);
+    this.active = { ...next, seq, execId: `run-${seq}`, startedAt, outputs: 0 };
+    this.kernelMessage = undefined; // a restart or crash notice is old news once a run starts
+    this.setKernelState("busy");
+    this.lastRun.set(next.cellId, []);
+    this.record(next.cellId, { type: "runStarted", cellId: next.cellId, seq });
+    this.kernel.send({ type: "execute", exec_id: this.active.execId, code: next.code });
+  }
+
+  private onKernelMessage(message: KernelMessage): void {
+    const run = this.active;
+    if (run === null || !("exec_id" in message) || message.exec_id !== run.execId) return;
+    switch (message.type) {
+      case "stream":
+        this.output(run, { kind: "stream", name: message.name, text: message.text });
+        return;
+      case "display":
+      case "result":
+        this.output(run, { kind: message.type, data: message.data });
+        return;
+      case "error":
+        this.output(run, { kind: "error", ename: message.ename, evalue: message.evalue, traceback: message.traceback });
+        return;
+      case "vars":
+        this.record(run.cellId, { type: "vars", cellId: run.cellId, vars: message.vars });
+        return;
+      case "done":
+        this.finish(run, message.status, message.reads);
+        return;
+    }
+  }
+
+  private output(run: ActiveRun, output: Output): void {
+    this.runs.addOutput(run.seq, run.outputs, output);
+    run.outputs += 1;
+    this.record(run.cellId, { type: "output", cellId: run.cellId, seq: run.seq, output });
+  }
+
+  private finish(run: ActiveRun, status: RunStatus, reads: readonly string[]): void {
+    this.runs.finish(run.seq, status, this.now() - run.startedAt);
+    this.active = null;
+    this.record(run.cellId, { type: "runFinished", cellId: run.cellId, seq: run.seq, status, reads });
+    this.pump();
+  }
+
+  private async restart(): Promise<void> {
+    if (this.restarting) return;
+    this.restarting = true;
+    this.queue.length = 0;
+    this.setKernelState("starting");
+    const run = this.active;
+    if (run !== null) this.finish(run, "interrupted", []); // its done will never come
+    try {
+      await this.kernel.restart();
+      this.kernelMessage = "The kernel was restarted, so variables and imports from earlier runs are gone.";
+    } finally {
+      this.restarting = false;
+    }
+    this.setKernelState("idle"); // tells clients the state was lost
+    this.pump(); // runs requested during the restart
+  }
+
+  private onKernelExit(code: number | null, signal: NodeJS.Signals | null, error?: string): void {
+    this.queue.length = 0;
+    const run = this.active;
+    if (run !== null) {
+      this.output(run, {
+        kind: "error",
+        ename: "KernelDied",
+        evalue: error ?? `The kernel stopped (${signal ?? `exit code ${code}`}) while this cell ran.`,
+        traceback: [],
+      });
+      this.runs.finish(run.seq, "error", this.now() - run.startedAt);
+      this.active = null;
+      this.record(run.cellId, { type: "runFinished", cellId: run.cellId, seq: run.seq, status: "error", reads: [] });
+    }
+    this.kernelMessage =
+      error ?? "The kernel stopped unexpectedly, so in-memory state was lost. Restart the kernel to run cells again.";
+    this.setKernelState("dead");
+  }
+
+  // ── helpers ───────────────────────────────────────────────────────────────
+
+  private setKernelState(state: KernelState): void {
+    if (state === this.kernelState && state !== "dead") return;
+    this.kernelState = state;
+    this.broadcast(this.kernelBroadcast());
+  }
+
+  private kernelBroadcast(): ServerBroadcast {
+    return this.kernelMessage === undefined
+      ? { type: "kernel", state: this.kernelState }
+      : { type: "kernel", state: this.kernelState, message: this.kernelMessage };
+  }
+
+  /** Broadcast and keep it as part of the cell's latest run. */
+  private record(cellId: CellId, message: ServerBroadcast): void {
+    this.lastRun.get(cellId)?.push(message);
+    this.broadcast(message);
+  }
+
+  private broadcast(message: ServerBroadcast): void {
+    for (const client of this.clients) client.send(message);
+  }
+
+  private removeQueued(drop: (run: QueuedRun) => boolean): void {
+    const kept = this.queue.filter((run) => !drop(run));
+    this.queue.splice(0, this.queue.length, ...kept);
+  }
+
+  private find(id: CellId): DocCell | undefined {
+    return this.cells.find((c) => c.id === id);
+  }
+
+  /** The index a cell placed after `after` (null: the top) goes to. */
+  private indexAfter(after: CellId | null): number {
+    return after === null ? 0 : this.cells.findIndex((c) => c.id === after) + 1;
+  }
+
+  private newId(): CellId {
+    return `c${this.nextId++}`;
+  }
+}
+
+function view({ id, cell }: DocCell): CellView {
+  return { id, kind: cell.kind, source: cell.source, attrs: cell.attrs.map((a) => ({ key: a.key, value: a.value })) };
+}

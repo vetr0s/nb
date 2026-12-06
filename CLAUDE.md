@@ -175,6 +175,8 @@ Append one line per significant decision: date, decision, why.
 - 2026-12-06: Schema v1 tables are STRICT; display/result data is relational
   (`output_data`, text or blob hash), never JSON; `runs.seq` is AUTOINCREMENT.
   Migrations run with foreign keys off and end with `foreign_key_check` (#37).
+- 2026-12-06: A joining client gets snapshot, kernel state, then each cell's last
+  run replayed (#12). A session's cell hash is sha256 of kind and source.
 
 ## Open questions
 

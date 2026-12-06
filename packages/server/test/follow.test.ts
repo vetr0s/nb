@@ -23,7 +23,7 @@ function setup(text = NOTEBOOK): { session: Session; client: FakeClient; dir: st
   cleanups.push(() => rmSync(dir, { recursive: true, force: true }));
   cleanups.push(() => kernel.shutdown());
   const session = new Session({ path: "demo.nb.py", text, kernel, db: openDb(":memory:") });
-  cleanups.push(() => session.unfollow());
+  cleanups.push(() => session.stopWatching());
   const client = new FakeClient();
   session.join(client);
   client.clear();

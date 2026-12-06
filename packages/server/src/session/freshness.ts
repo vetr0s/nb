@@ -6,7 +6,9 @@
 // change happened after that run started.
 //
 // For a code cell whose shown output came from run `run` ({seq, hash}):
-// - stale: the cell's current hash differs from the hash its output came from.
+// - stale: the cell's current hash differs from the hash its output came from,
+//   or a file it read changed after its run (`inputsChangedAt`), or that
+//   happened to a code cell above it (input changes mark the cells below too).
 // - order: a code cell above it ran after it (a higher seq), or was changed
 //   (edited, inserted, added by an outside edit) at or after its run, or a
 //   cell above it was deleted at or after its run (`orderedAt`).
@@ -27,20 +29,24 @@ export interface FreshnessCell {
   readonly changedAt?: number;
   /** When a cell above it was last deleted; absent if none was. */
   readonly orderedAt?: number;
+  /** When a file this cell read last changed; absent if none did. */
+  readonly inputsChangedAt?: number;
 }
 
 export function computeFreshness(cells: readonly FreshnessCell[]): Map<CellId, Freshness> {
   const states = new Map<CellId, Freshness>();
   let latestRunAbove = -Infinity; // highest run seq of the code cells above
   let latestChangeAbove = -Infinity; // latest change stamp of the code cells above
+  let latestInputChange = -Infinity; // latest input-file change of this cell or one above
   for (const cell of cells) {
     if (cell.kind !== "code") {
       states.set(cell.id, "fresh");
       continue;
     }
     const run = cell.run;
+    latestInputChange = Math.max(latestInputChange, cell.inputsChangedAt ?? -Infinity);
     if (run === undefined) states.set(cell.id, "fresh");
-    else if (run.hash !== cell.hash) states.set(cell.id, "stale");
+    else if (run.hash !== cell.hash || latestInputChange >= run.seq) states.set(cell.id, "stale");
     else {
       const newer =
         latestRunAbove > run.seq || latestChangeAbove >= run.seq || (cell.orderedAt ?? -Infinity) >= run.seq;

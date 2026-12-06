@@ -79,7 +79,7 @@ names its acceptance criterion. Spec details are in `docs/brief.md`.
 - [x] **Freshness.** Run sequence numbers; `stale` when a cell's hash differs from its
   output's hash; `order` when a cell above changed or re-ran after it. deps: schema v1, sessions.
   Accept: table tests of the rules.
-- [ ] **Input-file staleness.** Watch paths reported in `done`; a change marks the cell and
+- [x] **Input-file staleness.** Watch paths reported in `done`; a change marks the cell and
   cells below stale and never runs them. deps: kernel file reads, freshness. Accept: test.
 - [ ] **Auth complete.** Token also accepted as a query parameter for the first page load,
   `Origin` checked on WebSocket upgrade, `~/.local/state/nb/server.json` holds port,

@@ -22,6 +22,10 @@
 // that can't run (dead kernel) shows as `stale`. If the file is deleted, the
 // session keeps its document; the next save writes it back.
 //
+// Input files: after a run, the session watches the files the cell read
+// (`done.reads`, minus system and cache folders). When one changes, that cell
+// and the code cells below it become stale. Nothing runs.
+//
 // Freshness (see freshness.ts) is recomputed after every change to the
 // document and every run start, and only cells whose state changed are
 // broadcast. A joining client gets, after the replay, a `freshness` message
@@ -43,6 +47,7 @@ import type {
 } from "@nb/protocol";
 import type { NotebookFile } from "./file.ts";
 import { computeFreshness } from "./freshness.ts";
+import { InputWatcher } from "./inputs.ts";
 import { RunStore } from "./runs.ts";
 
 /** A connected client: the session only ever sends to it. */
@@ -75,6 +80,8 @@ interface DocCell {
   /** Freshness stamps (see freshness.ts): when it changed, when a cell above was deleted. */
   changedAt?: number;
   orderedAt?: number;
+  /** When a file its last run read changed. */
+  inputsChangedAt?: number;
 }
 
 interface QueuedRun {
@@ -123,6 +130,9 @@ export class Session {
   private freshness = new Map<CellId, Freshness>();
   /** The newest run seq issued; changes are stamped with it. */
   private clock = 0;
+  /** The files each cell's last finished run read. */
+  private readonly readsOf = new Map<CellId, readonly string[]>();
+  private readonly inputs = new InputWatcher((path) => this.inputChanged(path));
 
   constructor(options: SessionOptions) {
     this.path = options.path;
@@ -154,6 +164,12 @@ export class Session {
     this.file = null;
   }
 
+  /** Stop watching the notebook file and the cells' input files. */
+  stopWatching(): void {
+    this.unfollow();
+    this.inputs.close();
+  }
+
   /** Apply an external change: reparse, match, broadcast, re-run what changed. */
   reload(text: string): void {
     const parsed = parse(text);
@@ -172,6 +188,7 @@ export class Session {
         if (gone.cell.kind === "code") removedAt.push(match.oldIndex); // markdown holds no state
         this.lastRun.delete(gone.id);
         this.runOf.delete(gone.id);
+        this.readsOf.delete(gone.id);
         this.removeQueued((run) => run.cellId === gone.id);
         continue;
       }
@@ -271,6 +288,7 @@ export class Session {
         this.removeQueued((run) => run.cellId === op.cellId);
         this.lastRun.delete(op.cellId);
         this.runOf.delete(op.cellId);
+        this.readsOf.delete(op.cellId);
         this.broadcast({ type: "cellDeleted", cellId: op.cellId });
         return;
       }
@@ -379,6 +397,10 @@ export class Session {
   private finish(run: ActiveRun, status: RunStatus, reads: readonly string[]): void {
     this.runs.finish(run.seq, status, this.now() - run.startedAt);
     this.active = null;
+    this.readsOf.set(run.cellId, reads);
+    const cell = this.find(run.cellId);
+    if (cell !== undefined) delete cell.inputsChangedAt; // this run read the current files
+    this.inputs.set(new Set([...this.readsOf.values()].flat()));
     this.record(run.cellId, { type: "runFinished", cellId: run.cellId, seq: run.seq, status, reads });
     this.pump();
   }
@@ -419,12 +441,24 @@ export class Session {
     this.setKernelState("dead");
   }
 
+  /** A watched input file changed: mark the cells that read it, never run them. */
+  private inputChanged(path: string): void {
+    let marked = false;
+    for (const cell of this.cells) {
+      if (this.readsOf.get(cell.id)?.includes(path)) {
+        cell.inputsChangedAt = this.clock;
+        marked = true;
+      }
+    }
+    if (marked) this.updateFreshness();
+  }
+
   // ── helpers ───────────────────────────────────────────────────────────────
 
   /** Recompute freshness and broadcast the cells whose state changed. */
   private updateFreshness(): void {
     const states = computeFreshness(
-      this.cells.map(({ id, cell, changedAt, orderedAt }) => {
+      this.cells.map(({ id, cell, changedAt, orderedAt, inputsChangedAt }) => {
         const run = this.runOf.get(id);
         return {
           id,
@@ -433,6 +467,7 @@ export class Session {
           ...(run === undefined ? {} : { run }),
           ...(changedAt === undefined ? {} : { changedAt }),
           ...(orderedAt === undefined ? {} : { orderedAt }),
+          ...(inputsChangedAt === undefined ? {} : { inputsChangedAt }),
         };
       }),
     );

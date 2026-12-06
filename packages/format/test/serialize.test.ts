@@ -240,7 +240,8 @@ describe("property: generated notebooks", () => {
         if (count === 1 && text === "") text = "x\n"; // an empty file has no cells
         cells.push({ kind: "code", source: text, attrs: [], hasMarker: false });
       } else if (roll < 0.3) {
-        cells.push({ kind: "md", source: source(random, mdLines, last), attrs: attrs(random), hasMarker: true });
+        const md: Cell = { kind: "md", source: source(random, mdLines, last), attrs: attrs(random), hasMarker: true };
+        cells.push(random() < 0.3 ? { ...md, mdTag: "[markdown]" } : md);
       } else if (roll < 0.35) {
         const marker = pick(random, invalidMarkers);
         cells.push({ kind: "code", source: source(random, codeLines, last), attrs: [], hasMarker: true, invalidMarker: marker });
@@ -268,7 +269,8 @@ describe("property: generated notebooks", () => {
         attrs: cell.attrs.map((a) => ({ key: a.key, value: a.value, raw: formatAttr(a) })),
         hasMarker: cell.hasMarker,
       };
-      return cell.invalidMarker === undefined ? out : { ...out, invalidMarker: cell.invalidMarker };
+      if (cell.invalidMarker !== undefined) return { ...out, invalidMarker: cell.invalidMarker };
+      return cell.kind === "md" && cell.mdTag !== undefined ? { ...out, mdTag: cell.mdTag } : out;
     });
   }
 
@@ -313,3 +315,81 @@ function pick<T>(random: () => number, items: readonly T[]): T {
   if (item === undefined) throw new Error("pick from an empty list");
   return item;
 }
+
+// A file as Jupytext writes it in the percent format: a YAML header as
+// leading text, `[markdown]` cells with blank (`#`) and indented lines, and
+// one blank line between cells (#10, #23).
+const jupytext = [
+  "# ---",
+  "# jupyter:",
+  "#   jupytext:",
+  "#     text_representation:",
+  "#       extension: .py",
+  "#       format_name: percent",
+  "#   kernelspec:",
+  "#     display_name: Python 3",
+  "#     name: python3",
+  "# ---",
+  "",
+  "# %% [markdown]",
+  "# # Iris",
+  "#",
+  "# Steps:",
+  "#",
+  "#   1. load",
+  "#      the data",
+  "#",
+  "#     indented code block",
+  "",
+  "# %%",
+  "import pandas as pd",
+  "",
+  "",
+  "def load():",
+  '    return pd.read_csv("iris.csv")',
+  "",
+  "# %% [markdown] hide",
+  "# Done.",
+  "",
+].join("\n");
+
+describe("Jupytext markdown alias", () => {
+  test("a Jupytext percent file round-trips byte for byte", () => {
+    const parsed = parse(jupytext);
+    expect(parsed.errors).toEqual([]);
+    expect(parsed.cells.map((c) => [c.kind, c.hasMarker, c.mdTag])).toEqual([
+      ["code", false, undefined],
+      ["md", true, "[markdown]"],
+      ["code", true, undefined],
+      ["md", true, "[markdown]"],
+    ]);
+    expect(parsed.cells[1]?.source).toBe("# Iris\n\nSteps:\n\n  1. load\n     the data\n\n    indented code block\n");
+    expect(serialize(parsed)).toBe(jupytext);
+    expect(serialize(parse(jupytext.replaceAll("\n", "\r\n")))).toBe(jupytext.replaceAll("\n", "\r\n"));
+  });
+
+  test("each cell keeps its spelling; new markdown cells use [md]", () => {
+    const text = "# %% [markdown]\n# a\n\n# %% [md]\n# b\n";
+    const parsed = parse(text);
+    expect(serialize(parsed)).toBe(text);
+    const added: Cell = { kind: "md", source: "c\n", attrs: [], hasMarker: true };
+    expect(serialize({ cells: [...parsed.cells, added], eol: "\n" })).toBe(`${text}\n# %% [md]\n# c\n`);
+  });
+
+  test("a cell turned into code drops its markdown tag", () => {
+    const [cell] = parse("# %% [markdown]\n# a\n").cells;
+    if (cell === undefined) throw new Error("no cell");
+    expect(serialize({ cells: [{ ...cell, kind: "code", source: "x = 1\n" }], eol: "\n" })).toBe("# %%\nx = 1\n");
+  });
+
+  test("Jupytext titles and tags=[...] are written back unchanged (#19)", () => {
+    for (const marker of ["# %% Load data", "# %% Load data: step 1", '# %% tags=["parameters"]']) {
+      const text = `${marker}\nx = 1\n\n# %% [markdown]\n# a\n`;
+      expect(serialize(parse(text))).toBe(text);
+    }
+    // Punctuation or `[...]` makes the marker invalid: reported, kept as code.
+    const tagged = parse('# %% [markdown] tags=["a"]\n# a\n');
+    expect(tagged.errors.map((e) => e.line)).toEqual([1]);
+    expect(tagged.cells[0]?.kind).toBe("code");
+  });
+});

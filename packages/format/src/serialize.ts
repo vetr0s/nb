@@ -2,7 +2,7 @@
 //
 // What nb writes (and parse reads back unchanged):
 // - Each marked cell starts with its marker line: `# %%`, then ` [md]` for
-//   markdown, then each attribute after one space (see `formatAttr`). A cell
+//   markdown (or the `[markdown]` it was read with, see `mdTag`), then each attribute after one space (see `formatAttr`). A cell
 //   whose marker couldn't be read writes `invalidMarker` verbatim instead.
 // - Only the first cell may have no marker (leading text), and only as plain
 //   code. Any other cell with `hasMarker: false` gets a marker anyway, since
@@ -59,7 +59,7 @@ function needsMarker(cell: Cell, index: number): boolean {
 
 function markerLine(cell: Cell): string {
   if (cell.invalidMarker !== undefined) return cell.invalidMarker;
-  const head = cell.kind === "md" ? "# %% [md]" : "# %%";
+  const head = cell.kind === "md" ? `# %% ${cell.mdTag ?? "[md]"}` : "# %%";
   return [head, ...cell.attrs.map(formatAttr)].join(" ");
 }
 

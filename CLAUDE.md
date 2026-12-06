@@ -134,8 +134,9 @@ Append one line per significant decision: date, decision, why.
   or FOLLOW-UP (filed as `loop:follow-up` issues targeting a backlog item), so
   no review note is lost when a PR merges.
 - 2026-12-06: `# %% [markdown]` is an alias for `[md]`, and each cell keeps the
-  spelling it was read with. Jupytext files open and round-trip unchanged, at
-  the cost of a second spelling for the same marker (#10).
+  spelling it was read with (`Cell.mdTag`). Jupytext files round-trip unchanged.
+  Jupytext titles and `tags=[...]` aren't parsed: plain-word titles read as
+  flags, others make an invalid marker kept verbatim (#10, #19).
 - 2026-12-06: The loop runs continuously and merges its own PRs, but only when a
   fresh reviewer subagent approved the current head commit and CI passed.
   Throughput over a human merge gate; the owner audits merged work afterwards.

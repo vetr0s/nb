@@ -1,7 +1,8 @@
 // Parse one `# %%` marker line into a cell kind and its attributes.
 //
 // Grammar (docs/brief.md, "Marker grammar"):
-//   marker  = "# %%" [ws "[md]"] { ws attr } [ws]
+//   marker  = "# %%" [ws tag] { ws attr } [ws]
+//   tag     = "[md]" | "[markdown]"   (Jupytext's spelling, an alias)
 //   attr    = key [ "=" value ]
 //   key     = letter or "_", then letters, digits, "_" or "-"
 //   value   = quoted | bare
@@ -11,13 +12,20 @@
 // The marker must start at column 0 and `# %%` must be followed by whitespace
 // or the end of the line. Anything else (`#%%`, `# %%%`, an indented `# %%`)
 // is an ordinary comment, so this returns null for it.
+//
+// Jupytext titles (`# %% Load data`) and options (`tags=["a"]`) are not nb
+// attributes (#19). A title of plain words reads as unknown flags, and a
+// title with punctuation or a `[...]` option makes the marker invalid; either
+// way the line is written back unchanged, so the file still round-trips.
 
-import { isKnownKey, type CellKind, type KnownKey, type MarkerAttr } from "./cell.ts";
+import { isKnownKey, type CellKind, type KnownKey, type MarkerAttr, type MdTag } from "./cell.ts";
 
+/** `mdTag` is set only when the marker used an alias, not nb's own `[md]`. */
 export interface ParsedMarker {
   readonly ok: true;
   readonly kind: CellKind;
   readonly attrs: readonly MarkerAttr[];
+  readonly mdTag?: MdTag;
 }
 
 /**
@@ -34,7 +42,7 @@ export interface MarkerError {
 export type MarkerResult = ParsedMarker | MarkerError;
 
 const PREFIX = "# %%";
-const MD_TAG = "[md]";
+const MD_TAGS: readonly MdTag[] = ["[md]", "[markdown]"];
 const KEY_RE = /^[A-Za-z_][A-Za-z0-9_-]*/;
 const WS_RE = /[ \t\r\n\f\v]/;
 
@@ -61,13 +69,16 @@ export function parseMarker(line: string): MarkerResult | null {
 
   let i = skipWs(line, PREFIX.length);
   let kind: CellKind = "code";
+  let mdTag: MdTag | undefined;
   if (line.startsWith("[", i)) {
-    if (!line.startsWith(MD_TAG, i) || !atTokenEnd(line, i + MD_TAG.length)) {
-      const tag = line.slice(i, tokenEnd(line, i));
-      return fail(i, `Unknown cell type "${tag}" in marker. Use "[md]" for markdown, or remove it for code.`);
+    const end = tokenEnd(line, i);
+    const tag = MD_TAGS.find((t) => t === line.slice(i, end));
+    if (tag === undefined) {
+      return fail(i, `Unknown cell type "${line.slice(i, end)}" in marker. Use "[md]" for markdown, or remove it for code.`);
     }
     kind = "md";
-    i = skipWs(line, i + MD_TAG.length);
+    if (tag !== "[md]") mdTag = tag;
+    i = skipWs(line, end);
   }
 
   const attrs: MarkerAttr[] = [];
@@ -77,7 +88,7 @@ export function parseMarker(line: string): MarkerResult | null {
     attrs.push(attr.attr);
     i = skipWs(line, attr.end);
   }
-  return { ok: true, kind, attrs };
+  return mdTag === undefined ? { ok: true, kind, attrs } : { ok: true, kind, attrs, mdTag };
 }
 
 type AttrRead = { ok: true; attr: MarkerAttr; end: number } | MarkerError;

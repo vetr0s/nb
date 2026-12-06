@@ -10,3 +10,5 @@ export type { Eol, ParseError, ParsedNotebook } from "./parse.ts";
 export { parse } from "./parse.ts";
 export type { Notebook } from "./serialize.ts";
 export { serialize } from "./serialize.ts";
+export type { CellMatch, MatchCell } from "./match.ts";
+export { SIMILAR, matchCells, similarity } from "./match.ts";

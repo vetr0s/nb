@@ -77,8 +77,11 @@ export interface ResultMessage {
 }
 
 /**
- * An exception. `exec_id` is null when the error is not tied to a run, such as
- * a request with an unknown `type`.
+ * An exception. `exec_id` is null when the error is not tied to a run: a line
+ * that isn't JSON, isn't an object, has an unknown `type` or lacks required
+ * fields such as a string `exec_id` or `req_id` (`ename` is then
+ * "ProtocolError"). Otherwise a failing `complete` or `inspect` sends an empty
+ * `*_reply` with its `req_id`, never an error.
  */
 export interface ErrorMessage {
   readonly type: "error";
@@ -112,7 +115,7 @@ export interface VarsMessage {
   readonly vars: readonly VarInfo[];
 }
 
-/** Reply to `complete`: `matches` replace `code[start, end)`. */
+/** Reply to `complete`: `matches` replace `code[start, end)`. Empty when nothing matches or the request failed. */
 export interface CompleteReply {
   readonly type: "complete_reply";
   readonly req_id: string;
@@ -121,7 +124,7 @@ export interface CompleteReply {
   readonly end: number;
 }
 
-/** Reply to `inspect`: null when nothing is known about the name. */
+/** Reply to `inspect`: null when nothing is known about the name or the request failed. */
 export interface InspectReply {
   readonly type: "inspect_reply";
   readonly req_id: string;

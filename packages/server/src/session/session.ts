@@ -24,7 +24,8 @@
 //
 // Freshness (see freshness.ts) is recomputed after every change to the
 // document and every run start, and only cells whose state changed are
-// broadcast. A joining client gets the non-fresh cells after the replay.
+// broadcast. A joining client gets, after the replay, a `freshness` message
+// listing the non-fresh cells.
 import { createHash } from "node:crypto";
 import type { Database } from "bun:sqlite";
 import { matchCells, parse, serialize, type Cell, type Eol } from "@nb/format";
@@ -71,6 +72,9 @@ export interface SessionOptions {
 interface DocCell {
   readonly id: CellId;
   cell: Cell;
+  /** Freshness stamps (see freshness.ts): when it changed, when a cell above was deleted. */
+  changedAt?: number;
+  orderedAt?: number;
 }
 
 interface QueuedRun {
@@ -117,6 +121,8 @@ export class Session {
   private readonly runOf = new Map<CellId, { readonly seq: number; readonly hash: string }>();
   /** Freshness as last broadcast; cells not in it are fresh. */
   private freshness = new Map<CellId, Freshness>();
+  /** The newest run seq issued; changes are stamped with it. */
+  private clock = 0;
 
   constructor(options: SessionOptions) {
     this.path = options.path;
@@ -158,10 +164,12 @@ export class Session {
     );
     const next: DocCell[] = [];
     const changed = new Set<CellId>();
+    const removedAt: number[] = []; // old indexes of removed cells
     for (const match of matches) {
       if (match.status === "removed") {
         const gone = before[match.oldIndex];
         if (gone === undefined) continue;
+        if (gone.cell.kind === "code") removedAt.push(match.oldIndex); // markdown holds no state
         this.lastRun.delete(gone.id);
         this.runOf.delete(gone.id);
         this.removeQueued((run) => run.cellId === gone.id);
@@ -171,8 +179,18 @@ export class Session {
       if (cell === undefined) continue;
       const old = match.status === "added" ? undefined : before[match.oldIndex];
       const id = old?.id ?? this.newId();
-      if (match.status !== "kept") changed.add(id);
-      next[match.newIndex] = { id, cell };
+      const kept: DocCell = { ...old, id, cell };
+      if (match.status !== "kept") {
+        changed.add(id);
+        kept.changedAt = this.clock;
+      }
+      next[match.newIndex] = kept;
+    }
+    // Cells below a removed code cell lost something that ran above them.
+    for (const oldIndex of removedAt) {
+      const after = matches.filter((m) => m.status !== "added" && m.status !== "removed" && m.oldIndex > oldIndex);
+      const from = Math.min(...after.map((m) => ("newIndex" in m ? m.newIndex : Infinity)));
+      for (const cell of next.slice(from)) cell.orderedAt = this.clock;
     }
     this.cells = next;
     this.eol = parsed.eol;
@@ -223,6 +241,7 @@ export class Session {
         const target = this.find(op.cellId);
         if (target === undefined) return;
         target.cell = { ...target.cell, source: op.source };
+        target.changedAt = this.clock;
         this.broadcast({ type: "cellEdited", cellId: op.cellId, source: op.source });
         return;
       }
@@ -230,6 +249,7 @@ export class Session {
         const cell: DocCell = {
           id: this.newId(),
           cell: { kind: op.kind, source: op.source, attrs: [], hasMarker: true },
+          changedAt: this.clock,
         };
         this.cells.splice(this.indexAfter(op.after), 0, cell);
         this.broadcast({ type: "cellInserted", after: op.after, cell: view(cell) });
@@ -244,7 +264,10 @@ export class Session {
         return;
       }
       case "delete": {
+        const index = this.cells.findIndex((c) => c.id === op.cellId);
+        const wasCode = this.cells[index]?.cell.kind === "code"; // markdown holds no state
         this.cells = this.cells.filter((c) => c.id !== op.cellId);
+        if (wasCode) for (const cell of this.cells.slice(index)) cell.orderedAt = this.clock;
         this.removeQueued((run) => run.cellId === op.cellId);
         this.lastRun.delete(op.cellId);
         this.runOf.delete(op.cellId);
@@ -313,6 +336,7 @@ export class Session {
     }
     const startedAt = this.now();
     const seq = this.runs.start(this.path, next.hash, startedAt);
+    this.clock = seq;
     this.active = { ...next, seq, execId: `run-${seq}`, startedAt, outputs: 0 };
     this.kernelMessage = undefined; // a restart or crash notice is old news once a run starts
     this.setKernelState("busy");
@@ -400,10 +424,16 @@ export class Session {
   /** Recompute freshness and broadcast the cells whose state changed. */
   private updateFreshness(): void {
     const states = computeFreshness(
-      this.cells.map(({ id, cell }) => {
+      this.cells.map(({ id, cell, changedAt, orderedAt }) => {
         const run = this.runOf.get(id);
-        const base = { id, kind: cell.kind, hash: cellHash(cell) };
-        return run === undefined ? base : { ...base, run };
+        return {
+          id,
+          kind: cell.kind,
+          hash: cellHash(cell),
+          ...(run === undefined ? {} : { run }),
+          ...(changedAt === undefined ? {} : { changedAt }),
+          ...(orderedAt === undefined ? {} : { orderedAt }),
+        };
       }),
     );
     const changes: { cellId: CellId; state: Freshness }[] = [];

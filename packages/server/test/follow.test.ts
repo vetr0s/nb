@@ -193,4 +193,34 @@ describe("follow mode", () => {
     session.join(late);
     expect(late.got.at(-1)).toEqual({ type: "freshness", cells: [{ cellId: "c1", state: "stale" }, { cellId: "c3", state: "order" }] });
   });
+
+  test("deleting a code cell marks the code cells below it order (#92)", async () => {
+    const { session, client } = setup();
+    await runFirst(session, client, ["c1", "c3", "c4"]);
+    session.apply(client, { type: "delete", cellId: "c3" });
+    expect(client.got).toContainEqual({ type: "freshness", cells: [{ cellId: "c4", state: "order" }] });
+    // Running it again makes it fresh.
+    const done = client.next(idle);
+    session.apply(client, { type: "run", cellIds: ["c4"] });
+    await done;
+    expect(client.got).toContainEqual({ type: "freshness", cells: [{ cellId: "c4", state: "fresh" }] });
+    // Deleting a markdown cell marks nothing.
+    client.clear();
+    session.apply(client, { type: "delete", cellId: "c2" });
+    expect(client.types()).toEqual(["cellDeleted"]);
+  });
+
+  test("an outside edit that removes a cell marks the cells below it order (#92)", async () => {
+    const { session, client } = setup();
+    await runFirst(session, client, ["c1", "c3", "c4"]);
+    session.reload("# %%\na = 1\n\n# %% [md]\n# Notes\n\n# %%\nprint(b)\n");
+    expect(started(client)).toEqual([]);
+    expect(client.got).toContainEqual({ type: "freshness", cells: [{ cellId: "c4", state: "order" }] });
+  });
+
+  test("in a freshly opened notebook, running one later cell leaves it fresh", async () => {
+    const { session, client } = setup();
+    await runFirst(session, client, ["c4"]);
+    expect(client.got).toEqual([]); // no freshness change at all
+  });
 });

@@ -259,3 +259,9 @@ names its acceptance criterion. Spec details are in `docs/brief.md`.
 - [ ] **Lineage links.** Store an `old_hash → new_hash` row in `lineage` when
   `reload` matches an edited cell, and for client `edit`s, so output history
   follows a cell (docs/brief.md). deps: follow mode, schema v1. Accept: test (#94).
+- [ ] **Cache cell hashes.** `updateFreshness` re-hashes every cell on every op
+  (each keystroke). Keep the hash on the cell and update it on change.
+  deps: freshness. Accept: test (#100).
+- [ ] **Freshness after a restart.** Outputs from a lost kernel still show
+  `fresh`. Decide whether a restart or crash marks them `order`; record it in
+  freshness.ts. deps: freshness. Accept: test or decision (#101).

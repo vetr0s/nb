@@ -75,7 +75,8 @@ export function parse(text: string): ParsedNotebook {
     body = [];
     const result = parseMarker(content);
     if (result !== null && result.ok) {
-      header = { kind: result.kind, cell: { attrs: result.attrs, hasMarker: true } };
+      const cell = { attrs: result.attrs, hasMarker: true };
+      header = { kind: result.kind, cell: result.mdTag === undefined ? cell : { ...cell, mdTag: result.mdTag } };
     } else {
       // isMarkerLine was true, so parseMarker returned an error, not null.
       const column = result === null ? 0 : result.column;

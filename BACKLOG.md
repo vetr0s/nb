@@ -28,7 +28,7 @@ names its acceptance criterion. Spec details are in `docs/brief.md`.
 - [x] **Serialize.** Inverse of parse. deps: parse file.
   Accept: `serialize(parse(t)) === t` for every fixture nb writes, and a property
   test over generated notebooks.
-- [ ] **Jupytext markdown alias.** Accept `# %% [markdown]` as an alias for `[md]`
+- [x] **Jupytext markdown alias.** Accept `# %% [markdown]` as an alias for `[md]`
   (docs/brief.md, file format). A cell keeps the spelling it was read with;
   new cells use `[md]`. deps: marker parse; serialize for the round-trip part.
   Accept: marker tests for `[markdown]` with and without attributes, and a
@@ -184,3 +184,12 @@ names its acceptance criterion. Spec details are in `docs/brief.md`.
 - [ ] **WAL check.** `PRAGMA journal_mode = WAL` can fail silently (some network
   mounts). Read the returned mode for file databases and fail with a message
   saying what to do, or warn. deps: SQLite and migrations. Accept: test (#39).
+- [ ] **Blank `#\r\n` markdown lines.** In a mixed-ending file a blank markdown
+  line written `#\r\n` isn't seen as blank, so serialize writes `# #\r\n`.
+  Treat it as blank, or pin it in a hand-written fixture. deps: serialize.
+  Accept: test (#42).
+- [ ] **Log the mixed-ending separator decision.** Record in CLAUDE.md that
+  `dropSeparator` doesn't treat `\r\n\r\n` as a separator in LF-mode files
+  (decided in #41). deps: none. Accept: decisions log line (#43).
+- [ ] **Prune CLAUDE.md.** Bring it back under ~170 lines, e.g. by merging the
+  format decision entries. deps: none. Accept: line count (#44).

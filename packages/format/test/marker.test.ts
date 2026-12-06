@@ -13,7 +13,7 @@ function attr(key: string, value: string | null, raw: string): MarkerAttr {
   return { key, value, raw };
 }
 
-type Ok = { kind: CellKind; attrs: MarkerAttr[] };
+type Ok = { kind: CellKind; attrs: MarkerAttr[]; mdTag?: "[markdown]" };
 
 const valid: [string, string, Ok][] = [
   // forms
@@ -23,6 +23,14 @@ const valid: [string, string, Ok][] = [
   ["trailing CR from a CRLF file", "# %% hide\r", { kind: "code", attrs: [attr("hide", null, "hide")] }],
   ["markdown", "# %% [md]", { kind: "md", attrs: [] }],
   ["markdown with attrs", "# %% [md] name=intro", { kind: "md", attrs: [attr("name", "intro", "name=intro")] }],
+  ["Jupytext markdown", "# %% [markdown]", { kind: "md", attrs: [], mdTag: "[markdown]" }],
+  [
+    "Jupytext markdown with attrs",
+    "# %% [markdown] name=intro hide",
+    { kind: "md", attrs: [attr("name", "intro", "name=intro"), attr("hide", null, "hide")], mdTag: "[markdown]" },
+  ],
+  // A Jupytext title of plain words reads as unknown flags (#19).
+  ["Jupytext title of plain words", "# %% Load data", { kind: "code", attrs: [attr("Load", null, "Load"), attr("data", null, "data")] }],
   ["bare flag", "# %% skip", { kind: "code", attrs: [attr("skip", null, "skip")] }],
   ["bare value", "# %% name=load", { kind: "code", attrs: [attr("name", "load", "name=load")] }],
   [
@@ -107,7 +115,13 @@ const malformed: [string, string, number, string][] = [
   ["missing key", "# %% =x", 5, "not a valid marker attribute"],
   ["key starts with digit", "# %% 1x=2", 5, "not a valid marker attribute"],
   ["bad key character", "# %% a.b=1", 6, "Separate marker attributes"],
-  ["unknown cell type", "# %% [markdown]", 5, 'Unknown cell type "[markdown]"'],
+  ["unknown cell type", "# %% [mdx]", 5, 'Unknown cell type "[mdx]"'],
+  ["[markdown] glued to an attr", "# %% [markdown]hide", 5, 'Unknown cell type "[markdown]hide"'],
+  ["[markdown] after an attr", "# %% hide [markdown]", 10, "not a valid marker attribute"],
+  // Jupytext titles with punctuation and `[...]` options aren't nb attributes (#19).
+  ["Jupytext title with punctuation", "# %% Load data: step 1", 14, "Separate marker attributes"],
+  ["Jupytext tags option", '# %% tags=["a", "b"]', 11, "Stray quote"],
+  ["Jupytext title before [markdown]", "# %% Intro [markdown]", 11, "not a valid marker attribute"],
   ["[md] glued to an attr", "# %% [md]hide", 5, "Unknown cell type"],
   ["[md] after an attr", "# %% hide [md]", 10, "not a valid marker attribute"],
   ["pin without value", "# %% pin", 5, '"pin" needs a value'],

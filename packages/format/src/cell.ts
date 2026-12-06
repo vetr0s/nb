@@ -5,6 +5,12 @@
 
 export type CellKind = "code" | "md";
 
+/**
+ * How a markdown cell's marker spells its type: nb's `[md]`, or Jupytext's
+ * `[markdown]`, which is accepted as an alias so Jupytext files round-trip.
+ */
+export type MdTag = "[md]" | "[markdown]";
+
 /** Marker keys nb understands. Any other key is preserved untouched. */
 export const KNOWN_KEYS = ["pin", "name", "hide", "skip"] as const;
 export type KnownKey = (typeof KNOWN_KEYS)[number];
@@ -29,6 +35,8 @@ export interface MarkerAttr {
  * `invalidMarker` is set only when the marker line couldn't be read: it holds
  * that line verbatim (kind is then "code" and attrs empty), so the file still
  * round-trips and the user can fix the marker.
+ * `mdTag` is set only on a markdown cell read with Jupytext's `[markdown]`;
+ * when it is absent, serialize writes nb's own `[md]`.
  */
 export interface Cell {
   readonly kind: CellKind;
@@ -36,6 +44,7 @@ export interface Cell {
   readonly attrs: readonly MarkerAttr[];
   readonly hasMarker: boolean;
   readonly invalidMarker?: string;
+  readonly mdTag?: MdTag;
 }
 
 export function isKnownKey(key: string): key is KnownKey {

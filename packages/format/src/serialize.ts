@@ -1,0 +1,80 @@
+// Write cells back as .nb.py text: the inverse of parse.
+//
+// What nb writes (and parse reads back unchanged):
+// - Each marked cell starts with its marker line: `# %%`, then ` [md]` for
+//   markdown, then each attribute after one space (see `formatAttr`). A cell
+//   whose marker couldn't be read writes `invalidMarker` verbatim instead.
+// - Only the first cell may have no marker (leading text). A later cell with
+//   `hasMarker: false` gets a plain marker, since without one its text would
+//   join the cell above.
+// - Markdown lines get the `# ` prefix, and an empty line becomes `#`.
+//   A cell with an invalid marker keeps its body verbatim, as parse read it.
+// - One blank line follows every cell but the last. A body before it that
+//   doesn't end in a newline gets one, since parse can't tell it apart.
+// - Line endings are "\n", turned into "\r\n" when `eol` says so.
+//
+// For a hand-written file the result is as close as possible, not exact
+// (#5, #22, #24): marker whitespace becomes single spaces, a missing or
+// "\r\n" separator becomes "\n\n" (in a mixed-ending file), a marker line's
+// CR in a mixed-ending file is dropped, markdown lines without the `# `
+// prefix gain it, and a final `#` without a newline is dropped.
+//
+// A body line that would read back as a marker (e.g. a markdown line
+// starting with `%% `) makes serialize throw rather than write a file that
+// splits the cell (#21).
+
+import type { Cell } from "./cell.ts";
+import { formatAttr, isMarkerLine } from "./marker.ts";
+import type { Eol } from "./parse.ts";
+
+export interface Notebook {
+  readonly cells: readonly Cell[];
+  readonly eol: Eol;
+}
+
+/** Serialize a notebook. Throws when a cell's text can't be written safely. */
+export function serialize(notebook: Notebook): string {
+  const { cells } = notebook;
+  const parts = cells.map((cell, index) => {
+    const marker = index === 0 && !cell.hasMarker ? "" : markerLine(cell) + "\n";
+    let body = cell.invalidMarker === undefined && cell.kind === "md" && marker !== ""
+      ? addMarkdownPrefix(cell.source)
+      : cell.source;
+    checkBody(body, index);
+    if (index < cells.length - 1) {
+      if (body !== "" && !body.endsWith("\n")) body += "\n";
+      body += "\n";
+    }
+    return marker + body;
+  });
+  const text = parts.join("");
+  return notebook.eol === "\r\n" ? text.replace(/\r?\n/g, "\r\n") : text;
+}
+
+function markerLine(cell: Cell): string {
+  if (cell.invalidMarker !== undefined) return cell.invalidMarker;
+  const head = cell.kind === "md" ? "# %% [md]" : "# %%";
+  return [head, ...cell.attrs.map(formatAttr)].join(" ");
+}
+
+function addMarkdownPrefix(source: string): string {
+  const lines = source.split("\n");
+  return lines
+    .map((line, i) => {
+      if (line !== "") return `# ${line}`;
+      // The piece after a final "\n" is not a line; an empty line is "#".
+      return i === lines.length - 1 ? "" : "#";
+    })
+    .join("\n");
+}
+
+function checkBody(body: string, index: number): void {
+  for (const line of body.split("\n")) {
+    if (isMarkerLine(line)) {
+      throw new Error(
+        `Cell ${index + 1} has a line that would read back as a cell marker: "${line}". ` +
+          `Indent it or change its start so the line doesn't begin with "# %%" (markdown lines must not begin with "%%").`,
+      );
+    }
+  }
+}

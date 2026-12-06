@@ -25,7 +25,7 @@ names its acceptance criterion. Spec details are in `docs/brief.md`.
 - [x] **Parse file.** Split text into cells; text before the first marker becomes a
   leading cell; markdown cells strip the `# ` prefix. deps: marker parse.
   Accept: tests for leading text, empty cells, trailing newline variants, CRLF.
-- [ ] **Serialize.** Inverse of parse. deps: parse file.
+- [x] **Serialize.** Inverse of parse. deps: parse file.
   Accept: `serialize(parse(t)) === t` for every fixture nb writes, and a property
   test over generated notebooks.
 - [ ] **Jupytext markdown alias.** Accept `# %% [markdown]` as an alias for `[md]`
@@ -181,3 +181,6 @@ names its acceptance criterion. Spec details are in `docs/brief.md`.
   treat a lone `\r` as a break show other numbers. Match the editor or document
   the convention when the error display is built. deps: parse file. Accept: test
   or a documented convention (#26).
+- [ ] **WAL check.** `PRAGMA journal_mode = WAL` can fail silently (some network
+  mounts). Read the returned mode for file databases and fail with a message
+  saying what to do, or warn. deps: SQLite and migrations. Accept: test (#39).

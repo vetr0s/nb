@@ -5,6 +5,8 @@
 export type { Cell, CellKind, KnownKey, MarkerAttr } from "./cell.ts";
 export { KNOWN_KEYS, getAttr, hasAttr, isKnownKey } from "./cell.ts";
 export type { MarkerError, MarkerResult, ParsedMarker } from "./marker.ts";
-export { isMarkerLine, parseMarker } from "./marker.ts";
+export { formatAttr, isMarkerLine, makeAttr, parseMarker } from "./marker.ts";
 export type { Eol, ParseError, ParsedNotebook } from "./parse.ts";
 export { parse } from "./parse.ts";
+export type { Notebook } from "./serialize.ts";
+export { serialize } from "./serialize.ts";

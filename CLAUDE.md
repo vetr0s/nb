@@ -137,7 +137,8 @@ before adding one. Entries are from 2026-12-06 unless dated.
   never JSON (#37). Migrations are TS modules, so they bundle into the CLI. Each runs in
   one transaction with its `user_version` bump and ends with `foreign_key_check`.
 - **Kernel:** forces Agg. Text over 256 KiB goes to a blob, as binary data does. A failed
-  restart drops the runs requested during it, as a crash does (#81, #82).
+  restart drops the runs requested during it, as a crash does (#81, #82). A database
+  error never stops a restart, so a cell that filled the disk can still be killed.
 - `done.reads` skips reads made during imports and under sys.prefix, /proc, /sys, /dev:
   config and fonts aren't data and must not mark cells stale.
 - **Freshness:** fresh/stale/order markers replace execution counts. Time is measured in

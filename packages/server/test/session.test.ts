@@ -273,21 +273,68 @@ describe("Session with two clients", () => {
     await idle;
   });
 
-  test("a restart whose running cell can't be recorded is reported, not thrown (#81)", async () => {
-    const { session, a, db } = setup("# %%\nprint('go')\nwhile True: pass\n");
+  test("a restart whose running cell can't be recorded still replaces the kernel, and says so (#81)", async () => {
+    const { session, a, kernel, db } = setup("# %%\nprint('go')\nwhile True: pass\n\n# %%\ny = 1\n");
+    const newline = a.next((m) => m.type === "output" && m.output.kind === "stream" && m.output.text === "\n");
+    session.apply(a, { type: "run", cellIds: ["c1"] });
+    await newline; // the cell's last output
+    const oldPid = kernel.pid ?? 0;
+    db.run("CREATE TRIGGER full BEFORE UPDATE ON runs BEGIN SELECT RAISE(ABORT, 'disk is full'); END");
+    a.clear();
+    const idle = a.next(kernelIs("idle"));
+    session.apply(a, { type: "restart" });
+    await idle;
+    expect(() => process.kill(oldPid, 0)).toThrow();
+    expect(kernel.pid).not.toBe(oldPid);
+    await Bun.sleep(50); // a second idle would show
+    expect(a.got).toEqual([
+      { type: "kernel", state: "starting" },
+      { type: "runFinished", cellId: "c1", seq: 1, status: "interrupted", reads: [] },
+      { type: "kernel", state: "idle", message: expect.stringMatching(/was restarted.*disk is full\. Fix this/) },
+    ]);
+    db.run("DROP TRIGGER full");
+    const ran = a.next(finished("c2"));
+    session.apply(a, { type: "run", cellIds: ["c2"] });
+    expect(await ran).toMatchObject({ status: "ok" });
+  });
+
+  test("a done from the old process changes nothing after a restart that failed twice over (#81)", async () => {
+    const { session, a, kernel, db } = setup("# %%\nimport time\nprint('go')\ntime.sleep(0.3)\n");
     const started = a.next((m) => m.type === "output");
     session.apply(a, { type: "run", cellIds: ["c1"] });
     await started;
+    const done = new Promise<void>((resolve) => kernel.onMessage((m) => m.type === "done" && resolve()));
     db.run("CREATE TRIGGER full BEFORE UPDATE ON runs BEGIN SELECT RAISE(ABORT, 'disk is full'); END");
+    kernel.restart = () => Promise.reject(new Error("no more processes"));
     const dead = a.next(kernelIs("dead"));
     session.apply(a, { type: "restart" });
-    expect(await dead).toMatchObject({ message: expect.stringContaining("disk is full") });
+    expect(await dead).toMatchObject({ message: expect.stringMatching(/no more processes.*disk is full/) });
     db.run("DROP TRIGGER full");
-    const ended = a.next(finished("c1"));
-    const idle = a.next(kernelIs("idle"));
+    a.clear();
+    await done;
+    expect(a.got).toEqual([]);
+  });
+
+  test("a queued run that can't start after a good restart leaves the kernel idle, not dead (#81)", async () => {
+    const { session, a, db } = setup();
+    db.run("CREATE TRIGGER full BEFORE INSERT ON runs BEGIN SELECT RAISE(ABORT, 'disk is full'); END");
+    a.clear();
+    const refused = a.next((m) => m.type === "kernel" && m.message?.includes("disk is full") === true);
     session.apply(a, { type: "restart" });
-    expect(await ended).toMatchObject({ status: "interrupted" });
+    session.apply(a, { type: "run", cellIds: ["c1", "c3"] }); // wait for the new kernel
+    await refused;
+    expect(a.got).toEqual([
+      { type: "kernel", state: "starting" },
+      { type: "kernel", state: "idle", message: "The kernel was restarted, so variables and imports from earlier runs are gone." },
+      { type: "kernel", state: "idle", message: "The cell was not run, because its run could not be recorded: disk is full. Fix this, then run the cell again." },
+    ]);
+    db.run("DROP TRIGGER full");
+    a.clear();
+    const idle = a.next(kernelIs("idle"));
+    session.apply(a, { type: "run", cellIds: ["c1"] });
     await idle;
+    expect(a.got).toContainEqual(expect.objectContaining({ type: "runFinished", cellId: "c1", status: "ok" }));
+    expect(a.got.some((m) => m.type === "runStarted" && m.cellId === "c3")).toBe(false); // dropped, not left queued
   });
 
   test("a kernel that dies mid-run ends the run with an error and refuses new runs", async () => {

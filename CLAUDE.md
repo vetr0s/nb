@@ -153,6 +153,10 @@ before adding one. Entries are from 2026-12-06 unless dated.
   one transaction with its `user_version` bump and ends with `foreign_key_check`.
   A new `.nb` gets mode 0700, as it holds the outputs of private notebooks (2026-12-07). One
   that exists keeps its mode, as its owner may have opened it on purpose.
+  If `nb.db` is deleted or replaced, open notebooks refuse runs until the server restarts
+  (2026-12-07). Reopening it in a live session would start run numbers over, so earlier runs could
+  show the outputs of others. A client can still join to edit if there are no outputs to read. The
+  file is checked by device and inode before each run, not during one.
 - **Kernel:** forces Agg. Text over 256 KiB goes to a blob, as binary data does. A failed
   restart drops the runs requested during it, as a crash does (#81, #82). A database
   error never stops a restart, so a cell that filled the disk can still be killed. Nor does it

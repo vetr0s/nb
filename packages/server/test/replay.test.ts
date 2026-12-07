@@ -2,11 +2,11 @@
 // and variables only from the kernel that still holds them (#83, #93).
 import { Database } from "bun:sqlite";
 import { afterEach, describe, expect, test } from "bun:test";
-import { mkdtempSync, rmSync } from "node:fs";
+import { chmodSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import type { KernelMessage, Output, ServerBroadcast } from "@nb/protocol";
-import { openDb } from "../src/db/db.ts";
+import type { KernelMessage, KernelRequest, Output, ServerBroadcast } from "@nb/protocol";
+import { dbPath, openDb } from "../src/db/db.ts";
 import { Session, type SessionKernel } from "../src/session/session.ts";
 import { FakeClient } from "./fixtures/fake-client.ts";
 
@@ -24,8 +24,11 @@ class FakeKernel implements SessionKernel {
   private exit: (code: number | null, signal: NodeJS.Signals | null) => void = () => {};
   restartFailure: string | undefined;
   readonly ready = true;
+  readonly sent: KernelRequest[] = [];
 
-  send(): void {}
+  send(request: KernelRequest): void {
+    this.sent.push(request);
+  }
   interrupt(): void {}
   onMessage(listener: typeof this.message): () => void {
     this.message = listener;
@@ -273,5 +276,54 @@ describe("replay to a client that joins late", () => {
     expect(() => session.join(late)).toThrow(/outputs could not be read.*Fix this, then open the notebook again/);
     session.apply(client, { type: "edit", cellId: "c2", source: "y\n" });
     expect(late.got).toEqual([]); // no snapshot either: the server sends openFailed instead
+  });
+});
+
+describe("a .nb folder that changes while the notebook is open", () => {
+  const GONE =
+    '.nb/nb.db was deleted or replaced while the notebook was open. Run "nb server stop", then open the notebook again. This stops all kernels, so their variables are lost.';
+
+  function setupProject(): Setup & { project: string; nb: string } {
+    const project = mkdtempSync(join(tmpdir(), "nb-gone-"));
+    cleanups.push(() => rmSync(project, { recursive: true, force: true }));
+    return { ...setup(openDb(dbPath(project))), project, nb: join(project, ".nb") };
+  }
+
+  test.each<[what: string, replace: (project: string, nb: string) => void]>([
+    ["deleted", () => {}],
+    ["deleted and made again with a new database", (project) => openDb(dbPath(project)).close()],
+    ["replaced by a file", (_project, nb) => writeFileSync(nb, "")],
+  ])("%s: no client can join or run a cell, and each is told what helps", (_what, replace) => {
+    const { session, client, kernel, run, project, nb } = setupProject();
+    run("c1", 1, "one");
+    rmSync(nb, { recursive: true });
+    replace(project, nb);
+    const late = new FakeClient();
+    expect(() => session.join(late)).toThrow(new Error(`The notebook's outputs could not be read, because ${GONE}`));
+    expect(late.got).toEqual([]);
+
+    client.clear();
+    kernel.sent.length = 0;
+    session.apply(client, { type: "run", cellIds: ["c1", "c2"] });
+    const message = `The cell was not run, because ${GONE}`;
+    expect(client.got).toEqual([
+      { type: "rejected", op: { type: "run", cellIds: ["c1", "c2"] }, message },
+      { type: "kernel", state: "idle", message },
+    ]);
+    expect(kernel.sent).toEqual([]);
+  });
+
+  test("deleted before any run: there are no outputs to read, so a client can still join to edit", () => {
+    const { session, nb } = setupProject();
+    rmSync(nb, { recursive: true });
+    expect(replay(session)).toEqual([]);
+  });
+
+  test("closed to nb itself: the open database still works, so runs go on", () => {
+    const { session, run, nb } = setupProject();
+    chmodSync(nb, 0);
+    cleanups.push(() => chmodSync(nb, 0o700));
+    run("c1", 1, "one");
+    expect(replay(session)).toContainEqual(printed("c1", 1, "one"));
   });
 });

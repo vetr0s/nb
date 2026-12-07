@@ -111,6 +111,18 @@ const broadcasts: Samples<ServerBroadcast> = {
       seq: 7,
       output: { kind: "error", ename: "NameError", evalue: "name 'y' is not defined", traceback: [] },
     },
+    {
+      type: "output",
+      cellId: "c1",
+      seq: 7,
+      output: {
+        kind: "error",
+        ename: "ModuleNotFoundError",
+        evalue: "No module named 'yaml'",
+        traceback: [],
+        install: { package: "pyyaml", message: "The module yaml isn't installed. Install the package pyyaml, then run the cell again." },
+      },
+    },
   ],
   runFinished: [{ type: "runFinished", cellId: "c1", seq: 7, status: "error", reads: [] }],
   vars: [{ type: "vars", cellId: "c1", vars: [{ name: "x", type: "int", summary: "2" }] }],

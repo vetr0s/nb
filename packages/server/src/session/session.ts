@@ -65,6 +65,7 @@ import type {
 import type { NotebookFile } from "./file.ts";
 import { computeFreshness } from "./freshness.ts";
 import { InputWatcher } from "./inputs.ts";
+import { errorOutput } from "./missing.ts";
 import { RunStore } from "./runs.ts";
 
 /** A connected client: the session only ever sends to it. */
@@ -553,7 +554,7 @@ export class Session {
         this.output(run, { kind: message.type, data: message.data });
         return;
       case "error":
-        this.output(run, { kind: "error", ename: message.ename, evalue: message.evalue, traceback: message.traceback });
+        this.output(run, errorOutput(message));
         return;
       case "vars":
         run.vars = { type: "vars", cellId: run.cellId, vars: message.vars };

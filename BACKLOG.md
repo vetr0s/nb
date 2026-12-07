@@ -122,7 +122,7 @@ means a planner writes `specs/<slug>.md` first. The loop skips items without a s
 - [x] `idle-shutdown` **Idle shutdown.** Kernels stop after the `[tool.nb]` idle timeout;
   outputs stay and clients are told in-memory state was lost. deps: session-registry.
   Accept: test with a short timeout.
-- [ ] `missing-module` **Missing module install.** `ModuleNotFoundError` offers an install
+- [x] `missing-module` **Missing module install.** `ModuleNotFoundError` offers an install
   using the alias map (sklearn, cv2, PIL, yaml). deps: environments. Accept: test of
   the alias map and message.
 
@@ -301,3 +301,7 @@ notes wait for the owner to turn them into items. Keep this section last.
 - [standalone] kernel/kernel.py:264 With Homebrew's Python 3.15, `sys.prefix` is a symlink (`/opt/homebrew/opt/...`) and library files open under its real path (`/opt/homebrew/Cellar/...`), so they are reported in `done.reads`. `test_reads_during_an_import_and_inside_python_are_left_out` fails there. → Ignore the real path of each prefix too.
 - [standalone] kernel/kernel.py:220 Every `flush()` sends at once, and `logging.StreamHandler` flushes after each record. A cell that logs 1000 lines still sends 1000 `stream` messages, each stored as its own SQLite row. → Decide whether rapid flushes should be batched too, since the flusher already sends within 50 ms, weighed against losing the last text if the process dies. Test it with `logging`.
 - [ws-client] packages/server/src/session/session.ts:380 If a cell is turned into markdown on disk while its run is still going, a client that joins then gets no `runStarted` for it. It still receives that run's live `output`, `vars` and `runFinished` messages. → Make the client ignore run messages for a markdown cell or for a `seq` it never saw start, and drop a cell's shown output when a snapshot turns it into markdown, with a test.
+- [nb-add] protocol/src/client.ts `InstallOffer` names a package, but no op accepts it. → Add one
+  that uses the same installer as `nb add` and reports progress and failure, with a test.
+- [outputs] protocol/src/client.ts `InstallOffer` isn't shown. → Show its message under the error
+  with an install button that sends the op from `nb-add`, with a scene.

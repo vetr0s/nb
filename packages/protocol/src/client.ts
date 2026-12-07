@@ -27,6 +27,13 @@ export interface CellView {
 /** fresh: nothing to show. stale: source changed since the output. order: a cell above changed or re-ran. */
 export type Freshness = "fresh" | "stale" | "order";
 
+/** A package that should provide a module a cell failed to import. Nothing is installed until a person agrees. */
+export interface InstallOffer {
+  readonly package: string;
+  /** What is missing and what to do, for people. */
+  readonly message: string;
+}
+
 /** One output of a run, in the order the kernel produced it. */
 export type Output =
   | { readonly kind: "stream"; readonly name: "stdout" | "stderr"; readonly text: string }
@@ -36,6 +43,7 @@ export type Output =
       readonly ename: ErrorMessage["ename"];
       readonly evalue: ErrorMessage["evalue"];
       readonly traceback: ErrorMessage["traceback"];
+      readonly install?: InstallOffer;
     };
 
 /** stopped: ended after the idle timeout; a run or restart starts a new one. dead: crashed or failed to start; needs a restart. */

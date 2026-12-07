@@ -164,6 +164,7 @@ count() { grep -c "^$2\$" "$CALLS/$1" 2>/dev/null || true; }
 
 tools/loop.sh run 1 >"$tmp/out" 2>&1
 expect "run 1 stops after one item, the first that is ready" "$(merged good) $(merged fixed)" "merged todo"
+expect "status leaves out what just merged" "$(grep -c '^good ' "$tmp/out") $(grep -c '^fixed ' "$tmp/out")" "0 1"
 expect "a (spec) item gets a planner, and its spec lands" "$(count good planner) $(main specs/good.md)" "1 spec"
 expect "follow-ups land in the inbox with relative paths" "$(main BACKLOG.md | sed -n '/^## Inbox/,$p' | tail -n +3)" "- [last] code-good:1 tidy this
   over two lines

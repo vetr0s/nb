@@ -430,6 +430,7 @@ cmd_run() {
 cmd_status() {
 	local state slug kind needs
 	[[ -d $CLONE ]] || die "nothing has run yet"
+	in_clone fetch -q origin || echo "loop: could not fetch, so this may be out of date" >&2
 	while read -r state slug kind needs; do
 		[[ $state == open ]] || continue
 		printf '%-20s %-8s %s\n' "$slug" "$(stage "$slug")" "$(cat "$STATE/$slug.reason" 2>/dev/null || echo "${needs:+needs $needs}")"

@@ -45,15 +45,21 @@ interface Result {
   readonly err: string;
 }
 
-function start(args: string[], cwd = root): { child: Bun.Subprocess<"ignore", "pipe", "pipe">; result: Promise<Result> } {
+type Child = Bun.Subprocess<"ignore", "pipe", "pipe">;
+
+function spawn(command: string[], cwd = root): Child {
   const proxy = "http://127.0.0.1:9"; // nothing may go through it
-  const child = Bun.spawn([...NB, ...args], {
+  return Bun.spawn(command, {
     cwd,
     env: { ...process.env, XDG_STATE_HOME: join(root, "state"), NB_PORT: "0", HTTP_PROXY: proxy, http_proxy: proxy, NO_PROXY: "", no_proxy: "" },
     stdin: "ignore",
     stdout: "pipe",
     stderr: "pipe",
   });
+}
+
+function start(args: string[], cwd = root, wrapper: string[] = []): { child: Child; result: Promise<Result> } {
+  const child = spawn([...wrapper, ...NB, ...args], cwd);
   const output = Promise.all([new Response(child.stdout).text(), new Response(child.stderr).text(), child.exited]);
   return { child, result: output.then(([out, err]) => ({ code: child.exitCode, out, err })) };
 }
@@ -159,16 +165,51 @@ test("a Python that can't start is reported with the reason, every time", async 
   expect(await nbRun(path)).toEqual({ code: 0, out: "ran\n", err: "" });
 });
 
-test("ctrl-c interrupts the cell and keeps the kernel", async () => {
+test.each(["SIGINT", "SIGTERM", "SIGHUP"] as const)("%s interrupts the cell and keeps the kernel", async (signal) => {
   const path = notebook(`x = 5\n${STARTED}\nwhile True: pass`, "print('never')", " skip\nprint(x)");
   const { child, result } = start(["run", path]);
   await until(() => existsSync(join(project, "started")));
-  child.kill("SIGINT");
+  child.kill(signal);
   const { code, out, err } = await result;
   expect({ code, out }).toEqual({ code: 1, out: "" });
   expect(err).toContain("KeyboardInterrupt");
   expect(err).toContain("nb: Cell 1 was interrupted");
   expect(await nbRun(path, "--cell", "3")).toEqual({ code: 0, out: "5\n", err: "" });
+});
+
+test("a second signal of another kind ends only the command, and the cell's cleanup goes on", async () => {
+  const cleanup = "open('stopping', 'w').close()\n    time.sleep(0.5)\n    saved = True";
+  const path = notebook(`saved = False\ntry:\n    ${STARTED}\n    while True: pass\nexcept KeyboardInterrupt:\n    ${cleanup}`, " skip\nprint(saved)");
+  const { child, result } = start(["run", path]);
+  await until(() => existsSync(join(project, "started")));
+  child.kill("SIGHUP");
+  await until(() => existsSync(join(project, "stopping")) || child.signalCode !== null);
+  child.kill("SIGTERM");
+  expect(await result).toEqual({ code: null, out: "", err: "" });
+  expect(child.signalCode).toBe("SIGTERM");
+  expect(await nbRun(path, "--cell", "2")).toEqual({ code: 0, out: "True\n", err: "" });
+});
+
+test("a hang-up ends the cell and the command even if nothing can be printed any more", async () => {
+  const path = notebook(`x = 5\n${STARTED}\nwhile True: pass`, " skip\nprint(x)");
+  const child = spawn([...NB, "run", path]);
+  await until(() => existsSync(join(project, "started")));
+  await Promise.all([child.stdout.cancel(), child.stderr.cancel()]);
+  child.kill("SIGHUP");
+  await child.exited;
+  expect(child.exitCode).toBe(1);
+  expect(await nbRun(path, "--cell", "2")).toEqual({ code: 0, out: "5\n", err: "" });
+});
+
+test("a hang-up doesn't end a run started with nohup", async () => {
+  const path = notebook(`${STARTED}\nimport os\nwhile not os.path.exists('go'): time.sleep(0.01)\nprint('done')`);
+  const nohup = ["sh", "-c", `trap "" HUP; exec "$@"`, "sh"]; // the real one can fail on macOS: "can't detach from console"
+  const { child, result } = start(["run", path], root, nohup);
+  await until(() => existsSync(join(project, "started")));
+  child.kill("SIGHUP");
+  await Bun.sleep(300); // long enough to interrupt the cell
+  writeFileSync(join(project, "go"), "");
+  expect(await result).toEqual({ code: 0, out: "done\n", err: "" });
 });
 
 test("ctrl-c ends the run even if the cell finishes well", async () => {

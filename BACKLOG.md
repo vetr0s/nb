@@ -38,7 +38,7 @@ finds that is not a bug goes to `IDEAS.md`.
   kernel. Neither traceback contains `<cell-`, each still shows the failing source line,
   and a function defined in an earlier run shows the source of that run after its cell
   was edited and run again.
-- [ ] `run-end-signals` **nb run ended by SIGTERM or SIGHUP leaves its cell running.**
+- [x] `run-end-signals` **nb run ended by SIGTERM or SIGHUP leaves its cell running.**
   `runCell` in packages/cli/src/run.ts sends `cancel` only on SIGINT. Closing the
   terminal (SIGHUP) or `kill` (SIGTERM) ends the process without it. On the server, a
   closed socket only removes the client, so the running cell goes on. An endless cell
@@ -115,6 +115,33 @@ finds that is not a bug goes to `IDEAS.md`.
   it too. A test sends `x = 1\n1 / 0` with and without a final newline, and the two
   tracebacks are the same apart from the `<run-N>` name, including the marker columns on
   Python 3.12.
+- [ ] `interrupt-while-starting` **Interrupting a cell while Python starts kills the
+  kernel.** `KernelProcess.interrupt` in packages/server/src/kernel/process.ts sends
+  SIGINT at once, but kernel/kernel.py installs its handler only in `Kernel.serve`,
+  after Python has started and its imports are done. `pump` in
+  packages/server/src/session/session.ts marks a run active and sends `execute` without
+  waiting for that. An `interrupt` or `cancel` in this window, after the first start or
+  any restart, ends the process with SIGINT. The cell never ran, yet its run ends as
+  `error` with "KernelDied: The kernel stopped (SIGINT) while this cell ran.", and the
+  kernel is reported `dead`. Such an interrupt should end the run as `interrupted` and
+  leave the kernel alive and usable. Hold it on the server until the kernel can take it.
+  If that needs a new kernel message, such as one that says it is ready, add it to
+  packages/protocol first. Installing the handler earlier in kernel.py is not enough, as
+  Python's own startup comes before it. The interrupt must not get lost either:
+  `on_sigint` ignores a SIGINT while no user code runs, so one sent after the handler is
+  installed but before the cell's code starts would let an endless cell run on. A held
+  interrupt applies only to the run it was meant for: drop it when that run ends or the
+  kernel restarts. An interrupt of an idle kernel still does nothing, and a restart must
+  still kill a kernel that never becomes ready. deps none. deps: none. Accept: Session
+  tests use a real kernel whose start is delayed, e.g. through a `kernelPath` script
+  that sleeps before it runs kernel.py. For each of `interrupt` and `cancel`, sent right
+  after `runStarted` of an endless cell and before the kernel is ready, the run ends
+  with `interrupted`, no `KernelDied` output is sent, the kernel is never reported
+  `dead`, and a following cell runs with status `ok` in the same process. The same holds
+  right after a restart. A test also covers an interrupt sent after the SIGINT handler
+  is installed but before the cell's code starts, and the endless cell still ends as
+  `interrupted`. These tests fail on the old code where it kills the kernel, and the
+  existing interrupt and restart tests pass.
 
 ## Phase 0: Scaffold
 

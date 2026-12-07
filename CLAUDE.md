@@ -139,8 +139,10 @@ before adding one. Entries are from 2026-12-06 unless dated.
   `yours`, or a `rejected` if it was dropped, so `nb run` can't wait forever.
 - Changed cells re-run after an outside save only while a client that isn't `headless` is
   connected (2026-12-07). With none, nobody sees or can stop the re-run, and `nb run` would
-  wait for it and run the cell twice. On ctrl-c or a closed pipe, `nb run` sends `cancel`, not
-  `interrupt`: it ends its own runs and such re-runs, never another client's.
+  wait for it and run the cell twice. On ctrl-c, SIGTERM, SIGHUP or a closed pipe, `nb run` sends
+  `cancel`, not `interrupt`: it ends its own runs and such re-runs, never another client's. Under
+  `nohup` it leaves SIGHUP ignored, which it can only see through `bun:ffi`. The server doesn't
+  end the runs of a client that leaves, as reloading a tab would then kill its long run.
 - **Storage:** SQLite (`.nb/nb.db`) for runs, outputs, lineage, file history and pins;
   blobs are files named by content hash. Tables are STRICT and output data is relational,
   never JSON (#37). Migrations are TS modules, so they bundle into the CLI. Each runs in

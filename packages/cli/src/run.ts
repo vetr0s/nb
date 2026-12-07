@@ -5,12 +5,15 @@
 // Cells are requested one at a time. A cell that fails then stops the run, and if
 // this process is killed, the server runs no more than the cell it was asked for.
 //
-// Ctrl-c interrupts the cell and ends the run. While another client's cell runs, it
-// takes back the cell asked for, and the other one goes on. Pressed again, it only
-// ends this process. An output that can't be printed ends the run in the same way:
-// the reader of a pipe has quit, and a cell left running would block the next run.
+// Ctrl-c, SIGTERM and a closed terminal (SIGHUP) interrupt the cell and end the run.
+// While another client's cell runs, they take back the cell asked for, and the other
+// one goes on. A second signal only ends this process. An output that can't be printed
+// ends the run in the same way: the reader of a pipe has quit, or the terminal is gone,
+// and a cell left running would block the next run.
+import { dlopen } from "bun:ffi";
 import { existsSync } from "node:fs";
 import { realpath } from "node:fs/promises";
+import { constants } from "node:os";
 import { dirname, join, relative, resolve } from "node:path";
 import { text } from "node:stream/consumers";
 import type { BlobHash, CellId, CellView, ClientOp, Output, RunStatus, ServerBroadcast } from "@nb/protocol";
@@ -36,8 +39,10 @@ export async function runCommand(file: string, cell: string | undefined): Promis
     const kernel = await session.next();
     if (snapshot.type !== "snapshot" || kernel.type !== "kernel") throw new Error('The server speaks another version of nb. Run "nb server stop", then try again.');
     if (kernel.state === "dead") session.send({ type: "restart" }); // its variables are gone anyway
+    const signals: NodeJS.Signals[] = ["SIGINT", "SIGTERM"];
+    if (!ignoresHangup()) signals.push("SIGHUP");
     for (const { id, number } of chooseCells(snapshot.cells, cell)) {
-      const status = await runCell(session, id);
+      const status = await runCell(session, id, signals);
       if (status === "ok") continue;
       console.error(`nb: Cell ${number} ${status === "error" ? "failed. Fix it, then run it again" : "was interrupted"}. No cell after it was run.`);
       return 1;
@@ -68,15 +73,28 @@ function chooseCells(cells: readonly CellView[], wanted: string | undefined): { 
   throw new Error(`There is no cell ${wanted}. The notebook has ${code.length} code cell${code.length === 1 ? "" : "s"}. Give --cell a number from 1, not counting markdown cells.`);
 }
 
-async function runCell(session: Connection, cellId: CellId): Promise<RunStatus> {
+/** Whether nb was started with SIGHUP ignored, as `nohup` does. A listener would undo that, and Bun can't tell. */
+function ignoresHangup(): boolean {
+  const libc = dlopen(process.platform === "darwin" ? "libSystem.B.dylib" : "libc.so.6", {
+    sigaction: { args: ["i32", "ptr", "ptr"], returns: "i32" },
+  });
+  const action = new BigUint64Array(32); // more than a `struct sigaction` needs; its handler comes first
+  libc.symbols.sigaction(constants.signals.SIGHUP, null, action);
+  return action[0] === 1n; // SIG_IGN
+}
+
+/** Run one cell and print its outputs. The first of `signals` interrupts it, and the next ends this process. */
+async function runCell(session: Connection, cellId: CellId, signals: readonly NodeJS.Signals[]): Promise<RunStatus> {
   let interrupted = false;
+  const stopListening = (): void => signals.forEach((signal) => process.off(signal, interrupt));
   const interrupt = (): void => {
     interrupted = true;
     session.send({ type: "cancel" });
+    stopListening(); // last, as from here on a signal ends this process
   };
   let seq: number | undefined;
   let printError: unknown;
-  process.once("SIGINT", interrupt);
+  for (const signal of signals) process.on(signal, interrupt);
   session.send({ type: "run", cellIds: [cellId] });
   try {
     for (;;) {
@@ -98,7 +116,7 @@ async function runCell(session: Connection, cellId: CellId): Promise<RunStatus> 
       }
     }
   } finally {
-    process.off("SIGINT", interrupt);
+    stopListening();
   }
 }
 

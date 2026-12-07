@@ -331,7 +331,7 @@ const ENDED = { type: "runFinished", cellId: "c1", seq: 1, status: "ok", reads: 
 
 test.each<[what: string, paused: ServerBroadcast[], resumed: ServerBroadcast[], length: number]>([
   ["an output", Array(5).fill(printed(100_000)), [ENDED], 500_000], // each is more than a pipe holds
-  ["a notice", [printed(65_536), { ...ENDED, unrecorded: "Not recorded." }], [], 65_536 + "nb: Not recorded.\n".length], // the output just fills the pipe
+  ["a notice", [printed(65_536), { ...ENDED, unrecorded: "Not recorded." }], [], 65_536 + "nb: Cell 1: Not recorded.\n".length], // the output just fills the pipe
 ])("while its reader pauses at %s, nb run still answers the server's pings, and no text is lost", async (_what, paused, resumed, length) => {
   const path = notebook("print('not run')");
   const hold = join(project, "hold"); // the reader pauses while it exists
@@ -389,7 +389,7 @@ test("a run that the server drops ends the command, with the reason", async () =
 });
 
 describe.each(["INSERT ON outputs", "UPDATE ON runs"])("when %s fails, nb run says once that the run was not fully recorded", (write) => {
-  const NOTICE = "nb: The cell's run was not fully recorded: disk is full. Fix this, then run the cell again to record it.\n";
+  const NOTICE = "nb: Cell 1: The cell's run was not fully recorded: disk is full. Fix this, then run the cell again to record it.\n";
 
   test("and a cell that succeeded still exits 0", async () => {
     const path = notebook("print('one')\n'two'");
@@ -397,7 +397,7 @@ describe.each(["INSERT ON outputs", "UPDATE ON runs"])("when %s fails, nb run sa
     fillDisk(write);
     expect(await nbRun(path)).toEqual({ code: 0, out: "one\n'two'\n", err: NOTICE });
     notebook("print('one')\n'two'", "print('three')");
-    expect(await nbRun(path)).toEqual({ code: 0, out: "one\n'two'\nthree\n", err: NOTICE.repeat(2) }); // once per cell
+    expect(await nbRun(path)).toEqual({ code: 0, out: "one\n'two'\nthree\n", err: NOTICE + NOTICE.replace("Cell 1", "Cell 2") }); // once per cell
   });
 
   test("and a cell that failed still prints its traceback and exits 1", async () => {

@@ -55,6 +55,13 @@ describe("BlobStore", () => {
     expect(await blobs.has(hash)).toBe(false);
   });
 
+  test("a blob is missing when the project is a file, not a folder", async () => {
+    const blobs = new BlobStore(blobDir(import.meta.path));
+    const hash = hashBytes(bytes("never stored"));
+    expect(await blobs.get(hash)).toBeNull();
+    expect(await blobs.has(hash)).toBe(false);
+  });
+
   test("a malformed hash never becomes a path", async () => {
     const blobs = store();
     for (const bad of ["../../etc/passwd", "", "ABC", "a".repeat(63), `${"a".repeat(64)}/x`, "A".repeat(64)]) {

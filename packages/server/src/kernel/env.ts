@@ -5,7 +5,7 @@
 
 import { execFile, type ExecFileException } from "node:child_process";
 import { existsSync } from "node:fs";
-import { rm } from "node:fs/promises";
+import { mkdir, rm } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { promisify } from "node:util";
 import { blobDir } from "../blobs/store.ts";
@@ -28,7 +28,6 @@ export async function ensureEnv(projectDir: string): Promise<string> {
   if (pending !== undefined) return pending;
   const python = join(venv, "bin", "python");
   if (existsSync(python)) return python;
-  if (existsSync(venv)) throw new Error(`${venv} has no working Python. Delete that folder, then try again to have it recreated.`);
   const created = createEnv(resolve(projectDir), venv)
     .then(() => python)
     .finally(() => creating.delete(venv));
@@ -38,6 +37,15 @@ export async function ensureEnv(projectDir: string): Promise<string> {
 
 async function createEnv(cwd: string, venv: string): Promise<void> {
   const [command, args] = venvCommand(venv);
+  const failed = `${venv} could not be created. Fix the problem below, then try again.`;
+  try {
+    // Fails on anything already there, even a dangling link, so the rm below only deletes nb's own folder.
+    await mkdir(venv);
+  } catch (err) {
+    const { code, message } = err as NodeJS.ErrnoException;
+    if (code !== "EEXIST") throw new Error(`${failed}\n${message}`);
+    throw new Error(`${venv} has no working Python. Repair it, or delete it and try again to have it recreated.`);
+  }
   try {
     // uv reads requires-python from the pyproject.toml in cwd.
     await promisify(execFile)(command, args, { cwd });
@@ -45,7 +53,7 @@ async function createEnv(cwd: string, venv: string): Promise<void> {
     // A half-made .venv can have a Python but no pip, and would pass for a good one.
     await rm(venv, { recursive: true, force: true });
     const { message, stdout = "" } = err as ExecFileException;
-    throw new Error(`${venv} could not be created. Fix the problem below, then try again.\n${message}\n${stdout}`.trim());
+    throw new Error(`${failed}\n${message}\n${stdout}`.trim());
   }
 }
 

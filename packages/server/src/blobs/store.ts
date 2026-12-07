@@ -51,7 +51,7 @@ export class BlobStore {
     try {
       return new Uint8Array(await readFile(this.path(hash)));
     } catch (err) {
-      if ((err as NodeJS.ErrnoException).code === "ENOENT") return null;
+      if (isMissing(err)) return null;
       throw err;
     }
   }
@@ -75,7 +75,13 @@ async function exists(path: string): Promise<boolean> {
     await stat(path);
     return true;
   } catch (err) {
-    if ((err as NodeJS.ErrnoException).code === "ENOENT") return false;
+    if (isMissing(err)) return false;
     throw err;
   }
+}
+
+/** ENOTDIR: a parent of the path is a file, so nothing can be stored under it. */
+function isMissing(err: unknown): boolean {
+  const { code } = err as NodeJS.ErrnoException;
+  return code === "ENOENT" || code === "ENOTDIR";
 }

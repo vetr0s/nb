@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readlinkSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, relative } from "node:path";
 import type { KernelMessage } from "@nb/protocol";
@@ -105,6 +105,15 @@ test("a .venv without a Python is reported, never deleted", async () => {
   expect(calls()).toEqual([]);
 });
 
+test("a .venv link to a missing folder is reported, never deleted", async () => {
+  tool("python3", realPython);
+  const venv = join(project, ".venv");
+  symlinkSync(join(root, "unmounted"), venv);
+  await expect(ensureEnv(project)).rejects.toThrow(`${venv} has no working Python`);
+  expect(readlinkSync(venv)).toBe(join(root, "unmounted"));
+  expect(calls()).toEqual([]);
+});
+
 test("with neither uv nor Python, the error says what to install", async () => {
   await expect(ensureEnv(project)).rejects.toThrow("Install uv");
 });
@@ -142,6 +151,7 @@ Png()`,
 
     expect((await get(hashBytes(png), project, {})).status).toBe(401);
     expect((await get(hashBytes(Buffer.from("other")), project)).status).toBe(404);
+    expect((await get(hashBytes(png), log)).status).toBe(404); // a file, not a folder
     expect((await get("..%2Fnb.db", project)).status).toBe(404);
     expect((await get(hashBytes(png), "project")).status).toBe(400);
   } finally {

@@ -111,7 +111,7 @@ means a planner writes `specs/<slug>.md` first. The loop skips items without a s
   and `idle` only once the new process started (#81, #82). A `restart()` after
   `shutdown()` began leaks a process: make `restart()` and `send()` no-ops once closed
   (#68). deps: none. Accept: a test for each.
-- [ ] `kernel-io` **Kernel streams and stdin.** Buffer `stream` messages per run and
+- [x] `kernel-io` **Kernel streams and stdin.** Buffer `stream` messages per run and
   flush before `result`, `error` and `done`, since one per `write()` floods the pipe
   (#31). A cell that rebinds `sys.stdout` loses every later cell's prints: reinstall
   the writers per run (#28). `input()` blocks forever: give it an empty stdin so it
@@ -296,4 +296,6 @@ notes wait for the owner to turn them into items. Keep this section last.
 - [ws-client] packages/server/src/session/session.ts:379 `edit` carries the whole source with no base version. If a client sends an edit after the server merged an outside edit to the same cell, but before it received that snapshot, the edit silently replaces the outside text and no `conflict` is sent. → Decide how the client and server detect an edit made against an older version (protocol first), and report it as a conflict, with a test.
 - [standalone] packages/server/src/session/file.ts:81 The temp file is created with default permissions and filled before `chmod` copies the notebook's mode. The text of a 0600 notebook is briefly readable by other users on every save, and stays readable if the server crashes there. The order is older than this change, but saves now run on every edit. → Create the temp file as 0600 or set the mode before writing the text, keep the default mode for a new file, and test it.
 - [standalone] packages/server/src/session/session.ts:504 Outside a restart, a failed SQLite write for an output or a run's end (e.g. a full disk) throws out of the kernel's message or exit listener, where nothing catches it. After a crash, `onKernelExit` then never reports `dead`. → Catch it, tell the clients what to do, keep the kernel state right, and test it.
-- [standalone] CLAUDE.md:1 The file is 179 lines (177 before this change), over its own limit of about 170. → Prune stale or code-visible entries from the decisions log.
+- [standalone] CLAUDE.md:1 The file is 180 lines, over its own limit of about 170. → Prune stale or code-visible entries from the decisions log.
+- [standalone] kernel/kernel.py:264 With Homebrew's Python 3.15, `sys.prefix` is a symlink (`/opt/homebrew/opt/...`) and library files open under its real path (`/opt/homebrew/Cellar/...`), so they are reported in `done.reads`. `test_reads_during_an_import_and_inside_python_are_left_out` fails there. → Ignore the real path of each prefix too.
+- [standalone] kernel/kernel.py:220 Every `flush()` sends at once, and `logging.StreamHandler` flushes after each record. A cell that logs 1000 lines still sends 1000 `stream` messages, each stored as its own SQLite row. → Decide whether rapid flushes should be batched too, since the flusher already sends within 50 ms, weighed against losing the last text if the process dies. Test it with `logging`.

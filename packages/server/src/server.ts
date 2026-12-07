@@ -7,22 +7,44 @@
 // `Origin`: a browser page from another origin is refused even though its
 // request would carry the cookie. A request without an Origin (not a
 // browser, e.g. the CLI) still needs the token.
+//
+// A WebSocket on /ws?project=&path= joins that notebook's session. It is
+// accepted before the notebook is opened: creating a .venv can take longer
+// than an HTTP request may, and a browser can't read why an upgrade failed.
 import { timingSafeEqual } from "node:crypto";
 import { isAbsolute } from "node:path";
-import type { Server } from "bun";
+import type { Server, ServerWebSocket } from "bun";
 import { BlobStore, blobDir, isBlobHash } from "./blobs/store.ts";
+import { parseOp } from "./session/ops.ts";
+import { SessionRegistry } from "./session/registry.ts";
+import type { Session, SessionClient } from "./session/session.ts";
 
 export type ServerOptions = {
   port: number;
   token: string;
   /** Extra origins allowed to open the WebSocket, e.g. the Vite dev server. */
   allowedOrigins?: readonly string[];
+  /** The open notebooks. Whoever stops the server closes them. */
+  sessions?: SessionRegistry;
 };
+
+interface Joined {
+  readonly session: Session;
+  readonly client: SessionClient;
+  readonly leave: () => void;
+}
+
+interface SocketData {
+  readonly project: string;
+  readonly path: string;
+  /** Set when the socket opens; null when the notebook couldn't be opened. */
+  joined?: Promise<Joined | null>;
+}
 
 const COOKIE = "nb_token";
 const BLOBS = "/api/blobs/";
 
-export function createServer({ port, token, allowedOrigins = [] }: ServerOptions): Server<undefined> {
+export function createServer({ port, token, allowedOrigins = [], sessions = new SessionRegistry() }: ServerOptions): Server<SocketData> {
   const matches = (given: string | null | undefined): boolean => {
     if (given === null || given === undefined) return false;
     const a = Buffer.from(given);
@@ -35,7 +57,7 @@ export function createServer({ port, token, allowedOrigins = [] }: ServerOptions
     return matches(cookie(req, COOKIE));
   };
 
-  const server: Server<undefined> = Bun.serve({
+  const server: Server<SocketData> = Bun.serve<SocketData>({
     hostname: "127.0.0.1",
     port,
     fetch(req, srv) {
@@ -49,7 +71,8 @@ export function createServer({ port, token, allowedOrigins = [] }: ServerOptions
         if (origin !== null && !ownOrigins(srv.port).concat(allowedOrigins).includes(origin)) {
           return new Response(`WebSocket connections from ${origin} are not allowed.`, { status: 403 });
         }
-        if (srv.upgrade(req, { data: undefined })) return undefined;
+        const data = { project: url.searchParams.get("project") ?? "", path: url.searchParams.get("path") ?? "" };
+        if (srv.upgrade(req, { data })) return undefined;
         return new Response("expected a WebSocket upgrade", { status: 400 });
       }
       if (req.method === "GET" && url.pathname === "/api/health") return Response.json({ ok: true });
@@ -59,11 +82,38 @@ export function createServer({ port, token, allowedOrigins = [] }: ServerOptions
       return new Response("not found", { status: 404 });
     },
     websocket: {
-      // Sessions attach here once the session registry exists (BACKLOG: Session registry and WebSocket).
-      message() {},
+      // No limit: past one, Bun drops messages silently, and a replay can be any size.
+      backpressureLimit: 0,
+      open(ws) {
+        ws.data.joined = join(ws, sessions);
+      },
+      // Messages sent while the notebook opens wait here, and go on in order.
+      async message(ws, message) {
+        const joined = await ws.data.joined;
+        if (!joined) return;
+        const op = parseOp(message.toString());
+        if (op === null) ws.close(1008, "That message is not an nb operation. Update the client, then reconnect.");
+        else joined.session.apply(joined.client, op);
+      },
+      async close(ws) {
+        (await ws.data.joined)?.leave();
+      },
     },
   });
   return server;
+}
+
+/** Connect a socket to its notebook's session, or say why it can't be opened and close it. */
+async function join(ws: ServerWebSocket<SocketData>, sessions: SessionRegistry): Promise<Joined | null> {
+  const client: SessionClient = { send: (message) => void ws.send(JSON.stringify(message)) };
+  try {
+    const session = await sessions.open(ws.data.project, ws.data.path);
+    return { session, client, leave: session.join(client) };
+  } catch (err) {
+    client.send({ type: "openFailed", message: (err as Error).message });
+    ws.close();
+    return null;
+  }
 }
 
 /** GET /api/blobs/<sha256>?project=<absolute folder>: the bytes of one blob. */

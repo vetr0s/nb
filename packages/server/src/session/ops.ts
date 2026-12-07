@@ -1,0 +1,36 @@
+// Reads a client's message. The session trusts the types of an operation, so
+// one with a missing or wrong field must not get that far.
+import type { ClientOp } from "@nb/protocol";
+
+/** The operation in a message, or null when it isn't one. */
+export function parseOp(text: string): ClientOp | null {
+  try {
+    const op: unknown = JSON.parse(text);
+    return typeof op === "object" && op !== null && isOp(op as Record<string, unknown>) ? (op as ClientOp) : null;
+  } catch {
+    return null;
+  }
+}
+
+function isOp({ type, cellId, cellIds, after, kind, source }: Record<string, unknown>): boolean {
+  const hasAfter = after === null || typeof after === "string";
+  const known = type as ClientOp["type"];
+  switch (known) {
+    case "edit":
+      return typeof cellId === "string" && typeof source === "string";
+    case "insert":
+      return hasAfter && (kind === "code" || kind === "md") && typeof source === "string";
+    case "move":
+      return typeof cellId === "string" && hasAfter;
+    case "delete":
+      return typeof cellId === "string";
+    case "run":
+      return Array.isArray(cellIds) && cellIds.every((id) => typeof id === "string");
+    case "interrupt":
+    case "restart":
+      return true;
+    default:
+      known satisfies never; // a new operation without a case fails the typecheck
+      return false;
+  }
+}

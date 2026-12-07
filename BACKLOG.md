@@ -93,7 +93,7 @@ means a planner writes `specs/<slug>.md` first. The loop skips items without a s
   `NB_BLOB_DIR` set to the project's absolute `.nb/blobs`. deps: none.
   Accept: test with uv mocked out, and a test that a blob the kernel writes is
   served by hash (#57).
-- [ ] `session-registry` **Session registry and WebSocket.** Map a notebook path to its
+- [x] `session-registry` **Session registry and WebSocket.** Map a notebook path to its
   one session and connect the WS endpoint to `join`/`apply`; a second `Session` for a
   path would close the first one's live runs. Add `Session.close()`. deps: environments.
   Accept: test that opening a notebook twice over WS reuses the session (#79).
@@ -263,10 +263,9 @@ Every item here adds or updates its scenes in `packages/web/test/scenes.ts`.
 Review notes. The loop handles a note with the item it is tagged with. `[standalone]`
 notes wait for the owner to turn them into items. Keep this section last.
 
-- [session-registry] session.ts:130 Nothing in `src` calls `Session.follow()`. → When the
-  registry creates a session, open a `NotebookFile`, `read()` it, then `follow` it (#97).
-- [session-registry] session.ts:108 The session never unsubscribes from kernel events. →
-  `Session.close()` unsubscribes, shuts the kernel down and drops clients (#80).
+- [save-safety] session.ts:257 Nothing in `src` calls `NotebookFile.save()`, so client edits
+  never reach the file. → Save after edits once the conflict check exists, and before
+  `Session.close()` ends.
 - [save-safety] session.ts:164 `Session.reload` replaces the whole document, so a client
   edit not yet saved is lost when an outside edit arrives. → Handle it here (#95).
 - [replay-sqlite] session.ts:157 A cell edited on disk or turned into markdown keeps its old
@@ -297,3 +296,4 @@ notes wait for the owner to turn them into items. Keep this section last.
   the source in a new migration (#70).
 - [nb-add] packages/server/src/kernel/env.ts:55 `uv venv` creates an environment without pip, so a project made with uv can't fall back to `.venv/bin/python -m pip` if uv is later missing. → Install with uv when present; otherwise run `python -m ensurepip` first when pip is absent, and test it.
 - [outputs] packages/server/src/server.ts:75 `/api/blobs/<hash>` always answers `application/octet-stream` with `nosniff`, so an `<img src>` that points at an SVG blob won't render. → Fetch the bytes and build an object URL with the mime type from the output message. Keep the endpoint's content type as it is, and cover a blob-backed SVG in a scene.
+- [save-safety] packages/server/src/session/registry.ts:30 `open` accepts any readable file inside the project, such as a CSV or a binary decoded lossily as UTF-8. Nothing is saved yet, so no data is at risk today. → Before wiring `NotebookFile.save()`, refuse files that aren't notebooks or aren't valid UTF-8, so an edit can't corrupt them, and test it.

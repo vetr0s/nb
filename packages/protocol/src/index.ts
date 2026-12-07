@@ -42,6 +42,7 @@ export type {
   KernelBroadcast,
   KernelState,
   MoveOp,
+  OpenFailedBroadcast,
   Output,
   OutputBroadcast,
   RejectedBroadcast,

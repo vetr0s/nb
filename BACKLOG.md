@@ -289,7 +289,7 @@ finds that is not a bug goes to `IDEAS.md`.
   end='')` gives exactly `50%` on stdout and nothing on stderr. Text that ends in a
   newline gets no blank line after it. The other tests in the file pass, with the 'a
   notice' length raised by one.
-- [ ] `open-elsewhere-advice` **nb run can't follow the advice for a notebook that is
+- [x] `open-elsewhere-advice` **nb run can't follow the advice for a notebook that is
   open in another project.** `SessionRegistry.open` in
   packages/server/src/session/registry.ts refuses a notebook that is open under another
   project folder with "… is already open in the project X. Open it from there." `nb run`

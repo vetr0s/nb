@@ -503,6 +503,19 @@ test("the project is the nearest folder with a pyproject.toml or an nb database,
   expect(await nbRun(join(alone, "where.nb.py"))).toEqual({ code: 0, out: `${alone}\n`, err: "" });
 });
 
+test("a notebook whose folder became a project while it was open says to stop the server, and that helps", async () => {
+  const notes = join(project, "notes");
+  useTestPython(notes);
+  const path = join(notes, "where.nb.py");
+  writeFileSync(path, "import os\nprint(os.getcwd())\n");
+  expect(await nbRun(path)).toEqual({ code: 0, out: `${project}\n`, err: "" });
+  writeFileSync(join(notes, "pyproject.toml"), "");
+  const advice = `To open it in the project ${notes} instead, run "nb server stop" first. This stops all kernels, so their variables are lost.`;
+  expect(await nbRun(path)).toEqual({ code: 1, out: "", err: `nb: ${path} is already open in the project ${project}. Open it from there. ${advice}\n` });
+  expect((await start(["server", "stop"]).result).code).toBe(0);
+  expect(await nbRun(path)).toEqual({ code: 0, out: `${notes}\n`, err: "" });
+}, 15_000);
+
 test("a notebook in a subfolder imports the project's modules", async () => {
   writeFileSync(join(project, "helper.py"), "answer = 42\n");
   writeFileSync(join(project, "queue.py"), "raise RuntimeError('not for the kernel')\n");

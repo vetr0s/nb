@@ -25,6 +25,7 @@ docs/brief.md       the full product spec that backlog items refer to
 docs/wireframes/    approved v2 wireframes (reference for UI work)
 examples/iris/      sample project and notebook
 BACKLOG.md          the task list; the loop works from it
+IDEAS.md            what the loop noticed that is not a bug; nothing builds from it
 DESIGN.md           design system: Modus tokens, primitives, layout rules
 ```
 
@@ -107,9 +108,9 @@ pack, utility belt, date library or ORM.
 - `docs/LOOP.md` explains how the loop picks, reviews and merges items. Working by
   hand, follow the same order and tick the item in the same change.
 - Read the `## Inbox` notes tagged with the item's slug first. They are part of it.
-  Delete each one once it is handled.
-- Found a bug or follow-up outside the current task? Add it to the Inbox; don't
-  widen the current change.
+- Found a bug or follow-up outside the current task? Don't widen the current change.
+- In the loop, leave BACKLOG.md and IDEAS.md alone and report follow-ups in the final
+  message. By hand, add them to the Inbox and delete the notes you handled.
 - A task is done only when its acceptance criterion is met and verified.
 
 ## Decisions log

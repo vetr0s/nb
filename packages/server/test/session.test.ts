@@ -449,6 +449,24 @@ describe("Session with two clients", () => {
     });
   });
 
+  test.each([
+    ["an output", ["INSERT ON outputs"]],
+    ["an output and its end", ["INSERT ON outputs", "UPDATE ON runs"]],
+  ])("a restart during a run that lost %s says once that it was not recorded", async (_what, writes) => {
+    const { session, a, db } = setup(BUSY);
+    writes.forEach((write, i) => db.run(`CREATE TRIGGER full${i} BEFORE ${write} BEGIN SELECT RAISE(ABORT, 'disk is full'); END`));
+    const told = a.next((m) => m.type === "kernel" && m.message === NOT_RECORDED);
+    session.apply(a, { type: "run", cellIds: ["c1"] });
+    await told;
+    const idle = a.next(kernelIs("idle"));
+    session.apply(a, { type: "restart" });
+    expect(await idle).toEqual({
+      type: "kernel",
+      state: "idle",
+      message: `The kernel was restarted, so variables and imports from earlier runs are gone. ${NOT_RECORDED}`,
+    });
+  });
+
   test("close stops the kernel, stops listening to it and drops the clients (#80)", async () => {
     const dir = mkdtempSync(join(tmpdir(), "nb-close-"));
     cleanups.push(() => rmSync(dir, { recursive: true, force: true }));

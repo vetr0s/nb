@@ -186,9 +186,9 @@ export interface FreshnessBroadcast {
 }
 
 /**
- * Kernel state. `message` explains a stop, e.g. that in-memory state was lost, or says that
- * a run was not fully recorded. That can come with an unchanged state, once per run, and is
- * repeated with each new state until the next run starts.
+ * Kernel state. `message` explains a stop, e.g. that in-memory state was lost, or says that a
+ * run was not fully recorded. That can come mid-run with an unchanged state, and comes with the
+ * `idle` or `dead` that the run ends in. A later run, restart, stop or crash replaces it.
  */
 export interface KernelBroadcast {
   readonly type: "kernel";

@@ -70,6 +70,7 @@ import type {
   ServerBroadcast,
   VarsBroadcast,
 } from "@nb/protocol";
+import { withoutWaiting } from "../db/db.ts";
 import type { NotebookFile } from "./file.ts";
 import { computeFreshness } from "./freshness.ts";
 import { InputWatcher } from "./inputs.ts";
@@ -594,7 +595,7 @@ export class Session {
         return;
       case "done":
         this.finish(run, message.status, message.reads);
-        this.record(run, () => this.recordEnd(run, message.status));
+        this.recordEnd(run, message.status);
         this.pump();
         return;
     }
@@ -611,17 +612,25 @@ export class Session {
   /** Write part of a run to SQLite. The run goes on if that fails, and the clients are told once. */
   private record(run: StartedRun, write: () => void): void {
     try {
-      write();
+      // Waiting for a locked database blocks every notebook, so after one failed write a run no longer waits.
+      if (run.unrecorded === undefined) write();
+      else withoutWaiting(this.db, write);
     } catch (err) {
       if (run.unrecorded !== undefined) return;
-      run.unrecorded = `The cell's run was not fully recorded: ${sentence(err as Error)} Fix this, then run the cell again to record it.`;
+      const why = sentence(err as Error);
+      if (this.restarting) {
+        // Not broadcast here: the message at the end of the restart includes it.
+        run.unrecorded = `The end of the stopped cell's run could not be recorded: ${why} Fix this before you run cells.`;
+        return;
+      }
+      run.unrecorded = `The cell's run was not fully recorded: ${why} Fix this, then run the cell again to record it.`;
       this.kernelMessage = run.unrecorded;
       this.broadcast(this.kernelBroadcast());
     }
   }
 
   private recordEnd(run: StartedRun, status: RunStatus): void {
-    this.runs.finish(run.seq, status, this.now() - run.startedAt);
+    this.record(run, () => this.runs.finish(run.seq, status, this.now() - run.startedAt));
   }
 
   private reportFinished(run: StartedRun, status: RunStatus, reads: readonly string[]): void {
@@ -647,28 +656,22 @@ export class Session {
     if (this.kernelState !== "stopped") this.dropQueued("The cell was not run, because the kernel was restarted first. Run the cell again.");
     this.dropVars();
     this.setKernelState("starting");
-    let unrecorded = "";
     const run = this.active;
     if (run !== null) {
       this.finish(run, "interrupted", []); // its done will never come
-      try {
-        this.recordEnd(run, "interrupted");
-      } catch (err) {
-        // Not `record`: the restart's own message would replace its notice at once.
-        unrecorded = ` The end of the stopped cell's run could not be recorded: ${sentence(err as Error)} Fix this before you run cells.`;
-      }
+      this.recordEnd(run, "interrupted");
     }
     const failure = await this.kernel
       .restart()
       .catch((err: Error) => `The kernel restart failed: ${sentence(err)} Fix this, then restart the kernel.`);
     this.restarting = false;
     if (failure !== undefined) {
-      this.kernelMessage = failure + unrecorded;
+      this.kernelMessage = withUnrecorded(failure, run);
       this.dropQueued(this.kernelMessage);
       this.setKernelState("dead");
       return;
     }
-    this.kernelMessage = `The kernel was restarted, so variables and imports from earlier runs are gone.${unrecorded}`;
+    this.kernelMessage = withUnrecorded("The kernel was restarted, so variables and imports from earlier runs are gone.", run);
     this.setKernelState("idle"); // tells clients the state was lost
     this.pump(); // runs requested during the restart
   }
@@ -685,11 +688,11 @@ export class Session {
         evalue: error ?? `The kernel stopped (${signal ?? `exit code ${code}`}) while this cell ran.`,
         traceback: [],
       });
-      this.record(run, () => this.recordEnd(run, "error"));
+      this.recordEnd(run, "error");
       this.active = null;
       this.reportFinished(run, "error", []);
     }
-    this.kernelMessage = run?.unrecorded === undefined ? died : `${died} ${run.unrecorded}`;
+    this.kernelMessage = withUnrecorded(died, run);
     this.setKernelState("dead");
   }
 
@@ -797,6 +800,11 @@ export class Session {
 
 function sentence(error: Error): string {
   return error.message.replace(/\.?$/, ".");
+}
+
+/** Why the kernel stopped, and what SQLite lacks of the run that this ended. */
+function withUnrecorded(message: string, run: StartedRun | null): string {
+  return run?.unrecorded === undefined ? message : `${message} ${run.unrecorded}`;
 }
 
 function view({ id, cell }: DocCell): CellView {

@@ -235,7 +235,7 @@ test("ctrl-c also stops a re-run that an open tab caused", async () => {
   expect(await nbRun(path, "--cell", "1")).toEqual({ code: 0, out: "tab\n", err: "" });
 }, 15_000);
 
-/** Run `nb run <path>` with its stdout piped into a shell command. */
+/** Run `nb run <path>` with its stdout piped into a shell command, in a process group of their own. */
 async function pipeInto(reader: string, path: string, state = join(root, "state")): Promise<{ out: string; err: string }> {
   const piped = Bun.spawn(["sh", "-c", `"$@" | { ${reader}; }`, "sh", ...NB, "run", path], {
     cwd: project,
@@ -243,6 +243,7 @@ async function pipeInto(reader: string, path: string, state = join(root, "state"
     stdin: "ignore",
     stdout: "pipe",
     stderr: "pipe",
+    detached: true,
   });
   const [out, err] = await Promise.all([new Response(piped.stdout).text(), new Response(piped.stderr).text()]);
   return { out: out.trim(), err };
@@ -284,9 +285,18 @@ test("while its reader pauses, nb run still answers the server's pings, and no o
   }
 });
 
-test("a reader that closes the pipe ends the command with one line", async () => {
-  const path = notebook("for i in range(100): print('x' * 99_999, flush=True)");
+test("a reader that closes the pipe ends the cell, and the command with one line", async () => {
+  const path = notebook("x = 5\nwhile True: print('x' * 99_999, flush=True)", "x = 'never'", " skip\nprint(x)");
   expect(await pipeInto("head -c 1", path)).toEqual({ out: "x", err: expect.stringMatching(/^nb: .*EPIPE.*\n$/) });
+  expect(await nbRun(path, "--cell", "3")).toEqual({ code: 0, out: "5\n", err: "" });
+});
+
+test("ctrl-c that also ends the reader interrupts the cell only once", async () => {
+  const path = notebook(`try:\n    ${STARTED}\n    while True: pass\nexcept KeyboardInterrupt:\n    print('saving', flush=True)\n    time.sleep(0.5)\n    open('saved', 'w').close()`);
+  // As a terminal does, this sends ctrl-c to the whole process group.
+  const { err } = await pipeInto("exec <&-; while [ ! -e started ]; do sleep 0.05; done; kill -INT 0", path);
+  expect(err).toMatch(/^nb: .*EPIPE.*\n$/);
+  expect(existsSync(join(project, "saved"))).toBe(true);
 });
 
 test("a run that the server drops ends the command, with the reason", async () => {

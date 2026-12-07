@@ -7,7 +7,8 @@
 //
 // Ctrl-c interrupts the cell and ends the run. While another client's cell runs, it
 // takes back the cell asked for, and the other one goes on. Pressed again, it only
-// ends this process.
+// ends this process. An output that can't be printed ends the run in the same way:
+// the reader of a pipe has quit, and a cell left running would block the next run.
 import { existsSync } from "node:fs";
 import { realpath } from "node:fs/promises";
 import { dirname, join, relative, resolve } from "node:path";
@@ -74,6 +75,7 @@ async function runCell(session: Connection, cellId: CellId): Promise<RunStatus> 
     session.send({ type: "cancel" });
   };
   let seq: number | undefined;
+  let printError: unknown;
   process.once("SIGINT", interrupt);
   session.send({ type: "run", cellIds: [cellId] });
   try {
@@ -81,9 +83,19 @@ async function runCell(session: Connection, cellId: CellId): Promise<RunStatus> 
       const message = await session.next();
       if (message.type === "rejected") throw new Error(message.message);
       if (message.type === "runStarted" && message.yours) seq = message.seq;
-      if (message.type === "output" && message.seq === seq) await print(message.output, session);
-      // The cell can have ended just before the interrupt, or have caught it.
-      if (message.type === "runFinished" && message.seq === seq) return interrupted ? "interrupted" : message.status;
+      if (message.type === "output" && message.seq === seq && printError === undefined) {
+        try {
+          await print(message.output, session);
+        } catch (err) {
+          printError = err;
+          if (!interrupted) interrupt(); // a second one could cut short the cell's own cleanup
+        }
+      }
+      if (message.type === "runFinished" && message.seq === seq) {
+        if (printError !== undefined) throw printError;
+        // The cell can have ended just before the interrupt, or have caught it.
+        return interrupted ? "interrupted" : message.status;
+      }
     }
   } finally {
     process.off("SIGINT", interrupt);

@@ -82,6 +82,8 @@ export function createServer({ port, token, allowedOrigins = [], sessions = new 
       return new Response("not found", { status: 404 });
     },
     websocket: {
+      // No limit: past one, Bun drops messages silently, and a replay can be any size.
+      backpressureLimit: 0,
       open(ws) {
         ws.data.joined = join(ws, sessions);
       },

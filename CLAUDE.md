@@ -151,6 +151,7 @@ before adding one. Entries are from 2026-12-06 unless dated.
   real path is outside `?project=`, or open in another project, is refused: its outputs
   live in one `.nb` (#79). `/ws` upgrades first, so `openFailed` can tell a browser why.
 - A joining client gets snapshot, kernel state, then each cell's last run replayed (#12).
+  Sends have no backpressure limit; the idle timeout closes a client that stops reading.
 - **Security:** `?token=` works only on a page load: it becomes an HttpOnly SameSite
   cookie and is redirected away. `/ws` refuses foreign Origins. server.json (0600) is a
   process handoff, so JSON is allowed there (core rule 4). `/api/blobs/<hash>?project=`

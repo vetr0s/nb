@@ -116,6 +116,24 @@ test("the session and its kernel outlive the client", async () => {
   expect(await second.see((m) => m.type === "output")).toMatchObject({ output: { text: "1" } });
 });
 
+test("a client that joins after a run with more output than Bun buffers by default gets all of it", async () => {
+  writeFileSync(join(project, "demo.nb.py"), "# %%\nfor i in range(300): print(str(i) + 'x' * 100_000)\n");
+  const ofRun = (m: ServerBroadcast): boolean => m.type === "runStarted" || m.type === "output" || m.type === "runFinished";
+  const first = new WsClient("demo.nb.py");
+  await first.see(snapshot);
+  first.op({ type: "run", cellIds: ["c1"] });
+  await first.see(finished);
+  const run = first.got.filter(ofRun);
+  expect(JSON.stringify(run).length).toBeGreaterThan(16 * 1024 * 1024);
+
+  const second = new WsClient("demo.nb.py");
+  await second.see(finished);
+  // Not toEqual on the messages: a failure would print all 30 MB.
+  const replay = second.got.filter(ofRun);
+  expect(replay.length).toBe(run.length);
+  expect(Bun.deepEquals(replay, run)).toBe(true);
+}, 20_000);
+
 test("a change another program makes to the file reaches the clients (#97)", async () => {
   const client = new WsClient("demo.nb.py");
   await client.see(kernel);

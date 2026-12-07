@@ -92,7 +92,38 @@ test("extra allowed origins (the Vite dev server) can connect", async () => {
       ws.onerror = () => resolve(false);
     });
     expect(opened).toBe(true);
+    const post = await fetch(new URL("/api/health", dev.url), { method: "POST", headers: { cookie: "nb_token=secret", origin: "http://127.0.0.1:5173" } });
+    expect(post.status).toBe(404);
   } finally {
     dev.stop(true);
   }
+});
+
+// ── Origin on /api ─────────────────────────────────────────────────────────────
+
+/** The status of an /api request that carries the token cookie. */
+async function api(method: string, origin?: string, path = "/api/health"): Promise<number> {
+  const headers: Record<string, string> = { cookie: "nb_token=secret" };
+  if (origin !== undefined) headers.origin = origin;
+  return (await fetch(page(path), { method, headers })).status;
+}
+
+test("a non-GET API request from another origin is refused even with the token", async () => {
+  // Another app on this machine: same host, so the browser sends it the cookie.
+  const neighbour = `http://127.0.0.1:${(server.port ?? 0) + 1}`;
+  for (const origin of [neighbour, "https://evil.example", "null"]) {
+    for (const method of ["POST", "PUT", "PATCH", "DELETE"]) expect(await api(method, origin)).toBe(403);
+  }
+  expect(await api("POST", neighbour, "/api/not-a-route")).toBe(403);
+});
+
+test("a non-GET API request from the app's own origin, or without an Origin, gets past the check", async () => {
+  // No route takes a POST yet, so passing the check means a 404.
+  expect(await api("POST", `http://127.0.0.1:${server.port}`)).toBe(404);
+  expect(await api("POST", `http://localhost:${server.port}`)).toBe(404);
+  expect(await api("POST")).toBe(404);
+});
+
+test("a GET on the API is not checked for its origin", async () => {
+  expect(await api("GET", "https://evil.example")).toBe(200);
 });

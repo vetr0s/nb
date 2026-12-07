@@ -1,6 +1,17 @@
 // Runs and their outputs in the project database (schema v1, migration 0001).
 import type { Database } from "bun:sqlite";
-import type { Output, RunStatus } from "@nb/protocol";
+import type { Output, OutputData, RunStatus } from "@nb/protocol";
+
+/** A row of `outputs`; the schema's checks say which columns each kind fills. */
+type OutputRow =
+  | { readonly idx: number; readonly kind: "stream"; readonly name: "stdout" | "stderr"; readonly text: string }
+  | { readonly idx: number; readonly kind: "error"; readonly ename: string; readonly evalue: string; readonly text: string }
+  | { readonly idx: number; readonly kind: "display" | "result" };
+
+/** A row of `output_data`: text or a blob, never both. */
+type DataRow =
+  | { readonly mime: string; readonly text: string; readonly blob: null }
+  | { readonly mime: string; readonly text: null; readonly blob: string };
 
 export class RunStore {
   constructor(private readonly db: Database) {}
@@ -47,6 +58,29 @@ export class RunStore {
         });
       }
     })();
+  }
+
+  /** A run's outputs so far, in order. A traceback comes back as one entry. */
+  outputs(seq: number): Output[] {
+    const rows = this.db.query<OutputRow, [number]>("SELECT idx, kind, name, ename, evalue, text FROM outputs WHERE run = ? ORDER BY idx");
+    return rows.all(seq).map((row): Output => {
+      switch (row.kind) {
+        case "stream":
+          return { kind: row.kind, name: row.name, text: row.text };
+        case "error":
+          return { kind: row.kind, ename: row.ename, evalue: row.evalue, traceback: row.text === "" ? [] : [row.text] };
+        case "display":
+        case "result":
+          return { kind: row.kind, data: this.outputData(seq, row.idx) };
+      }
+    });
+  }
+
+  private outputData(seq: number, idx: number): OutputData[] {
+    return this.db
+      .query<DataRow, [number, number]>("SELECT mime, text, blob FROM output_data WHERE run = ? AND idx = ? ORDER BY pos")
+      .all(seq, idx)
+      .map(({ mime, text, blob }) => (blob === null ? { mime, text } : { mime, blob }));
   }
 
   finish(seq: number, status: RunStatus, durationMs: number): void {

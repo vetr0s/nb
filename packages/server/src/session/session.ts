@@ -6,7 +6,9 @@
 //
 // A client that joins gets a snapshot, then the kernel state, then each
 // cell's latest run replayed as runStarted / output / vars / runFinished, so a
-// second tab or `nb attach` sees the same outputs (#12).
+// second tab or `nb attach` sees the same outputs (#12). The outputs are read
+// from SQLite. Variables are kept in memory and dropped when the kernel that
+// holds them restarts or dies (#83). Markdown cells have no run to replay (#93).
 //
 // Runs go one at a time, in the order requested; the code is taken when the
 // run is requested. Each run is recorded in SQLite. Interrupt stops the running
@@ -52,8 +54,10 @@ import type {
   KernelRequest,
   KernelState,
   Output,
+  RunFinishedBroadcast,
   RunStatus,
   ServerBroadcast,
+  VarsBroadcast,
 } from "@nb/protocol";
 import type { NotebookFile } from "./file.ts";
 import { computeFreshness } from "./freshness.ts";
@@ -103,11 +107,16 @@ interface QueuedRun {
   readonly hash: string;
 }
 
-interface ActiveRun extends QueuedRun {
+interface StartedRun extends QueuedRun {
   readonly seq: number;
   readonly execId: string;
   readonly startedAt: number;
+  /** How many outputs it has in SQLite. */
   outputs: number;
+  /** Absent once the kernel that held the variables is gone. */
+  vars?: VarsBroadcast;
+  /** Absent while it runs. */
+  finished?: RunFinishedBroadcast;
 }
 
 /**
@@ -160,14 +169,12 @@ export class Session {
   private nextId = 1;
   private readonly clients = new Set<SessionClient>();
   private readonly queue: QueuedRun[] = [];
-  private active: ActiveRun | null = null;
+  private active: StartedRun | null = null;
   private restarting = false;
   private kernelState: KernelState = "idle";
   private kernelMessage: string | undefined;
-  /** Each cell's latest run, as broadcasts to replay to a joining client. */
-  private readonly lastRun = new Map<CellId, ServerBroadcast[]>();
   /** The run each cell's shown output came from. */
-  private readonly runOf = new Map<CellId, { readonly seq: number; readonly hash: string }>();
+  private readonly runOf = new Map<CellId, StartedRun>();
   /** Freshness as last broadcast; cells not in it are fresh. */
   private freshness = new Map<CellId, Freshness>();
   /** The newest run seq issued; changes are stamped with it. */
@@ -290,7 +297,6 @@ export class Session {
         }
         if (mine.cell.kind === "code") removedAt.push(match.oldIndex); // markdown holds no state
         next.delete(mine.id);
-        this.lastRun.delete(mine.id);
         this.runOf.delete(mine.id);
         this.readsOf.delete(mine.id);
         this.removeQueued((run) => run.cellId === mine.id);
@@ -355,16 +361,34 @@ export class Session {
 
   /** Connect a client: it gets the current state at once. Returns a function that disconnects it. */
   join(client: SessionClient): () => void {
+    const replay = this.replay(); // first, as it can throw
     this.clients.add(client);
     client.send({ type: "snapshot", path: this.path, cells: this.cells.map(view) });
     client.send(this.kernelBroadcast());
-    for (const { id } of this.cells) {
-      for (const message of this.lastRun.get(id) ?? []) client.send(message);
-    }
+    for (const message of replay) client.send(message);
     const notFresh = [...this.freshness].map(([cellId, state]) => ({ cellId, state }));
     if (notFresh.length > 0) client.send({ type: "freshness", cells: notFresh }); // #78
     if (this.saveError !== null) client.send({ type: "save", error: this.saveError });
     return () => this.clients.delete(client);
+  }
+
+  /** The latest run of each code cell, as messages for a joining client. */
+  private replay(): ServerBroadcast[] {
+    const messages: ServerBroadcast[] = [];
+    for (const { id: cellId, cell } of this.cells) {
+      const run = this.runOf.get(cellId);
+      if (run === undefined || cell.kind !== "code") continue;
+      const { seq, vars, finished } = run;
+      messages.push({ type: "runStarted", cellId, seq });
+      try {
+        for (const output of this.runs.outputs(seq)) messages.push({ type: "output", cellId, seq, output });
+      } catch (err) {
+        throw new Error(`The notebook's outputs could not be read from .nb/nb.db: ${sentence(err as Error)} Fix this, then open the notebook again.`);
+      }
+      if (vars !== undefined) messages.push(vars);
+      if (finished !== undefined) messages.push(finished);
+    }
+    return messages;
   }
 
   /** Apply one operation from `from`. */
@@ -413,7 +437,6 @@ export class Session {
         this.cells = this.cells.filter((c) => c.id !== op.cellId);
         if (wasCode) for (const cell of this.cells.slice(index)) cell.orderedAt = this.clock;
         this.removeQueued((run) => run.cellId === op.cellId);
-        this.lastRun.delete(op.cellId);
         this.runOf.delete(op.cellId);
         this.readsOf.delete(op.cellId);
         this.broadcast({ type: "cellDeleted", cellId: op.cellId });
@@ -494,9 +517,8 @@ export class Session {
     this.active = { ...next, seq, execId: `run-${seq}`, startedAt, outputs: 0 };
     this.kernelMessage = undefined; // a restart or crash notice is old news once a run starts
     this.setKernelState("busy");
-    this.lastRun.set(next.cellId, []);
-    this.runOf.set(next.cellId, { seq, hash: next.hash });
-    this.record(next.cellId, { type: "runStarted", cellId: next.cellId, seq });
+    this.runOf.set(next.cellId, this.active);
+    this.broadcast({ type: "runStarted", cellId: next.cellId, seq });
     this.updateFreshness();
     this.kernel.send({ type: "execute", exec_id: this.active.execId, code: next.code });
   }
@@ -516,7 +538,8 @@ export class Session {
         this.output(run, { kind: "error", ename: message.ename, evalue: message.evalue, traceback: message.traceback });
         return;
       case "vars":
-        this.record(run.cellId, { type: "vars", cellId: run.cellId, vars: message.vars });
+        run.vars = { type: "vars", cellId: run.cellId, vars: message.vars };
+        this.broadcast(run.vars);
         return;
       case "done":
         this.finish(run, message.status, message.reads);
@@ -524,13 +547,18 @@ export class Session {
     }
   }
 
-  private output(run: ActiveRun, output: Output): void {
+  private output(run: StartedRun, output: Output): void {
     this.runs.addOutput(run.seq, run.outputs, output);
     run.outputs += 1;
-    this.record(run.cellId, { type: "output", cellId: run.cellId, seq: run.seq, output });
+    this.broadcast({ type: "output", cellId: run.cellId, seq: run.seq, output });
   }
 
-  private finish(run: ActiveRun, status: RunStatus, reads: readonly string[]): void {
+  private reportFinished(run: StartedRun, status: RunStatus, reads: readonly string[]): void {
+    run.finished = { type: "runFinished", cellId: run.cellId, seq: run.seq, status, reads };
+    this.broadcast(run.finished);
+  }
+
+  private finish(run: StartedRun, status: RunStatus, reads: readonly string[]): void {
     this.active = null;
     this.readsOf.set(run.cellId, reads);
     // An input change stamped before this run started is answered by it; one
@@ -538,7 +566,7 @@ export class Session {
     const cell = this.find(run.cellId);
     if (cell?.inputsChangedAt !== undefined && cell.inputsChangedAt < run.seq) delete cell.inputsChangedAt;
     this.inputs.set(new Set([...this.readsOf.values()].flat()));
-    this.record(run.cellId, { type: "runFinished", cellId: run.cellId, seq: run.seq, status, reads });
+    this.reportFinished(run, status, reads);
     this.runs.finish(run.seq, status, this.now() - run.startedAt); // last, as it can throw and the run is over anyway
     this.pump();
   }
@@ -547,6 +575,7 @@ export class Session {
     if (this.restarting) return;
     this.restarting = true;
     this.queue.length = 0;
+    this.dropVars();
     this.setKernelState("starting");
     let unrecorded = "";
     try {
@@ -572,6 +601,7 @@ export class Session {
 
   private onKernelExit(code: number | null, signal: NodeJS.Signals | null, error?: string): void {
     this.queue.length = 0;
+    this.dropVars();
     const run = this.active;
     if (run !== null) {
       this.output(run, {
@@ -582,11 +612,16 @@ export class Session {
       });
       this.runs.finish(run.seq, "error", this.now() - run.startedAt);
       this.active = null;
-      this.record(run.cellId, { type: "runFinished", cellId: run.cellId, seq: run.seq, status: "error", reads: [] });
+      this.reportFinished(run, "error", []);
     }
     this.kernelMessage =
       error ?? "The kernel stopped unexpectedly, so in-memory state was lost. Restart the kernel to run cells again.";
     this.setKernelState("dead");
+  }
+
+  /** Forget the variables of a kernel that is gone. */
+  private dropVars(): void {
+    for (const run of this.runOf.values()) delete run.vars;
   }
 
   /** A watched input file changed: mark the cells that read it, never run them. */
@@ -639,12 +674,6 @@ export class Session {
     return this.kernelMessage === undefined
       ? { type: "kernel", state: this.kernelState }
       : { type: "kernel", state: this.kernelState, message: this.kernelMessage };
-  }
-
-  /** Broadcast and keep it as part of the cell's latest run. */
-  private record(cellId: CellId, message: ServerBroadcast): void {
-    this.lastRun.get(cellId)?.push(message);
-    this.broadcast(message);
   }
 
   private broadcast(message: ServerBroadcast): void {

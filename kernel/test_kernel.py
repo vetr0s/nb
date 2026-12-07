@@ -13,7 +13,6 @@ import sys
 import tempfile
 import time
 import unittest
-import venv
 from pathlib import Path
 
 KERNEL = Path(__file__).with_name("kernel.py")
@@ -31,7 +30,7 @@ class StdlibOnly(unittest.TestCase):
 class KernelTest(unittest.TestCase):
     """Drives a real kernel process over fd 3, as the server does."""
 
-    python = sys.executable
+    command = [sys.executable, str(KERNEL)]
 
     def setUp(self):
         blobs = tempfile.TemporaryDirectory()
@@ -39,7 +38,7 @@ class KernelTest(unittest.TestCase):
         self.blob_dir = Path(blobs.name) / "blobs"
         ours, theirs = socket.socketpair()
         self.proc = subprocess.Popen(
-            [self.python, str(KERNEL)],
+            self.command,
             pass_fds=(3,),
             preexec_fn=lambda: os.dup2(theirs.fileno(), 3),
             stdin=subprocess.PIPE,  # never written to: a read of it blocks, as at a terminal
@@ -917,10 +916,13 @@ class SymlinkedPrefix(KernelTest):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         self.dir = Path(tmp.name).resolve()
-        venv.create(self.dir / "real", symlinks=True)
+        (self.dir / "real").mkdir()
         self.link = self.dir / "link"
         self.link.symlink_to("real")
-        self.python = str(self.link / "bin" / "python")
+        # Set by hand: macOS framework builds of Python resolve a symlinked venv at startup.
+        self.command = [sys.executable, "-c", (
+            f"import runpy, sys\nsys.prefix = {str(self.link)!r}\n"
+            f"runpy.run_path({str(KERNEL)!r}, run_name='__main__')")]
         super().setUp()
 
     def test_library_files_are_left_out_by_either_path(self):
@@ -928,9 +930,7 @@ class SymlinkedPrefix(KernelTest):
         library.touch()
         data.touch()
         paths = [str(library), str(self.link / "library.txt"), str(data)]
-        msgs = self.execute(f"import sys\nfor path in {paths}: open(path).close()\nsys.prefix")
-        [result] = [m for m in msgs if m["type"] == "result"]
-        self.assertEqual(result["data"][-1]["text"], repr(str(self.link)))
+        msgs = self.execute(f"for path in {paths}: open(path).close()")
         self.assertEqual(msgs[-1]["reads"], [str(data)])
 
 

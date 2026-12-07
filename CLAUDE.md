@@ -139,6 +139,9 @@ before adding one. Entries are from 2026-12-06 unless dated.
 - **Kernel:** forces Agg. Text over 256 KiB goes to a blob, as binary data does. A failed
   restart drops the runs requested during it, as a crash does (#81, #82). A database
   error never stops a restart, so a cell that filled the disk can still be killed.
+- `[tool.nb] idle-timeout-minutes` is read when a notebook opens. Unset, kernels never stop,
+  as a stop loses work. Only runs count as use, not edits or open tabs. An outside save
+  doesn't wake a stopped kernel: its cells would fail without the variables above them.
 - Stream text is batched for 50 ms, so long cells show progress. Runs don't reset stdin (#31).
 - `done.reads` skips reads made during imports and under sys.prefix, /proc, /sys, /dev:
   config and fonts aren't data and must not mark cells stale.

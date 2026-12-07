@@ -33,6 +33,7 @@ function setup(text = NOTEBOOK): Setup {
     onExit: () => () => {},
     interrupt: () => {},
     restart: async () => {},
+    stop: async () => {},
     shutdown: async () => {},
   };
   const session = new Session({ path: "demo.nb.py", text, kernel, db: openDb(":memory:") });

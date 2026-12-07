@@ -200,6 +200,22 @@ test("a failed start is retried by the next open", async () => {
   expect(await new WsClient("demo.nb.py").see(snapshot)).toMatchObject({ path: "demo.nb.py" });
 });
 
+test("the project's idle timeout stops the kernel, and a bad one is reported when the notebook opens", async () => {
+  const pyproject = join(project, "pyproject.toml");
+  writeFileSync(pyproject, "[tool.nb]\nidle-timeout-minutes = 0\n");
+  const refused = new WsClient("demo.nb.py");
+  await refused.closed;
+  expect(refused.got).toEqual([{ type: "openFailed", message: expect.stringContaining(`idle-timeout-minutes in ${pyproject}`) }]);
+
+  writeFileSync(pyproject, "[tool.nb]\nidle-timeout-minutes = 0.005\n");
+  const client = new WsClient("demo.nb.py");
+  expect(await client.see((m) => m.type === "kernel" && m.state === "stopped")).toMatchObject({
+    message: expect.stringContaining("in-memory state was lost"),
+  });
+  client.op({ type: "run", cellIds: ["c1", "c2"] });
+  expect(await client.see((m) => m.type === "output")).toMatchObject({ output: { text: "1\n" } });
+});
+
 test("a notebook open in one project is refused in another that also contains it", async () => {
   const inner = join(project, "inner");
   makeProject(inner);

@@ -38,6 +38,7 @@ export type Output =
       readonly traceback: ErrorMessage["traceback"];
     };
 
+/** stopped: ended after the idle timeout; a run or restart starts a new one. dead: crashed or failed to start; needs a restart. */
 export type KernelState = "starting" | "idle" | "busy" | "stopped" | "dead";
 
 // ── client → server ──────────────────────────────────────────────────────────

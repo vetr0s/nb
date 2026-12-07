@@ -1,11 +1,17 @@
-// The notebook file on disk. Saves are atomic: write a temp file next to it,
-// then rename it over the original, so an editor or `git` never sees half a
-// notebook. The watcher reports changes made by other programs and ignores
-// the server's own writes, recognized by content hash (docs/brief.md, "Cell
-// identity and external edits"). `Session.follow` reacts to them.
+// The notebook file on disk. Saves are atomic and durable: write and sync a
+// temp file next to it, rename it over the original, then sync the folder, so
+// an editor or `git` never sees half a notebook and a power cut loses none.
+// The watcher reports changes made by other programs and ignores the server's
+// own writes, recognized by content hash (docs/brief.md, "Cell identity and
+// external edits"). `Session.follow` reacts to them.
+//
+// A save never replaces text the session hasn't seen: just before the rename
+// it compares the file with what was last read, saved or reported, and gives
+// up if they differ (#89). No system call compares and renames in one step, so
+// a write that lands between the two is still lost.
 import { createHash, randomUUID } from "node:crypto";
 import { unwatchFile, watch, watchFile, type FSWatcher } from "node:fs";
-import { chmod, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
+import { open, readFile, realpath, rename, rm, stat } from "node:fs/promises";
 import { basename, dirname, join } from "node:path";
 
 /** Editors often save in several steps; changes this close together are reported once. */
@@ -13,7 +19,7 @@ const SETTLE_MS = 50;
 /** How often the file itself is checked, for changes the folder watch missed. */
 const POLL_MS = 1000;
 
-export function textHash(text: string): string {
+export function textHash(text: string | Uint8Array): string {
   return createHash("sha256").update(text).digest("hex");
 }
 
@@ -24,53 +30,75 @@ export class NotebookFile {
   private timer: ReturnType<typeof setTimeout> | null = null;
   private onChange: ((text: string) => void) | null = null;
   /** Saves run one after another, so the file and knownHash always agree. */
-  private saves: Promise<void> = Promise.resolve();
-  /** True while a save runs; a check made then waits for it to finish. */
-  private saving = false;
+  private saves: Promise<unknown> = Promise.resolve();
+  /** Saves requested and not finished; a check made then waits for them. */
+  private saving = 0;
   /** Bumped by every save, so a check whose read overlapped one is redone. */
   private generation = 0;
+  /** The check in progress, if any. Only one runs, so reports come in order (#88). */
+  private checking: Promise<void> | null = null;
   private recheck = false;
 
   constructor(readonly path: string) {}
 
   /** Read the file, and remember its content as known (not a change). */
   async read(): Promise<string> {
-    const text = await readFile(this.path, "utf8");
-    this.knownHash = textHash(text);
+    const bytes = await readFile(this.path);
+    const text = decode(bytes);
+    this.knownHash = textHash(bytes);
     return text;
   }
 
   /**
    * Write atomically. The watcher won't report this write: no check runs
    * while a save is in progress, and a check whose read overlapped a save
-   * is redone once saving stops.
+   * is redone once saving stops. False when another program changed the file
+   * first: nothing is written, and the change has been reported. Throws when
+   * the file can't be written, or now holds something that isn't text.
    */
-  save(text: string): Promise<void> {
-    const run = this.saves.then(() => this.write(text));
+  async save(text: string): Promise<boolean> {
+    this.saving += 1;
+    this.generation += 1;
+    const run = this.saves.then(() => this.write(text)).finally(() => {
+      this.saving -= 1;
+      if (this.saving === 0 && this.recheck) void this.check();
+    });
     this.saves = run.catch(() => {}); // a failed save doesn't block the next
-    return run;
+    if (await run) return true;
+    await Bun.sleep(SETTLE_MS); // the other program may still be writing
+    const bytes = await readFile(this.path).catch(ifMissing(null));
+    if (bytes !== null) decode(bytes);
+    await this.check();
+    return false;
   }
 
-  private async write(text: string): Promise<void> {
-    const temp = join(dirname(this.path), `.${basename(this.path)}.nb-${randomUUID()}.tmp`);
-    this.saving = true;
-    this.generation += 1;
+  private async write(text: string): Promise<boolean> {
+    const target = await realpath(this.path).catch(ifMissing(this.path)); // keep a symlink
+    const temp = join(dirname(target), `.${basename(target)}.nb-${randomUUID()}.tmp`);
     try {
-      await writeFile(temp, text, "utf8");
-      const mode = await currentMode(this.path);
-      if (mode !== null) await chmod(temp, mode); // keep the file's permissions
-      await rename(temp, this.path);
-      this.knownHash = textHash(text); // only once it is really on disk
-    } catch (err) {
-      await rm(temp, { force: true });
-      throw err;
-    } finally {
-      this.saving = false;
-      if (this.recheck) {
-        this.recheck = false;
-        void this.check();
+      const handle = await open(temp, "wx");
+      try {
+        await handle.writeFile(text, "utf8");
+        const old = await stat(target).catch(ifMissing(null));
+        if (old !== null) await handle.chmod(old.mode & 0o7777); // keep the file's permissions
+        await handle.sync();
+      } finally {
+        await handle.close();
       }
+      const bytes = await readFile(target).catch(ifMissing(null)); // a deleted file is written back
+      if (bytes !== null && this.knownHash !== null && textHash(bytes) !== this.knownHash) return false;
+      await rename(temp, target);
+      this.knownHash = textHash(text); // only once it is really on disk
+    } finally {
+      await rm(temp, { force: true });
     }
+    const folder = await open(dirname(target), "r");
+    try {
+      await folder.sync(); // makes the rename durable
+    } finally {
+      await folder.close();
+    }
+    return true;
   }
 
   /**
@@ -109,37 +137,60 @@ export class NotebookFile {
     this.timer = null;
   }
 
+  /** Report an outside change. Asked for during a check or a save, it runs once that ends. */
   private async check(): Promise<void> {
-    if (this.saving) {
-      this.recheck = true;
-      return;
+    this.recheck = true;
+    if (this.saving === 0) this.checking ??= this.runChecks();
+    await this.checking;
+  }
+
+  private async runChecks(): Promise<void> {
+    try {
+      while (this.recheck && this.saving === 0) {
+        this.recheck = false;
+        await this.checkOnce();
+      }
+    } finally {
+      this.checking = null;
     }
+  }
+
+  private async checkOnce(): Promise<void> {
     const generation = this.generation;
+    let bytes: Uint8Array;
     let text: string;
     try {
-      text = await readFile(this.path, "utf8");
+      bytes = await readFile(this.path);
+      text = decode(bytes);
     } catch {
-      return; // deleted or mid-replace; a later event brings the new file
+      return; // deleted, mid-replace or not text; a later event brings the new file
     }
-    if (this.saving || generation !== this.generation) {
-      // A save ran while we read: what we read may be our own older write.
-      if (this.saving) this.recheck = true;
-      else void this.check();
+    if (generation !== this.generation) {
+      this.recheck = true; // a save began while we read: this may be our own older write
       return;
     }
     const onChange = this.onChange;
     if (onChange === null) return;
-    const hash = textHash(text);
+    const hash = textHash(bytes);
     if (hash === this.knownHash) return; // our own write, or no real change
     this.knownHash = hash;
     onChange(text);
   }
 }
 
-async function currentMode(path: string): Promise<number | null> {
+/** Strict, so saving never replaces bytes that didn't survive decoding. Keeps a byte order mark. */
+function decode(bytes: Uint8Array): string {
   try {
-    return (await stat(path)).mode & 0o7777;
+    return new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(bytes);
   } catch {
-    return null; // a new file gets the default mode
+    throw new Error("the file is not UTF-8 text");
   }
+}
+
+/** For `.catch`: `value` when the file doesn't exist. Any other error is thrown on. */
+function ifMissing<T>(value: T): (err: NodeJS.ErrnoException) => T {
+  return (err) => {
+    if (err.code === "ENOENT") return value;
+    throw err;
+  };
 }

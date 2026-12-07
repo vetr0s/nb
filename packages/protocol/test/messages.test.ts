@@ -127,6 +127,11 @@ const broadcasts: Samples<ServerBroadcast> = {
     { type: "kernel", state: "busy" },
     { type: "kernel", state: "stopped", message: "Kernel stopped after 30 min idle; in-memory state was lost. Re-run cells to rebuild it." },
   ],
+  conflict: [{ type: "conflict", cellId: "c4", message: "This cell changed in the file while it was edited here. Keep one version and delete the other." }],
+  save: [
+    { type: "save", error: "The notebook could not be saved: no space left on device. Free some space, then edit any cell to save again." },
+    { type: "save", error: null },
+  ],
   openFailed: [{ type: "openFailed", message: "/p/a.nb.py could not be read. Check that the file exists, then open it again." }],
   rejected: [
     { type: "rejected", op: { type: "edit", cellId: "gone", source: "" }, message: "That cell was deleted by another client. Reload to see the current notebook." },

@@ -100,7 +100,7 @@ means a planner writes `specs/<slug>.md` first. The loop skips items without a s
 - [x] `origin-check` **Origin on HTTP.** Cookies are shared by every 127.0.0.1 port, so
   another local app's page can call the API. Check `Origin` on every non-GET `/api`
   request. deps: none. Accept: test that a foreign-origin POST is refused (#108).
-- [ ] `save-safety` **Save conflicts and durable saves.** An outside edit just before a
+- [x] `save-safety` **Save conflicts and durable saves.** An outside edit just before a
   server save is overwritten: compare the disk hash with the known hash before writing
   and report a conflict (#89). Two `check()` calls can overlap and report older text
   after newer: keep one in flight plus a dirty flag (#88). fsync the temp file and
@@ -263,11 +263,6 @@ Every item here adds or updates its scenes in `packages/web/test/scenes.ts`.
 Review notes. The loop handles a note with the item it is tagged with. `[standalone]`
 notes wait for the owner to turn them into items. Keep this section last.
 
-- [save-safety] session.ts:257 Nothing in `src` calls `NotebookFile.save()`, so client edits
-  never reach the file. → Save after edits once the conflict check exists, and before
-  `Session.close()` ends.
-- [save-safety] session.ts:164 `Session.reload` replaces the whole document, so a client
-  edit not yet saved is lost when an outside edit arrives. → Handle it here (#95).
 - [replay-sqlite] session.ts:157 A cell edited on disk or turned into markdown keeps its old
   outputs in the replay. → Drop or flag outputs whose hash no longer matches (#93).
 - [server-cmd] kernel/process.ts:12 `KERNEL_PATH` doesn't exist inside the compiled CLI. →
@@ -290,10 +285,11 @@ notes wait for the owner to turn them into items. Keep this section last.
   list and a full snapshot, protocol first (#59).
 - [pins] protocol/src/client.ts:45 No op changes a cell's attributes or kind, and
   `PinRequest` lacks size and dpi. → Add both (#14).
+- [pins] session.ts `Session.reload` takes a cell's kind and attributes from the file, since
+  clients can only change its source. → Merge them too once an op changes them, with a test.
 - [pins] 0001_schema_v1.ts:78 A `written` pin can have a null `last_written`. → Enforce it in
   a new migration or in code, with a test (#73).
 - [output-history] 0001_schema_v1.ts:13 `runs` stores a hash, not the source that ran. → Store
   the source in a new migration (#70).
 - [nb-add] packages/server/src/kernel/env.ts:55 `uv venv` creates an environment without pip, so a project made with uv can't fall back to `.venv/bin/python -m pip` if uv is later missing. → Install with uv when present; otherwise run `python -m ensurepip` first when pip is absent, and test it.
 - [outputs] packages/server/src/server.ts:75 `/api/blobs/<hash>` always answers `application/octet-stream` with `nosniff`, so an `<img src>` that points at an SVG blob won't render. → Fetch the bytes and build an object URL with the mime type from the output message. Keep the endpoint's content type as it is, and cover a blob-backed SVG in a scene.
-- [save-safety] packages/server/src/session/registry.ts:30 `open` accepts any readable file inside the project, such as a CSV or a binary decoded lossily as UTF-8. Nothing is saved yet, so no data is at risk today. → Before wiring `NotebookFile.save()`, refuse files that aren't notebooks or aren't valid UTF-8, so an edit can't corrupt them, and test it.

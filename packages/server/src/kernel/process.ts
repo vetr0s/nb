@@ -2,6 +2,7 @@
 // kernel/kernel.py and packages/protocol). The session that owns it sends
 // requests and listens for messages. Interrupt is SIGINT; restart kills the
 // process and spawns a fresh one, so all in-memory state is lost.
+// Spawned with node:child_process because its extra stdio pipe is duplex.
 
 import { spawn, type ChildProcess } from "node:child_process";
 import type { Socket } from "node:net";

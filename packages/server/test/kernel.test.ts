@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import { copyFileSync, mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { KernelMessage } from "@nb/protocol";
@@ -45,6 +45,15 @@ function textResult(messages: KernelMessage[]): string | undefined {
   if (result?.type !== "result") return undefined;
   const plain = result.data.find((d) => d.mime === "text/plain");
   return plain?.text;
+}
+
+function isAlive(pid: number): boolean {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 describe("KernelProcess", () => {
@@ -106,12 +115,12 @@ describe("KernelProcess", () => {
     const dir = mkdtempSync(join(tmpdir(), "nb-kernel-copy-"));
     dirs.push(dir);
     const kernelPath = join(dir, "kernel.py");
-    copyFileSync(KERNEL_PATH, kernelPath);
+    // Each process leaves its pid, since `ps` can't run in a sandbox.
+    writeFileSync(kernelPath, `import os\nopen(os.path.join(${JSON.stringify(dir)}, f"{os.getpid()}.pid"), "w").close()\n${readFileSync(KERNEL_PATH, "utf8")}`);
     const kernel = start({ kernelPath });
     await Promise.all([kernel.restart(), kernel.restart(), kernel.restart()]);
     expect(textResult(await run(kernel, "e1", "1 + 1"))).toBe("2");
-    const live = (): number =>
-      Bun.spawnSync(["ps", "-eo", "args"]).stdout.toString().split("\n").filter((l) => l.includes(kernelPath)).length;
+    const live = (): number => readdirSync(dir).filter((f) => f.endsWith(".pid") && isAlive(parseInt(f))).length;
     expect(live()).toBe(1);
     await kernel.shutdown();
     expect(live()).toBe(0);

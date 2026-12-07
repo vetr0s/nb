@@ -45,16 +45,27 @@ export function openDb(path: string, migrations: readonly Migration[] = MIGRATIO
 
 /**
  * The file that SQLite opens for `path`: where its links lead, even if nothing is there. SQLite keeps
- * the WAL next to that file, not next to a link.
+ * the WAL next to that file, not next to a link. Throws if nb can't look there.
  */
 export function followLinks(path: string): string {
   try {
     const target = readlinkSync(path);
     const next = isAbsolute(target) ? target : `${dirname(path)}/${target}`;
+    return followLinks(inRealFolder(next));
+  } catch (err) {
+    if (isMissing(err) || (err as NodeJS.ErrnoException).code === "EINVAL") return path; // not a link, or one into a missing folder
+    throw err;
+  }
+}
+
+/** The path of a file with the links and ".." in its folder resolved, if nb may do that. */
+function inRealFolder(file: string): string {
+  try {
     // `join` and the plain realpathSync drop a folder before "..", even if it is a link to another place.
-    return followLinks(join(realpathSync.native(dirname(next)), basename(next)));
-  } catch {
-    return path; // not a link, or one into a missing folder
+    return join(realpathSync.native(dirname(file)), basename(file));
+  } catch (err) {
+    if (isMissing(err)) throw err;
+    return file; // on macOS this needs a folder that nb can list, but SQLite doesn't
   }
 }
 

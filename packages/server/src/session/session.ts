@@ -293,17 +293,21 @@ export class Session {
     const advice = `${STOP_SERVER} Recent runs may be missing from the database.`;
     const lost = this.walFiles.find(({ gone }) => gone());
     if (lost !== undefined) return `${shown}${lost.end} was deleted or replaced while the notebook was open. ${advice}`;
-    // Apple's SQLite never uses a file again that was moved, even if it is back.
+    // Apple's SQLite never uses a file again that was moved or got a hard link, even if that is undone.
     if (err instanceof SQLiteError && err.code === "SQLITE_IOERR_VNODE") {
-      return `${shown}, ${shown}-wal or ${shown}-shm was moved or deleted while the notebook was open, and putting it back doesn't help. ${advice}`;
+      return `${shown}, ${shown}-wal or ${shown}-shm was moved, deleted or hard-linked while the notebook was open, and undoing that doesn't help. ${advice}`;
     }
     return undefined;
   }
 
   /** How messages name the database. If `.nb/nb.db` is a link, the files next to it are where it leads. */
   private shownDb(): string {
-    const file = followLinks(this.db.filename);
-    return file === this.db.filename ? ".nb/nb.db" : file;
+    try {
+      const file = followLinks(this.db.filename);
+      return file === this.db.filename ? ".nb/nb.db" : file;
+    } catch {
+      return ".nb/nb.db"; // nb can't look where it leads, and a message must not fail for that
+    }
   }
 
   /** The notebook as it should be saved. */

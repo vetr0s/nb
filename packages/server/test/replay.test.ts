@@ -2,7 +2,7 @@
 // and variables only from the kernel that still holds them (#83, #93).
 import { Database } from "bun:sqlite";
 import { afterEach, describe, expect, test } from "bun:test";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, linkSync, mkdirSync, mkdtempSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { KernelBroadcast, KernelMessage, KernelRequest, Output, RunStatus, ServerBroadcast } from "@nb/protocol";
@@ -435,6 +435,40 @@ describe("a .nb folder that changes while the notebook is open", () => {
     expect(replay(session)).toContainEqual(printed("c1", 1, "one"));
   });
 
+  /** A project whose `nb.db` links to vault/sub/real.db. `file` is that path. */
+  function linkedProject(): { project: string; file: string } {
+    const project = realpathSync(mkdtempSync(join(tmpdir(), "nb-gone-")));
+    cleanups.push(() => rmSync(project, { recursive: true, force: true }));
+    for (const folder of [".nb", "vault/sub"]) mkdirSync(join(project, folder), { recursive: true });
+    symlinkSync("../vault/sub/real.db", dbPath(project));
+    return { project, file: join(project, "vault/sub/real.db") };
+  }
+
+  function setMode(folder: string, mode: number): void {
+    chmodSync(folder, mode);
+    cleanups.push(() => chmodSync(folder, 0o700));
+  }
+
+  test.each(["vault/sub", "vault"])("nb.db links into %s, which is closed to nb itself: runs and joins go on", (folder) => {
+    const { project } = linkedProject();
+    const { session, client, run } = setup(openDb(dbPath(project)));
+    run("c1", 1, "one");
+    setMode(join(project, folder), 0);
+    run("c2", 2, "two");
+    expect(client.got).toContainEqual(finished("c2", 2));
+    expect(replay(session)).toEqual([started("c1", 1), printed("c1", 1, "one"), vars("c1"), finished("c1", 1), started("c2", 2), printed("c2", 2, "two"), vars("c2"), finished("c2", 2)]);
+  });
+
+  test("nb.db links into a folder that nb can use but not list: it opens, and a lost nb.db-wal is noticed", () => {
+    const { project, file } = linkedProject();
+    setMode(join(project, "vault/sub"), 0o300);
+    const { session, run } = setup(openDb(dbPath(project)));
+    run("c1", 1, "one");
+    expect(replay(session)).toContainEqual(printed("c1", 1, "one"));
+    rmSync(`${file}-wal`);
+    expect(() => session.join(new FakeClient())).toThrow("real.db-wal was deleted or replaced while the notebook was open.");
+  });
+
   const ADVICE = 'Run "nb server stop", then open the notebook again. This stops all kernels, so their variables are lost. Recent runs may be missing from the database.';
 
   describe.each(["nb.db-wal", "nb.db-shm"])("only %s", (name) => {
@@ -501,15 +535,12 @@ describe("a .nb folder that changes while the notebook is open", () => {
     });
 
     test("deleted next to the file that nb.db links to: the message names it there", () => {
-      const project = realpathSync(mkdtempSync(join(tmpdir(), "nb-gone-")));
-      cleanups.push(() => rmSync(project, { recursive: true, force: true }));
-      mkdirSync(join(project, ".nb"));
-      symlinkSync("../real.db", dbPath(project));
+      const { project, file } = linkedProject();
       const { session, run } = setup(openDb(dbPath(project)));
       run("c1", 1, "one");
-      const file = join(project, name.replace("nb.db", "real.db"));
-      rmSync(file);
-      const lost = FILE_LOST.replace(`.nb/${name}`, file);
+      const deleted = name.replace("nb.db", file);
+      rmSync(deleted);
+      const lost = FILE_LOST.replace(`.nb/${name}`, deleted);
       expect(() => session.join(new FakeClient())).toThrow(new Error(`The notebook's outputs could not be read, because ${lost}`));
     });
   });
@@ -528,19 +559,22 @@ describe("a .nb folder that changes while the notebook is open", () => {
     expect(replay(session)).toEqual([started("c1", 1), printed("c1", 1, "one"), vars("c1"), finished("c1", 1)]);
   });
 
-  // Only Apple's SQLite gives up a file that was moved. Elsewhere the connection goes on, so nothing is lost.
-  describe.skipIf(process.platform !== "darwin")("nb.db moved away and back", () => {
-    const MOVED = `.nb/nb.db, .nb/nb.db-wal or .nb/nb.db-shm was moved or deleted while the notebook was open, and putting it back doesn't help. ${ADVICE}`;
+  function moveAndReturn(file: string): void {
+    renameSync(file, `${file}.away`);
+    renameSync(`${file}.away`, file);
+  }
 
-    function moveAndReturn(nb: string): void {
-      renameSync(join(nb, "nb.db"), join(nb, "away.db"));
-      renameSync(join(nb, "away.db"), join(nb, "nb.db"));
-    }
+  // Only Apple's SQLite gives up a file that was moved or hard-linked. Elsewhere the connection goes on, so nothing is lost.
+  describe.skipIf(process.platform !== "darwin").each<[what: string, disturb: (file: string) => void]>([
+    ["moved away and back", moveAndReturn],
+    ["hard-linked, and the link deleted", (file) => (linkSync(file, `${file}.link`), rmSync(`${file}.link`))],
+  ])("nb.db %s", (_what, disturb) => {
+    const MOVED = `.nb/nb.db, .nb/nb.db-wal or .nb/nb.db-shm was moved, deleted or hard-linked while the notebook was open, and undoing that doesn't help. ${ADVICE}`;
 
     test("no client can join or run a cell, and each is told what helps", () => {
       const { session, client, kernel, run, nb } = setupProject();
       run("c1", 1, "one");
-      moveAndReturn(nb);
+      disturb(join(nb, "nb.db"));
       expect(() => session.join(new FakeClient())).toThrow(new Error(`The notebook's outputs could not be read, because ${MOVED}`));
       client.clear();
       kernel.sent.length = 0;
@@ -556,7 +590,7 @@ describe("a .nb folder that changes while the notebook is open", () => {
     test("a run during which that happens keeps its status, and clients are told once what helps", () => {
       const { session, client, kernel, nb } = setupProject();
       session.apply(client, { type: "run", cellIds: ["c1"] });
-      moveAndReturn(nb);
+      disturb(join(nb, "nb.db"));
       client.clear();
       print(kernel);
       done(kernel);
@@ -567,5 +601,14 @@ describe("a .nb folder that changes while the notebook is open", () => {
         { type: "kernel", state: "idle", message },
       ]);
     });
+  });
+
+  test.skipIf(process.platform !== "darwin")("moved away and back where nb.db links to, in a folder then closed to nb: the cause is still told", () => {
+    const { project, file } = linkedProject();
+    const { session, run } = setup(openDb(dbPath(project)));
+    run("c1", 1, "one");
+    moveAndReturn(file);
+    setMode(join(project, "vault/sub"), 0);
+    expect(() => session.join(new FakeClient())).toThrow("because .nb/nb.db, .nb/nb.db-wal or .nb/nb.db-shm was moved, deleted or hard-linked");
   });
 });

@@ -166,6 +166,8 @@ before adding one. Entries are from 2026-12-06 unless dated.
   version stays and the client's goes in a new cell below, so no resolve step is needed
   (#89, #95). If both sides moved cells, the file's order wins. A folder sync that fails
   after the rename only warns, as the text is in the file; mounts without it don't warn.
+  A notebook deleted before a save gets the default mode. One deleted during the save keeps
+  its own, so a private one isn't opened to others (2026-12-07).
 - Only `.py` files in UTF-8 open, as saving would damage others. The file is also polled
   every second: macOS drops events made just after a watch starts.
 - **Sessions:** one per notebook real path, kept until the server stops. A notebook whose

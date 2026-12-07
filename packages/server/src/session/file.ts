@@ -87,7 +87,8 @@ export class NotebookFile {
       const handle = await open(temp, "wx", old === null ? 0o666 : 0o600); // others may not read a private notebook here
       try {
         await handle.writeFile(text, "utf8");
-        if (old !== null) await handle.chmod(old.mode & 0o7777); // keep the file's permissions
+        const now = await stat(target).catch(ifMissing(old)); // it may have changed during the write
+        if (now !== null) await handle.chmod(now.mode & 0o7777); // keep the file's permissions
         await handle.sync();
       } finally {
         await handle.close();

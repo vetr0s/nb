@@ -21,7 +21,7 @@ import {
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { NotebookFile } from "../src/session/file.ts";
-import { failFolderSync, onSync } from "./fixtures/on-sync.ts";
+import { failFolderSync, onSync, onWriteFile } from "./fixtures/on-sync.ts";
 
 const cleanups: (() => void)[] = [];
 afterEach(() => {
@@ -94,6 +94,23 @@ describe("NotebookFile", () => {
     rmSync(path);
     expect(await file.save("new\n")).toBe(true);
     expect(statSync(path).mode).toBe(byDefault);
+  });
+
+  test("a chmod made while the temp file is written is kept", async () => {
+    const { dir, path, file } = setup();
+    chmodSync(path, 0o644);
+    cleanups.push(await onWriteFile(dir, () => chmodSync(path, 0o600)));
+    expect(await file.save("new\n")).toBe(true);
+    expect(readFileSync(path, "utf8")).toBe("new\n");
+    expect((statSync(path).mode & 0o777).toString(8)).toBe("600");
+  });
+
+  test("a notebook deleted while the temp file is written keeps its permissions", async () => {
+    const { dir, path, file } = setup();
+    chmodSync(path, 0o640);
+    cleanups.push(await onWriteFile(dir, () => rmSync(path)));
+    expect(await file.save("new\n")).toBe(true);
+    expect((statSync(path).mode & 0o777).toString(8)).toBe("640");
   });
 
   test("the watcher ignores the server's own saves", async () => {

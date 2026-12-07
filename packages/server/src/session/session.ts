@@ -26,7 +26,9 @@
 // `closeStale` later ends a run whose end is missing in SQLite.
 // If `.nb/nb.db` is deleted or replaced, the session refuses runs, and joins that
 // need outputs, until the server restarts. It never opens the new file: run numbers
-// would start over there, and earlier runs could show the outputs of others.
+// would start over there, and earlier runs could show the outputs of others. A run
+// during which that happens goes on and keeps its status, and its notice says so. The
+// file is also checked at the run's end, as SQLite can go on writing to a deleted one.
 // Whatever drops a queued run, the client that asked for it is told, so `nb run`
 // never waits for a run that won't come.
 //
@@ -159,6 +161,7 @@ const DELETED_FIRST = "The cell was not run, because it was deleted first. Add i
 const DB_GONE =
   '.nb/nb.db was deleted or replaced while the notebook was open. Run "nb server stop", then open the notebook again. This stops all kernels, so their variables are lost. ' +
   "If another nb.db was put in its place, delete .nb/nb.db-wal and .nb/nb.db-shm after the stop and before you open any notebook of the project, unless they came with the new file. Old ones would overwrite its data.";
+const RUN_LOST = `The cell's run was not recorded, because ${DB_GONE}`;
 
 /**
  * A content hash for a cell: everything that changes what a run does. Kind
@@ -667,20 +670,25 @@ export class Session {
     } catch (err) {
       if (run.unrecorded !== undefined) return;
       const why = sentence(err as Error);
-      if (this.restarting) {
-        // Not broadcast here: the message at the end of the restart includes it.
-        run.unrecorded = `The end of the stopped cell's run could not be recorded: ${why} Fix this before you run cells.`;
-        return;
-      }
-      run.unrecorded = `The cell's run was not fully recorded: ${why} Fix this, then run the cell again to record it.`;
-      this.kernelMessage = run.unrecorded;
-      this.broadcast(this.kernelBroadcast());
+      if (this.dbGone()) this.setUnrecorded(run, RUN_LOST);
+      else if (this.restarting) this.setUnrecorded(run, `The end of the stopped cell's run could not be recorded: ${why} Fix this before you run cells.`);
+      else this.setUnrecorded(run, `The cell's run was not fully recorded: ${why} Fix this, then run the cell again to record it.`);
     }
+  }
+
+  /** Keep why SQLite lacks a part of a run. A run's second notice only reaches clients with its end. */
+  private setUnrecorded(run: StartedRun, message: string): void {
+    const first = run.unrecorded === undefined;
+    run.unrecorded = message;
+    if (this.restarting) return; // the message at the end of the restart includes it
+    this.kernelMessage = message;
+    if (first) this.broadcast(this.kernelBroadcast());
   }
 
   /** Record the end of a run, then tell the clients. A replay of `finished` leaves `unrecorded` out. */
   private reportFinished(run: StartedRun, status: RunStatus, reads: readonly string[]): void {
     this.record(run, () => this.runs.finish(run.seq, status, this.now() - run.startedAt));
+    if (this.dbGone()) this.setUnrecorded(run, RUN_LOST); // SQLite can go on writing to a deleted file
     run.finished = { type: "runFinished", cellId: run.cellId, seq: run.seq, status, reads };
     this.broadcast(run.unrecorded === undefined ? run.finished : { ...run.finished, unrecorded: run.unrecorded });
   }

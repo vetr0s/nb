@@ -1,7 +1,7 @@
 // The `nb` command. Every subcommand talks to the server, starting it if needed;
 // none of them touch kernels, venvs, SQLite or blobs directly.
 import { parseArgs } from "node:util";
-import { runCommand } from "./run.ts";
+import { ownLine, runCommand } from "./run.ts";
 import { serverCommand } from "./server.ts";
 
 const usage = `usage:
@@ -41,6 +41,6 @@ async function main(args: string[]): Promise<number> {
 try {
   process.exitCode = await main(Bun.argv.slice(2));
 } catch (err) {
-  console.error(`nb: ${(err as Error).message}`);
+  console.error(ownLine((err as Error).message));
   process.exit(1);
 }

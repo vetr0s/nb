@@ -24,6 +24,9 @@ import { startServer } from "./server.ts";
 /** A notebook that takes longer to open is waiting for its project's packages. */
 const SLOW_OPEN_MS = 1000;
 
+/** Which of stdout and stderr were last left without a newline. Both count, as they can share a terminal. */
+const openLines = new Set<NodeJS.WriteStream>();
+
 /** Run the notebook, or only its `cell`-th code cell. Resolves to the exit code. */
 export async function runCommand(file: string, cell: string | undefined): Promise<number> {
   const notebook = await realpath(resolve(file)).catch((err: Error) => {
@@ -45,7 +48,7 @@ export async function runCommand(file: string, cell: string | undefined): Promis
     for (const { id, number } of chooseCells(snapshot.cells, cell)) {
       const status = await runCell(session, id, number, signals);
       if (status === "ok") continue;
-      console.error(`nb: Cell ${number} ${status === "error" ? "failed. Fix it, then run it again" : "was interrupted"}. No cell after it was run.`);
+      console.error(ownLine(`Cell ${number} ${status === "error" ? "failed. Fix it, then run it again" : "was interrupted"}. No cell after it was run.`));
       return 1;
     }
     return 0;
@@ -112,7 +115,7 @@ async function runCell(session: Connection, cellId: CellId, number: number, sign
       }
       if (message.type === "runFinished" && message.seq === seq) {
         // A closed stderr is ignored here, as the exit code tells how the cell ended.
-        if (message.unrecorded !== undefined) await write(process.stderr, `nb: Cell ${number}: ${message.unrecorded}\n`).catch(() => {});
+        if (message.unrecorded !== undefined) await write(process.stderr, `${ownLine(`Cell ${number}: ${message.unrecorded}`)}\n`).catch(() => {});
         if (printError !== undefined) throw printError;
         // The cell can have ended just before the interrupt, or have caught it.
         return interrupted ? "interrupted" : message.status;
@@ -143,9 +146,18 @@ function write(stream: NodeJS.WriteStream, text: string): Promise<void> {
     stream.write(text, (err) => {
       if (err) return reject(err);
       stream.off("error", reject);
+      if (text.endsWith("\n")) openLines.delete(stream);
+      else openLines.add(stream);
       resolve();
     });
   });
+}
+
+/** A message of nb's own, to print on stderr at once. It starts with a newline if a cell left a line open. */
+export function ownLine(message: string): string {
+  const start = openLines.size > 0 ? "\n" : "";
+  openLines.clear();
+  return `${start}nb: ${message}`;
 }
 
 /** A WebSocket to a notebook's session, read one message at a time. */

@@ -240,6 +240,18 @@ test("ctrl-c ends the run even if the cell finishes well", async () => {
   expect(await result).toEqual({ code: 1, out: "saved\n", err: "nb: Cell 1 was interrupted. No cell after it was run.\n" });
 });
 
+const catchesCtrlC = (cleanup: string): string => `import sys\ntry:\n    ${STARTED}\n    while True: pass\nexcept KeyboardInterrupt: ${cleanup}`;
+
+test.each<[who: string, cells: string[], out: string, err: string]>([
+  ["the interrupted cell", [catchesCtrlC("print('saved', end='', file=sys.stderr)")], "", "saved\nnb: Cell 1 was interrupted. No cell after it was run.\n"],
+  ["an earlier cell", ["import sys\nprint('warn', end='', file=sys.stderr)", catchesCtrlC("print('saved')")], "saved\n", "warn\nnb: Cell 2 was interrupted. No cell after it was run.\n"],
+])("the line about ctrl-c is on its own line if %s left one open", async (_who, cells, out, err) => {
+  const { child, result } = start(["run", notebook(...cells)]);
+  await until(() => existsSync(join(project, "started")));
+  child.kill("SIGINT");
+  expect(await result).toEqual({ code: 1, out, err });
+});
+
 test("a run waits for another client's run of the same cell, and prints only its own", async () => {
   const path = notebook("import os, time\nn = globals().get('n', 0) + 1\nprint('run', n, flush=True)\nwhile not os.path.exists('go'): time.sleep(0.01)");
   writeFileSync(join(project, "go"), "");
@@ -331,7 +343,7 @@ const ENDED = { type: "runFinished", cellId: "c1", seq: 1, status: "ok", reads: 
 
 test.each<[what: string, paused: ServerBroadcast[], resumed: ServerBroadcast[], length: number]>([
   ["an output", Array(5).fill(printed(100_000)), [ENDED], 500_000], // each is more than a pipe holds
-  ["a notice", [printed(65_536), { ...ENDED, unrecorded: "Not recorded." }], [], 65_536 + "nb: Cell 1: Not recorded.\n".length], // the output just fills the pipe
+  ["a notice", [printed(65_536), { ...ENDED, unrecorded: "Not recorded." }], [], 65_536 + "\nnb: Cell 1: Not recorded.\n".length], // the output just fills the pipe
 ])("while its reader pauses at %s, nb run still answers the server's pings, and no text is lost", async (_what, paused, resumed, length) => {
   const path = notebook("print('not run')");
   const hold = join(project, "hold"); // the reader pauses while it exists
@@ -415,6 +427,19 @@ describe.each(["INSERT ON outputs", "UPDATE ON runs"])("when %s fails, nb run sa
     expect(await nbRun(path)).toEqual({ code: 0, out: "one\n'two'\nthree\n", err: NOTICE + NOTICE.replace("Cell 1", "Cell 2") }); // once per cell
   });
 
+  test("and the notice is on its own line if a cell left one open", async () => {
+    const path = notebook("print('50%', end='')", "import sys\nprint('done', file=sys.stderr)");
+    expect(await nbRun(path, "--cell", "1")).toEqual({ code: 0, out: "50%", err: "" }); // no newline without a notice
+    fillDisk(write);
+    const notices = `\n${NOTICE}done\n${NOTICE.replace("Cell 1", "Cell 2")}`; // the first one also ended stdout's line
+    expect(await nbRun(path)).toEqual({ code: 0, out: "50%", err: notices });
+    expect(await pipeInto("cat", path, undefined, "2>&1 |")).toEqual({ out: `50%${notices}`.trim(), err: "" });
+    notebook("import sys\nsys.stderr.write('warn')");
+    expect(await nbRun(path)).toEqual({ code: 0, out: "4\n", err: `warn\n${NOTICE}` }); // 4 is what write() returns
+    notebook("import sys\nprint('warn', file=sys.stderr)");
+    expect(await nbRun(path)).toEqual({ code: 0, out: "", err: `warn\n${NOTICE}` });
+  }, 15_000);
+
   test("and a cell that failed still prints its traceback and exits 1", async () => {
     const path = notebook("1 / 0", "print('never')");
     expect((await nbRun(path)).err).not.toContain("recorded");
@@ -445,15 +470,15 @@ describe.each(["INSERT ON outputs", "UPDATE ON runs"])("when %s fails, nb run sa
     expect(err.split(NOTICE)).toEqual(["", expect.stringMatching(/^nb: .*EPIPE.*\n$/)]);
   });
 
-  test("and the exit code stays 0 if the notice can't be printed", async () => {
-    const path = notebook(`${STARTED}\nimport os\nwhile not os.path.exists('go'): time.sleep(0.01)\nprint('done')`, " skip\nx = 1");
+  test.each(["done\n", "done"])("and the exit code stays 0 if the notice after %j can't be printed", async (text) => {
+    const path = notebook(`${STARTED}\nimport os\nwhile not os.path.exists('go'): time.sleep(0.01)\nprint(${JSON.stringify(text)}, end='')`, " skip\nx = 1");
     await nbRun(path, "--cell", "2");
     fillDisk(write);
     const child = spawn([...NB, "run", path]);
     await until(() => existsSync(join(project, "started")));
     await child.stderr.cancel();
     writeFileSync(join(project, "go"), "");
-    expect(await new Response(child.stdout).text()).toBe("done\n");
+    expect(await new Response(child.stdout).text()).toBe(text);
     expect(await child.exited).toBe(0);
   });
 });
@@ -516,6 +541,14 @@ test("a server that stops during the run ends it with an error, after what was p
   await until(() => existsSync(join(project, "started")));
   await start(["server", "stop"]).result;
   expect(await result).toEqual({ code: 1, out: "before\n", err: expect.stringContaining("server stopped") });
+});
+
+test("the error when the server stops is on its own line if the cell left one open", async () => {
+  const path = notebook(`import sys\nprint('warn', end='', file=sys.stderr, flush=True)\n${STARTED}\nwhile True: pass`);
+  const { result } = start(["run", path]);
+  await until(() => existsSync(join(project, "started")));
+  await start(["server", "stop"]).result;
+  expect(await result).toEqual({ code: 1, out: "", err: expect.stringMatching(/^warn\nnb: The nb server stopped.*\n$/) });
 });
 
 // The acceptance check. It runs where pandas and matplotlib are installed (set NB_TEST_PYTHON to such a python).

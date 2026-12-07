@@ -1,7 +1,5 @@
-// `nb server start|stop|status`. server.json says where the server should be,
-// but a crash leaves it behind and the system reuses pids. So a server counts
-// as running only when its process is alive and /api/health takes its token,
-// and only then is its pid sent a signal.
+// `nb server start|stop|status`. The recorded pid is sent a signal only when
+// `findServer` says that it is a running nb server.
 //
 // `start` runs this same program again, detached, as `nb server run`. That
 // action is internal: it is the server process, and its output goes to
@@ -9,19 +7,14 @@
 import { spawn } from "node:child_process";
 import { closeSync, fstatSync, mkdirSync, openSync, readFileSync } from "node:fs";
 import { join } from "node:path";
-import { readServerInfo, stateDir, type ServerInfo } from "@nb/server/state";
+import { findServer, isAlive, stateDir, type ServerInfo } from "@nb/server/state";
 
-const HEALTH_TIMEOUT_MS = 2000;
 const START_TIMEOUT_MS = 10_000;
 /** How long another server that took the port first has to write server.json. */
 const LOST_RACE_MS = 1000;
 /** Kernels get 2 s to exit, after their notebooks are saved. */
 const STOP_TIMEOUT_MS = 10_000;
 const POLL_MS = 50;
-
-type Found =
-  | { readonly state: "running" | "silent"; readonly info: ServerInfo }
-  | { readonly state: "stopped" };
 
 /** Run one action. Resolves to the exit code. */
 export async function serverCommand(action: string | undefined): Promise<number> {
@@ -37,7 +30,7 @@ export async function serverCommand(action: string | undefined): Promise<number>
       return 0;
     }
     case "status": {
-      const found = await findServer();
+      const found = await findServer(stateDir());
       if (found.state === "silent") throw silent(found.info);
       console.log(found.state === "running" ? `nb server is running on ${where(found.info)}.` : 'nb server is not running. Start it with "nb server start".');
       return found.state === "running" ? 0 : 1;
@@ -52,18 +45,12 @@ export async function serverCommand(action: string | undefined): Promise<number>
   }
 }
 
-async function findServer(): Promise<Found> {
-  const info = await readServerInfo(stateDir());
-  if (info === null || !isAlive(info.pid)) return { state: "stopped" };
-  return { state: (await answers(info)) ? "running" : "silent", info };
-}
-
 /** The running server, started if there is none. `started` is false when another process started it. */
 async function startServer(): Promise<{ info: ServerInfo; started: boolean }> {
-  const before = await findServer();
+  const dir = stateDir();
+  const before = await findServer(dir);
   if (before.state === "running") return { info: before.info, started: false };
 
-  const dir = stateDir();
   mkdirSync(dir, { recursive: true, mode: 0o700 });
   const logPath = join(dir, "server.log");
   // shortcut: the log is never trimmed, rotate it here if kernels that print a lot make it large
@@ -78,7 +65,7 @@ async function startServer(): Promise<{ info: ServerInfo; started: boolean }> {
   let deadline = Date.now() + START_TIMEOUT_MS;
   child.once("exit", () => (deadline = Math.min(deadline, Date.now() + LOST_RACE_MS)));
   while (Date.now() < deadline) {
-    const found = await findServer();
+    const found = await findServer(dir);
     if (found.state === "running") return { info: found.info, started: found.info.pid === child.pid };
     await Bun.sleep(POLL_MS);
   }
@@ -89,7 +76,7 @@ async function startServer(): Promise<{ info: ServerInfo; started: boolean }> {
 
 /** Stop the server and wait until it is gone. Resolves to its pid, or null when none was running. */
 async function stopServer(): Promise<number | null> {
-  const found = await findServer();
+  const found = await findServer(stateDir());
   if (found.state === "stopped") return null;
   if (found.state === "silent") throw silent(found.info);
   const { pid } = found.info;
@@ -108,26 +95,4 @@ function silent({ pid, port }: ServerInfo): Error {
 
 function where({ port, pid }: ServerInfo): string {
   return `http://127.0.0.1:${port} (pid ${pid})`;
-}
-
-/** False for another user's process too: the server runs as this user. */
-function isAlive(pid: number): boolean {
-  try {
-    process.kill(pid, 0);
-    return true;
-  } catch {
-    return false;
-  }
-}
-
-async function answers({ port, token }: ServerInfo): Promise<boolean> {
-  try {
-    const res = await fetch(`http://127.0.0.1:${port}/api/health`, {
-      headers: { authorization: `Bearer ${token}` },
-      signal: AbortSignal.timeout(HEALTH_TIMEOUT_MS),
-    });
-    return res.ok;
-  } catch {
-    return false;
-  }
 }

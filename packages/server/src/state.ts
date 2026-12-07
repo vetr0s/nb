@@ -2,15 +2,27 @@
 // server (port, token, pid). It is a short-lived handoff between processes,
 // not long-term storage (CLAUDE.md core rule 4), and it holds the token, so
 // it is written atomically and readable by the owner only.
+//
+// A crash leaves the file behind and the system reuses pids. So a server counts
+// as running only when its process is alive and /api/health takes its token and
+// answers with its pid.
 import { chmod, mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
+import { get, type IncomingMessage } from "node:http";
 import { homedir } from "node:os";
 import { join } from "node:path";
+import { json } from "node:stream/consumers";
+
+const HEALTH_TIMEOUT_MS = 2000;
 
 export interface ServerInfo {
   readonly port: number;
   readonly token: string;
   readonly pid: number;
 }
+
+export type FoundServer =
+  | { readonly state: "running" | "silent"; readonly info: ServerInfo }
+  | { readonly state: "stopped" };
 
 /** `$XDG_STATE_HOME/nb`, or `~/.local/state/nb`. */
 export function stateDir(env: Record<string, string | undefined> = process.env): string {
@@ -45,6 +57,38 @@ export async function readServerInfo(dir: string): Promise<ServerInfo | null> {
   }
 }
 
+/** Remove server.json, unless it records another process. */
 export async function removeServerInfo(dir: string): Promise<void> {
-  await rm(join(dir, "server.json"), { force: true });
+  if ((await readServerInfo(dir))?.pid === process.pid) await rm(join(dir, "server.json"), { force: true });
+}
+
+/** The recorded server: `silent` when its pid is alive but doesn't answer as nb. */
+export async function findServer(dir: string): Promise<FoundServer> {
+  const info = await readServerInfo(dir);
+  if (info === null || !isAlive(info.pid)) return { state: "stopped" };
+  return { state: (await answers(info)) ? "running" : "silent", info };
+}
+
+/** False for another user's process too: the server runs as this user. */
+export function isAlive(pid: number): boolean {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+async function answers({ port, token, pid }: ServerInfo): Promise<boolean> {
+  try {
+    const options = { headers: { authorization: `Bearer ${token}` }, signal: AbortSignal.timeout(HEALTH_TIMEOUT_MS) };
+    // Not fetch: it would send the token to HTTP_PROXY.
+    const res = await new Promise<IncomingMessage>((resolve, reject) => {
+      get(`http://127.0.0.1:${port}/api/health`, options, resolve).on("error", reject);
+    });
+    const body = (await json(res)) as { pid?: unknown } | null;
+    return res.statusCode === 200 && body?.pid === pid;
+  } catch {
+    return false;
+  }
 }

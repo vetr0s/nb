@@ -3,7 +3,7 @@ import { afterEach, beforeEach, expect, test } from "bun:test";
 import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
-import { readServerInfo, writeServerInfo, type ServerInfo } from "@nb/server/state";
+import { findServer, readServerInfo, writeServerInfo, type ServerInfo } from "@nb/server/state";
 import { FakeClient } from "../../server/test/fixtures/fake-client.ts";
 
 const REPO = resolve(import.meta.dir, "../../..");
@@ -33,10 +33,27 @@ interface Result {
   readonly err: string;
 }
 
-async function nbServer(action: string, { port = 0, command = SOURCE, cwd = root }: { port?: number | string; command?: string[]; cwd?: string } = {}): Promise<Result> {
-  const env = { ...process.env, XDG_STATE_HOME: join(root, "state"), NB_PORT: String(port) };
-  const child = Bun.spawn([...command, "server", action], { cwd, env, stdout: "pipe", stderr: "pipe" });
+interface Options {
+  readonly port?: number | string;
+  readonly command?: string[];
+  readonly cwd?: string;
+  readonly env?: Record<string, string>;
+}
+
+function nbServer(action: string, { command = SOURCE, ...options }: Options = {}): Promise<Result> {
+  return run([...command, "server", action], options);
+}
+
+async function run(command: string[], { port = 0, cwd = root, env = {} }: Omit<Options, "command"> = {}): Promise<Result> {
+  const child = Bun.spawn(command, {
+    cwd,
+    env: { ...process.env, XDG_STATE_HOME: join(root, "state"), NB_PORT: String(port), ...env },
+    stdout: "pipe",
+    stderr: "pipe",
+  });
+  pids.add(child.pid);
   const [out, err, code] = await Promise.all([new Response(child.stdout).text(), new Response(child.stderr).text(), child.exited]);
+  pids.delete(child.pid);
   return { code, out, err };
 }
 
@@ -117,9 +134,53 @@ test("a server.json left by a crash counts as not running, and start replaces it
   expect((await nbServer("status")).code).toBe(0);
 });
 
-test("a recorded pid that doesn't answer as nb is reported, never killed, and start replaces it (#109)", async () => {
+test("start, status and stop never go through a proxy", async () => {
+  const proxy = `http://127.0.0.1:${unusedPort()}`;
+  const env = { HTTP_PROXY: proxy, http_proxy: proxy, NO_PROXY: "", no_proxy: "" };
+  expect(await nbServer("start", { env })).toMatchObject({ code: 0, err: "" });
+  const { pid } = await recorded();
+  expect(await nbServer("status", { env })).toMatchObject({ code: 0, err: "" });
+  expect(await nbServer("stop", { env })).toEqual({ code: 0, out: `nb server stopped (pid ${pid}).\n`, err: "" });
+}, 30_000);
+
+test("a second server on another port refuses to run, and the first can still be stopped", async () => {
+  await nbServer("start", { port: unusedPort() });
+  const first = await recorded();
+  const dev = await run([process.execPath, join(REPO, "packages/server/src/main.ts")], { port: unusedPort() });
+  expect(dev.code).toBe(1);
+  expect(dev.err).toContain(`already running on port ${first.port} (pid ${first.pid})`);
+  expect(dev.err).toContain("nb server stop");
+  expect(await recorded()).toEqual(first);
+  expect((await nbServer("stop")).out).toBe(`nb server stopped (pid ${first.pid}).\n`);
+});
+
+test("a reload by bun --watch, as in bun run dev, doesn't count as a second server", async () => {
+  const entry = join(root, "dev.ts");
+  const source = `import { serve } from ${JSON.stringify(join(REPO, "packages/server/src/serve.ts"))};\nawait serve();\n`;
+  writeFileSync(entry, source);
+  const dev = run([process.execPath, "--watch", entry], { port: unusedPort() });
+  const running = async (oldToken?: string): Promise<ServerInfo> => {
+    for (;;) {
+      const found = await findServer(state);
+      if (found.state === "running" && found.info.token !== oldToken) return found.info;
+      await Bun.sleep(20);
+    }
+  };
+  const before = await running();
+  writeFileSync(entry, `${source}// changed\n`);
+  const after = await running(before.token);
+  expect(after.port).toBe(before.port);
+  process.kill(after.pid, "SIGTERM");
+  expect((await dev).err).not.toContain("already running");
+}, 15_000);
+
+test.each([
+  ["refuses", () => new Response("hello", { status: 401 })],
+  ["answers with a page", () => new Response("<!doctype html>")],
+  ["answers with JSON", () => Response.json({ ok: true })],
+])("a recorded pid whose port %s is reported, never killed, and start replaces it (#109)", async (_, answer) => {
   // Another program took the port, and answers every request.
-  const other = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch: () => new Response("hello", { status: 401 }) });
+  const other = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch: answer });
   const pid = bystander();
   await writeServerInfo(state, { port: other.port ?? 0, token: "old", pid });
   for (const action of ["status", "stop"]) {

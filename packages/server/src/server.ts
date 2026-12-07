@@ -77,7 +77,7 @@ export function createServer({ port, token, allowedOrigins = [], sessions = new 
         if (srv.upgrade(req, { data })) return undefined;
         return new Response("expected a WebSocket upgrade", { status: 400 });
       }
-      if (req.method === "GET" && url.pathname === "/api/health") return Response.json({ ok: true });
+      if (req.method === "GET" && url.pathname === "/api/health") return Response.json({ ok: true, pid: process.pid });
       if (req.method === "GET" && url.pathname.startsWith(BLOBS)) {
         return blob(url.pathname.slice(BLOBS.length), url.searchParams.get("project") ?? "");
       }

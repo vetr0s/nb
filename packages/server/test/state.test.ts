@@ -1,8 +1,8 @@
 import { afterEach, expect, test } from "bun:test";
-import { mkdtempSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
-import { readServerInfo, removeServerInfo, stateDir, writeServerInfo } from "../src/state.ts";
+import { findServer, readServerInfo, removeServerInfo, stateDir, writeServerInfo } from "../src/state.ts";
 
 const dirs: string[] = [];
 afterEach(() => {
@@ -41,8 +41,28 @@ test("missing, broken or incomplete files read as no server", async () => {
   expect(await readServerInfo(dir)).toBeNull();
   writeFileSync(join(dir, "server.json"), JSON.stringify({ port: "7878", token: "a", pid: 1 }));
   expect(await readServerInfo(dir)).toBeNull();
+});
+
+test("a server removes its own server.json, never another server's", async () => {
+  const dir = temp();
+  await removeServerInfo(dir); // nothing there is fine
+  const other = { port: 1, token: "a", pid: process.pid + 1 };
+  await writeServerInfo(dir, other);
   await removeServerInfo(dir);
-  expect(await readServerInfo(dir)).toBeNull();
+  expect(await readServerInfo(dir)).toEqual(other);
+  await writeServerInfo(dir, { ...other, pid: process.pid });
+  await removeServerInfo(dir);
+  expect(existsSync(join(dir, "server.json"))).toBe(false);
+});
+
+test("a program that never ends its answer is silent, and doesn't hang the check", async () => {
+  const dir = temp();
+  const endless = () => new Response(new ReadableStream({ start: (body) => body.enqueue(new TextEncoder().encode("{")) }));
+  const other = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch: endless });
+  const info = { port: other.port ?? 0, token: "a", pid: process.pid };
+  await writeServerInfo(dir, info);
+  expect(await findServer(dir)).toEqual({ state: "silent", info });
+  await other.stop(true);
 });
 
 test("the state folder follows XDG_STATE_HOME, else ~/.local/state", () => {

@@ -1,17 +1,23 @@
 // The server as a process of its own: it listens on NB_PORT (7878 unless set),
 // records itself in server.json, and closes every notebook on SIGINT or
-// SIGTERM. The fixed port is also the lock: of two servers started at once,
+// SIGTERM. It refuses to run beside the server that server.json records, as nb
+// could no longer find that one. Of two servers started at once on one port,
 // only one gets it, and only that one writes server.json.
 import { unpackKernel } from "./kernel/process.ts";
 import { createServer, type ServerOptions } from "./server.ts";
 import { SessionRegistry } from "./session/registry.ts";
-import { removeServerInfo, stateDir, writeServerInfo } from "./state.ts";
+import { findServer, removeServerInfo, stateDir, writeServerInfo } from "./state.ts";
 
 export async function serve(allowedOrigins: readonly string[] = []): Promise<void> {
+  const dir = stateDir();
+  // shortcut: two servers started in the same instant on different ports both pass, lock a file if that happens
+  const found = await findServer(dir);
+  if (found.state === "running") {
+    throw new Error(`An nb server is already running on port ${found.info.port} (pid ${found.info.pid}). Stop it with "nb server stop", then try again.`);
+  }
   const token = crypto.randomUUID();
   const sessions = new SessionRegistry();
   const server = listen({ port: wantedPort(), token, allowedOrigins, sessions });
-  const dir = stateDir();
   await unpackKernel();
   await writeServerInfo(dir, { port: server.port ?? 0, token, pid: process.pid });
   console.log(`nb server on ${server.url} (token in ${dir}/server.json)`);

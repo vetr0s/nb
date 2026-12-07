@@ -168,6 +168,12 @@ before adding one. Entries are from 2026-12-06 unless dated.
   (#108). server.json (0600) is a process handoff, so JSON is allowed there (core rule 4).
   `/api/blobs/<hash>?project=` always answers octet-stream, so an HTML blob can't run as a
   page of the app (#57).
+- **CLI** (2026-12-07)**:** a server runs only if its pid is alive and `/api/health` takes its
+  token and answers with that pid; no other pid is signalled (#109). The check uses `node:http`,
+  as Bun's `fetch` sends the token to `HTTP_PROXY`. `status` exits 1 when none runs, for scripts.
+  One server per user, `bun run dev` included: a second refuses to run, even on another
+  `NB_PORT`. Only `bun run dev` allows Vite's origin. The compiled CLI copies `kernel.py` to the state folder
+  (#67) and ignores `.env` and `bunfig.toml`, as the server is shared by all projects.
 - **Loop:** it runs on the owner's Mac and merges its own PRs, gated by a fresh reviewer
   and CI. The script owns git and GitHub and agents only edit files, so nothing written
   on a public repo can steer or approve a change. Follow-ups live in BACKLOG.md.

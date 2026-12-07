@@ -7,11 +7,18 @@
 import { spawn, type ChildProcess } from "node:child_process";
 import { once } from "node:events";
 import type { Socket } from "node:net";
-import { fileURLToPath } from "node:url";
+import { join } from "node:path";
 import type { KernelMessage, KernelRequest } from "@nb/protocol";
+import kernelFile from "../../../../kernel/kernel.py" with { type: "file" };
+import { stateDir, writeStateFile } from "../state.ts";
 
-/** kernel/kernel.py in this repository. */
-export const KERNEL_PATH = fileURLToPath(new URL("../../../../kernel/kernel.py", import.meta.url));
+/** kernel/kernel.py in this repository. In the compiled CLI, the copy `unpackKernel` makes. */
+export const KERNEL_PATH = Bun.isStandaloneExecutable ? join(stateDir(), "kernel.py") : kernelFile;
+
+/** Python can't read a file inside the compiled CLI, so copy it out before any kernel starts. */
+export async function unpackKernel(): Promise<void> {
+  if (Bun.isStandaloneExecutable) await writeStateFile(stateDir(), "kernel.py", await Bun.file(kernelFile).text());
+}
 
 export interface KernelOptions {
   /** The interpreter to run, e.g. `<project>/.venv/bin/python`. */

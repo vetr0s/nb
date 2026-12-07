@@ -134,7 +134,7 @@ finds that is not a bug goes to `IDEAS.md`.
 
 ## Phase 3: CLI
 
-- [ ] `server-cmd` **`nb server start|stop|status`.** Uses `server.json`; `start` is
+- [x] `server-cmd` **`nb server start|stop|status`.** Uses `server.json`; `start` is
   idempotent. deps: session-registry. Accept: manual run plus test of status output.
 - [ ] `nb-run` **`nb run <file> [--cell N]`.** Headless run that prints text outputs and
   updates the cache and pins. deps: session-registry. Accept: runs `examples/iris`
@@ -283,10 +283,6 @@ Every item here adds or updates its scenes in `packages/web/test/scenes.ts`.
 Review notes. The loop handles a note with the item it is tagged with. It sorts the
 `[standalone]` ones into Bugs and `IDEAS.md`. Keep this section last.
 
-- [server-cmd] kernel/process.ts:12 `KERNEL_PATH` doesn't exist inside the compiled CLI. →
-  Embed `kernel.py` and write it to a known place (#67).
-- [server-cmd] main.ts:10 A crash leaves a stale `server.json`. → Check the pid is alive and
-  `/api/health` answers before trusting it, and replace a stale one (#109).
 - [nb-run] kernel/env.ts:26 `ensureEnv` creates an empty `.venv`, so `examples/iris` can't
   import pandas. → Decide when the dependencies in `pyproject.toml` are installed.
 - [nb-export] format/src/export.ts:20 No command calls `exportPy`. → Wire `--to py`, expose
@@ -318,6 +314,7 @@ Review notes. The loop handles a note with the item it is tagged with. It sorts 
 - [restart-freshness] session.ts `Session.stopIdleKernel` also loses the kernel and leaves its
   outputs `fresh`. → Give an idle stop the same freshness as a restart or crash, with a test.
 - [standalone] CLAUDE.md:1 The file is 184 lines, over its own limit of about 170. → Prune stale or code-visible entries from the decisions log.
+- [standalone] packages/server/src/kernel/process.ts `python kernel.py` puts the folder of `kernel.py` first on `sys.path`, and never the project folder. A cell can't import a module that sits next to the notebook, though a script there could. → Replace that entry with the project folder once the kernel's own imports are done, and test it.
 - [standalone] kernel/kernel.py:264 With Homebrew's Python 3.15, `sys.prefix` is a symlink (`/opt/homebrew/opt/...`) and library files open under its real path (`/opt/homebrew/Cellar/...`), so they are reported in `done.reads`. `test_reads_during_an_import_and_inside_python_are_left_out` fails there. → Ignore the real path of each prefix too.
 - [standalone] kernel/kernel.py:220 Every `flush()` sends at once, and `logging.StreamHandler` flushes after each record. A cell that logs 1000 lines still sends 1000 `stream` messages, each stored as its own SQLite row. → Decide whether rapid flushes should be batched too, since the flusher already sends within 50 ms, weighed against losing the last text if the process dies. Test it with `logging`.
 - [ws-client] packages/server/src/session/session.ts:380 If a cell is turned into markdown on disk while its run is still going, a client that joins then gets no `runStarted` for it. It still receives that run's live `output`, `vars` and `runFinished` messages. → Make the client ignore run messages for a markdown cell or for a `seq` it never saw start, and drop a cell's shown output when a snapshot turns it into markdown, with a test.

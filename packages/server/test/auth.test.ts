@@ -21,7 +21,7 @@ test("rejects a wrong token", async () => {
 test("accepts the right token", async () => {
   const res = await fetch(health, { headers: { authorization: "Bearer secret" } });
   expect(res.status).toBe(200);
-  expect(await res.json()).toEqual({ ok: true });
+  expect(await res.json()).toEqual({ ok: true, pid: process.pid });
 });
 
 // ── first page load, cookie, WebSocket ─────────────────────────────────────────

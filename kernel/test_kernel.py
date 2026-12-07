@@ -137,6 +137,28 @@ class Execute(KernelTest):
         self.assertNotIn("kernel.py", text)  # the kernel's own frames are cut off
         self.assertEqual(msgs[1]["status"], "error")
 
+    def traceback(self, code):
+        return "".join(next(m for m in self.execute(code) if m["type"] == "error")["traceback"])
+
+    def test_tracebacks_count_lines_as_python_does(self):
+        for code in (
+            "s = 'a\N{LINE SEPARATOR}b'\nx = 1\n1 / 0",
+            "x = 1\n\f\n1 / 0",
+            "s = 'a\x0b\x0c\x1c\x1d\x1e\x85\N{PARAGRAPH SEPARATOR}b'\nx = 1\n1 / 0",
+            "x = 1\r\ny = 2\r\n1 / 0\r\n",
+            "x = 1\ry = 2\r1 / 0\r",
+            "x = 1\r\ny = 2\r1 / 0",
+        ):
+            with self.subTest(code=code):
+                self.assertIn(", line 3, in <module>\n    1 / 0\n", self.traceback(code))
+
+    def test_a_missing_final_newline_does_not_change_the_traceback(self):
+        without, with_newline = self.traceback("x = 1\n1 / 0"), self.traceback("x = 1\n1 / 0\n")
+        self.assertIn('"<run-1>", line 2, in <module>\n    1 / 0\n', without)
+        self.assertEqual(without.replace("<run-1>", "<run-2>"), with_newline)
+        if sys.version_info >= (3, 11):  # the first version with markers
+            self.assertIn("\n    1 / 0\n    ~~^~~\n", without)
+
     def test_state_before_the_error_is_kept(self):
         self.execute("z = 1\nraise ValueError('bad')")
         self.assertEqual(self.execute("z")[0]["data"][0]["text"], "1")

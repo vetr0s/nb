@@ -542,8 +542,10 @@ class Kernel:
         """Run a cell in the shared namespace. Returns the last expression's value, else None."""
         self.runs += 1
         filename = f"{RUN_PREFIX}{self.runs}>"
-        # Register the source so tracebacks can show the failing line.
-        linecache.cache[filename] = (len(code), None, code.splitlines(True), filename)
+        # Register the source so tracebacks can show the failing line. Split it as linecache
+        # splits a file: str.splitlines also splits at characters that don't end a line in Python.
+        ended = code if code.endswith(("\n", "\r")) else code + "\n"
+        linecache.cache[filename] = (len(code), None, io.StringIO(ended, newline=None).readlines(), filename)
         tree = ast.parse(code, filename, "exec")
         last = None
         if tree.body and isinstance(tree.body[-1], ast.Expr):

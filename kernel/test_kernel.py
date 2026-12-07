@@ -13,6 +13,7 @@ import sys
 import tempfile
 import time
 import unittest
+import venv
 from pathlib import Path
 
 KERNEL = Path(__file__).with_name("kernel.py")
@@ -30,13 +31,15 @@ class StdlibOnly(unittest.TestCase):
 class KernelTest(unittest.TestCase):
     """Drives a real kernel process over fd 3, as the server does."""
 
+    python = sys.executable
+
     def setUp(self):
         blobs = tempfile.TemporaryDirectory()
         self.addCleanup(blobs.cleanup)
         self.blob_dir = Path(blobs.name) / "blobs"
         ours, theirs = socket.socketpair()
         self.proc = subprocess.Popen(
-            [sys.executable, str(KERNEL)],
+            [self.python, str(KERNEL)],
             pass_fds=(3,),
             preexec_fn=lambda: os.dup2(theirs.fileno(), 3),
             stdin=subprocess.PIPE,  # never written to: a read of it blocks, as at a terminal
@@ -907,6 +910,28 @@ class FileReads(KernelTest):
     @unittest.skipUnless(importlib.util.find_spec("pandas"), "pandas is not installed")
     def test_real_pandas_read_csv(self):
         self.assertEqual(self.reads("import pandas as pd\ndf = pd.read_csv('b.csv')"), [self.path("b.csv")])
+
+
+class SymlinkedPrefix(KernelTest):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.dir = Path(tmp.name).resolve()
+        venv.create(self.dir / "real", symlinks=True)
+        self.link = self.dir / "link"
+        self.link.symlink_to("real")
+        self.python = str(self.link / "bin" / "python")
+        super().setUp()
+
+    def test_library_files_are_left_out_by_either_path(self):
+        library, data = self.dir / "real" / "library.txt", self.dir / "data.txt"
+        library.touch()
+        data.touch()
+        paths = [str(library), str(self.link / "library.txt"), str(data)]
+        msgs = self.execute(f"import sys\nfor path in {paths}: open(path).close()\nsys.prefix")
+        [result] = [m for m in msgs if m["type"] == "result"]
+        self.assertEqual(result["data"][-1]["text"], repr(str(self.link)))
+        self.assertEqual(msgs[-1]["reads"], [str(data)])
 
 
 class Interrupt(KernelTest):

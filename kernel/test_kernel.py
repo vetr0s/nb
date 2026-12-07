@@ -1099,6 +1099,54 @@ class Interrupt(KernelTest):
         msgs = self.execute("x", "after")
         self.assertEqual(msgs[0]["data"], [{"mime": "text/plain", "text": "1"}])
 
+    def sigint_after(self, message, figures):
+        """Run a cell that leaves fake figures open, with one SIGINT right after `message` is written.
+        Returns its messages without `vars`, then the figures drawn and those left open."""
+        self.execute(
+            "import os, signal, sys, time, types\n"
+            "class Figure:\n"
+            "    def __init__(self, number): self.number = number\n"
+            "    def savefig(self, buf, **kwargs):\n"
+            "        drawn.append(self.number)\n"
+            "        time.sleep(0.1)\n"
+            "drawn, opened, armed = [], {}, []\n"
+            "plt = types.ModuleType('matplotlib.pyplot')\n"
+            "plt.get_fignums, plt.figure, plt.close = lambda: list(opened), opened.get, opened.pop\n"
+            "sys.modules['matplotlib.pyplot'] = plt\n"
+            "def write_then_sigint(fd, data, write=os.write):\n"
+            "    sent = write(fd, data)\n"
+            "    if armed and armed[0] in data:\n"
+            "        armed.clear()\n"
+            "        signal.raise_signal(signal.SIGINT)\n"
+            "    return sent\n"
+            "os.write = write_then_sigint")
+        msgs = self.execute(
+            f"opened.update((n, Figure(n)) for n in range(1, {figures + 1}))\n"
+            f"armed.append(b'\"type\": \"{message}\"')\n"
+            "'value'", "e2")
+        after = self.execute("print(armed, drawn, list(opened))", "e3")
+        self.assertEqual(after[-1]["status"], "ok", "a SIGINT must not reach a later run")
+        armed, *state = re.findall(r"\[.*?\]", after[0]["text"])
+        self.assertEqual(armed, "[]", "the SIGINT was never raised")
+        return [m for m in msgs if m["type"] != "vars"], state
+
+    def test_a_sigint_while_the_result_is_sent_stops_the_figure_after_it(self):
+        msgs, state = self.sigint_after("result", figures=1)
+        self.assertEqual([m["type"] for m in msgs], ["result", "error", "done"])
+        self.assertEqual((msgs[1]["ename"], msgs[2]["status"]), ("KeyboardInterrupt", "interrupted"))
+        self.assertEqual(state, ["[]", "[]"])
+
+    def test_a_sigint_while_a_figure_is_sent_stops_the_next_one(self):
+        msgs, state = self.sigint_after("display", figures=2)
+        self.assertEqual([m["type"] for m in msgs], ["result", "display", "error", "done"])
+        self.assertEqual((msgs[2]["ename"], msgs[3]["status"]), ("KeyboardInterrupt", "interrupted"))
+        self.assertEqual(state, ["[1]", "[]"])
+
+    def test_a_sigint_after_the_last_user_code_of_a_run_has_no_effect(self):
+        msgs, _ = self.sigint_after("result", figures=0)
+        self.assertEqual([m["type"] for m in msgs], ["result", "done"])
+        self.assertEqual(msgs[1]["status"], "ok")
+
     def test_sigints_during_heavy_printing_never_tear_a_message(self):
         msgs = self.start("print('go')\nwhile True:\n    print('x' * 200)")
         for _ in range(20):

@@ -81,7 +81,7 @@ finds that is not a bug goes to `IDEAS.md`.
   watching the folder during the save of a large text, and that it fails on the old
   order. Tests also show that a 0600 and a 0644 notebook keep their modes, and that a
   deleted notebook is written back with the default mode.
-- [ ] `record-failure-crash` **A database error during a run crashes the whole server.**
+- [x] `record-failure-crash` **A database error during a run crashes the whole server.**
   In packages/server/src/session/session.ts, `output`, `finish` and `onKernelExit` write
   to SQLite from the kernel's message and exit listeners, where nothing catches an
   error. A failed write, e.g. on a full disk, ends the server, so every open notebook
@@ -179,6 +179,31 @@ finds that is not a bug goes to `IDEAS.md`.
   as packages/server/test/fixtures/on-sync.ts does if needed. The save then returns
   true, the new text is in the file, a 0640 notebook ends as 0600, and a 0644 one stays
   0644. The existing permission tests pass.
+- [ ] `run-unrecorded-notice` **nb run doesn't say that a run was not recorded.** When a
+  write to SQLite fails during a run, `record` in packages/server/src/session/session.ts
+  tells the clients in a `kernel` message. `runCell` in packages/cli/src/run.ts ignores
+  `kernel` messages, so `nb run` prints the outputs, writes nothing to stderr and exits
+  0, though outputs or the end of the run are missing from `.nb/nb.db`. If only the end
+  of the run fails, the notice is also sent too late: on `done` and in `restart`,
+  `finish` broadcasts `runFinished` before `recordEnd` runs, and `runCell` stops reading
+  at `runFinished`. Add an optional field to `RunFinishedBroadcast` in
+  packages/protocol/src/client.ts that carries the run's `unrecorded` text. Record the
+  end of a run before `runFinished` is sent, as `onKernelExit` already does, so the
+  field also covers a failed end. Keep the `kernel` messages as they are for other
+  clients. In `runCell`, print the text of the command's own run once on stderr,
+  starting with `nb: `, also when the cell failed or was interrupted. An output that
+  could not be printed must still end the command as it does now. Keep the exit code
+  tied to the cell's status: a cell that succeeded still exits 0 and the cells after it
+  still run, as its outputs were printed and the kernel holds its variables. Log that
+  choice in CLAUDE.md. deps: none. Accept: Tests in packages/cli/test/run.test.ts with a
+  trigger that raises "disk is full", one on `INSERT ON outputs` and one on `UPDATE ON
+  runs`. With each, `nb run` on a notebook with one printing cell prints the cell's
+  output on stdout, prints the notice with "disk is full" and what to do exactly once on
+  stderr, and exits 0. With each, a failing cell still prints its traceback and the
+  notice, and exits 1. Without a trigger, stderr stays empty. Session tests show that
+  `runFinished` carries the text with each trigger after a normal end, a restart and a
+  kernel death, and has no such field when the run was recorded. The existing session
+  and replay tests pass.
 
 ## Phase 0: Scaffold
 
@@ -486,3 +511,5 @@ Review notes. The loop handles a note with the item it is tagged with. It sorts 
 - [test-cleanup] kernel/test_kernel.py:50 The 10 s socket timeout also covers a cell's first `import pandas`. The `FileReads` test that runs `import pandas as pd` and `pd.read_csv('b.csv')` timed out once here on uv 3.12, then passed on the next run. The cause is probably a cold import. → Give the tests that import pandas a longer timeout.
 - [nb-add] packages/server/src/session/missing.ts:19 A module file next to a notebook in a subfolder is still offered as a package. I reproduced it with `notes/near.py` and `notes/near.nb.py`: `nb run` says "The module near isn't in this project's environment. Install the package near". With `PYTHONSAFEPATH=1`, the same offer appears for a `helper.py` in the project folder. Once the offer can install, it could fetch an unrelated PyPI package. → Make no offer when `<name>.py` or a `<name>/` folder exists in the project folder or next to the notebook. Say instead that cells import from the project folder, or that PYTHONSAFEPATH turns that off. Add a test.
 - [file-history] packages/server/src/db/db.ts:26 `.nb` is created 0755 and `nb.db` 0644 under umask 022 (checked by calling `openDb`). Outputs of a 0600 notebook are already stored there. Once `file_history.content` is filled, its full text will be readable by other users too, which undoes this fix. → Create `.nb` as 0700 before storing notebook text, decide what to do with existing `.nb` folders, and test the mode.
+- [mode-line] packages/server/src/session/session.ts:618 The notice says "The cell's run" without naming the cell, and the next queued run clears it. With a really full database, c1 lost an output, c2 was recorded, and the final `idle` had no message. → When showing kernel messages, keep an unrecorded-run notice visible after later runs start and show which cell it is about. If that needs a cell id or a separate message, change the protocol first.
+- [mode-line] packages/server/src/session/session.ts:567 The notice is cleared when the next queued cell starts, and its text doesn't name the cell. I queued c1 and c2 with only c1's output failing: the notice was gone within 1 ms, and the last message was a plain `idle`. A mode line that shows only the latest kernel message would never visibly show it. → Keep the notice visible until it is dismissed or that cell is recorded, and say which cell it is about. Add a scene with a queue where only the first cell fails.

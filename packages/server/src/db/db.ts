@@ -13,6 +13,8 @@ export interface Migration {
   readonly sql: string;
 }
 
+const BUSY_TIMEOUT = "PRAGMA busy_timeout = 5000";
+
 /** Path of a project's database. */
 export function dbPath(projectDir: string): string {
   return join(projectDir, ".nb", "nb.db");
@@ -28,7 +30,7 @@ export function openDb(path: string, migrations: readonly Migration[] = MIGRATIO
   try {
     // The busy timeout comes first: switching a new file to WAL takes a lock,
     // and a second process opening it at the same moment must wait, not fail.
-    db.exec("PRAGMA busy_timeout = 5000");
+    db.exec(BUSY_TIMEOUT);
     enableWal(db);
     migrate(db, migrations);
     db.exec("PRAGMA foreign_keys = ON");
@@ -37,6 +39,16 @@ export function openDb(path: string, migrations: readonly Migration[] = MIGRATIO
     throw err;
   }
   return db;
+}
+
+/** Do `write`, which fails at once if another program has locked the database. */
+export function withoutWaiting(db: Database, write: () => void): void {
+  db.exec("PRAGMA busy_timeout = 0");
+  try {
+    write();
+  } finally {
+    db.exec(BUSY_TIMEOUT);
+  }
 }
 
 /**

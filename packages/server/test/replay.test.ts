@@ -1,7 +1,10 @@
 // What a client that joins late is sent about earlier runs: outputs come from SQLite,
 // and variables only from the kernel that still holds them (#83, #93).
-import type { Database } from "bun:sqlite";
+import { Database } from "bun:sqlite";
 import { afterEach, describe, expect, test } from "bun:test";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import type { KernelMessage, Output, ServerBroadcast } from "@nb/protocol";
 import { openDb } from "../src/db/db.ts";
 import { Session, type SessionKernel } from "../src/session/session.ts";
@@ -58,8 +61,7 @@ interface Setup {
   run: (cellId: string, seq: number, text: string) => void;
 }
 
-function setup(): Setup {
-  const db = openDb(":memory:");
+function setup(db: Database = openDb(":memory:")): Setup {
   cleanups.push(() => db.close());
   const kernel = new FakeKernel();
   const session = new Session({ path: "demo.nb.py", text: NOTEBOOK, kernel, db });
@@ -183,6 +185,61 @@ describe("replay to a client that joins late", () => {
     session.apply(client, { type: "restart" });
     await idle;
     expect(replay(session)).toEqual([started("c1", 1), { type: "runFinished", cellId: "c1", seq: 1, status: "interrupted", reads: [] }]);
+  });
+
+  test("an output that could only be half recorded is left out, and the ones after it are kept", () => {
+    const { session, client, kernel, db } = setup();
+    db.run("CREATE TRIGGER full BEFORE INSERT ON output_data WHEN NEW.text = 'lost' BEGIN SELECT RAISE(ABORT, 'disk is full'); END");
+    session.apply(client, { type: "run", cellIds: ["c1"] });
+    const exec_id = "run-1";
+    const lost = [{ mime: "image/png", blob: "abc" }, { mime: "text/plain", text: "lost" }];
+    const kept = [{ mime: "text/plain", text: "kept" }];
+    kernel.say({ type: "stream", exec_id, name: "stdout", text: "one" });
+    kernel.say({ type: "display", exec_id, data: lost });
+    kernel.say({ type: "display", exec_id, data: kept });
+    kernel.say({ type: "stream", exec_id, name: "stdout", text: "two" });
+    kernel.say({ type: "done", exec_id, status: "ok", reads: [] });
+    expect(client.got).toContainEqual({ type: "output", cellId: "c1", seq: 1, output: { kind: "display", data: lost } });
+    expect(replay(session)).toEqual([
+      started("c1", 1),
+      printed("c1", 1, "one"),
+      { type: "output", cellId: "c1", seq: 1, output: { kind: "display", data: kept } },
+      printed("c1", 1, "two"),
+      finished("c1", 1),
+    ]);
+    expect(db.query("SELECT idx FROM outputs ORDER BY idx").values()).toEqual([[0], [1], [2]]);
+  });
+
+  test.each<[end: string, finish: (session: Session, client: FakeClient, kernel: FakeKernel) => void]>([
+    ["its end", (_session, _client, kernel) => kernel.say({ type: "done", exec_id: "run-1", status: "ok", reads: [] })],
+    ["a restart", (session, client) => session.apply(client, { type: "restart" })],
+    ["a crash", (_session, _client, kernel) => kernel.crash()],
+  ])("a run waits once for a database that another program locked, up to %s, and later outputs are kept", (_end, finish) => {
+    const dir = mkdtempSync(join(tmpdir(), "nb-locked-"));
+    cleanups.push(() => rmSync(dir, { recursive: true, force: true }));
+    const path = join(dir, "nb.db");
+    const { session, client, kernel, db } = setup(openDb(path));
+    const other = new Database(path);
+    cleanups.push(() => other.close());
+    const print = (text: string): void => kernel.say({ type: "stream", exec_id: "run-1", name: "stdout", text });
+    const timeLocked = (work: () => void): number => {
+      other.run("BEGIN IMMEDIATE");
+      const start = performance.now();
+      work();
+      const ms = performance.now() - start;
+      other.run("ROLLBACK");
+      return ms;
+    };
+    session.apply(client, { type: "run", cellIds: ["c1"] });
+    db.run("PRAGMA busy_timeout = 100"); // keeps the one wait short
+    expect(timeLocked(() => Array.from({ length: 50 }, (_, i) => print(`${i}`)))).toBeLessThan(2500); // 50 waits take 5 s
+    expect(db.query("PRAGMA busy_timeout").get()).toEqual({ timeout: 5000 }); // for the next run
+    print("kept");
+    expect(timeLocked(() => finish(session, client, kernel))).toBeLessThan(2500);
+    const texts = (got: ServerBroadcast[]): string[] => got.flatMap((m) => (m.type === "output" && m.output.kind === "stream" ? [m.output.text] : []));
+    expect(texts(client.got)).toEqual([...Array(50).keys(), "kept"].map(String));
+    expect(client.types()).toContain("runFinished");
+    expect(texts(replay(session))).toEqual(["kept"]);
   });
 
   test("a cell turned into markdown on disk has no run to replay (#93)", () => {

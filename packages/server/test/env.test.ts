@@ -1,0 +1,151 @@
+import { afterEach, beforeEach, expect, test } from "bun:test";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join, relative } from "node:path";
+import type { KernelMessage } from "@nb/protocol";
+import { hashBytes } from "../src/blobs/store.ts";
+import { ensureEnv, startKernel } from "../src/kernel/env.ts";
+import type { KernelProcess } from "../src/kernel/process.ts";
+import { createServer } from "../src/server.ts";
+
+const realPath = process.env.PATH;
+const python = Bun.which(process.env.NB_TEST_PYTHON ?? "python3");
+
+let root: string;
+let bin: string;
+let project: string;
+let log: string;
+
+// PATH is one folder of fake tools, so the machine's own uv is never found.
+beforeEach(() => {
+  root = realpathSync(mkdtempSync(join(tmpdir(), "nb-env-")));
+  bin = join(root, "bin");
+  project = join(root, "project");
+  log = join(root, "log");
+  mkdirSync(bin);
+  mkdirSync(project);
+  process.env.PATH = bin;
+});
+
+afterEach(() => {
+  process.env.PATH = realPath;
+  rmSync(root, { recursive: true, force: true });
+});
+
+/** A fake tool that logs its folder and arguments, then runs `script`. */
+function tool(name: string, script: string): void {
+  writeFileSync(join(bin, name), `#!/bin/sh\necho "${name} in $(pwd -P): $*" >> '${log}'\n${script}\n`, { mode: 0o755 });
+}
+
+/** Stands in for `uv venv <path>`: a real environment, without the slow pip install. */
+const uvVenv = `exec '${python}' -m venv --without-pip "$2"`;
+const realPython = `exec '${python}' "$@"`;
+
+const calls = (): string[] => (existsSync(log) ? readFileSync(log, "utf8").trim().split("\n") : []);
+
+/** Run code and return its messages, until its done. */
+function run(kernel: KernelProcess, code: string): Promise<KernelMessage[]> {
+  return new Promise((resolve) => {
+    const messages: KernelMessage[] = [];
+    const off = kernel.onMessage((message) => {
+      messages.push(message);
+      if (message.type !== "done") return;
+      off();
+      resolve(messages);
+    });
+    kernel.send({ type: "execute", exec_id: "e1", code });
+  });
+}
+
+test("uv creates the environment when it is installed", async () => {
+  tool("uv", uvVenv);
+  tool("python3", realPython);
+  expect(await ensureEnv(project)).toBe(join(project, ".venv", "bin", "python"));
+  expect(existsSync(join(project, ".venv", "bin", "python"))).toBe(true);
+  expect(calls()).toEqual([`uv in ${project}: venv ${join(project, ".venv")}`]);
+});
+
+test("without uv, python -m venv creates it, with pip, whatever the project's files are called", async () => {
+  tool("python3", realPython);
+  writeFileSync(join(project, "venv.py"), "raise SystemExit('the project shadowed the standard library')");
+  const created = await ensureEnv(project);
+  const pip = Bun.spawnSync([created, "-m", "pip", "--version"]);
+  expect(pip.stdout.toString()).toContain(join(project, ".venv"));
+}, 60_000);
+
+test("an existing environment is used as it is", async () => {
+  tool("uv", uvVenv);
+  await ensureEnv(project);
+  await ensureEnv(project);
+  expect(calls()).toHaveLength(1);
+});
+
+test("notebooks opened together share one creation", async () => {
+  tool("uv", uvVenv);
+  const created = await Promise.all([ensureEnv(project), ensureEnv(project)]);
+  expect(created[0]).toBe(created[1]);
+  expect(calls()).toHaveLength(1);
+});
+
+test("a failed creation says why and leaves nothing behind, so the next try starts over", async () => {
+  // Debian without python3-venv: a python but no pip, and the reason is on stdout.
+  tool("python3", `/bin/mkdir -p "$4/bin"; echo > "$4/bin/python"; echo "ensurepip is not available"; exit 1`);
+  await expect(ensureEnv(project)).rejects.toThrow("ensurepip is not available");
+  expect(existsSync(join(project, ".venv"))).toBe(false);
+  tool("uv", uvVenv);
+  await ensureEnv(project);
+});
+
+test("a .venv without a Python is reported, never deleted", async () => {
+  tool("uv", uvVenv);
+  mkdirSync(join(project, ".venv"));
+  writeFileSync(join(project, ".venv", "keep"), "");
+  await expect(ensureEnv(project)).rejects.toThrow(`${join(project, ".venv")} has no working Python`);
+  expect(existsSync(join(project, ".venv", "keep"))).toBe(true);
+  expect(calls()).toEqual([]);
+});
+
+test("with neither uv nor Python, the error says what to install", async () => {
+  await expect(ensureEnv(project)).rejects.toThrow("Install uv");
+});
+
+test("the kernel runs in the project's .venv, and a blob it writes is served by hash", async () => {
+  tool("uv", uvVenv);
+  // A relative folder: the kernel must still get an absolute NB_BLOB_DIR.
+  const kernel = await startKernel(relative(process.cwd(), project));
+  const server = createServer({ port: 0, token: "secret" });
+  try {
+    const messages = await run(
+      kernel,
+      `import os, sys
+print(sys.prefix, os.getcwd(), os.environ["NB_BLOB_DIR"], sep="\\n")
+class Png:
+    def _repr_png_(self): return b"\\x89PNG fake"
+Png()`,
+    );
+    const printed = messages.map((m) => (m.type === "stream" ? m.text : "")).join("");
+    expect(printed.trim().split("\n")).toEqual([join(project, ".venv"), project, join(project, ".nb", "blobs")]);
+
+    const png = Buffer.from("\x89PNG fake", "latin1");
+    const result = messages.find((m) => m.type === "result");
+    const hash = result?.type === "result" ? result.data.find((d) => d.mime === "image/png")?.blob : undefined;
+    expect(hash).toBe(hashBytes(png));
+
+    const get = (name: string, folder: string, headers: Record<string, string> = { authorization: "Bearer secret" }): Promise<Response> =>
+      fetch(new URL(`/api/blobs/${name}?project=${encodeURIComponent(folder)}`, server.url), { headers });
+    const res = await get(hashBytes(png), project);
+    expect(res.status).toBe(200);
+    expect(Buffer.from(await res.arrayBuffer())).toEqual(png);
+    // Blobs can hold HTML: opened directly, one must not run as a page of the app.
+    expect(res.headers.get("content-type")).toBe("application/octet-stream");
+    expect(res.headers.get("x-content-type-options")).toBe("nosniff");
+
+    expect((await get(hashBytes(png), project, {})).status).toBe(401);
+    expect((await get(hashBytes(Buffer.from("other")), project)).status).toBe(404);
+    expect((await get("..%2Fnb.db", project)).status).toBe(404);
+    expect((await get(hashBytes(png), "project")).status).toBe(400);
+  } finally {
+    server.stop(true);
+    await kernel.shutdown();
+  }
+});

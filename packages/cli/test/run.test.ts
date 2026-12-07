@@ -2,7 +2,7 @@
 // `nb run` starts, and each has its own project.
 import { afterAll, beforeAll, beforeEach, describe, expect, test } from "bun:test";
 import { Database } from "bun:sqlite";
-import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import type { ServerBroadcast } from "@nb/protocol";
@@ -419,6 +419,21 @@ test("a cell that deletes .nb still prints and exits 0, and a notice says to sto
   const { code, out, err } = await nbRun(notebook("import shutil\nshutil.rmtree('.nb')\nprint('ran')"));
   expect({ code, out }).toEqual({ code: 0, out: "ran\n" });
   expect(err).toMatch(/^nb: Cell 1: The cell's run was not recorded, because \.nb\/nb\.db was deleted or replaced while the notebook was open\. Run "nb server stop", then open the notebook again\..*\n$/);
+});
+
+test("a second notebook is refused after a backup was moved over nb.db, as the old WAL would overwrite it", async () => {
+  const path = notebook("print('ran')");
+  const second = join(project, "b.nb.py");
+  cpSync(path, second);
+  expect(await nbRun(path)).toEqual({ code: 0, out: "ran\n", err: "" });
+  const backup = join(project, "backup.db");
+  const db = new Database(join(project, ".nb", "nb.db"));
+  db.run("VACUUM INTO ?", [backup]);
+  db.close();
+  renameSync(backup, join(project, ".nb", "nb.db"));
+  const { code, out, err } = await nbRun(second);
+  expect({ code, out }).toEqual({ code: 1, out: "" });
+  expect(err).toMatch(/^nb: The notebook was not opened, because \.nb\/nb\.db was deleted or replaced while demo\.nb\.py was open\. Run "nb server stop", .*delete \.nb\/nb\.db-wal and \.nb\/nb\.db-shm after the stop.*\n$/);
 });
 
 describe.each(["INSERT ON outputs", "UPDATE ON runs"])("when %s fails, nb run says once that the run was not fully recorded", (write) => {

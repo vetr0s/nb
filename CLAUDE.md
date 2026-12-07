@@ -161,7 +161,11 @@ before adding one. Entries are from 2026-12-06 unless dated.
   that it was not recorded. If the run already had another notice, this one replaces it at the end only.
   SQLite would apply a leftover `nb.db-wal` to a file put in its place, so the message says when to
   delete it and `nb.db-shm`. nb never does: they may belong to a session on the new file, and on
-  macOS they also stay after a normal close.
+  macOS they also stay after a normal close. For the same reason, no other notebook of the project
+  opens while an open one's `nb.db` is gone and its `nb.db-wal`, also known by inode, is still there.
+  If that WAL is gone or replaced too, it can't be applied, so the open is allowed.
+  SQLite keeps the WAL of a linked `nb.db` where the link leads. Links are followed anew at each check,
+  as an old WAL can't be applied once `nb.db` leads elsewhere, and the message names the files there.
 - **Kernel:** forces Agg. Text over 256 KiB goes to a blob, as binary data does. A failed
   restart drops the runs requested during it, as a crash does (#81, #82). A database
   error never stops a restart, so a cell that filled the disk can still be killed. Nor does it

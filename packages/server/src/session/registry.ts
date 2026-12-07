@@ -18,6 +18,8 @@ interface OpenNotebook {
 
 export class SessionRegistry {
   private readonly notebooks = new Map<string, OpenNotebook>();
+  /** The sessions that opened their database. `close` keeps them, as a notebook that still starts must check them. */
+  private readonly started: { readonly project: string; readonly session: Session }[] = [];
   /** Aborts when the registry closes, to end an install that a starting session waits for. */
   private readonly closing = new AbortController();
 
@@ -48,7 +50,7 @@ export class SessionRegistry {
       await session.checkFile(); // a run asked for just after a save must run what was saved
       return session;
     }
-    const session = start(project, notebook, this.closing.signal);
+    const session = this.start(project, notebook);
     this.notebooks.set(notebook, { project, session });
     session.catch(() => this.notebooks.delete(notebook)); // the next open tries again
     return session;
@@ -61,21 +63,24 @@ export class SessionRegistry {
     this.notebooks.clear();
     await Promise.allSettled(open.map(async ({ session }) => (await session).close()));
   }
-}
 
-async function start(project: string, notebook: string, closing: AbortSignal): Promise<Session> {
-  const file = new NotebookFile(notebook);
-  const text = await file.read().catch(unreadable(notebook));
-  const idleTimeoutMinutes = await readIdleTimeout(project);
-  const kernel = await startKernel(project, closing);
-  // No await before the session listens to the kernel: a failed spawn is reported only once.
-  try {
-    const session = new Session({ path: relative(project, notebook), text, kernel, db: openDb(dbPath(project)), idleTimeoutMinutes });
-    session.follow(file);
-    return session;
-  } catch (err) {
-    await kernel.shutdown();
-    throw err;
+  private async start(project: string, notebook: string): Promise<Session> {
+    const file = new NotebookFile(notebook);
+    const text = await file.read().catch(unreadable(notebook));
+    const idleTimeoutMinutes = await readIdleTimeout(project);
+    const kernel = await startKernel(project, this.closing.signal);
+    // No await before the session listens to the kernel: a failed spawn is reported only once.
+    try {
+      // Nor one between this check and `openDb`, which would apply a leftover WAL.
+      for (const other of this.started) if (other.project === project) other.session.checkLeftoverWal();
+      const session = new Session({ path: relative(project, notebook), text, kernel, db: openDb(dbPath(project)), idleTimeoutMinutes });
+      this.started.push({ project, session });
+      session.follow(file);
+      return session;
+    } catch (err) {
+      await kernel.shutdown();
+      throw err;
+    }
   }
 }
 

@@ -140,7 +140,7 @@ export class NotebookFile {
   }
 
   /** Report an outside change. Asked for during a check or a save, it runs once that ends. */
-  private async check(): Promise<void> {
+  async check(): Promise<void> {
     this.recheck = true;
     if (this.saving === 0) this.checking ??= this.runChecks();
     await this.checking;

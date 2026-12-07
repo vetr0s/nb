@@ -77,7 +77,10 @@ export interface DeleteOp {
   readonly cellId: CellId;
 }
 
-/** Run these cells in the order given. */
+/**
+ * Run these cells in the order given. The sender hears about each of them: a
+ * `runStarted` marked `yours`, or a `rejected` if the run was dropped first.
+ */
 export interface RunOp {
   readonly type: "run";
   readonly cellIds: readonly CellId[];
@@ -140,6 +143,8 @@ export interface RunStartedBroadcast {
   readonly type: "runStarted";
   readonly cellId: CellId;
   readonly seq: number;
+  /** Only in the copy for the client that asked for this run, and never in a replay. */
+  readonly yours?: true;
 }
 
 export interface OutputBroadcast {
@@ -203,7 +208,10 @@ export interface OpenFailedBroadcast {
   readonly message: string;
 }
 
-/** Sent only to the client whose op the server refused, saying why and what to do. */
+/**
+ * Sent only to the client whose op the server refused, saying why and what to do.
+ * Also when runs it asked for were dropped from the queue: `op` then lists only those cells.
+ */
 export interface RejectedBroadcast {
   readonly type: "rejected";
   readonly op: ClientOp;

@@ -46,7 +46,7 @@ export async function serverCommand(action: string | undefined): Promise<number>
 }
 
 /** The running server, started if there is none. `started` is false when another process started it. */
-async function startServer(): Promise<{ info: ServerInfo; started: boolean }> {
+export async function startServer(): Promise<{ info: ServerInfo; started: boolean }> {
   const dir = stateDir();
   const before = await findServer(dir);
   if (before.state === "running") return { info: before.info, started: false };

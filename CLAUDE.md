@@ -120,9 +120,10 @@ before adding one. Entries are from 2026-12-06 unless dated.
 
 - **Stack:** Bun + TS server and CLI, Preact web, stdlib Python kernel: small, one
   language for app code. One root `tsconfig.json`. Vite 8 needs no Preact preset.
-- **Environments:** uv, else `python -m venv` + pip. Opening a project only creates a
-  missing `.venv`: it installs no dependencies, and never touches an existing `.venv`.
-  A missing module gets only an offer (`Output.install`): `nb-add` builds the one installer.
+- **Environments:** uv, else `python -m venv` + pip. Opening a project creates a missing
+  `.venv` with its `[project] dependencies`, so a fresh clone runs. If that fails, the `.venv`
+  is removed and the next open retries. Not `uv sync`, which writes a `uv.lock`. An existing
+  `.venv` is never touched: a missing module gets only an offer (`Output.install`) for `nb add`.
 - **Format:** `.nb.py` is valid Python with metadata only on the marker line: readable,
   diffable, works in any editor. A marker is `# %%` at column 0 followed by whitespace
   or end of line. `pin`/`name` need a value, `hide`/`skip` take none. A bad marker still
@@ -133,7 +134,8 @@ before adding one. Entries are from 2026-12-06 unless dated.
   clients. Clients anchor positions to cell ids, so concurrent edits don't shift them.
 - Every kernel request gets an answer: `execute` ends with `done`, a failed
   `complete`/`inspect` sends an empty reply, an unreadable line gets a `ProtocolError`
-  with `exec_id: null` (#15).
+  with `exec_id: null` (#15). So does every cell a client asks to run: a `runStarted` marked
+  `yours`, or a `rejected` if it was dropped, so `nb run` can't wait forever.
 - **Storage:** SQLite (`.nb/nb.db`) for runs, outputs, lineage, file history and pins;
   blobs are files named by content hash. Tables are STRICT and output data is relational,
   never JSON (#37). Migrations are TS modules, so they bundle into the CLI. Each runs in
@@ -174,6 +176,10 @@ before adding one. Entries are from 2026-12-06 unless dated.
   One server per user, `bun run dev` included: a second refuses to run, even on another
   `NB_PORT`. Only `bun run dev` allows Vite's origin. The compiled CLI copies `kernel.py` to the state folder
   (#67) and ignores `.env` and `bunfig.toml`, as the server is shared by all projects.
+- `nb run` uses the live kernel, as a fresh one is `nb check`'s job, and stops at the first
+  cell that fails. `--cell N` runs only that cell, counting code cells from 1 as the wireframes
+  do. The project is the nearest folder up with a `pyproject.toml` or `.nb/nb.db`, else the
+  notebook's. It writes no pins itself: the session will, for every client (`pins`).
 - **Loop:** it runs on the owner's Mac and merges its own PRs, gated by a fresh reviewer
   and CI. The script owns git and GitHub and agents only edit files, so nothing written
   on a public repo can steer or approve a change. Follow-ups live in BACKLOG.md.

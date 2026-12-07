@@ -153,6 +153,8 @@ test("a client that joins after a run with more output than Bun buffers by defau
   first.op({ type: "run", cellIds: ["c1"] });
   await first.see(finished);
   const run = first.got.filter(ofRun);
+  expect(run[0]).toEqual({ type: "runStarted", cellId: "c1", seq: 1, yours: true });
+  run[0] = { type: "runStarted", cellId: "c1", seq: 1 }; // a replayed run is nobody's
   expect(JSON.stringify(run).length).toBeGreaterThan(16 * 1024 * 1024);
 
   const second = new WsClient("demo.nb.py");
@@ -169,6 +171,14 @@ test("a change another program makes to the file reaches the clients (#97)", asy
   client.clear();
   writeFileSync(join(project, "demo.nb.py"), NOTEBOOK.replace("x = 1", "x = 5"));
   expect(await client.see(snapshot)).toMatchObject({ cells: [{ id: "c1", source: "x = 5\n" }, { id: "c2" }] });
+});
+
+test("a client that joins just after an outside save starts from the saved text", async () => {
+  await new WsClient("demo.nb.py").see(snapshot);
+  writeFileSync(join(project, "demo.nb.py"), NOTEBOOK.replace("x = 1", "x = 5"));
+  const client = new WsClient("demo.nb.py"); // sooner than the watcher reports the save
+  await client.see(snapshot);
+  expect(client.got[0]).toMatchObject({ cells: [{ id: "c1", source: "x = 5\n" }, { id: "c2" }] });
 });
 
 test("a notebook that can't be opened says why and closes, and opens once the cause is fixed", async () => {

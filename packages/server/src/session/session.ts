@@ -17,6 +17,8 @@
 // runs requested during a restart wait for the new kernel (#65). A restart that
 // fails leaves the kernel `dead` and drops them. A run whose start can't be
 // recorded doesn't run: the queue is dropped and the kernel stays `idle`.
+// Whatever drops a queued run, the client that asked for it is told, so `nb run`
+// never waits for a run that won't come.
 //
 // Idle shutdown: a kernel that has run nothing for the project's idle timeout
 // is `stopped`. Outputs stay, and the next run or restart starts a new kernel.
@@ -113,6 +115,8 @@ interface QueuedRun {
   readonly cellId: CellId;
   readonly code: string;
   readonly hash: string;
+  /** The client that asked for it. Absent for a re-run after an outside save. */
+  readonly from?: SessionClient;
 }
 
 interface StartedRun extends QueuedRun {
@@ -126,6 +130,8 @@ interface StartedRun extends QueuedRun {
   /** Absent while it runs. */
   finished?: RunFinishedBroadcast;
 }
+
+const DELETED_FIRST = "The cell was not run, because it was deleted first. Add it back if you need it.";
 
 /**
  * A content hash for a cell: everything that changes what a run does. Kind
@@ -239,6 +245,11 @@ export class Session {
     file.watch((text) => this.reload(text));
   }
 
+  /** Apply an outside change to the file now, instead of when the watcher notices it. */
+  async checkFile(): Promise<void> {
+    await this.file?.check();
+  }
+
   unfollow(): void {
     this.file?.close();
     this.file = null;
@@ -312,7 +323,7 @@ export class Session {
         next.delete(mine.id);
         this.runOf.delete(mine.id);
         this.readsOf.delete(mine.id);
-        this.removeQueued((run) => run.cellId === mine.id);
+        this.dropQueued(DELETED_FIRST, (run) => run.cellId === mine.id);
         continue;
       }
       const cell = parsed.cells[match.newIndex];
@@ -354,7 +365,7 @@ export class Session {
       if (from !== -1) for (const cell of this.cells.slice(from)) cell.orderedAt = this.clock;
     }
     // A queued run of a changed cell holds code that is no longer in the file.
-    this.removeQueued((run) => changed.has(run.cellId));
+    this.dropQueued("The cell was not run, because it changed in the file first. Run the cell again.", (run) => changed.has(run.cellId));
     this.broadcast({ type: "snapshot", path: this.path, cells: this.cells.map(view) });
     for (const message of conflicts) this.broadcast(message);
     void this.save(); // the clients' side of the merge
@@ -450,7 +461,7 @@ export class Session {
         const wasCode = this.cells[index]?.cell.kind === "code"; // markdown holds no state
         this.cells = this.cells.filter((c) => c.id !== op.cellId);
         if (wasCode) for (const cell of this.cells.slice(index)) cell.orderedAt = this.clock;
-        this.removeQueued((run) => run.cellId === op.cellId);
+        this.dropQueued(DELETED_FIRST, (run) => run.cellId === op.cellId);
         this.runOf.delete(op.cellId);
         this.readsOf.delete(op.cellId);
         this.broadcast({ type: "cellDeleted", cellId: op.cellId });
@@ -460,13 +471,13 @@ export class Session {
         for (const cellId of op.cellIds) {
           const target = this.find(cellId);
           if (target === undefined) continue;
-          this.queue.push({ cellId, code: target.cell.source, hash: cellHash(target.cell) });
+          this.queue.push({ cellId, code: target.cell.source, hash: cellHash(target.cell), from });
         }
         this.pump();
         return;
       }
       case "interrupt": {
-        this.queue.length = 0;
+        this.dropQueued("The cell was not run, because the notebook was interrupted first. Run the cell again.");
         if (this.active !== null) this.kernel.interrupt();
         return;
       }
@@ -492,7 +503,7 @@ export class Session {
         if (op.after === op.cellId) return "A cell can't be moved after itself. Pick another cell, or null for the top.";
         return op.after !== null && this.find(op.after) === undefined ? missing(op.after) : null;
       case "run": {
-        if (this.kernelState === "dead") return "The kernel isn't running. Restart it, then run the cell again.";
+        if (this.kernelState === "dead") return this.kernelMessage ?? "The kernel isn't running. Restart the kernel to run cells again.";
         for (const id of op.cellIds) {
           const target = this.find(id);
           if (target === undefined) return missing(id);
@@ -515,7 +526,7 @@ export class Session {
       if (this.queue.length > 0) void this.restart();
       return;
     }
-    const next = this.queue.shift();
+    const next = this.queue[0];
     if (next === undefined) {
       this.setKernelState("idle");
       return;
@@ -525,19 +536,22 @@ export class Session {
     try {
       seq = this.runs.start(this.path, next.hash, startedAt);
     } catch (err) {
-      this.queue.length = 0;
       this.kernelMessage = `The cell was not run, because its run could not be recorded: ${sentence(err as Error)} Fix this, then run the cell again.`;
+      this.dropQueued(this.kernelMessage);
       this.kernelState = "idle";
       this.resetIdleTimer();
       this.broadcast(this.kernelBroadcast()); // not setKernelState: an idle kernel has a new message too
       return;
     }
+    this.queue.shift();
     this.clock = seq;
     this.active = { ...next, seq, execId: `run-${seq}`, startedAt, outputs: 0 };
     this.kernelMessage = undefined; // a restart or crash notice is old news once a run starts
     this.setKernelState("busy");
     this.runOf.set(next.cellId, this.active);
-    this.broadcast({ type: "runStarted", cellId: next.cellId, seq });
+    for (const client of this.clients) {
+      client.send({ type: "runStarted", cellId: next.cellId, seq, ...(client === next.from ? { yours: true } : {}) });
+    }
     this.updateFreshness();
     this.kernel.send({ type: "execute", exec_id: this.active.execId, code: next.code });
   }
@@ -593,7 +607,8 @@ export class Session {
   private async restart(): Promise<void> {
     if (this.restarting) return;
     this.restarting = true;
-    if (this.kernelState !== "stopped") this.queue.length = 0; // a stopped kernel's queue is what starts it
+    // A stopped kernel's queue is what starts it.
+    if (this.kernelState !== "stopped") this.dropQueued("The cell was not run, because the kernel was restarted first. Run the cell again.");
     this.dropVars();
     this.setKernelState("starting");
     let unrecorded = "";
@@ -608,8 +623,8 @@ export class Session {
       .catch((err: Error) => `The kernel restart failed: ${sentence(err)} Fix this, then restart the kernel.`);
     this.restarting = false;
     if (failure !== undefined) {
-      this.queue.length = 0;
       this.kernelMessage = failure + unrecorded;
+      this.dropQueued(this.kernelMessage);
       this.setKernelState("dead");
       return;
     }
@@ -619,7 +634,9 @@ export class Session {
   }
 
   private onKernelExit(code: number | null, signal: NodeJS.Signals | null, error?: string): void {
-    this.queue.length = 0;
+    this.kernelMessage =
+      error ?? "The kernel stopped unexpectedly, so in-memory state was lost. Restart the kernel to run cells again.";
+    this.dropQueued(this.kernelMessage);
     this.dropVars();
     const run = this.active;
     if (run !== null) {
@@ -633,8 +650,6 @@ export class Session {
       this.active = null;
       this.reportFinished(run, "error", []);
     }
-    this.kernelMessage =
-      error ?? "The kernel stopped unexpectedly, so in-memory state was lost. Restart the kernel to run cells again.";
     this.setKernelState("dead");
   }
 
@@ -715,9 +730,15 @@ export class Session {
     for (const client of this.clients) client.send(message);
   }
 
-  private removeQueued(drop: (run: QueuedRun) => boolean): void {
+  /** Take runs off the queue, all unless `drop` picks some, and tell the clients that asked for them why. */
+  private dropQueued(message: string, drop: (run: QueuedRun) => boolean = () => true): void {
+    const dropped = this.queue.filter(drop);
     const kept = this.queue.filter((run) => !drop(run));
     this.queue.splice(0, this.queue.length, ...kept);
+    for (const [from, runs] of Map.groupBy(dropped, (run) => run.from)) {
+      if (from === undefined || !this.clients.has(from)) continue;
+      from.send({ type: "rejected", op: { type: "run", cellIds: runs.map((run) => run.cellId) }, message });
+    }
   }
 
   private find(id: CellId): DocCell | undefined {

@@ -109,11 +109,12 @@ describe("Session with two clients", () => {
     session.apply(a, { type: "run", cellIds: ["c1", "c3"] });
     await done;
     for (const client of [a, b]) {
+      const yours = client === a ? { yours: true as const } : {}; // only the client that asked
       expect(client.got.filter((m) => m.type !== "vars")).toEqual([
         { type: "kernel", state: "busy" },
-        { type: "runStarted", cellId: "c1", seq: 1 },
+        { type: "runStarted", cellId: "c1", seq: 1, ...yours },
         { type: "runFinished", cellId: "c1", seq: 1, status: "ok", reads: [] },
-        { type: "runStarted", cellId: "c3", seq: 2 },
+        { type: "runStarted", cellId: "c3", seq: 2, ...yours },
         { type: "output", cellId: "c3", seq: 2, output: { kind: "stream", name: "stdout", text: "1\n" } },
         { type: "runFinished", cellId: "c3", seq: 2, status: "ok", reads: [] },
         { type: "kernel", state: "idle" },
@@ -235,13 +236,11 @@ describe("Session with two clients", () => {
     session.apply(a, { type: "run", cellIds: ["c1"] }); // waits for a kernel that never comes
     await dead;
     await Bun.sleep(50); // a late idle would show
+    const message = `Python was not found at ${removable}. Recreate the project's environment (.venv), then restart the kernel.`;
     expect(a.got).toEqual([
       { type: "kernel", state: "starting" },
-      {
-        type: "kernel",
-        state: "dead",
-        message: `Python was not found at ${removable}. Recreate the project's environment (.venv), then restart the kernel.`,
-      },
+      { type: "rejected", op: { type: "run", cellIds: ["c1"] }, message },
+      { type: "kernel", state: "dead", message },
     ]);
     install();
     const idle = a.next(kernelIs("idle"));
@@ -320,10 +319,12 @@ describe("Session with two clients", () => {
     session.apply(a, { type: "restart" });
     session.apply(a, { type: "run", cellIds: ["c1", "c3"] }); // wait for the new kernel
     await refused;
+    const message = "The cell was not run, because its run could not be recorded: disk is full. Fix this, then run the cell again.";
     expect(a.got).toEqual([
       { type: "kernel", state: "starting" },
       { type: "kernel", state: "idle", message: "The kernel was restarted, so variables and imports from earlier runs are gone." },
-      { type: "kernel", state: "idle", message: "The cell was not run, because its run could not be recorded: disk is full. Fix this, then run the cell again." },
+      { type: "rejected", op: { type: "run", cellIds: ["c1", "c3"] }, message },
+      { type: "kernel", state: "idle", message },
     ]);
     db.run("DROP TRIGGER full");
     a.clear();
@@ -332,6 +333,26 @@ describe("Session with two clients", () => {
     await idle;
     expect(a.got).toContainEqual(expect.objectContaining({ type: "runFinished", cellId: "c1", status: "ok" }));
     expect(a.got.some((m) => m.type === "runStarted" && m.cellId === "c3")).toBe(false); // dropped, not left queued
+  });
+
+  const BUSY = "# %%\nprint('go')\nwhile True: pass\n";
+  test.each<[why: string, drop: (session: Session, b: FakeClient, kernel: KernelProcess) => void, message: string]>([
+    ["an interrupt", (session, b) => session.apply(b, { type: "interrupt" }), "interrupted first"],
+    ["a restart", (session, b) => session.apply(b, { type: "restart" }), "restarted first"],
+    ["a kernel crash", (_session, _b, kernel) => process.kill(kernel.pid ?? 0, "SIGKILL"), "Restart the kernel"],
+    ["deleting the cell", (session, b) => session.apply(b, { type: "delete", cellId: "c2" }), "deleted first"],
+    ["removing the cell from the file", (session) => session.reload(BUSY), "deleted first"],
+    ["changing the cell in the file", (session) => session.reload(`${BUSY}\n# %%\nx = 2\n`), "changed in the file first"],
+  ])("a queued run dropped by %s is reported to the client that asked for it only", async (_why, drop, message) => {
+    const { session, a, b, kernel } = setup(`${BUSY}\n# %%\nx = 1\n`);
+    const started = b.next((m) => m.type === "output");
+    session.apply(b, { type: "run", cellIds: ["c1"] });
+    await started;
+    session.apply(a, { type: "run", cellIds: ["c2"] });
+    const told = a.next((m) => m.type === "rejected");
+    drop(session, b, kernel);
+    expect(await told).toEqual({ type: "rejected", op: { type: "run", cellIds: ["c2"] }, message: expect.stringContaining(message) });
+    expect(b.types()).not.toContain("rejected");
   });
 
   test("a kernel that dies mid-run ends the run with an error and refuses new runs", async () => {
@@ -343,7 +364,7 @@ describe("Session with two clients", () => {
     expect(b.got).toContainEqual(expect.objectContaining({ type: "output", output: expect.objectContaining({ ename: "KernelDied" }) }));
     a.clear();
     session.apply(a, { type: "run", cellIds: ["c1"] });
-    expect(a.got).toEqual([expect.objectContaining({ type: "rejected", message: expect.stringContaining("Restart it") })]);
+    expect(a.got).toEqual([expect.objectContaining({ type: "rejected", message: expect.stringMatching(/stopped unexpectedly.*Restart the kernel/) })]);
   });
 
   test("close stops the kernel, stops listening to it and drops the clients (#80)", async () => {

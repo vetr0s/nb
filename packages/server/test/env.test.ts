@@ -73,11 +73,49 @@ test("without uv, python -m venv creates it, with pip, whatever the project's fi
   expect(pip.stdout.toString()).toContain(join(project, ".venv"));
 }, 60_000);
 
-test("an existing environment is used as it is", async () => {
-  tool("uv", uvVenv);
+const declare = (...dependencies: string[]): void =>
+  writeFileSync(join(project, "pyproject.toml"), `[project]\nname = "demo"\nversion = "1"\ndependencies = ${JSON.stringify(dependencies)}\n`);
+
+test("a new environment gets the dependencies in pyproject.toml, an existing one is used as it is", async () => {
+  tool("uv", `[ "$1" = pip ] || ${uvVenv}`);
+  declare("pandas");
+  const created = await ensureEnv(project);
+  const both = [`uv in ${project}: venv ${join(project, ".venv")}`, `uv in ${project}: pip install --python ${created} -r pyproject.toml`];
+  expect(calls()).toEqual(both);
+  declare("pandas", "matplotlib");
   await ensureEnv(project);
-  await ensureEnv(project);
-  expect(calls()).toHaveLength(1);
+  expect(calls()).toEqual(both);
+});
+
+/** A wheel that needs no download, with one module. */
+function makeWheel(): string {
+  const wheel = join(root, "nbdemo-1.0-py3-none-any.whl");
+  const script = `import sys, zipfile
+with zipfile.ZipFile(sys.argv[1], "w") as z:
+    z.writestr("nbdemo.py", "answer = 42\\n")
+    z.writestr("nbdemo-1.0.dist-info/METADATA", "Metadata-Version: 2.1\\nName: nbdemo\\nVersion: 1.0\\n")
+    z.writestr("nbdemo-1.0.dist-info/WHEEL", "Wheel-Version: 1.0\\nGenerator: test\\nRoot-Is-Purelib: true\\nTag: py3-none-any\\n")
+    z.writestr("nbdemo-1.0.dist-info/RECORD", "")`;
+  expect(Bun.spawnSync([python ?? "", "-c", script, wheel]).exitCode).toBe(0);
+  return wheel;
+}
+
+test("without uv, pip installs them, and takes none of them for an option", async () => {
+  tool("python3", realPython);
+  declare(`nbdemo @ file://${makeWheel()}`);
+  const created = await ensureEnv(project);
+  expect(Bun.spawnSync([created, "-c", "import nbdemo; print(nbdemo.answer)"]).stdout.toString()).toBe("42\n");
+
+  rmSync(join(project, ".venv"), { recursive: true });
+  declare("--version");
+  await expect(ensureEnv(project)).rejects.toThrow("Invalid requirement");
+}, 120_000);
+
+test("dependencies that can't be installed are reported, and the next try starts over", async () => {
+  tool("uv", `[ "$1" = pip ] && echo "no such package" >&2 && exit 1\n${uvVenv}`);
+  declare("pandsa");
+  await expect(ensureEnv(project)).rejects.toThrow("no such package");
+  expect(existsSync(join(project, ".venv"))).toBe(false);
 });
 
 test("notebooks opened together share one creation", async () => {

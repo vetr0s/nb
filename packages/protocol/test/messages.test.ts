@@ -101,7 +101,10 @@ const broadcasts: Samples<ServerBroadcast> = {
   ],
   cellMoved: [{ type: "cellMoved", cellId: "c3", after: null }],
   cellDeleted: [{ type: "cellDeleted", cellId: "c3" }],
-  runStarted: [{ type: "runStarted", cellId: "c1", seq: 7 }],
+  runStarted: [
+    { type: "runStarted", cellId: "c1", seq: 7 },
+    { type: "runStarted", cellId: "c1", seq: 8, yours: true },
+  ],
   output: [
     { type: "output", cellId: "c1", seq: 7, output: { kind: "stream", name: "stdout", text: "hi\n" } },
     { type: "output", cellId: "c1", seq: 7, output: { kind: "result", data: [{ mime: "text/plain", text: "2" }] } },
@@ -147,6 +150,7 @@ const broadcasts: Samples<ServerBroadcast> = {
   openFailed: [{ type: "openFailed", message: "/p/a.nb.py could not be read. Check that the file exists, then open it again." }],
   rejected: [
     { type: "rejected", op: { type: "edit", cellId: "gone", source: "" }, message: "That cell was deleted by another client. Reload to see the current notebook." },
+    { type: "rejected", op: { type: "run", cellIds: ["c2"] }, message: "The cell was not run, because the kernel was restarted first. Run the cell again." },
   ],
 };
 

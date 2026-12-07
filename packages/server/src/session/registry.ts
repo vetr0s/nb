@@ -40,7 +40,9 @@ export class SessionRegistry {
       if (known.project !== project) {
         throw new Error(`${notebook} is already open in the project ${known.project}. Open it from there.`);
       }
-      return known.session;
+      const session = await known.session;
+      await session.checkFile(); // a run asked for just after a save must run what was saved
+      return session;
     }
     const session = start(project, notebook);
     this.notebooks.set(notebook, { project, session });

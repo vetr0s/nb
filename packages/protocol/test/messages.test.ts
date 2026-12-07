@@ -73,6 +73,7 @@ const clientOps: Samples<ClientOp> = {
   delete: [{ type: "delete", cellId: "c2" }],
   run: [{ type: "run", cellIds: ["c1", "c2"] }],
   interrupt: [{ type: "interrupt" }],
+  cancel: [{ type: "cancel" }],
   restart: [{ type: "restart" }],
 };
 

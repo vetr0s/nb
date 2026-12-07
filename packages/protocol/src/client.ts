@@ -4,6 +4,8 @@
 // the sender included. Clients render broadcasts and never assume an op worked.
 // A client connects to one notebook: `/ws?project=<absolute folder>&path=<notebook,
 // relative to the project>`. A message that isn't an operation closes the connection.
+// `&headless=1` is for a client that runs the cells itself, as `nb run` does: cells
+// changed by an outside save are re-run only while a client without it is connected.
 import type { DoneMessage, ErrorMessage, OutputData, RunStatus, VarInfo } from "./kernel.ts";
 
 /** Server-assigned id of a cell. Lives in memory only, never in the file. */
@@ -91,12 +93,20 @@ export interface InterruptOp {
   readonly type: "interrupt";
 }
 
+/**
+ * Drop the sender's queued runs, and stop the running cell if the sender asked for it.
+ * Re-runs after an outside save are nobody's, so they end too. Other clients' runs go on.
+ */
+export interface CancelOp {
+  readonly type: "cancel";
+}
+
 /** Replace the kernel with a fresh process. In-memory state is lost; outputs stay. */
 export interface RestartOp {
   readonly type: "restart";
 }
 
-export type ClientOp = EditOp | InsertOp | MoveOp | DeleteOp | RunOp | InterruptOp | RestartOp;
+export type ClientOp = EditOp | InsertOp | MoveOp | DeleteOp | RunOp | InterruptOp | CancelOp | RestartOp;
 
 // ── server → clients ─────────────────────────────────────────────────────────
 

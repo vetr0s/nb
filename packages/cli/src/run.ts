@@ -5,8 +5,9 @@
 // Cells are requested one at a time. A cell that fails then stops the run, and if
 // this process is killed, the server runs no more than the cell it was asked for.
 //
-// Ctrl-c interrupts the cell and ends the run. Pressed again, or while another
-// client's cell runs, it only ends this process.
+// Ctrl-c interrupts the cell and ends the run. While another client's cell runs, it
+// takes back the cell asked for, and the other one goes on. Pressed again, it only
+// ends this process.
 import { existsSync } from "node:fs";
 import { realpath } from "node:fs/promises";
 import { dirname, join, relative, resolve } from "node:path";
@@ -14,6 +15,9 @@ import { text } from "node:stream/consumers";
 import type { BlobHash, CellId, CellView, ClientOp, Output, RunStatus, ServerBroadcast } from "@nb/protocol";
 import { getFromServer, type ServerInfo } from "@nb/server/state";
 import { startServer } from "./server.ts";
+
+/** A notebook that takes longer to open is waiting for its project's packages. */
+const SLOW_OPEN_MS = 1000;
 
 /** Run the notebook, or only its `cell`-th code cell. Resolves to the exit code. */
 export async function runCommand(file: string, cell: string | undefined): Promise<number> {
@@ -23,8 +27,10 @@ export async function runCommand(file: string, cell: string | undefined): Promis
   const project = projectOf(notebook);
   const { info } = await startServer();
   const session = new Connection(info, project, relative(project, notebook));
+  const slow = setTimeout(() => console.error("nb: Opening the notebook. The first time, this installs the project's packages."), SLOW_OPEN_MS);
   try {
     const snapshot = await session.next();
+    clearTimeout(slow);
     if (snapshot.type === "openFailed") throw new Error(snapshot.message);
     const kernel = await session.next();
     if (snapshot.type !== "snapshot" || kernel.type !== "kernel") throw new Error('The server speaks another version of nb. Run "nb server stop", then try again.');
@@ -37,6 +43,7 @@ export async function runCommand(file: string, cell: string | undefined): Promis
     }
     return 0;
   } finally {
+    clearTimeout(slow);
     session.close();
   }
 }
@@ -64,18 +71,16 @@ async function runCell(session: Connection, cellId: CellId): Promise<RunStatus> 
   let interrupted = false;
   const interrupt = (): void => {
     interrupted = true;
-    session.send({ type: "interrupt" });
+    session.send({ type: "cancel" });
   };
   let seq: number | undefined;
+  process.once("SIGINT", interrupt);
   session.send({ type: "run", cellIds: [cellId] });
   try {
     for (;;) {
       const message = await session.next();
       if (message.type === "rejected") throw new Error(message.message);
-      if (message.type === "runStarted" && message.yours) {
-        seq = message.seq;
-        process.once("SIGINT", interrupt);
-      }
+      if (message.type === "runStarted" && message.yours) seq = message.seq;
       if (message.type === "output" && message.seq === seq) await print(message.output, session);
       // The cell can have ended just before the interrupt, or have caught it.
       if (message.type === "runFinished" && message.seq === seq) return interrupted ? "interrupted" : message.status;
@@ -85,17 +90,29 @@ async function runCell(session: Connection, cellId: CellId): Promise<RunStatus> 
   }
 }
 
-/** Print an output's text. Waits until it is written, as `process.exit` drops what isn't. */
 async function print(output: Output, session: Connection): Promise<void> {
   if (output.kind === "stream") {
-    await Bun.write(output.name === "stdout" ? Bun.stdout : Bun.stderr, output.text);
+    await write(process[output.name], output.text);
   } else if (output.kind === "error") {
     const traceback = output.traceback.join("") || `${output.ename}: ${output.evalue}\n`;
-    await Bun.write(Bun.stderr, output.install === undefined ? traceback : `${traceback}${output.install.message}\n`);
+    await write(process.stderr, output.install === undefined ? traceback : `${traceback}${output.install.message}\n`);
   } else {
     const plain = output.data.find((d) => d.mime === "text/plain");
-    if (plain !== undefined) await Bun.write(Bun.stdout, `${plain.text ?? (await session.blob(plain.blob))}\n`);
+    if (plain !== undefined) await write(process.stdout, `${plain.text ?? (await session.blob(plain.blob))}\n`);
   }
+}
+
+// Waits until the text is written, as `process.exit` drops what isn't. Not with `Bun.write`: on a full
+// pipe it repeats text, or blocks the event loop until the server drops this client for its silence.
+function write(stream: NodeJS.WriteStream, text: string): Promise<void> {
+  return new Promise((resolve, reject) => {
+    stream.once("error", reject); // a closed pipe; without a listener, it would also crash the process
+    stream.write(text, (err) => {
+      if (err) return reject(err);
+      stream.off("error", reject);
+      resolve();
+    });
+  });
 }
 
 /** A WebSocket to a notebook's session, read one message at a time. */
@@ -104,7 +121,7 @@ class Connection {
   private readonly messages: ReadableStreamDefaultReader<ServerBroadcast>;
 
   constructor(private readonly info: ServerInfo, private readonly project: string, path: string) {
-    const url = `ws://127.0.0.1:${info.port}/ws?${new URLSearchParams({ project, path })}`;
+    const url = `ws://127.0.0.1:${info.port}/ws?${new URLSearchParams({ project, path, headless: "1" })}`;
     // The DOM's type has no headers. Bun's WebSocket does.
     this.socket = new WebSocket(url, { headers: { authorization: `Bearer ${info.token}` } } as unknown as string[]);
     const messages = new ReadableStream<ServerBroadcast>({

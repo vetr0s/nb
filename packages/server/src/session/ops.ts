@@ -27,6 +27,7 @@ function isOp({ type, cellId, cellIds, after, kind, source }: Record<string, unk
     case "run":
       return Array.isArray(cellIds) && cellIds.every((id) => typeof id === "string");
     case "interrupt":
+    case "cancel":
     case "restart":
       return true;
     default:

@@ -62,7 +62,7 @@ test("uv creates the environment when it is installed", async () => {
   tool("python3", realPython);
   expect(await ensureEnv(project)).toBe(join(project, ".venv", "bin", "python"));
   expect(existsSync(join(project, ".venv", "bin", "python"))).toBe(true);
-  expect(calls()).toEqual([`uv in ${project}: venv ${join(project, ".venv")}`]);
+  expect(calls()).toEqual([`uv in ${project}: venv ${join(project, ".venv")} --allow-existing`]);
 });
 
 test("without uv, python -m venv creates it, with pip, whatever the project's files are called", async () => {
@@ -80,7 +80,7 @@ test("a new environment gets the dependencies in pyproject.toml, an existing one
   tool("uv", `[ "$1" = pip ] || ${uvVenv}`);
   declare("pandas");
   const created = await ensureEnv(project);
-  const both = [`uv in ${project}: venv ${join(project, ".venv")}`, `uv in ${project}: pip install --python ${created} -r pyproject.toml`];
+  const both = [`uv in ${project}: venv ${join(project, ".venv")} --allow-existing`, `uv in ${project}: pip install --python ${created} -r pyproject.toml`];
   expect(calls()).toEqual(both);
   declare("pandas", "matplotlib");
   await ensureEnv(project);
@@ -116,6 +116,60 @@ test("dependencies that can't be installed are reported, and the next try starts
   declare("pandsa");
   await expect(ensureEnv(project)).rejects.toThrow("no such package");
   expect(existsSync(join(project, ".venv"))).toBe(false);
+});
+
+/** A fake uv whose install leaves half a package, and goes on in a process of its own until the test ends. */
+function slowUv(): { installing: () => Promise<number> } {
+  const pid = join(root, "pid");
+  const hold = `while [ -e '${log}' ]; do /bin/sleep 0.05; done`;
+  tool("uv", `[ "$1" = pip ] || ${uvVenv}\necho > '${join(project, ".venv", "half")}'\n(${hold}) &\necho $! > '${pid}.new'\n/bin/mv '${pid}.new' '${pid}'\nwait`);
+  return {
+    installing: async () => {
+      while (!existsSync(pid)) await Bun.sleep(10);
+      return Number(readFileSync(pid, "utf8"));
+    },
+  };
+}
+
+test("a .venv left half-made by a server that was killed is emptied and created again", async () => {
+  const { installing } = slowUv();
+  declare("pandas");
+  const source = `import { ensureEnv } from ${JSON.stringify(join(import.meta.dir, "../src/kernel/env.ts"))};\nawait ensureEnv(${JSON.stringify(project)});`;
+  const server = Bun.spawn([process.execPath, "-e", source], { env: process.env });
+  await installing();
+  server.kill("SIGKILL");
+  await server.exited;
+  const venv = join(project, ".venv");
+  expect(existsSync(join(venv, "bin", "python"))).toBe(true); // it passes for a good one
+  expect(existsSync(join(venv, "half"))).toBe(true);
+
+  tool("uv", `[ "$1" = pip ] || ${uvVenv}`);
+  const before = calls().length;
+  const created = await ensureEnv(project);
+  expect(Bun.spawnSync([created, "-c", "print(1)"]).stdout.toString()).toBe("1\n");
+  expect(existsSync(join(venv, "half"))).toBe(false);
+  expect(calls().slice(before).map((call) => call.split(" ")[3])).toEqual(["venv", "pip"]);
+  await ensureEnv(project);
+  expect(calls()).toHaveLength(before + 2); // finished, so it is used as it is from now on
+});
+
+test("stopping a creation ends the installer and all it started, and leaves nothing behind", async () => {
+  const { installing } = slowUv();
+  declare("pandas");
+  const stop = new AbortController();
+  const created = ensureEnv(project, stop.signal).then(() => "created", () => "stopped");
+  const pid = await installing();
+  stop.abort();
+  expect(await created).toBe("stopped");
+  expect(existsSync(join(project, ".venv"))).toBe(false);
+  const isAlive = (): boolean => {
+    try {
+      return process.kill(pid, 0);
+    } catch {
+      return false;
+    }
+  };
+  while (isAlive()) await Bun.sleep(10); // until the system has reaped it
 });
 
 test("notebooks opened together share one creation", async () => {

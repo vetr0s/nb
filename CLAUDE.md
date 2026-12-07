@@ -124,6 +124,7 @@ before adding one. Entries are from 2026-12-06 unless dated.
   `.venv` with its `[project] dependencies`, so a fresh clone runs. If that fails, the `.venv`
   is removed and the next open retries. Not `uv sync`, which writes a `uv.lock`. An existing
   `.venv` is never touched: a missing module gets only an offer (`Output.install`) for `nb add`.
+  One that holds `nb-unfinished.txt` is nb's own, cut short by a crash: it is made again.
 - **Format:** `.nb.py` is valid Python with metadata only on the marker line: readable,
   diffable, works in any editor. A marker is `# %%` at column 0 followed by whitespace
   or end of line. `pin`/`name` need a value, `hide`/`skip` take none. A bad marker still
@@ -136,6 +137,10 @@ before adding one. Entries are from 2026-12-06 unless dated.
   `complete`/`inspect` sends an empty reply, an unreadable line gets a `ProtocolError`
   with `exec_id: null` (#15). So does every cell a client asks to run: a `runStarted` marked
   `yours`, or a `rejected` if it was dropped, so `nb run` can't wait forever.
+- Changed cells re-run after an outside save only while a client that isn't `headless` is
+  connected (2026-12-07). With none, nobody sees or can stop the re-run, and `nb run` would
+  wait for it and run the cell twice. Ctrl-c in `nb run` sends `cancel`, not `interrupt`: it
+  ends its own runs and such re-runs, never another client's.
 - **Storage:** SQLite (`.nb/nb.db`) for runs, outputs, lineage, file history and pins;
   blobs are files named by content hash. Tables are STRICT and output data is relational,
   never JSON (#37). Migrations are TS modules, so they bundle into the CLI. Each runs in

@@ -355,6 +355,38 @@ describe("Session with two clients", () => {
     expect(b.types()).not.toContain("rejected");
   });
 
+  test("cancel ends the runs its sender or nobody asked for, and spares those of other clients", async () => {
+    const wait = "import os, time\nprint('go')\nwhile not os.path.exists('go'): time.sleep(0.01)\n";
+    const rest = "\n# %%\ny = 2\n\n# %%\nopen('go', 'w').close()\n";
+    const { session, a, b } = setup(`# %%\n${wait}\n# %%\nx = 1\n${rest}`);
+    const started = (): string[] => b.got.flatMap((m) => (m.type === "runStarted" ? [m.cellId] : []));
+    const going = b.next((m) => m.type === "output");
+    session.apply(b, { type: "run", cellIds: ["c1"] });
+    await going;
+    session.apply(a, { type: "run", cellIds: ["c3"] });
+    session.reload(`# %%\n${wait}\n# %%\nx = 10\n${rest}`); // queues a re-run of c2
+    session.apply(b, { type: "run", cellIds: ["c4"] });
+    session.apply(a, { type: "cancel" });
+    expect(a.got.at(-1)).toEqual({ type: "rejected", op: { type: "run", cellIds: ["c3"] }, message: expect.stringContaining("cancelled first") });
+    await Bun.sleep(100); // an interrupt would show
+    expect(b.types()).not.toContain("runFinished");
+
+    const ended = b.next(finished("c4"));
+    session.apply(b, { type: "cancel" }); // its own: c1 runs, c4 waits
+    session.apply(b, { type: "run", cellIds: ["c4"] });
+    await ended;
+    expect(b.got).toContainEqual(expect.objectContaining({ type: "runFinished", cellId: "c1", status: "interrupted" }));
+    expect(started()).toEqual(["c1", "c4"]);
+
+    // Anyone can end a re-run after an outside save.
+    const looping = b.next((m) => m.type === "output" && m.cellId === "c2");
+    session.reload(`# %%\n${wait}\n# %%\nprint('loop')\nwhile True: pass\n${rest}`);
+    await looping;
+    const stopped = b.next(finished("c2"));
+    session.apply(a, { type: "cancel" });
+    expect(await stopped).toMatchObject({ status: "interrupted" });
+  });
+
   test("a kernel that dies mid-run ends the run with an error and refuses new runs", async () => {
     const { session, a, b } = setup("# %%\nimport os\nos._exit(3)\n");
     const ended = b.next(finished("c1"));

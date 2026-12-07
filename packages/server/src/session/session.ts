@@ -12,7 +12,8 @@
 //
 // Runs go one at a time, in the order requested; the code is taken when the
 // run is requested. Each run is recorded in SQLite. Interrupt stops the running
-// cell and drops the queue. Restart and a kernel crash also end the running
+// cell and drops the queue. Cancel does that too, but spares the runs of other
+// clients. Restart and a kernel crash also end the running
 // cell (as interrupted / error) so every runStarted gets its runFinished;
 // runs requested during a restart wait for the new kernel (#65). A restart that
 // fails leaves the kernel `dead` and drops them. A run whose start can't be
@@ -28,8 +29,10 @@
 // (so cells keep their ids and outputs), broadcasts a snapshot, re-runs only
 // the changed code cells (edited or added), and marks the code cells below the
 // first change as `order` without running them (core rule 6); a changed cell
-// that can't run (dead or stopped kernel) shows as `stale`. If the file is
-// deleted, the session keeps its document; the next save writes it back.
+// that can't run (dead or stopped kernel) shows as `stale`. So does one changed
+// while only headless clients or none are connected: nobody would see or stop
+// its re-run, and `nb run` would wait for it, then run the cell again. If the file
+// is deleted, the session keeps its document; the next save writes it back.
 //
 // Saving: every client edit is written to the followed file at once, and edits
 // made during a save go into the next one. `disk` holds the cells as the file
@@ -72,6 +75,8 @@ import { RunStore } from "./runs.ts";
 
 /** A connected client: the session only ever sends to it. */
 export interface SessionClient {
+  /** It runs the cells itself, so an outside save re-runs none for it. */
+  readonly headless?: boolean;
   send(message: ServerBroadcast): void;
 }
 
@@ -371,7 +376,8 @@ export class Session {
     void this.save(); // the clients' side of the merge
 
     this.updateFreshness(); // changed cells go stale, cells below go order
-    const rerun = this.cells.filter((c) => changed.has(c.id) && c.cell.kind === "code");
+    const followed = [...this.clients].some((client) => !client.headless);
+    const rerun = this.cells.filter((c) => followed && changed.has(c.id) && c.cell.kind === "code");
     // In a new kernel they would miss the variables of the cells above, and replace good outputs with errors.
     if (rerun.length > 0 && this.kernelState !== "dead" && this.kernelState !== "stopped") {
       for (const { id, cell } of rerun) this.queue.push({ cellId: id, code: cell.source, hash: cellHash(cell) });
@@ -481,6 +487,12 @@ export class Session {
         if (this.active !== null) this.kernel.interrupt();
         return;
       }
+      case "cancel": {
+        const ends = (run: QueuedRun): boolean => run.from === from || run.from === undefined;
+        this.dropQueued("The cell was not run, because it was cancelled first. Run the cell again if you need it.", ends);
+        if (this.active !== null && ends(this.active)) this.kernel.interrupt();
+        return;
+      }
       case "restart": {
         void this.restart();
         return;
@@ -512,6 +524,7 @@ export class Session {
         return null;
       }
       case "interrupt":
+      case "cancel":
       case "restart":
         return null;
     }

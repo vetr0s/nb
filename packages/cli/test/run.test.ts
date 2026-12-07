@@ -6,7 +6,7 @@ import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, rea
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import type { ServerBroadcast } from "@nb/protocol";
-import { readServerInfo } from "@nb/server/state";
+import { readServerInfo, writeServerInfo } from "@nb/server/state";
 import { FakeClient } from "../../server/test/fixtures/fake-client.ts";
 
 const REPO = resolve(import.meta.dir, "../../..");
@@ -174,6 +174,119 @@ test("a run waits for another client's run of the same cell, and prints only its
   expect(child.exitCode).toBeNull();
   writeFileSync(join(project, "go"), "");
   expect(await result).toEqual({ code: 0, out: "run 3\n", err: "" });
+});
+
+test("ctrl-c while another client's cell runs takes back the cell, and the other one goes on", async () => {
+  const path = notebook(
+    "import os, time\nprint('waiting', flush=True)\nwhile not os.path.exists('go'): time.sleep(0.01)\nended = 'well'",
+    "open('ran', 'w').close()",
+    " skip\nprint(ended, os.path.exists('ran'))",
+  );
+  expect(await nbRun(path, "--cell", "3")).toMatchObject({ code: 1 }); // opens the notebook
+  await runInTab("demo.nb.py", "c1");
+  const { child, result } = start(["run", path, "--cell", "2"]);
+  await Bun.sleep(1000); // long enough to join and queue its run
+  child.kill("SIGINT");
+  expect(await result).toEqual({ code: 1, out: "", err: expect.stringContaining("nb: The cell was not run, because it was cancelled first.") });
+  writeFileSync(join(project, "go"), "");
+  expect(await nbRun(path, "--cell", "3")).toEqual({ code: 0, out: "well False\n", err: "" });
+});
+
+/** A cell that adds a line to the file `log`, and then does `more`. */
+const logs = (line: string, more = ""): string => `with open('log', 'a') as f: print('${line}', file=f)\n${more}`;
+const logged = (): string => readFileSync(join(project, "log"), "utf8");
+
+test("an edited cell runs once, ctrl-c stops it, and the next run works", async () => {
+  const path = notebook("x = 1", logs("v1"));
+  await nbRun(path);
+  notebook("x = 1", logs("v2", `${STARTED}\nwhile True: pass`));
+  const { child, result } = start(["run", path]);
+  await until(() => existsSync(join(project, "started")));
+  child.kill("SIGINT");
+  expect(await result).toEqual({ code: 1, out: "", err: expect.stringContaining("nb: Cell 2 was interrupted") });
+  notebook("x = 1", logs("v3", "print('fixed')"));
+  await Bun.sleep(1200); // now the server has noticed the save before the run
+  expect(await nbRun(path)).toEqual({ code: 0, out: "fixed\n", err: "" });
+  expect(logged()).toBe("v1\nv2\nv3\n");
+}, 15_000);
+
+test("a cell edited during the run runs once, in its turn", async () => {
+  const first = `${STARTED}\nimport os\nwhile not os.path.exists('go'): time.sleep(0.01)`;
+  const path = notebook(first, logs("second"), logs("old"));
+  const { result } = start(["run", path]);
+  await until(() => existsSync(join(project, "started")));
+  notebook(first, logs("second"), logs("new"));
+  await Bun.sleep(1200); // long enough for the server to notice
+  writeFileSync(join(project, "go"), "");
+  expect(await result).toEqual({ code: 0, out: "", err: "" });
+  expect(logged()).toBe("second\nnew\n");
+}, 15_000);
+
+test("ctrl-c also stops a re-run that an open tab caused", async () => {
+  const path = notebook("print('tab', flush=True)", "x = 1");
+  await nbRun(path);
+  await runInTab("demo.nb.py", "c1");
+  notebook("print('tab', flush=True)", `${STARTED}\nwhile True: pass`);
+  await until(() => existsSync(join(project, "started")));
+  const { child, result } = start(["run", path]);
+  await Bun.sleep(1000); // long enough to join and queue its run
+  child.kill("SIGINT");
+  expect(await result).toEqual({ code: 1, out: "", err: expect.stringContaining("cancelled first") });
+  expect(await nbRun(path, "--cell", "1")).toEqual({ code: 0, out: "tab\n", err: "" });
+}, 15_000);
+
+/** Run `nb run <path>` with its stdout piped into a shell command. */
+async function pipeInto(reader: string, path: string, state = join(root, "state")): Promise<{ out: string; err: string }> {
+  const piped = Bun.spawn(["sh", "-c", `"$@" | { ${reader}; }`, "sh", ...NB, "run", path], {
+    cwd: project,
+    env: { ...process.env, XDG_STATE_HOME: state, NB_PORT: "0" },
+    stdin: "ignore",
+    stdout: "pipe",
+    stderr: "pipe",
+  });
+  const [out, err] = await Promise.all([new Response(piped.stdout).text(), new Response(piped.stderr).text()]);
+  return { out: out.trim(), err };
+}
+
+test("while its reader pauses, nb run still answers the server's pings, and no output is lost", async () => {
+  const path = notebook("print('not run')");
+  const hold = join(project, "hold"); // the reader pauses while it exists
+  writeFileSync(hold, "");
+  // Not the real server, which drops a client that answers no pings only after 2 minutes.
+  const server = Bun.serve({
+    hostname: "127.0.0.1",
+    port: 0,
+    fetch: (req, srv) => (srv.upgrade(req) ? undefined : Response.json({ ok: true, pid: process.pid })),
+    websocket: {
+      open(ws) {
+        send(ws, { type: "snapshot", path: "demo.nb.py", cells: [{ id: "c1", kind: "code", source: "", attrs: [] }] });
+        send(ws, { type: "kernel", state: "idle" });
+      },
+      message(ws) {
+        send(ws, { type: "runStarted", cellId: "c1", seq: 1, yours: true });
+        const output = { kind: "stream", name: "stdout", text: "x".repeat(100_000) } as const; // more than a pipe holds
+        for (let i = 0; i < 5; i++) send(ws, { type: "output", cellId: "c1", seq: 1, output });
+        setTimeout(() => ws.ping(), 500); // by now it waits for the reader
+      },
+      pong(ws) {
+        rmSync(hold);
+        send(ws, { type: "runFinished", cellId: "c1", seq: 1, status: "ok", reads: [] });
+      },
+    },
+  });
+  const send = (ws: Bun.ServerWebSocket, message: ServerBroadcast): void => void ws.send(JSON.stringify(message));
+  const state = join(project, "state");
+  await writeServerInfo(join(state, "nb"), { port: server.port ?? 0, token: "t", pid: process.pid });
+  try {
+    expect(await pipeInto("while [ -e hold ]; do sleep 0.05; done; wc -c", path, state)).toEqual({ out: "500000", err: "" });
+  } finally {
+    await server.stop(true);
+  }
+});
+
+test("a reader that closes the pipe ends the command with one line", async () => {
+  const path = notebook("for i in range(100): print('x' * 99_999, flush=True)");
+  expect(await pipeInto("head -c 1", path)).toEqual({ out: "x", err: expect.stringMatching(/^nb: .*EPIPE.*\n$/) });
 });
 
 test("a run that the server drops ends the command, with the reason", async () => {

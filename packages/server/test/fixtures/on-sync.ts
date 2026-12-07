@@ -14,6 +14,19 @@ export async function onSync(dir: string, before: (handle: FileHandle) => void):
   return () => void (proto.sync = sync);
 }
 
+/** Call `before` ahead of every FileHandle.writeFile. Returns a function that undoes it. */
+export async function onWriteFile(dir: string, before: () => void): Promise<() => void> {
+  const handle = await open(dir, "r");
+  const proto = Object.getPrototypeOf(handle) as FileHandle;
+  await handle.close();
+  const writeFile = proto.writeFile;
+  proto.writeFile = async function (this: FileHandle, ...args: Parameters<FileHandle["writeFile"]>) {
+    before();
+    return writeFile.apply(this, args);
+  };
+  return () => void (proto.writeFile = writeFile);
+}
+
 /** Make every folder sync fail with `code`. Returns a function that undoes it. */
 export function failFolderSync(dir: string, code: string): Promise<() => void> {
   return onSync(dir, (handle) => {

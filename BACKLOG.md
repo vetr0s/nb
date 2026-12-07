@@ -88,7 +88,7 @@ means a planner writes `specs/<slug>.md` first. The loop skips items without a s
 - [x] **Auth complete.** Token also accepted as a query parameter for the first page load,
   `Origin` checked on WebSocket upgrade, `~/.local/state/nb/server.json` holds port,
   token and pid. deps: none. Accept: tests for bad Origin and missing token on WS.
-- [ ] `environments` **Environments.** Create `.venv` with uv when present, else
+- [x] `environments` **Environments.** Create `.venv` with uv when present, else
   `python -m venv` + pip; spawn the kernel as `.venv/bin/python kernel.py` with
   `NB_BLOB_DIR` set to the project's absolute `.nb/blobs`. deps: none.
   Accept: test with uv mocked out, and a test that a blob the kernel writes is
@@ -275,6 +275,8 @@ notes wait for the owner to turn them into items. Keep this section last.
   Embed `kernel.py` and write it to a known place (#67).
 - [server-cmd] main.ts:10 A crash leaves a stale `server.json`. → Check the pid is alive and
   `/api/health` answers before trusting it, and replace a stale one (#109).
+- [nb-run] kernel/env.ts:26 `ensureEnv` creates an empty `.venv`, so `examples/iris` can't
+  import pandas. → Decide when the dependencies in `pyproject.toml` are installed.
 - [nb-export] format/src/export.ts:20 No command calls `exportPy`. → Wire `--to py`, expose
   `keepMarkdown`, and pick its default; the brief suggests keeping markdown (#53).
 - [nb-export] kernel.py:249 Text over 256 KiB arrives as a blob, even text/html. → Resolve
@@ -293,3 +295,5 @@ notes wait for the owner to turn them into items. Keep this section last.
   a new migration or in code, with a test (#73).
 - [output-history] 0001_schema_v1.ts:13 `runs` stores a hash, not the source that ran. → Store
   the source in a new migration (#70).
+- [nb-add] packages/server/src/kernel/env.ts:55 `uv venv` creates an environment without pip, so a project made with uv can't fall back to `.venv/bin/python -m pip` if uv is later missing. → Install with uv when present; otherwise run `python -m ensurepip` first when pip is absent, and test it.
+- [outputs] packages/server/src/server.ts:75 `/api/blobs/<hash>` always answers `application/octet-stream` with `nosniff`, so an `<img src>` that points at an SVG blob won't render. → Fetch the bytes and build an object URL with the mime type from the output message. Keep the endpoint's content type as it is, and cover a blob-backed SVG in a scene.

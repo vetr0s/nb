@@ -118,8 +118,9 @@ One line per decision the code can't show, with its reason. Extend the matching 
 before adding one. Entries are from 2026-12-06 unless dated.
 
 - **Stack:** Bun + TS server and CLI, Preact web, stdlib Python kernel: small, one
-  language for app code. One root `tsconfig.json`. Vite 8 compiles Preact JSX itself, so
-  no preset. uv for environments, with a venv + pip fallback.
+  language for app code. One root `tsconfig.json`. Vite 8 needs no Preact preset.
+- **Environments:** uv, else `python -m venv` + pip. Opening a project only creates a
+  missing `.venv`: it installs no dependencies, and never touches an existing `.venv`.
 - **Format:** `.nb.py` is valid Python with metadata only on the marker line: readable,
   diffable, works in any editor. A marker is `# %%` at column 0 followed by whitespace
   or end of line. `pin`/`name` need a value, `hide`/`skip` take none. A bad marker still
@@ -139,8 +140,7 @@ before adding one. Entries are from 2026-12-06 unless dated.
   blobs are files named by content hash. Tables are STRICT and output data is relational,
   never JSON (#37). Migrations are TS modules, so they bundle into the CLI. Each runs in
   one transaction with its `user_version` bump and ends with `foreign_key_check`.
-- **Kernel:** writes blobs to `$NB_BLOB_DIR` (default `.nb/blobs` in its start dir) and
-  forces Agg. Text over 256 KiB also goes to a blob.
+- **Kernel:** forces Agg. Text over 256 KiB goes to a blob, as binary data does.
 - `done.reads` skips reads made during imports and under sys.prefix, /proc, /sys, /dev:
   config and fonts aren't data and must not mark cells stale.
 - **Freshness:** fresh/stale/order markers replace execution counts. Time is measured in
@@ -150,7 +150,8 @@ before adding one. Entries are from 2026-12-06 unless dated.
 - A joining client gets snapshot, kernel state, then each cell's last run replayed (#12).
 - **Security:** `?token=` works only on a page load: it becomes an HttpOnly SameSite
   cookie and is redirected away. `/ws` refuses foreign Origins. server.json (0600) is a
-  process handoff, so JSON is allowed there (core rule 4).
+  process handoff, so JSON is allowed there (core rule 4). `/api/blobs/<hash>?project=`
+  always answers octet-stream, so an HTML blob can't run as a page of the app (#57).
 - **Loop:** it runs on the owner's Mac and merges its own PRs, gated by a fresh reviewer
   and CI. The script owns git and GitHub and agents only edit files, so nothing written
   on a public repo can steer or approve a change. Follow-ups live in BACKLOG.md.

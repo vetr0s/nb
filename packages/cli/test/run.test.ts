@@ -415,6 +415,12 @@ test("a run after .nb was deleted says to stop the server, and that helps", asyn
   db.close();
 }, 15_000);
 
+test("a cell that deletes .nb still prints and exits 0, and a notice says to stop the server", async () => {
+  const { code, out, err } = await nbRun(notebook("import shutil\nshutil.rmtree('.nb')\nprint('ran')"));
+  expect({ code, out }).toEqual({ code: 0, out: "ran\n" });
+  expect(err).toMatch(/^nb: Cell 1: The cell's run was not recorded, because \.nb\/nb\.db was deleted or replaced while the notebook was open\. Run "nb server stop", then open the notebook again\..*\n$/);
+});
+
 describe.each(["INSERT ON outputs", "UPDATE ON runs"])("when %s fails, nb run says once that the run was not fully recorded", (write) => {
   const NOTICE = "nb: Cell 1: The cell's run was not fully recorded: disk is full. Fix this, then run the cell again to record it.\n";
 

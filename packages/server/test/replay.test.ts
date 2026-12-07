@@ -5,7 +5,7 @@ import { afterEach, describe, expect, test } from "bun:test";
 import { chmodSync, existsSync, mkdtempSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import type { KernelMessage, KernelRequest, Output, ServerBroadcast } from "@nb/protocol";
+import type { KernelBroadcast, KernelMessage, KernelRequest, Output, RunStatus, ServerBroadcast } from "@nb/protocol";
 import { dbPath, openDb } from "../src/db/db.ts";
 import { RunStore } from "../src/session/runs.ts";
 import { Session, type SessionKernel } from "../src/session/session.ts";
@@ -313,6 +313,70 @@ describe("a .nb folder that changes while the notebook is open", () => {
       { type: "kernel", state: "idle", message },
     ]);
     expect(kernel.sent).toEqual([]);
+  });
+
+  const LOST = `The cell's run was not recorded, because ${GONE}`;
+  const RESTARTED = "The kernel was restarted, so variables and imports from earlier runs are gone.";
+  const DIED = "The kernel stopped unexpectedly, so in-memory state was lost. Restart the kernel to run cells again.";
+  const print = (kernel: FakeKernel): void => kernel.say({ type: "stream", exec_id: "run-1", name: "stdout", text: "one" });
+  const done = (kernel: FakeKernel): void => kernel.say({ type: "done", exec_id: "run-1", status: "ok", reads: [] });
+  const kernelMessages = (client: FakeClient): ServerBroadcast[] => client.got.filter((m) => m.type === "kernel");
+
+  describe.each<[what: string, remove: (project: string, nb: string) => void]>([
+    ["deleted", (_project, nb) => rmSync(nb, { recursive: true })],
+    ["moved away, where SQLite goes on writing to it", (project, nb) => renameSync(nb, join(project, "moved"))],
+    [
+      "deleted and made again with a new database",
+      (project, nb) => {
+        rmSync(nb, { recursive: true });
+        openDb(dbPath(project)).close();
+      },
+    ],
+  ])("%s during a run", (_what, remove) => {
+    test.each<[end: string, finish: (kernel: FakeKernel, session: Session, client: FakeClient) => void, status: RunStatus, told: Omit<KernelBroadcast, "type">[]]>([
+      ["ends", done, "ok", [{ state: "busy", message: LOST }, { state: "idle", message: LOST }]],
+      ["prints and ends", (kernel) => (print(kernel), done(kernel)), "ok", [{ state: "busy", message: LOST }, { state: "idle", message: LOST }]],
+      ["is ended by a restart", (_kernel, session, client) => session.apply(client, { type: "restart" }), "interrupted", [{ state: "starting" }, { state: "idle", message: `${RESTARTED} ${LOST}` }]],
+      ["is ended by a crash", (kernel) => kernel.crash(), "error", [{ state: "busy", message: LOST }, { state: "dead", message: `${DIED} ${LOST}` }]],
+    ])("a run that %s keeps its status, and clients are told once what helps", async (_end, finish, status, told) => {
+      const { session, client, kernel, project, nb } = setupProject();
+      session.apply(client, { type: "run", cellIds: ["c1"] });
+      remove(project, nb);
+      client.clear();
+      const over = client.next((m) => m.type === "kernel" && (m.state === "idle" || m.state === "dead"));
+      finish(kernel, session, client);
+      await over;
+      expect(client.got).toContainEqual({ type: "runFinished", cellId: "c1", seq: 1, status, reads: [], unrecorded: LOST });
+      expect(kernelMessages(client)).toEqual(told.map((message) => ({ type: "kernel", ...message })));
+    });
+  });
+
+  test("moved away during a run: no write fails, so only the check at the run's end notices", () => {
+    const { session, client, kernel, db, project, nb } = setupProject();
+    session.apply(client, { type: "run", cellIds: ["c1"] });
+    renameSync(nb, join(project, "moved"));
+    client.clear();
+    print(kernel);
+    expect(kernelMessages(client)).toEqual([]);
+    done(kernel);
+    expect(kernelMessages(client)).toContainEqual({ type: "kernel", state: "busy", message: LOST });
+    expect(db.query("SELECT status, text FROM runs JOIN outputs ON run = seq").all()).toEqual([{ status: "ok", text: "one" }]);
+  });
+
+  test("deleted during a run that has a notice for another error: the new one replaces it when the run ends", () => {
+    const { session, client, kernel, db, nb } = setupProject();
+    db.run("CREATE TRIGGER full BEFORE INSERT ON outputs BEGIN SELECT RAISE(ABORT, 'disk is full'); END");
+    session.apply(client, { type: "run", cellIds: ["c1"] });
+    client.clear();
+    print(kernel);
+    rmSync(nb, { recursive: true });
+    print(kernel);
+    done(kernel);
+    expect(client.got).toContainEqual({ type: "runFinished", cellId: "c1", seq: 1, status: "ok", reads: [], unrecorded: LOST });
+    expect(kernelMessages(client)).toEqual([
+      { type: "kernel", state: "busy", message: "The cell's run was not fully recorded: disk is full. Fix this, then run the cell again to record it." },
+      { type: "kernel", state: "idle", message: LOST },
+    ]);
   });
 
   test("a backup moved over nb.db: the advice keeps the old runs out of it", () => {

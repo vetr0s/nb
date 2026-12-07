@@ -156,7 +156,9 @@ before adding one. Entries are from 2026-12-06 unless dated.
   If `nb.db` is deleted or replaced, open notebooks refuse runs until the server restarts
   (2026-12-07). Reopening it in a live session would start run numbers over, so earlier runs could
   show the outputs of others. A client can still join to edit if there are no outputs to read. The
-  file is checked by device and inode before each run, not during one.
+  file is checked by device and inode before each run, when a write fails, and at each run's end, as
+  SQLite can go on writing to a deleted file. A run during which it goes ends as usual, with a notice
+  that it was not recorded. If the run already had another notice, this one replaces it at the end only.
   SQLite would apply a leftover `nb.db-wal` to a file put in its place, so the message says when to
   delete it and `nb.db-shm`. nb never does: they may belong to a session on the new file, and on
   macOS they also stay after a normal close.

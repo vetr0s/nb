@@ -185,6 +185,29 @@ describe("replay to a client that joins late", () => {
     expect(replay(session)).toEqual([started("c1", 1), { type: "runFinished", cellId: "c1", seq: 1, status: "interrupted", reads: [] }]);
   });
 
+  test("an output that could only be half recorded is left out, and the ones after it are kept", () => {
+    const { session, client, kernel, db } = setup();
+    db.run("CREATE TRIGGER full BEFORE INSERT ON output_data WHEN NEW.text = 'lost' BEGIN SELECT RAISE(ABORT, 'disk is full'); END");
+    session.apply(client, { type: "run", cellIds: ["c1"] });
+    const exec_id = "run-1";
+    const lost = [{ mime: "image/png", blob: "abc" }, { mime: "text/plain", text: "lost" }];
+    const kept = [{ mime: "text/plain", text: "kept" }];
+    kernel.say({ type: "stream", exec_id, name: "stdout", text: "one" });
+    kernel.say({ type: "display", exec_id, data: lost });
+    kernel.say({ type: "display", exec_id, data: kept });
+    kernel.say({ type: "stream", exec_id, name: "stdout", text: "two" });
+    kernel.say({ type: "done", exec_id, status: "ok", reads: [] });
+    expect(client.got).toContainEqual({ type: "output", cellId: "c1", seq: 1, output: { kind: "display", data: lost } });
+    expect(replay(session)).toEqual([
+      started("c1", 1),
+      printed("c1", 1, "one"),
+      { type: "output", cellId: "c1", seq: 1, output: { kind: "display", data: kept } },
+      printed("c1", 1, "two"),
+      finished("c1", 1),
+    ]);
+    expect(db.query("SELECT idx FROM outputs ORDER BY idx").values()).toEqual([[0], [1], [2]]);
+  });
+
   test("a cell turned into markdown on disk has no run to replay (#93)", () => {
     const { session, run } = setup();
     run("c1", 1, "one");

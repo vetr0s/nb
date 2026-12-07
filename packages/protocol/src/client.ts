@@ -185,7 +185,11 @@ export interface FreshnessBroadcast {
   readonly cells: readonly { readonly cellId: CellId; readonly state: Freshness }[];
 }
 
-/** Kernel state. `message` explains a stop, e.g. that in-memory state was lost. */
+/**
+ * Kernel state. `message` explains a stop, e.g. that in-memory state was lost, or says that
+ * a run was not fully recorded. That can come with an unchanged state, once per run, and is
+ * repeated with each new state until the next run starts.
+ */
 export interface KernelBroadcast {
   readonly type: "kernel";
   readonly state: KernelState;

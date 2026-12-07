@@ -17,7 +17,10 @@
 // cell (as interrupted / error) so every runStarted gets its runFinished;
 // runs requested during a restart wait for the new kernel (#65). A restart that
 // fails leaves the kernel `dead` and drops them. A run whose start can't be
-// recorded doesn't run: the queue is dropped and the kernel stays `idle`.
+// recorded doesn't run: the queue is dropped and the kernel stays `idle`. If an
+// output or the end of a run can't be recorded, clients still get it, with one
+// notice per run in the kernel's message, and the queue goes on. `closeStale`
+// later ends a run whose end is missing in SQLite.
 // Whatever drops a queued run, the client that asked for it is told, so `nb run`
 // never waits for a run that won't come.
 //
@@ -130,6 +133,8 @@ interface StartedRun extends QueuedRun {
   readonly startedAt: number;
   /** How many outputs it has in SQLite. */
   outputs: number;
+  /** Why SQLite lacks a part of it, as the clients were told. */
+  unrecorded?: string;
   /** Absent once the kernel that held the variables is gone. */
   vars?: VarsBroadcast;
   /** Absent while it runs. */
@@ -589,14 +594,34 @@ export class Session {
         return;
       case "done":
         this.finish(run, message.status, message.reads);
+        this.record(run, () => this.recordEnd(run, message.status));
+        this.pump();
         return;
     }
   }
 
   private output(run: StartedRun, output: Output): void {
-    this.runs.addOutput(run.seq, run.outputs, output);
-    run.outputs += 1;
+    this.record(run, () => {
+      this.runs.addOutput(run.seq, run.outputs, output);
+      run.outputs += 1;
+    });
     this.broadcast({ type: "output", cellId: run.cellId, seq: run.seq, output });
+  }
+
+  /** Write part of a run to SQLite. The run goes on if that fails, and the clients are told once. */
+  private record(run: StartedRun, write: () => void): void {
+    try {
+      write();
+    } catch (err) {
+      if (run.unrecorded !== undefined) return;
+      run.unrecorded = `The cell's run was not fully recorded: ${sentence(err as Error)} Fix this, then run the cell again to record it.`;
+      this.kernelMessage = run.unrecorded;
+      this.broadcast(this.kernelBroadcast());
+    }
+  }
+
+  private recordEnd(run: StartedRun, status: RunStatus): void {
+    this.runs.finish(run.seq, status, this.now() - run.startedAt);
   }
 
   private reportFinished(run: StartedRun, status: RunStatus, reads: readonly string[]): void {
@@ -613,8 +638,6 @@ export class Session {
     if (cell?.inputsChangedAt !== undefined && cell.inputsChangedAt < run.seq) delete cell.inputsChangedAt;
     this.inputs.set(new Set([...this.readsOf.values()].flat()));
     this.reportFinished(run, status, reads);
-    this.runs.finish(run.seq, status, this.now() - run.startedAt); // last, as it can throw and the run is over anyway
-    this.pump();
   }
 
   private async restart(): Promise<void> {
@@ -625,11 +648,15 @@ export class Session {
     this.dropVars();
     this.setKernelState("starting");
     let unrecorded = "";
-    try {
-      if (this.active !== null) this.finish(this.active, "interrupted", []); // its done will never come
-    } catch (err) {
-      // The kernel must still be replaced. `closeStale` ends the run in the database later.
-      unrecorded = ` The end of the stopped cell's run could not be recorded: ${sentence(err as Error)} Fix this before you run cells.`;
+    const run = this.active;
+    if (run !== null) {
+      this.finish(run, "interrupted", []); // its done will never come
+      try {
+        this.recordEnd(run, "interrupted");
+      } catch (err) {
+        // Not `record`: the restart's own message would replace its notice at once.
+        unrecorded = ` The end of the stopped cell's run could not be recorded: ${sentence(err as Error)} Fix this before you run cells.`;
+      }
     }
     const failure = await this.kernel
       .restart()
@@ -647,9 +674,8 @@ export class Session {
   }
 
   private onKernelExit(code: number | null, signal: NodeJS.Signals | null, error?: string): void {
-    this.kernelMessage =
-      error ?? "The kernel stopped unexpectedly, so in-memory state was lost. Restart the kernel to run cells again.";
-    this.dropQueued(this.kernelMessage);
+    const died = error ?? "The kernel stopped unexpectedly, so in-memory state was lost. Restart the kernel to run cells again.";
+    this.dropQueued(died);
     this.dropVars();
     const run = this.active;
     if (run !== null) {
@@ -659,10 +685,11 @@ export class Session {
         evalue: error ?? `The kernel stopped (${signal ?? `exit code ${code}`}) while this cell ran.`,
         traceback: [],
       });
-      this.runs.finish(run.seq, "error", this.now() - run.startedAt);
+      this.record(run, () => this.recordEnd(run, "error"));
       this.active = null;
       this.reportFinished(run, "error", []);
     }
+    this.kernelMessage = run?.unrecorded === undefined ? died : `${died} ${run.unrecorded}`;
     this.setKernelState("dead");
   }
 

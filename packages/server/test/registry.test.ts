@@ -339,6 +339,34 @@ describe.each([
     expect(readFileSync(file).equals(restored)).toBe(true);
   });
 
+  test("a database with its own WAL moved in next to the old nb.db-shm: it is refused, and the advice keeps the restored runs", async () => {
+    const backup = join(root, "backup.db");
+    const db = saveRun(backup);
+    for (let seq = 2; seq <= 4; seq++) new RunStore(db).start("demo.nb.py", "restored", 0);
+    for (const end of ["", "-wal"]) copyFileSync(`${backup}${end}`, `${backup}.copy${end}`); // before `close` empties the WAL
+    db.close();
+    for (const end of ["", "-wal"]) renameSync(`${backup}.copy${end}`, `${file}${end}`);
+    const restored = [file, `${file}-wal`].map((path) => readFileSync(path));
+    expect(restored[1]?.length).toBeGreaterThan(0);
+
+    expect(await new WsClient("b.nb.py").see(() => true)).toEqual({ type: "openFailed", message: refused });
+    expect([file, `${file}-wal`].map((path, i) => restored[i]?.equals(readFileSync(path)))).toEqual([true, true]);
+    expect(existsSync(`${file}-shm`)).toBe(true);
+
+    await sessions.close();
+    rmSync(`${file}-shm`);
+    expect(recorded()).toEqual([1, 2, 3, 4].map((seq) => ({ ...RESTORED, seq })));
+  });
+
+  test("a backup moved over nb.db and only the old nb.db-wal deleted: it is refused, and the advice keeps the restored run", async () => {
+    moveBackupOverDb();
+    rmSync(`${file}-wal`);
+    expect(await new WsClient("b.nb.py").see(() => true)).toEqual({ type: "openFailed", message: refused });
+    await sessions.close();
+    rmSync(`${file}-shm`);
+    expect(recorded()).toEqual([RESTORED]);
+  });
+
   test("only nb.db deleted: it is refused, and no new one is made", async () => {
     rmSync(file);
     expect(await new WsClient("b.nb.py").see(() => true)).toEqual({ type: "openFailed", message: refused });

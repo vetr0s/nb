@@ -434,4 +434,138 @@ describe("a .nb folder that changes while the notebook is open", () => {
     run("c1", 1, "one");
     expect(replay(session)).toContainEqual(printed("c1", 1, "one"));
   });
+
+  const ADVICE = 'Run "nb server stop", then open the notebook again. This stops all kernels, so their variables are lost. Recent runs may be missing from the database.';
+
+  describe.each(["nb.db-wal", "nb.db-shm"])("only %s", (name) => {
+    const FILE_LOST = `.nb/${name} was deleted or replaced while the notebook was open. ${ADVICE}`;
+    const MAYBE_LOST = `The cell's run may not have been recorded, because ${FILE_LOST}`;
+
+    test.each<[what: string, lose: (file: string) => void, left: boolean]>([
+      ["deleted", (file) => rmSync(file), false],
+      ["replaced", (file) => (writeFileSync(`${file}.new`, ""), renameSync(`${file}.new`, file)), true],
+    ])("%s: no client can join or run a cell, and each is told what helps", (_what, lose, left) => {
+      const { session, client, kernel, run, nb } = setupProject();
+      const file = join(nb, name);
+      run("c1", 1, "one");
+      lose(file);
+      const late = new FakeClient();
+      expect(() => session.join(late)).toThrow(new Error(`The notebook's outputs could not be read, because ${FILE_LOST}`));
+      expect(late.got).toEqual([]);
+
+      client.clear();
+      kernel.sent.length = 0;
+      session.apply(client, { type: "run", cellIds: ["c1", "c2"] });
+      const message = `The cell was not run, because ${FILE_LOST}`;
+      expect(client.got).toEqual([
+        { type: "rejected", op: { type: "run", cellIds: ["c1", "c2"] }, message },
+        { type: "kernel", state: "idle", message },
+      ]);
+      expect(kernel.sent).toEqual([]);
+      expect(existsSync(file)).toBe(left);
+    });
+
+    test.each<[end: string, finish: (kernel: FakeKernel, session: Session, client: FakeClient) => void, status: RunStatus, told: Omit<KernelBroadcast, "type">[]]>([
+      ["ends", done, "ok", [{ state: "busy", message: MAYBE_LOST }, { state: "idle", message: MAYBE_LOST }]],
+      ["prints and ends", (kernel) => (print(kernel), done(kernel)), "ok", [{ state: "busy", message: MAYBE_LOST }, { state: "idle", message: MAYBE_LOST }]],
+      ["is ended by a restart", (_kernel, session, client) => session.apply(client, { type: "restart" }), "interrupted", [{ state: "starting" }, { state: "idle", message: `${RESTARTED} ${MAYBE_LOST}` }]],
+      ["is ended by a crash", (kernel) => kernel.crash(), "error", [{ state: "busy", message: MAYBE_LOST }, { state: "dead", message: `${DIED} ${MAYBE_LOST}` }]],
+    ])("deleted during a run that %s: it keeps its status, and clients are told once what helps", async (_end, finish, status, told) => {
+      const { session, client, kernel, nb } = setupProject();
+      session.apply(client, { type: "run", cellIds: ["c1"] });
+      rmSync(join(nb, name));
+      client.clear();
+      const over = client.next((m) => m.type === "kernel" && (m.state === "idle" || m.state === "dead"));
+      finish(kernel, session, client);
+      await over;
+      expect(client.got).toContainEqual({ type: "runFinished", cellId: "c1", seq: 1, status, reads: [], unrecorded: MAYBE_LOST });
+      expect(kernelMessages(client)).toEqual(told.map((message) => ({ type: "kernel", ...message })));
+      expect(existsSync(join(nb, name))).toBe(false);
+    });
+
+    test("deleted, then the whole .nb: the advice is the one for a lost nb.db", () => {
+      const { session, client, kernel, nb } = setupProject();
+      session.apply(client, { type: "run", cellIds: ["c1"] });
+      rmSync(join(nb, name));
+      print(kernel);
+      rmSync(nb, { recursive: true });
+      done(kernel);
+      expect(client.got).toContainEqual({ type: "runFinished", cellId: "c1", seq: 1, status: "ok", reads: [], unrecorded: LOST });
+      expect(() => session.join(new FakeClient())).toThrow(new Error(`The notebook's outputs could not be read, because ${GONE}`));
+    });
+
+    test("deleted before any run: a client can still join to edit", () => {
+      const { session, nb } = setupProject();
+      rmSync(join(nb, name));
+      expect(replay(session)).toEqual([]);
+    });
+
+    test("deleted next to the file that nb.db links to: the message names it there", () => {
+      const project = realpathSync(mkdtempSync(join(tmpdir(), "nb-gone-")));
+      cleanups.push(() => rmSync(project, { recursive: true, force: true }));
+      mkdirSync(join(project, ".nb"));
+      symlinkSync("../real.db", dbPath(project));
+      const { session, run } = setup(openDb(dbPath(project)));
+      run("c1", 1, "one");
+      const file = join(project, name.replace("nb.db", "real.db"));
+      rmSync(file);
+      const lost = FILE_LOST.replace(`.nb/${name}`, file);
+      expect(() => session.join(new FakeClient())).toThrow(new Error(`The notebook's outputs could not be read, because ${lost}`));
+    });
+  });
+
+  test("a database that isn't in WAL mode has no nb.db-wal or nb.db-shm to lose, so runs go on", () => {
+    const project = mkdtempSync(join(tmpdir(), "nb-gone-"));
+    cleanups.push(() => rmSync(project, { recursive: true, force: true }));
+    const path = dbPath(project);
+    const wal = openDb(path);
+    wal.run("PRAGMA journal_mode = DELETE");
+    wal.close();
+    rmSync(`${path}-shm`, { force: true }); // macOS keeps it
+    const { session, run } = setup(new Database(path, { strict: true }));
+    run("c1", 1, "one");
+    expect(existsSync(`${path}-wal`)).toBe(false);
+    expect(replay(session)).toEqual([started("c1", 1), printed("c1", 1, "one"), vars("c1"), finished("c1", 1)]);
+  });
+
+  // Only Apple's SQLite gives up a file that was moved. Elsewhere the connection goes on, so nothing is lost.
+  describe.skipIf(process.platform !== "darwin")("nb.db moved away and back", () => {
+    const MOVED = `.nb/nb.db, .nb/nb.db-wal or .nb/nb.db-shm was moved or deleted while the notebook was open, and putting it back doesn't help. ${ADVICE}`;
+
+    function moveAndReturn(nb: string): void {
+      renameSync(join(nb, "nb.db"), join(nb, "away.db"));
+      renameSync(join(nb, "away.db"), join(nb, "nb.db"));
+    }
+
+    test("no client can join or run a cell, and each is told what helps", () => {
+      const { session, client, kernel, run, nb } = setupProject();
+      run("c1", 1, "one");
+      moveAndReturn(nb);
+      expect(() => session.join(new FakeClient())).toThrow(new Error(`The notebook's outputs could not be read, because ${MOVED}`));
+      client.clear();
+      kernel.sent.length = 0;
+      session.apply(client, { type: "run", cellIds: ["c1"] });
+      const message = `The cell was not run, because ${MOVED}`;
+      expect(client.got).toEqual([
+        { type: "rejected", op: { type: "run", cellIds: ["c1"] }, message },
+        { type: "kernel", state: "idle", message },
+      ]);
+      expect(kernel.sent).toEqual([]);
+    });
+
+    test("a run during which that happens keeps its status, and clients are told once what helps", () => {
+      const { session, client, kernel, nb } = setupProject();
+      session.apply(client, { type: "run", cellIds: ["c1"] });
+      moveAndReturn(nb);
+      client.clear();
+      print(kernel);
+      done(kernel);
+      const message = `The cell's run may not have been recorded, because ${MOVED}`;
+      expect(client.got).toContainEqual({ type: "runFinished", cellId: "c1", seq: 1, status: "ok", reads: [], unrecorded: message });
+      expect(kernelMessages(client)).toEqual([
+        { type: "kernel", state: "busy", message },
+        { type: "kernel", state: "idle", message },
+      ]);
+    });
+  });
 });

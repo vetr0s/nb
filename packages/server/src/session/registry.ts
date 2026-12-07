@@ -71,8 +71,8 @@ export class SessionRegistry {
     const kernel = await startKernel(project, this.closing.signal);
     // No await before the session listens to the kernel: a failed spawn is reported only once.
     try {
-      // Nor one between this check and `openDb`, which would apply a leftover WAL.
-      for (const other of this.started) if (other.project === project) other.session.checkLeftoverWal();
+      // Nor one between this check and `openDb`, which would use a leftover `nb.db-wal` or `nb.db-shm`.
+      for (const other of this.started) if (other.project === project) other.session.checkLeftovers();
       const session = new Session({ path: relative(project, notebook), text, kernel, db: openDb(dbPath(project)), idleTimeoutMinutes });
       this.started.push({ project, session });
       session.follow(file);

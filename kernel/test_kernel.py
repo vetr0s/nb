@@ -53,6 +53,7 @@ class KernelTest(unittest.TestCase):
         self.chan = ours
         self.lines = ours.makefile("r", encoding="utf-8")
         self.addCleanup(self.close)
+        self.assertEqual(self.recv(), {"type": "ready"})
 
     def close(self):
         if self.proc.poll() is None:
@@ -74,9 +75,14 @@ class KernelTest(unittest.TestCase):
         self.assertTrue(line, "kernel closed the channel")
         return json.loads(line)
 
-    def execute(self, code, exec_id="e1"):
-        """Run code and return every message up to and including its `done`."""
+    def begin(self, code, exec_id="e1"):
+        """Request a run and wait for its `started`."""
         self.send({"type": "execute", "exec_id": exec_id, "code": code})
+        self.assertEqual(self.recv(), {"type": "started", "exec_id": exec_id})
+
+    def execute(self, code, exec_id="e1"):
+        """Run code and return every message after its `started`, up to and including its `done`."""
+        self.begin(code, exec_id)
         msgs = []
         while True:
             msg = self.recv()
@@ -239,7 +245,7 @@ class Streams(KernelTest):
         self.assertLess(max(len(m["text"]) for m in msgs if m["type"] == "stream"), 100_000)
 
     def test_an_interrupt_loses_no_output(self):
-        self.send({"type": "execute", "exec_id": "e1", "code": "i = 0\nwhile True:\n    print(i)\n    i += 1"})
+        self.begin("i = 0\nwhile True:\n    print(i)\n    i += 1")
         msgs = [self.recv()]
         self.proc.send_signal(signal.SIGINT)
         while msgs[-1]["type"] != "done":
@@ -364,13 +370,13 @@ class Streams(KernelTest):
         self.assertTrue(text.startswith("<run-1>:4: DeprecationWarning"), text)
 
     def test_output_still_arrives_during_the_run_after_a_fork(self):
-        self.send({"type": "execute", "exec_id": "e1", "code": (
+        self.begin(
             "import os\n"
             "print('before')\n"
             "if os.fork() == 0: os._exit(0)\n"
             "_ = os.wait()\n"
             "print('after')\n"
-            "while True: pass")})
+            "while True: pass")
         text = ""
         while text != "before\nafter\n":
             text += self.recv()["text"]
@@ -390,7 +396,7 @@ class Streams(KernelTest):
 
     def test_a_printing_cell_ends_when_the_server_is_gone(self):
         self.execute("import os\nos.dup2(os.open(os.devnull, os.O_WRONLY), 2)")  # hide the kernel's last traceback
-        self.send({"type": "execute", "exec_id": "e2", "code": "import time\nwhile True:\n    print('tick')\n    time.sleep(0.05)"})
+        self.begin("import time\nwhile True:\n    print('tick')\n    time.sleep(0.05)", "e2")
         self.recv()
         self.lines.close()
         self.chan.close()
@@ -1022,7 +1028,7 @@ class ProjectImports(KernelTest):
 class Interrupt(KernelTest):
     def start(self, code, exec_id="run"):
         """Start a run and wait until it prints its first output."""
-        self.send({"type": "execute", "exec_id": exec_id, "code": code})
+        self.begin(code, exec_id)
         msg = self.recv()
         self.assertEqual(msg["type"], "stream", msg)
         return [msg]
@@ -1046,6 +1052,36 @@ class Interrupt(KernelTest):
         msgs = self.start("print('go')\nwhile True: pass")
         self.proc.send_signal(signal.SIGINT)
         self.assertEqual(self.finish(msgs)[-1]["status"], "interrupted")
+
+    def test_a_sigint_sent_on_started_always_interrupts_the_run(self):
+        for n in range(20):
+            self.begin("while True: pass", f"e{n}")
+            self.proc.send_signal(signal.SIGINT)
+            self.assertEqual([m.get("status") for m in self.finish([self.recv()])], [None, "interrupted"])
+
+    def test_a_sigint_that_lands_while_started_is_sent_interrupts_the_run(self):
+        self.execute(
+            "import os, signal\n"
+            "def write_then_sigint(fd, data, write=os.write):\n"
+            "    sent = write(fd, data)\n"
+            "    if b'\"started\"' in data: signal.raise_signal(signal.SIGINT)\n"
+            "    return sent\n"
+            "os.write = write_then_sigint")
+        msgs = self.execute("while True: pass", "e2")
+        self.assertEqual((msgs[0]["ename"], msgs[-1]["status"]), ("KeyboardInterrupt", "interrupted"))
+
+    def test_a_sigint_that_lands_while_ready_is_sent_is_ignored(self):
+        self.close()
+        self.command = [sys.executable, "-c", (
+            "import os, runpy, signal\n"
+            "def write_then_sigint(fd, data, write=os.write):\n"
+            "    sent = write(fd, data)\n"
+            "    if b'\"ready\"' in data: signal.raise_signal(signal.SIGINT)\n"
+            "    return sent\n"
+            "os.write = write_then_sigint\n"
+            f"runpy.run_path({str(KERNEL)!r}, run_name='__main__')")]
+        self.setUp()
+        self.assertEqual(self.execute("1 + 1")[-1]["status"], "ok")
 
     def test_sigint_while_idle_is_ignored(self):
         self.execute("x = 1")

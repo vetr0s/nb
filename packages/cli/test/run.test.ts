@@ -177,6 +177,19 @@ test.each(["SIGINT", "SIGTERM", "SIGHUP"] as const)("%s interrupts the cell and 
   expect(await nbRun(path, "--cell", "3")).toEqual({ code: 0, out: "5\n", err: "" });
 });
 
+test("ctrl-c while Python starts ends the command at once, and the cell never runs", async () => {
+  const waits = "touch spawned\nwhile [ ! -e go ]; do sleep 0.05; done";
+  writeFileSync(join(project, ".venv", "bin", "python"), `#!/bin/sh\n${waits}\nexec '${python}' "$@"\n`);
+  const path = notebook("open('made', 'w').close()", " skip\nimport os\nprint(os.path.exists('made'))");
+  const { child, result } = start(["run", path]);
+  await until(() => existsSync(join(project, "spawned")));
+  await Bun.sleep(500); // long enough to join and start its run
+  child.kill("SIGINT");
+  expect(await result).toEqual({ code: 1, out: "", err: "nb: Cell 1 was interrupted. No cell after it was run.\n" });
+  writeFileSync(join(project, "go"), "");
+  expect(await nbRun(path, "--cell", "2")).toEqual({ code: 0, out: "False\n", err: "" });
+});
+
 test("a second signal of another kind ends only the command, and the cell's cleanup goes on", async () => {
   const cleanup = "open('stopping', 'w').close()\n    time.sleep(0.5)\n    saved = True";
   const path = notebook(`saved = False\ntry:\n    ${STARTED}\n    while True: pass\nexcept KeyboardInterrupt:\n    ${cleanup}`, " skip\nprint(saved)");

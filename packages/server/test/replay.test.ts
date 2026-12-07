@@ -23,6 +23,7 @@ class FakeKernel implements SessionKernel {
   private message: (message: KernelMessage) => void = () => {};
   private exit: (code: number | null, signal: NodeJS.Signals | null) => void = () => {};
   restartFailure: string | undefined;
+  readonly ready = true;
 
   send(): void {}
   interrupt(): void {}

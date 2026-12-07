@@ -58,13 +58,42 @@ describe("NotebookFile", () => {
     expect(readdirSync(dir)).toEqual(["demo.nb.py"]);
   });
 
-  test("save replaces the file by rename and keeps its permissions", async () => {
+  test.each(["600", "640", "644"])("save replaces the file by rename and keeps its permissions (%s)", async (mode) => {
     const { path, file } = setup();
-    chmodSync(path, 0o640);
+    chmodSync(path, mode);
     const before = statSync(path).ino;
     await file.save("new\n");
     expect(statSync(path).ino).not.toBe(before); // a new file, swapped in whole
-    expect(statSync(path).mode & 0o777).toBe(0o640);
+    expect((statSync(path).mode & 0o777).toString(8)).toBe(mode);
+  });
+
+  test("the temp file of a private notebook is never open to group or others", async () => {
+    const umask = process.umask(0o022); // a stricter one would hide the problem
+    cleanups.push(() => void process.umask(umask));
+    const { dir, path, file } = setup();
+    chmodSync(path, 0o600);
+    let saved = false;
+    const save = file.save("x".repeat(64 * 1024 * 1024)).finally(() => (saved = true)); // slow enough to watch
+    const modes = new Set<string>();
+    while (!saved) {
+      for (const name of readdirSync(dir).filter((name) => name.endsWith(".tmp"))) {
+        const temp = statSync(join(dir, name), { throwIfNoEntry: false }); // it may just have been renamed
+        if (temp !== undefined) modes.add((temp.mode & 0o777).toString(8));
+      }
+      await Bun.sleep(0);
+    }
+    expect(await save).toBe(true);
+    expect([...modes]).toEqual(["600"]);
+  });
+
+  test("a deleted notebook is written back with the default permissions", async () => {
+    const { path, file } = setup();
+    const byDefault = statSync(path).mode;
+    chmodSync(path, 0o600);
+    await file.read();
+    rmSync(path);
+    expect(await file.save("new\n")).toBe(true);
+    expect(statSync(path).mode).toBe(byDefault);
   });
 
   test("the watcher ignores the server's own saves", async () => {

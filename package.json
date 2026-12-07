@@ -6,6 +6,7 @@
   "scripts": {
     "dev": "bun run --filter @nb/server --filter @nb/web dev",
     "typecheck": "tsc --noEmit",
+    "shots": "bun packages/web/test/shots.ts",
     "build:cli": "bun build --compile packages/cli/src/main.ts --outfile dist/nb"
   },
   "devDependencies": {

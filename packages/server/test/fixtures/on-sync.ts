@@ -27,6 +27,23 @@ export async function onWriteFile(dir: string, before: () => void): Promise<() =
   return () => void (proto.writeFile = writeFile);
 }
 
+/** Make every open file seem to have another group, and FileHandle.chown fail with EPERM. Returns a function that undoes it. */
+export async function failChown(dir: string): Promise<() => void> {
+  const handle = await open(dir, "r");
+  const proto = Object.getPrototypeOf(handle) as FileHandle;
+  await handle.close();
+  const { chown, stat } = proto;
+  proto.chown = async () => {
+    throw Object.assign(new Error("EPERM: operation not permitted, fchown"), { code: "EPERM" });
+  };
+  proto.stat = async function (this: FileHandle) {
+    const stats = fstatSync(this.fd);
+    stats.gid += 1;
+    return stats;
+  } as FileHandle["stat"];
+  return () => void Object.assign(proto, { chown, stat });
+}
+
 /** Make every folder sync fail with `code`. Returns a function that undoes it. */
 export function failFolderSync(dir: string, code: string): Promise<() => void> {
   return onSync(dir, (handle) => {

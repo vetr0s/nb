@@ -115,7 +115,7 @@ finds that is not a bug goes to `IDEAS.md`.
   it too. A test sends `x = 1\n1 / 0` with and without a final newline, and the two
   tracebacks are the same apart from the `<run-N>` name, including the marker columns on
   Python 3.12.
-- [ ] `interrupt-while-starting` **Interrupting a cell while Python starts kills the
+- [x] `interrupt-while-starting` **Interrupting a cell while Python starts kills the
   kernel.** `KernelProcess.interrupt` in packages/server/src/kernel/process.ts sends
   SIGINT at once, but kernel/kernel.py installs its handler only in `Kernel.serve`,
   after Python has started and its imports are done. `pump` in
@@ -204,6 +204,31 @@ finds that is not a bug goes to `IDEAS.md`.
   `runFinished` carries the text with each trigger after a normal end, a restart and a
   kernel death, and has no such field when the run was recorded. The existing session
   and replay tests pass.
+- [ ] `interrupt-between-outputs` **An interrupt between two outputs of a run is lost.**
+  `Kernel.on_sigint` in kernel/kernel.py returns without a trace when `interruptible` is
+  False, and `Kernel.user_code` clears `held_interrupt` each time it is entered. One run
+  has several stretches of user code: the cell, its value's reprs, and one `savefig` per
+  figure. A SIGINT that lands between them is dropped, for example while the `result`,
+  `error` or `display` message is sent or a figure's blob is written. The server sends
+  SIGINT once per interrupt, so the next slow figure is drawn to the end and the run
+  ends as `ok`. Reproduced with a fake pyplot whose `savefig` sleeps and a SIGINT raised
+  as the `result` or the first `display` is written: every figure was still drawn and
+  `done` said `ok`. Hold a SIGINT that arrives after the run's first stretch of user
+  code has begun, and raise KeyboardInterrupt at the start of that run's next stretch,
+  where `user_code` still resets `interruptible`. The kernel's own sends and bookkeeping
+  must still not be cut short. If no user code is left in the run, the SIGINT has no
+  effect. One that arrives while idle, before the run's first stretch, or after its last
+  must never interrupt a later run. Update the comment at the top of kernel.py, which
+  says such a SIGINT is ignored. deps: none. Accept: Kernel unittests with a fake
+  `matplotlib.pyplot` whose `savefig` records its call and then sleeps, and a wrapped
+  `os.write` that raises SIGINT once, right after it writes a chosen message. With the
+  SIGINT on `result` and one open figure, `savefig` does no work, the result is still
+  sent, a KeyboardInterrupt `error` follows and `done` has status `interrupted`. With
+  the SIGINT on the first `display` and two open figures, the second figure is not
+  drawn, both are closed and `done` has status `interrupted`. Both tests fail on the old
+  code. With the SIGINT on `result` and no figures, the run ends as `ok` and the next
+  run is not interrupted. The existing interrupt tests pass, including those for a
+  SIGINT while idle and while `ready` is sent.
 
 ## Phase 0: Scaffold
 

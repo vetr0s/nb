@@ -6,10 +6,12 @@ stdout, so user prints cannot corrupt the protocol. Message types are defined
 in packages/protocol. Interrupt is SIGINT; restart is a respawn.
 
 SIGINT raises KeyboardInterrupt only while user code runs (the cell, its
-value's reprs, figure rendering). Anywhere else, idle included, it is
-ignored, so the kernel's own bookkeeping and the closing `done` can't be cut
-short. A SIGINT that lands while the main thread is writing a message is
-held until the line is written, so the pipe never carries half a message.
+value's reprs, figure rendering), so the kernel's own bookkeeping and the
+closing `done` can't be cut short. One that lands between two such stretches
+of a run is held and raised at the start of the next. While idle, before a
+run's first stretch or after its last, it has no effect on any run. One that
+lands while the main thread is writing a message is held until the line is
+written, so the pipe never carries half a message.
 A SIGINT before the handler is installed ends the process. So the kernel sends
 `ready` after that, and the server sends no code earlier. Each run sends
 `started` once SIGINT can interrupt it, just before its code runs. The server
@@ -419,20 +421,18 @@ class Kernel:
         self.stdout = StreamWriter(self, "stdout")
         self.stderr = StreamWriter(self, "stderr")
         self.interruptible = False  # True only while user code runs
-        self.held_interrupt = False  # a SIGINT that arrived mid-write
+        self.held_interrupt = False  # a SIGINT that arrived mid-write or outside user code
 
     # ── interrupts ───────────────────────────────────────────────────────────
 
     def on_sigint(self, signum, frame):
-        if not self.interruptible:
-            return
-        if self.chan.main_sending:
+        if self.chan.main_sending or not self.interruptible:
             self.held_interrupt = True
             return
         raise KeyboardInterrupt
 
     def raise_held_interrupt(self):
-        """Raise a SIGINT held back during a write, once the write is done."""
+        """Raise a held SIGINT, once no write is in progress and user code runs."""
         if self.chan.main_sending:
             return  # a signal handler's print inside another write, which raises it
         if self.held_interrupt and self.interruptible and threading.current_thread() is threading.main_thread():
@@ -440,11 +440,14 @@ class Kernel:
             raise KeyboardInterrupt
 
     @contextlib.contextmanager
-    def user_code(self):
-        """Mark a stretch of user code as interruptible."""
-        self.held_interrupt = False
-        self.interruptible = True
+    def user_code(self, first=False):
+        """Mark a stretch of user code as interruptible. A SIGINT held since the
+        run's last stretch is raised here. One held before its `first` is dropped."""
         try:
+            self.interruptible = True
+            if first:
+                self.held_interrupt = False  # after the line above, so no SIGINT is held in between
+            self.raise_held_interrupt()
             yield
         finally:
             self.interruptible = False
@@ -515,7 +518,7 @@ class Kernel:
         status = "ok"
         try:
             try:
-                with self.user_code():
+                with self.user_code(first=True):
                     self.chan.send({"type": "started", "exec_id": exec_id})
                     self.raise_held_interrupt()  # the server may answer before the send is over
                     value = self.run(code)

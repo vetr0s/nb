@@ -204,7 +204,7 @@ finds that is not a bug goes to `IDEAS.md`.
   `runFinished` carries the text with each trigger after a normal end, a restart and a
   kernel death, and has no such field when the run was recorded. The existing session
   and replay tests pass.
-- [ ] `interrupt-between-outputs` **An interrupt between two outputs of a run is lost.**
+- [x] `interrupt-between-outputs` **An interrupt between two outputs of a run is lost.**
   `Kernel.on_sigint` in kernel/kernel.py returns without a trace when `interruptible` is
   False, and `Kernel.user_code` clears `held_interrupt` each time it is entered. One run
   has several stretches of user code: the cell, its value's reprs, and one `savefig` per
@@ -599,3 +599,4 @@ Review notes. The loop handles a note with the item it is tagged with. It sorts 
 - [mode-line] packages/server/src/session/session.ts:618 The notice says "The cell's run" without naming the cell, and the next queued run clears it. With a really full database, c1 lost an output, c2 was recorded, and the final `idle` had no message. → When showing kernel messages, keep an unrecorded-run notice visible after later runs start and show which cell it is about. If that needs a cell id or a separate message, change the protocol first.
 - [mode-line] packages/server/src/session/session.ts:567 The notice is cleared when the next queued cell starts, and its text doesn't name the cell. I queued c1 and c2 with only c1's output failing: the notice was gone within 1 ms, and the last message was a plain `idle`. A mode line that shows only the latest kernel message would never visibly show it. → Keep the notice visible until it is dismissed or that cell is recorded, and say which cell it is about. Add a scene with a queue where only the first cell fails.
 - [mode-line] packages/protocol/src/client.ts:174 `runFinished.unrecorded` now says which cell's run was not fully recorded, but a replay leaves it out, so a reloaded page loses it once a later run replaces the `kernel` message. → Use this field for the per-cell notice, and decide whether the replay should carry it.
+- [test-cleanup] kernel/kernel.py:446 No test notices if `user_code` stops resetting `interruptible` when it raises a held SIGINT. I moved the raise out of the `try` and all 103 kernel tests still passed. With a SIGINT on `result` and another inside `plt.close`, that broken version left both figures open, while the current code closes them. → Add a kernel test with a fake pyplot whose `close` raises SIGINT after a held one stopped the drawing. Assert that every figure is closed, only one `error` is sent and the next run ends as `ok`.

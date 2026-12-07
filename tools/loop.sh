@@ -132,6 +132,8 @@ set_stage() {
 
 write_settings() {
 	jq -n --arg clone "$CLONE" --arg siblings "$(dirname "$CLONE")" '$ARGS.positional as $locked | {
+		# Git refuses to run when ~/.gitconfig links into a folder the sandbox blocks.
+		env: { GIT_CONFIG_GLOBAL: "/dev/null" },
 		permissions: {
 			allow: ["Bash(tools/boxed.sh bun run shots)"],
 			deny: (["WebFetch", "WebSearch", "Read(~/.ssh/**)", "Read(~/.aws/**)", "Read(~/.config/gh/**)"]
@@ -240,7 +242,7 @@ $(cat "$last")
 	agent "$slug" reviewer "$kind
 The whole change is origin/main...HEAD. If specs/$slug.md exists, it is part of the acceptance criterion, and so are the notes tagged [$slug] under '## Inbox' on origin/main.
 The checks pass. If packages/web changed, shots/ holds fresh screenshots: open every PNG the change affects.
-Reply in the verdict format from your instructions." | sed "s|$CLONE/||g"
+Reply in the verdict format from your instructions." | sed "s|$CLONE/||g; /^\`\`\`/d"
 }
 
 # Adds the verdict's follow-ups to the inbox, which is the last section of BACKLOG.md.

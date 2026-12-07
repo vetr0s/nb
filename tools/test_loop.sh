@@ -23,7 +23,7 @@ echo "$role" >>"$CALLS/$slug"
 [[ $role == reviewer ]] && echo "${prompt%% *}" >>"$CALLS/$slug.reviews"
 n=$(grep -c "^$role\$" "$CALLS/$slug")
 result=ok
-verdict() { result=$(printf 'VERDICT: %s\nBLOCKING:\n- none\nFOLLOW-UP:\n%s' "$1" "${2:-- none}"); }
+verdict() { result=$(printf '```\nVERDICT: %s\nBLOCKING:\n- none\nFOLLOW-UP:\n%s\n```' "$1" "${2:-- none}"); }
 case $role in
 planner) mkdir -p specs && echo spec >"specs/$slug.md" ;;
 sde)
@@ -171,6 +171,8 @@ expect "follow-ups land in the inbox with relative paths" "$(main BACKLOG.md | s
 expect "what a reviewer leaves behind does not land" "$(main litter)" ""
 expect "the squash message is ours" "$(git -C "$ORIGIN" log -1 --format='%s|%b' main)" "Add good (#1)|Because."
 expect "the verdict is on the pull request" "$(grep -c 'VERDICT: APPROVE' "$CALLS/body.1")" "1"
+expect "a fence around the verdict is dropped, so ours holds" "$(grep -c '^```' "$CALLS/body.1")" "2"
+expect "agents do not read the owner's git config" "$(jq -r .env.GIT_CONFIG_GLOBAL .loop/settings.json)" "/dev/null"
 expect "the branch is deleted" "$(git -C "$ORIGIN" branch --list 'loop/*')" ""
 
 code=0

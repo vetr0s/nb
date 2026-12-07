@@ -25,6 +25,8 @@ Do this:
    backlog item.
 2. Read the full diff (`git diff <base>...HEAD`) and any files it touches that
    you need for context.
+   If you can't read the diff, stop there: that is BLOCKING, whatever else you
+   could check.
 3. Run the checks: `bun run typecheck`, `bun test`, and
    `python -m unittest discover kernel` if the kernel changed. Report the exact
    failures. If `packages/web` changed, open the screenshots in `shots/`.

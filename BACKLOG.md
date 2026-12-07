@@ -98,7 +98,7 @@ finds that is not a bug goes to `IDEAS.md`.
   to do, and the next queued cell runs. With each, a kernel that dies during a run ends
   that run with `error` and is reported `dead`. No error leaves the kernel's listeners,
   and the existing restart tests pass.
-- [ ] `traceback-source-lines` **Tracebacks show the wrong source line.** `Kernel.run`
+- [x] `traceback-source-lines` **Tracebacks show the wrong source line.** `Kernel.run`
   in kernel/kernel.py registers a cell's source in `linecache.cache` as
   `code.splitlines(True)`. `str.splitlines` also splits at form feed, U+2028 and other
   characters that Python does not count as line ends. Every later line then shifts, so

@@ -340,7 +340,7 @@ finds that is not a bug goes to `IDEAS.md`.
   session's database connection, deletes the two files and calls `openDb`, which shows
   exactly the one restored run. The message checks fail on the old code. The existing
   tests for a deleted `.nb` pass with the new text.
-- [ ] `db-gone-during-run` **When .nb is deleted during a run, the notice gives advice
+- [x] `db-gone-during-run` **When .nb is deleted during a run, the notice gives advice
   that can't work.** The session checks `dbGone` only in `Session.replay` and
   `Session.pump` in packages/server/src/session/session.ts, so not while a cell runs. If
   `.nb/nb.db` is deleted or replaced during a run, `Session.record` reports the raw
@@ -417,6 +417,59 @@ finds that is not a bug goes to `IDEAS.md`.
   packages/cli/test/run.test.ts runs a.nb.py, renames a backup over `.nb/nb.db` and runs
   b.nb.py: it exits 1 with nothing on stdout and the message on stderr. The tests for a
   replaced and for a deleted `nb.db` fail on the old code.
+- [ ] `wal-or-shm-deleted` **When only nb.db-wal or nb.db-shm is deleted, nb gives
+  advice that can't work.** `rememberFile` in packages/server/src/db/db.ts remembers
+  only `nb.db` by device and inode. If `.nb/nb.db-wal` or `.nb/nb.db-shm` is deleted or
+  replaced while a notebook is open, `nb.db` is unchanged and `dbGone` stays false.
+  `Session.record`, `Session.replay` and `Session.pump` in
+  packages/server/src/session/session.ts then report the raw SQLite error. A reviewer
+  reproduced this on macOS with `nb run` and a cell that unlinks one of the two files.
+  The notice says "The cell's run was not fully recorded: disk I/O error. Fix this, then
+  run the cell again to record it." The next `nb run` fails with "The notebook's outputs
+  could not be read from .nb/nb.db: disk I/O error. Fix this, then open the notebook
+  again." Neither can help, as the session keeps the same connection until the server
+  stops. Only "nb server stop" helped. With the WAL deleted, a run recorded earlier was
+  also missing after the restart. Where SQLite goes on using a deleted file, which is
+  likely on Linux but was not tested, no write fails and nothing is reported. Build this
+  after `second-notebook-old-wal`, which makes a session remember its `nb.db-wal`, and
+  reuse that. Remember `nb.db-shm` in the same way once `openDb` has returned. Skip a
+  file that doesn't exist at that point, as the database may not be in WAL mode. Only
+  `stat` these files and never open them, as closing one can drop SQLite's locks. Make
+  the check at all places that now call `dbGone`: before `replay` reads outputs, before
+  `pump` records a run, when a write in `record` fails, and when a run ends. If `nb.db`
+  itself is missing or another file, keep the present `DB_GONE` texts. Otherwise the
+  message names the lost file, says it was deleted or replaced while the notebook was
+  open, and says to run "nb server stop" and then open the notebook again. It also says
+  that this stops all kernels, so their variables are lost, and that recent runs may be
+  missing from the database. It leaves out the `DB_GONE` advice about deleting old
+  files, as no other `nb.db` was put in place. For a run that was active, say that it
+  may not have been recorded, as its writes may have reached the database. Don't reopen
+  the database inside a live session, and don't delete or recreate either file. A run
+  still ends with its own status, and `nb run` still exits 0 for a cell that succeeded.
+  A client can still join to edit if there are no outputs to read. A `:memory:` database
+  skips the check, and a folder nb can't look into still doesn't stop runs. Keep the
+  present texts for all other database errors. Recovering runs that were only in a
+  deleted WAL is out of scope, and so is opening a second notebook in this state. Extend
+  the Storage entry of CLAUDE.md and the comment at the top of session.ts. deps: none.
+  Accept: Tests in packages/server/test/replay.test.ts with a database file in a temp
+  project, each run once for `nb.db-wal` and once for `nb.db-shm`. After a cell has run
+  and only that file is deleted, `join` throws a message that names the file and "nb
+  server stop". A connected client that asks for a run gets a `rejected` with the same
+  cause and advice, and the kernel gets no `execute`. When the file is deleted between
+  `runStarted` and `done`, `runFinished` has status `ok`, and its `unrecorded` and the
+  final `idle` message have the same cause and advice. The same holds when an output
+  arrives between the deletion and `done`. With a restart instead of `done`,
+  `runFinished` has status `interrupted` and the same cause and advice. None of these
+  texts contains "disk I/O error" or "Fix this". When the whole `.nb` is deleted, the
+  texts are still the present `DB_GONE` ones. nb has not recreated the deleted file when
+  the messages are sent. A test in packages/cli/test/run.test.ts runs a single cell that
+  unlinks `.nb/nb.db-wal` and prints: `nb run` exits 0, prints the output and gives the
+  new notice on stderr. The next `nb run` exits 1 with the same cause and advice. After
+  the server is stopped and started again, and with the unlink removed from the cell,
+  `nb run` exits 0 without a notice and the run is in `.nb/nb.db`. The message checks
+  fail on the old code, and all tests pass on macOS and on Linux in CI. The existing
+  tests for "disk is full", for `:memory:` databases and for a folder closed to nb pass
+  unchanged.
 
 ## Phase 0: Scaffold
 

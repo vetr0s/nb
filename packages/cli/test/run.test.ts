@@ -436,7 +436,7 @@ describe.each(["INSERT ON outputs", "UPDATE ON runs"])("when %s fails, nb run sa
     expect(await pipeInto("cat", path, undefined, "2>&1 |")).toEqual({ out: `50%${notices}`.trim(), err: "" });
     notebook("import sys\nsys.stderr.write('warn')");
     expect(await nbRun(path)).toEqual({ code: 0, out: "4\n", err: `warn\n${NOTICE}` }); // 4 is what write() returns
-    notebook("import sys\nprint('warn', file=sys.stderr)");
+    notebook("import sys\nprint('wa', end='', file=sys.stderr, flush=True)\nprint('rn', file=sys.stderr)"); // a later write ends the line
     expect(await nbRun(path)).toEqual({ code: 0, out: "", err: `warn\n${NOTICE}` });
   }, 15_000);
 

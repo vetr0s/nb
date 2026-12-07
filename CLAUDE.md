@@ -127,10 +127,6 @@ before adding one. Entries are from 2026-12-06 unless dated.
   opens a cell, keeps its line in `invalidMarker` and is reported with a column.
 - `# %% [markdown]` is an alias for `[md]`, and each cell keeps its spelling
   (`Cell.mdTag`). Jupytext titles and `tags=[...]` aren't parsed (#10, #19).
-- A cell's source keeps each line's newline; the one blank line nb writes between cells
-  is dropped on parse. An all-CRLF file becomes LF in sources and keeps its line ending.
-  A mixed file is LF, only its body lines keep their CRs, and `\r\n\r\n` is not a
-  separator there (#41).
 - **Protocol:** tagged unions on `type`; snake_case for kernel messages, camelCase for
   clients. Clients anchor positions to cell ids, so concurrent edits don't shift them.
 - Every kernel request gets an answer: `execute` ends with `done`, a failed
@@ -145,8 +141,13 @@ before adding one. Entries are from 2026-12-06 unless dated.
   config and fonts aren't data and must not mark cells stale.
 - **Freshness:** fresh/stale/order markers replace execution counts. Time is measured in
   run seqs; cells as loaded carry no stamp. A cell's hash covers kind, source and `pin`.
-- The notebook file is watched and also polled every second: macOS drops events made
-  just after a watch starts, and a missed edit would be overwritten.
+- **Saving:** client edits are saved at once. An outside edit found first is merged by cell,
+  so neither side is lost. Only a cell changed on both sides is a `conflict`: the file's
+  version stays and the client's goes in a new cell below, so no resolve step is needed
+  (#89, #95). If both sides moved cells, the file's order wins. A folder sync that fails
+  after the rename only warns, as the text is in the file; mounts without it don't warn.
+- Only `.py` files in UTF-8 open, as saving would damage others. The file is also polled
+  every second: macOS drops events made just after a watch starts.
 - **Sessions:** one per notebook real path, kept until the server stops. A notebook whose
   real path is outside `?project=`, or open in another project, is refused: its outputs
   live in one `.nb` (#79). `/ws` upgrades first, so `openFailed` can tell a browser why.

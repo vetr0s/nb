@@ -1,6 +1,6 @@
 // One session per open notebook. It owns the document (cells with in-memory
 // ids), the kernel, the connected clients and the run queue. Clients send
-// operations; the session applies them (last edit wins, no merging) and
+// operations; the session applies them (last edit wins between clients) and
 // broadcasts the result to every client, the sender included. A refused
 // operation gets a `rejected` reply sent to its sender only.
 //
@@ -21,6 +21,14 @@
 // first change as `order` without running them (core rule 6); a changed cell
 // that can't run (dead kernel) shows as `stale`. If the file is deleted, the
 // session keeps its document; the next save writes it back.
+//
+// Saving: every client edit is written to the followed file at once, and edits
+// made during a save go into the next one. `disk` holds the cells as the file
+// has them, so what isn't saved yet is the difference from it. An outside edit
+// that arrives first is merged with that difference (`reload`): a cell changed
+// on one side takes that side's version. A cell changed on both keeps the
+// file's version, the client's goes into a new cell below it, and a `conflict`
+// is broadcast. Nothing of the client's runs because of a merge (#89, #95).
 //
 // Input files: after a run, the session watches the files the cell read
 // (`done.reads`, minus system and cache folders). When one changes, that cell
@@ -102,11 +110,30 @@ interface ActiveRun extends QueuedRun {
 /**
  * A content hash for a cell: everything that changes what a run does. Kind
  * and source, and the `pin` target, since a run writes the pinned file (#50).
- * Other attrs (`name`, `hide`, `skip`) don't change a run.
+ * Other attrs (`name`, `hide`, `skip`) don't change a run, nor does a final
+ * newline, which saving adds to a source without one.
  */
 export function cellHash(cell: Pick<Cell, "kind" | "source" | "attrs">): string {
   const pin = cell.attrs.find((a) => a.key === "pin")?.value ?? "";
-  return createHash("sha256").update(`${cell.kind}\n${pin}\n${cell.source}`).digest("hex");
+  return createHash("sha256").update(`${cell.kind}\n${pin}\n${dropFinalNewline(cell.source)}`).digest("hex");
+}
+
+function dropFinalNewline(source: string): string {
+  return source.endsWith("\n") ? source.slice(0, -1) : source;
+}
+
+function sameSource(a: Cell, b: Cell): boolean {
+  return dropFinalNewline(a.source) === dropFinalNewline(b.source);
+}
+
+/** `order`, plus the ids only `other` has, each placed after the one before it there. */
+function weave(order: readonly CellId[], other: readonly CellId[]): CellId[] {
+  const woven = [...order];
+  other.forEach((id, i) => {
+    const before = other[i - 1];
+    if (!woven.includes(id)) woven.splice(before === undefined ? 0 : woven.indexOf(before) + 1, 0, id);
+  });
+  return woven;
 }
 
 export class Session {
@@ -120,6 +147,13 @@ export class Session {
   private eol: Eol;
   private file: NotebookFile | null = null;
   private cells: DocCell[];
+  /** The cells as the file has them; `cells` differs from it by what isn't saved yet. */
+  private disk: readonly Pick<Readonly<DocCell>, "id" | "cell">[];
+  /** The last save requested. Saves run one after another, and never reject. */
+  private saved: Promise<void> = Promise.resolve();
+  /** Why the last save failed or might not last, as last broadcast. */
+  private saveError: string | null = null;
+  private closing = false;
   private nextId = 1;
   private readonly clients = new Set<SessionClient>();
   private readonly queue: QueuedRun[] = [];
@@ -148,6 +182,7 @@ export class Session {
     const parsed = parse(options.text);
     this.eol = parsed.eol;
     this.cells = parsed.cells.map((cell) => ({ id: this.newId(), cell }));
+    this.disk = this.cells.map(({ id, cell }) => ({ id, cell }));
     this.runs.closeStale(this.path);
     this.unsubscribe = [
       this.kernel.onMessage((message) => this.onKernelMessage(message)),
@@ -155,12 +190,15 @@ export class Session {
     ];
   }
 
-  /** End the session: drop the clients and queued runs, and stop the watches and the kernel. */
+  /** End the session: drop the clients and queued runs, save, and stop the watches and the kernel. */
   async close(): Promise<void> {
+    this.closing = true;
     this.clients.clear();
     this.queue.length = 0;
-    this.stopWatching();
     for (const off of this.unsubscribe) off();
+    await this.save(); // still watching, so an outside edit is merged first
+    if (this.saveError !== null) console.error(`${this.path}: ${this.saveError}`); // no client is left to tell
+    this.stopWatching();
     await this.kernel.shutdown();
     this.runs.closeStale(this.path); // the run the shutdown cut short
     this.db.close();
@@ -189,50 +227,115 @@ export class Session {
     this.inputs.close();
   }
 
-  /** Apply an external change: reparse, match, broadcast, re-run what changed. */
+  /** Write what isn't saved yet to the followed file. */
+  private save(): Promise<void> {
+    this.saved = this.saved.then(() => this.writeUnsaved());
+    return this.saved;
+  }
+
+  private async writeUnsaved(): Promise<void> {
+    try {
+      while (this.file !== null && this.unsaved()) {
+        const cells = this.cells.map(({ id, cell }) => ({ id, cell }));
+        // When false, `reload` has merged an outside edit: save the result.
+        if (await this.file.save(this.text())) this.disk = cells;
+      }
+      const unsynced = this.file?.syncError ?? null;
+      this.setSaveError(
+        unsynced && `The notebook was saved, but a power cut now could undo that: ${sentence(unsynced)} Fix this, then edit any cell to save again.`,
+      );
+    } catch (err) {
+      this.setSaveError(`The notebook could not be saved: ${sentence(err as Error)} Your edits are only in memory. Fix this, then edit any cell to save them all.`);
+    }
+  }
+
+  private unsaved(): boolean {
+    const { cells, disk } = this;
+    return cells.length !== disk.length || cells.some(({ id, cell }, i) => id !== disk[i]?.id || cell !== disk[i]?.cell);
+  }
+
+  private setSaveError(error: string | null): void {
+    if (error === this.saveError) return;
+    this.saveError = error;
+    this.broadcast({ type: "save", error });
+  }
+
+  /** Apply an external change: reparse, match, merge with unsaved edits, broadcast, re-run what changed. */
   reload(text: string): void {
     const parsed = parse(text);
-    const before = this.cells;
+    const before = this.disk;
     const matches = matchCells(
       before.map(({ cell }) => ({ hash: cellHash(cell), source: cell.source })),
       parsed.cells.map((cell) => ({ hash: cellHash(cell), source: cell.source })),
     );
-    const next: DocCell[] = [];
-    const changed = new Set<CellId>();
+    const next = new Map(this.cells.map((c) => [c.id, c]));
+    const disk: { id: CellId; cell: Cell }[] = [];
+    const fileOrder: CellId[] = [];
+    const changed = new Set<CellId>(); // cells that take a new version from the file
     const removedAt: number[] = []; // old indexes of removed cells
+    const conflicts: ServerBroadcast[] = [];
+    const conflict = (cellId: CellId, message: string): void => void conflicts.push({ type: "conflict", cellId, message });
     for (const match of matches) {
+      const old = match.status === "added" ? undefined : before[match.oldIndex];
+      const mine = old === undefined ? undefined : next.get(old.id);
+      const myEdit = old !== undefined && mine !== undefined && !sameSource(mine.cell, old.cell) ? mine.cell : null;
       if (match.status === "removed") {
-        const gone = before[match.oldIndex];
-        if (gone === undefined) continue;
-        if (gone.cell.kind === "code") removedAt.push(match.oldIndex); // markdown holds no state
-        this.lastRun.delete(gone.id);
-        this.runOf.delete(gone.id);
-        this.readsOf.delete(gone.id);
-        this.removeQueued((run) => run.cellId === gone.id);
+        if (mine === undefined) continue; // a client deleted it too
+        if (myEdit !== null) {
+          conflict(mine.id, "This cell was removed from the file before an edit made here was saved, so it was kept. Delete it if you don't need it.");
+          continue;
+        }
+        if (mine.cell.kind === "code") removedAt.push(match.oldIndex); // markdown holds no state
+        next.delete(mine.id);
+        this.lastRun.delete(mine.id);
+        this.runOf.delete(mine.id);
+        this.readsOf.delete(mine.id);
+        this.removeQueued((run) => run.cellId === mine.id);
         continue;
       }
       const cell = parsed.cells[match.newIndex];
       if (cell === undefined) continue;
-      const old = match.status === "added" ? undefined : before[match.oldIndex];
       const id = old?.id ?? this.newId();
-      const kept: DocCell = { ...old, id, cell };
-      if (match.status !== "kept") {
-        changed.add(id);
-        kept.changedAt = this.clock;
+      disk.push({ id, cell });
+      if (old !== undefined && mine === undefined) {
+        if (match.status === "kept") continue; // deleted by a client, untouched in the file
+        conflict(id, "This cell was deleted here, but it changed in the file before that was saved, so it is back. Delete it again if you don't need it.");
       }
-      next[match.newIndex] = kept;
+      fileOrder.push(id);
+      const keepMine = myEdit !== null && old !== undefined && sameSource(cell, old.cell);
+      const merged: DocCell = { ...mine, id, cell: keepMine ? { ...cell, source: myEdit.source } : cell };
+      if (match.status !== "kept") {
+        merged.changedAt = this.clock;
+        if (!keepMine) changed.add(id);
+      }
+      next.set(id, merged);
+      if (myEdit !== null && !keepMine && !sameSource(myEdit, cell)) {
+        // No attrs: two cells with one `pin` would write the same file.
+        const copy: DocCell = { id: this.newId(), cell: { kind: myEdit.kind, source: myEdit.source, attrs: [], hasMarker: true }, changedAt: this.clock };
+        next.set(copy.id, copy);
+        fileOrder.push(copy.id);
+        conflict(copy.id, "The cell above changed in the file before an edit made here was saved. This cell holds the edit. Keep one and delete the other.");
+      }
     }
+    // The clients' order stands unless the file was reordered too.
+    const oldIndexes = matches.flatMap((m) => (m.status === "kept" || m.status === "edited" ? [m.oldIndex] : []));
+    const reordered = oldIndexes.some((index, i) => index < (oldIndexes[i - 1] ?? -1));
+    const myOrder = this.cells.flatMap((c) => (next.has(c.id) ? [c.id] : []));
+    const order = reordered ? weave(fileOrder, myOrder) : weave(myOrder, fileOrder);
+    this.cells = order.flatMap((id) => next.get(id) ?? []);
+    this.disk = disk;
+    this.eol = parsed.eol;
     // Cells below a removed code cell lost something that ran above them.
     for (const oldIndex of removedAt) {
-      const after = matches.filter((m) => m.status !== "added" && m.status !== "removed" && m.oldIndex > oldIndex);
-      const from = Math.min(...after.map((m) => ("newIndex" in m ? m.newIndex : Infinity)));
-      for (const cell of next.slice(from)) cell.orderedAt = this.clock;
+      const below = new Set(oldIndexes.flatMap((index) => (index > oldIndex ? [before[index]?.id] : [])));
+      const from = this.cells.findIndex((c) => below.has(c.id));
+      if (from !== -1) for (const cell of this.cells.slice(from)) cell.orderedAt = this.clock;
     }
-    this.cells = next;
-    this.eol = parsed.eol;
     // A queued run of a changed cell holds code that is no longer in the file.
     this.removeQueued((run) => changed.has(run.cellId));
     this.broadcast({ type: "snapshot", path: this.path, cells: this.cells.map(view) });
+    for (const message of conflicts) this.broadcast(message);
+    void this.save(); // the clients' side of the merge
 
     this.updateFreshness(); // changed cells go stale, cells below go order
     const rerun = this.cells.filter((c) => changed.has(c.id) && c.cell.kind === "code");
@@ -257,6 +360,7 @@ export class Session {
     }
     const notFresh = [...this.freshness].map(([cellId, state]) => ({ cellId, state }));
     if (notFresh.length > 0) client.send({ type: "freshness", cells: notFresh }); // #78
+    if (this.saveError !== null) client.send({ type: "save", error: this.saveError });
     return () => this.clients.delete(client);
   }
 
@@ -264,6 +368,7 @@ export class Session {
   apply(from: SessionClient, op: ClientOp): void {
     this.applyOp(from, op);
     this.updateFreshness();
+    void this.save();
   }
 
   private applyOp(from: SessionClient, op: ClientOp): void {
@@ -365,7 +470,7 @@ export class Session {
 
   /** Start the next queued run if the kernel is free. */
   private pump(): void {
-    if (this.active !== null || this.restarting) return;
+    if (this.active !== null || this.restarting || this.closing) return;
     const next = this.queue.shift();
     if (next === undefined) {
       this.setKernelState("idle");
@@ -541,6 +646,10 @@ export class Session {
   private newId(): CellId {
     return `c${this.nextId++}`;
   }
+}
+
+function sentence(error: Error): string {
+  return error.message.replace(/\.?$/, ".");
 }
 
 function view({ id, cell }: DocCell): CellView {

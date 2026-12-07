@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
-import { chmodSync, mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, readlinkSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { ServerBroadcast } from "@nb/protocol";
@@ -65,6 +65,35 @@ class WsClient extends FakeClient {
 const snapshot = (m: ServerBroadcast): boolean => m.type === "snapshot";
 const kernel = (m: ServerBroadcast): boolean => m.type === "kernel";
 const finished = (m: ServerBroadcast): boolean => m.type === "runFinished";
+
+test("an edit made through a link is in the file once the registry is closed, and the link stays (#85)", async () => {
+  symlinkSync("demo.nb.py", join(project, "link.nb.py"));
+  const client = new WsClient("link.nb.py");
+  await client.see(snapshot);
+  client.op({ type: "edit", cellId: "c1", source: "x = 2\n" });
+  await client.see((m) => m.type === "cellEdited");
+  await sessions.close();
+  expect(readFileSync(join(project, "demo.nb.py"), "utf8")).toBe(NOTEBOOK.replace("x = 1", "x = 2"));
+  expect(readlinkSync(join(project, "link.nb.py"))).toBe("demo.nb.py");
+});
+
+test("a file that isn't a notebook or isn't UTF-8 is refused, and a plain .py file opens", async () => {
+  writeFileSync(join(project, "data.csv"), "a,b\n1,2\n");
+  symlinkSync("data.csv", join(project, "data.nb.py"));
+  writeFileSync(join(project, "latin1.nb.py"), Buffer.from("s = 'caf\xe9'\n", "latin1"));
+  const cases: [path: string, message: string][] = [
+    ["data.csv", "is not a notebook"],
+    ["data.nb.py", "is not a notebook"],
+    ["latin1.nb.py", "not UTF-8 text"],
+  ];
+  for (const [path, message] of cases) {
+    const client = new WsClient(path);
+    await client.closed;
+    expect(client.got).toEqual([{ type: "openFailed", message: expect.stringContaining(message) }]);
+  }
+  writeFileSync(join(project, "plain.py"), "x = 1\n");
+  expect(await new WsClient("plain.py").see(snapshot)).toMatchObject({ cells: [{ source: "x = 1\n" }] });
+});
 
 test("opening a notebook twice over WS reuses the session, and its live run goes on (#79)", async () => {
   writeFileSync(join(project, "demo.nb.py"), "# %%\nimport time\nprint('go')\nwhile True: time.sleep(0.01)\n");

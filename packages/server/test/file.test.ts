@@ -1,8 +1,27 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import { mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync, chmodSync } from "node:fs";
+import { execFileSync } from "node:child_process";
+import {
+  chmodSync,
+  closeSync,
+  constants,
+  fstatSync,
+  mkdirSync,
+  mkdtempSync,
+  openSync,
+  readdirSync,
+  readFileSync,
+  readlinkSync,
+  renameSync,
+  rmSync,
+  statSync,
+  symlinkSync,
+  writeFileSync,
+  writeSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { NotebookFile } from "../src/session/file.ts";
+import { failFolderSync, onSync } from "./fixtures/on-sync.ts";
 
 const cleanups: (() => void)[] = [];
 afterEach(() => {
@@ -147,4 +166,129 @@ describe("NotebookFile", () => {
     await settle();
     expect(changes).toEqual([]);
   });
+
+  test("a save after an outside edit leaves the file alone and reports the edit (#89)", async () => {
+    const { dir, path, file, changes } = setup();
+    await file.read();
+    file.watch((text) => changes.push(text));
+    writeFileSync(path, "theirs\n");
+    expect(await file.save("mine\n")).toBe(false);
+    expect(readFileSync(path, "utf8")).toBe("theirs\n");
+    expect(changes).toEqual(["theirs\n"]);
+    expect(readdirSync(dir)).toEqual(["demo.nb.py"]);
+    expect(await file.save("merged\n")).toBe(true); // their text is known now
+    expect(readFileSync(path, "utf8")).toBe("merged\n");
+  });
+
+  test("an outside edit made while the temp file is written is not overwritten (#89)", async () => {
+    const { dir, path, file, changes } = setup();
+    await file.read();
+    file.watch((text) => changes.push(text));
+    cleanups.push(await onSync(dir, () => writeFileSync(path, "theirs\n")));
+    expect(await file.save("mine\n")).toBe(false);
+    expect(readFileSync(path, "utf8")).toBe("theirs\n");
+  });
+
+  test("checks don't overlap: a slow read is never reported after a newer one (#88)", async () => {
+    const { dir, path, file, changes } = setup();
+    await file.read();
+    file.watch((text) => changes.push(text));
+    await settle(); // the check that watch makes
+    // Reading a pipe waits for its writer, so the first check stays in its read.
+    const pipe = join(dir, "pipe");
+    execFileSync("mkfifo", [pipe]);
+    renameSync(pipe, path);
+    const first = file["check"]();
+    const writer = await openWriter(path);
+    writeFileSync(join(dir, "edit.tmp"), "newer\n");
+    renameSync(join(dir, "edit.tmp"), path);
+    const second = file["check"]();
+    await Bun.sleep(50); // an overlapping check would report "newer" now
+    writeSync(writer, "older\n");
+    closeSync(writer);
+    await Promise.all([first, second]);
+    expect(changes).toEqual(["older\n", "newer\n"]);
+  });
+
+  test("save syncs the temp file before the rename and the folder after it (#85)", async () => {
+    const { dir, path, file } = setup("old\n");
+    await file.read();
+    const seen: { folder: boolean; text: string }[] = [];
+    const restore = await onSync(dir, (handle) => {
+      seen.push({ folder: fstatSync(handle.fd).isDirectory(), text: readFileSync(path, "utf8") });
+    });
+    cleanups.push(restore);
+    await file.save("new\n");
+    expect(seen).toEqual([
+      { folder: false, text: "old\n" },
+      { folder: true, text: "new\n" },
+    ]);
+  });
+
+  test("a failed folder sync is kept in syncError until a save syncs, and the save still counts", async () => {
+    const { dir, path, file } = setup();
+    await file.read();
+    const restore = await failFolderSync(dir, "EIO");
+    cleanups.push(restore);
+    expect(await file.save("new\n")).toBe(true);
+    expect(readFileSync(path, "utf8")).toBe("new\n");
+    expect(file.syncError?.message).toContain("EIO");
+    restore();
+    expect(await file.save("newer\n")).toBe(true);
+    expect(file.syncError).toBeNull();
+  });
+
+  test.each(["EINVAL", "ENOTSUP", "EOPNOTSUPP"])("a mount that can't sync folders (%s) is no error", async (code) => {
+    const { dir, file } = setup();
+    await file.read();
+    cleanups.push(await failFolderSync(dir, code));
+    expect(await file.save("new\n")).toBe(true);
+    expect(file.syncError).toBeNull();
+  });
+
+  test("saving through a symlink writes its target and keeps the link (#85)", async () => {
+    const { dir, path } = setup();
+    mkdirSync(join(dir, "links"));
+    const link = join(dir, "links", "link.nb.py");
+    symlinkSync("../demo.nb.py", link);
+    const file = new NotebookFile(link);
+    await file.read();
+    expect(await file.save("new\n")).toBe(true);
+    expect(readlinkSync(link)).toBe("../demo.nb.py");
+    expect(readFileSync(path, "utf8")).toBe("new\n");
+    expect(readdirSync(join(dir, "links"))).toEqual(["link.nb.py"]);
+  });
+
+  test("a file that isn't UTF-8 can't be read, and is never overwritten", async () => {
+    const { path, file, changes } = setup();
+    await file.read();
+    file.watch((text) => changes.push(text));
+    const latin1 = Buffer.from("# %%\ns = 'caf\xe9'\n", "latin1");
+    writeFileSync(path, latin1);
+    await expect(file.save("mine\n")).rejects.toThrow("not UTF-8 text");
+    await expect(new NotebookFile(path).read()).rejects.toThrow("not UTF-8 text");
+    expect(readFileSync(path).equals(latin1)).toBe(true);
+    expect(changes).toEqual([]);
+  });
+
+  test("a byte order mark survives a read and a save", async () => {
+    const { path, file } = setup("﻿x = 1\n");
+    const text = await file.read();
+    expect(text).toBe("﻿x = 1\n");
+    await file.save(text);
+    expect(readFileSync(path).subarray(0, 3)).toEqual(Buffer.from([0xef, 0xbb, 0xbf]));
+  });
 });
+
+/** Open a pipe for writing once something reads it; a non-blocking open fails until then. */
+async function openWriter(pipe: string): Promise<number> {
+  const deadline = performance.now() + 4000;
+  for (;;) {
+    try {
+      return openSync(pipe, constants.O_WRONLY | constants.O_NONBLOCK);
+    } catch (err) {
+      if (performance.now() > deadline) throw err;
+      await Bun.sleep(5);
+    }
+  }
+}

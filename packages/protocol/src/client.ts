@@ -92,8 +92,9 @@ export type ClientOp = EditOp | InsertOp | MoveOp | DeleteOp | RunOp | Interrupt
  * The whole document: sent on connect and after an external change is
  * reparsed. On connect it is followed by the kernel state, then each cell's
  * latest run replayed (runStarted, output..., vars, runFinished), then a
- * `freshness` message listing the non-fresh cells (if any), so a client that
- * joins late sees what the others see.
+ * `freshness` message listing the non-fresh cells (if any), then a `save`
+ * message if the last save failed, so a client that joins late sees what the
+ * others see.
  */
 export interface SnapshotBroadcast {
   readonly type: "snapshot";
@@ -165,6 +166,26 @@ export interface KernelBroadcast {
   readonly message?: string;
 }
 
+/**
+ * A cell was changed in the file and by a client at the same time. Sent after
+ * the snapshot that holds both versions. `message` says what was kept and what to do.
+ */
+export interface ConflictBroadcast {
+  readonly type: "conflict";
+  readonly cellId: CellId;
+  readonly message: string;
+}
+
+/**
+ * Edits are saved as they arrive, so only trouble is reported: why the last
+ * save failed, or might not survive a power cut, and what to do. Null once
+ * everything is safely in the file again.
+ */
+export interface SaveBroadcast {
+  readonly type: "save";
+  readonly error: string | null;
+}
+
 /** Sent instead of a snapshot when the notebook can't be opened; the connection then closes. */
 export interface OpenFailedBroadcast {
   readonly type: "openFailed";
@@ -190,5 +211,7 @@ export type ServerBroadcast =
   | VarsBroadcast
   | FreshnessBroadcast
   | KernelBroadcast
+  | ConflictBroadcast
+  | SaveBroadcast
   | OpenFailedBroadcast
   | RejectedBroadcast;

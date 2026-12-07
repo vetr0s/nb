@@ -29,6 +29,10 @@ export class SessionRegistry {
     if (!notebook.startsWith(project + sep)) {
       throw new Error(`${notebook} is not inside the project ${project}. Open it from the project folder that contains it.`);
     }
+    // Edits are saved, and saving would add cell markers to a data file.
+    if (!notebook.endsWith(".py")) {
+      throw new Error(`${notebook} is not a notebook. Open a .nb.py file or a plain .py file.`);
+    }
     const known = this.notebooks.get(notebook);
     if (known !== undefined) {
       // Its outputs are in the other project's .nb, where this client wouldn't look.
@@ -68,6 +72,6 @@ async function start(project: string, notebook: string): Promise<Session> {
 
 function unreadable(path: string): (err: Error) => never {
   return (err) => {
-    throw new Error(`${path} could not be read (${err.message}). Check that the file exists and is readable, then open it again.`);
+    throw new Error(`${path} could not be read (${err.message}). Check that the file exists and is readable UTF-8 text, then open it again.`);
   };
 }

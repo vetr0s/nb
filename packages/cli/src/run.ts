@@ -1,6 +1,7 @@
 // `nb run <file> [--cell N]`: run a notebook's code cells in its live kernel and
 // print their text outputs. This is one more client of the notebook's session, so
-// the runs are recorded, and open browser tabs show them.
+// the runs are recorded, and open browser tabs show them. If a run could not be fully
+// recorded, a notice on stderr says so. The exit code and the cells after it don't change.
 //
 // Cells are requested one at a time. A cell that fails then stops the run, and if
 // this process is killed, the server runs no more than the cell it was asked for.
@@ -110,6 +111,8 @@ async function runCell(session: Connection, cellId: CellId, signals: readonly No
         }
       }
       if (message.type === "runFinished" && message.seq === seq) {
+        // A closed stderr is ignored here, as the exit code tells how the cell ended.
+        if (message.unrecorded !== undefined) await write(process.stderr, `nb: ${message.unrecorded}\n`).catch(() => {});
         if (printError !== undefined) throw printError;
         // The cell can have ended just before the interrupt, or have caught it.
         return interrupted ? "interrupted" : message.status;

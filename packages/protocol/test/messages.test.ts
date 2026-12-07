@@ -130,7 +130,10 @@ const broadcasts: Samples<ServerBroadcast> = {
       },
     },
   ],
-  runFinished: [{ type: "runFinished", cellId: "c1", seq: 7, status: "error", reads: [] }],
+  runFinished: [
+    { type: "runFinished", cellId: "c1", seq: 7, status: "error", reads: [] },
+    { type: "runFinished", cellId: "c1", seq: 8, status: "ok", reads: [], unrecorded: "The cell's run was not fully recorded: disk is full. Fix this, then run the cell again to record it." },
+  ],
   vars: [{ type: "vars", cellId: "c1", vars: [{ name: "x", type: "int", summary: "2" }] }],
   freshness: [
     {

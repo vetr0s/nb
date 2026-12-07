@@ -1,6 +1,6 @@
 // Drives the real `nb run` command. The tests share one server, which the first
 // `nb run` starts, and each has its own project.
-import { afterAll, beforeAll, beforeEach, expect, test } from "bun:test";
+import { afterAll, beforeAll, beforeEach, describe, expect, test } from "bun:test";
 import { Database } from "bun:sqlite";
 import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -78,6 +78,13 @@ const STARTED = "import time; time.sleep(0.3); open('started', 'w').close()";
 
 async function until(ready: () => boolean): Promise<void> {
   while (!ready()) await Bun.sleep(10);
+}
+
+/** Make one kind of write to the project's database fail. The notebook must have been opened before. */
+function fillDisk(write: string): void {
+  const db = new Database(join(project, ".nb", "nb.db"));
+  db.run(`CREATE TRIGGER full BEFORE ${write} BEGIN SELECT RAISE(ABORT, 'disk is full'); END`);
+  db.close();
 }
 
 /** Run a cell from another client, as a browser tab does. Resolves once it has printed something. */
@@ -306,8 +313,8 @@ test("ctrl-c also stops a re-run that an open tab caused", async () => {
 }, 15_000);
 
 /** Run `nb run <path>` with its stdout piped into a shell command, in a process group of their own. */
-async function pipeInto(reader: string, path: string, state = join(root, "state")): Promise<{ out: string; err: string }> {
-  const piped = Bun.spawn(["sh", "-c", `"$@" | { ${reader}; }`, "sh", ...NB, "run", path], {
+async function pipeInto(reader: string, path: string, state = join(root, "state"), pipe = "|"): Promise<{ out: string; err: string }> {
+  const piped = Bun.spawn(["sh", "-c", `"$@" ${pipe} { ${reader}; }`, "sh", ...NB, "run", path], {
     cwd: project,
     env: { ...process.env, XDG_STATE_HOME: state, NB_PORT: "0" },
     stdin: "ignore",
@@ -319,7 +326,13 @@ async function pipeInto(reader: string, path: string, state = join(root, "state"
   return { out: out.trim(), err };
 }
 
-test("while its reader pauses, nb run still answers the server's pings, and no output is lost", async () => {
+const printed = (length: number): ServerBroadcast => ({ type: "output", cellId: "c1", seq: 1, output: { kind: "stream", name: "stdout", text: "x".repeat(length) } });
+const ENDED = { type: "runFinished", cellId: "c1", seq: 1, status: "ok", reads: [] } as const;
+
+test.each<[what: string, paused: ServerBroadcast[], resumed: ServerBroadcast[], length: number]>([
+  ["an output", Array(5).fill(printed(100_000)), [ENDED], 500_000], // each is more than a pipe holds
+  ["a notice", [printed(65_536), { ...ENDED, unrecorded: "Not recorded." }], [], 65_536 + "nb: Not recorded.\n".length], // the output just fills the pipe
+])("while its reader pauses at %s, nb run still answers the server's pings, and no text is lost", async (_what, paused, resumed, length) => {
   const path = notebook("print('not run')");
   const hold = join(project, "hold"); // the reader pauses while it exists
   writeFileSync(hold, "");
@@ -335,13 +348,12 @@ test("while its reader pauses, nb run still answers the server's pings, and no o
       },
       message(ws) {
         send(ws, { type: "runStarted", cellId: "c1", seq: 1, yours: true });
-        const output = { kind: "stream", name: "stdout", text: "x".repeat(100_000) } as const; // more than a pipe holds
-        for (let i = 0; i < 5; i++) send(ws, { type: "output", cellId: "c1", seq: 1, output });
+        for (const message of paused) send(ws, message);
         setTimeout(() => ws.ping(), 500); // by now it waits for the reader
       },
       pong(ws) {
         rmSync(hold);
-        send(ws, { type: "runFinished", cellId: "c1", seq: 1, status: "ok", reads: [] });
+        for (const message of resumed) send(ws, message);
       },
     },
   });
@@ -349,7 +361,7 @@ test("while its reader pauses, nb run still answers the server's pings, and no o
   const state = join(project, "state");
   await writeServerInfo(join(state, "nb"), { port: server.port ?? 0, token: "t", pid: process.pid });
   try {
-    expect(await pipeInto("while [ -e hold ]; do sleep 0.05; done; wc -c", path, state)).toEqual({ out: "500000", err: "" });
+    expect(await pipeInto("while [ -e hold ]; do sleep 0.05; done; wc -c", path, state, "2>&1 |")).toEqual({ out: String(length), err: "" });
   } finally {
     await server.stop(true);
   }
@@ -372,10 +384,63 @@ test("ctrl-c that also ends the reader interrupts the cell only once", async () 
 test("a run that the server drops ends the command, with the reason", async () => {
   const path = notebook("print('ran')");
   await nbRun(path);
-  const db = new Database(join(project, ".nb", "nb.db"));
-  db.run("CREATE TRIGGER full BEFORE INSERT ON runs BEGIN SELECT RAISE(ABORT, 'disk is full'); END");
-  db.close();
+  fillDisk("INSERT ON runs");
   expect(await nbRun(path)).toEqual({ code: 1, out: "", err: expect.stringContaining("could not be recorded: disk is full") });
+});
+
+describe.each(["INSERT ON outputs", "UPDATE ON runs"])("when %s fails, nb run says once that the run was not fully recorded", (write) => {
+  const NOTICE = "nb: The cell's run was not fully recorded: disk is full. Fix this, then run the cell again to record it.\n";
+
+  test("and a cell that succeeded still exits 0", async () => {
+    const path = notebook("print('one')\n'two'");
+    expect(await nbRun(path)).toEqual({ code: 0, out: "one\n'two'\n", err: "" });
+    fillDisk(write);
+    expect(await nbRun(path)).toEqual({ code: 0, out: "one\n'two'\n", err: NOTICE });
+    notebook("print('one')\n'two'", "print('three')");
+    expect(await nbRun(path)).toEqual({ code: 0, out: "one\n'two'\nthree\n", err: NOTICE.repeat(2) }); // once per cell
+  });
+
+  test("and a cell that failed still prints its traceback and exits 1", async () => {
+    const path = notebook("1 / 0", "print('never')");
+    expect((await nbRun(path)).err).not.toContain("recorded");
+    fillDisk(write);
+    const { code, out, err } = await nbRun(path);
+    expect({ code, out }).toEqual({ code: 1, out: "" });
+    expect(err.split(NOTICE)).toEqual([expect.stringMatching(/^Traceback[^]*ZeroDivisionError: division by zero\n$/), expect.stringMatching(/^nb: Cell 1 failed.*\n$/)]);
+  });
+
+  test("and ctrl-c still interrupts the cell", async () => {
+    const path = notebook(`${STARTED}\nwhile True: pass`, " skip\nx = 1");
+    await nbRun(path, "--cell", "2");
+    fillDisk(write);
+    const { child, result } = start(["run", path]);
+    await until(() => existsSync(join(project, "started")));
+    child.kill("SIGINT");
+    const { code, err } = await result;
+    expect(code).toBe(1);
+    expect(err.split(NOTICE)).toEqual([expect.stringContaining("KeyboardInterrupt"), expect.stringMatching(/^nb: Cell 1 was interrupted.*\n$/)]);
+  });
+
+  test("and a closed pipe still ends the command with its error", async () => {
+    const path = notebook("while True: print('x' * 99_999, flush=True)", " skip\nx = 1");
+    await nbRun(path, "--cell", "2");
+    fillDisk(write);
+    const { out, err } = await pipeInto("head -c 1", path);
+    expect(out).toBe("x");
+    expect(err.split(NOTICE)).toEqual(["", expect.stringMatching(/^nb: .*EPIPE.*\n$/)]);
+  });
+
+  test("and the exit code stays 0 if the notice can't be printed", async () => {
+    const path = notebook(`${STARTED}\nimport os\nwhile not os.path.exists('go'): time.sleep(0.01)\nprint('done')`, " skip\nx = 1");
+    await nbRun(path, "--cell", "2");
+    fillDisk(write);
+    const child = spawn([...NB, "run", path]);
+    await until(() => existsSync(join(project, "started")));
+    await child.stderr.cancel();
+    writeFileSync(join(project, "go"), "");
+    expect(await new Response(child.stdout).text()).toBe("done\n");
+    expect(await child.exited).toBe(0);
+  });
 });
 
 test("the project is the nearest folder with a pyproject.toml or an nb database, else the notebook's own", async () => {

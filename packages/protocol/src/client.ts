@@ -170,6 +170,8 @@ export interface RunFinishedBroadcast {
   readonly seq: number;
   readonly status: RunStatus;
   readonly reads: DoneMessage["reads"];
+  /** Why the database lacks a part of this run, and what to do. Never in a replay. */
+  readonly unrecorded?: string;
 }
 
 /** Globals a run set or changed. All cells' are lost, so drop them, when the kernel is neither `idle` nor `busy`. */

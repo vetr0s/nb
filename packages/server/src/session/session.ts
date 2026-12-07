@@ -161,6 +161,7 @@ export class Session {
     this.queue.length = 0;
     this.stopWatching();
     for (const off of this.unsubscribe) off();
+    await this.kernel.shutdown();
     this.runs.closeStale(this.path); // the run the shutdown cut short
     this.db.close();
   }

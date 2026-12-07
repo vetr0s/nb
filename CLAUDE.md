@@ -207,6 +207,8 @@ before adding one. Entries are from 2026-12-06 unless dated.
 - `nb run` uses the live kernel, as a fresh one is `nb check`'s job, and stops at the first
   cell that fails. If one succeeded but was not fully recorded, it prints a notice on stderr, goes on
   and exits 0 (2026-12-07): the cell's outputs were printed and the kernel holds its variables.
+  Its own `nb: ` lines start with a newline if a cell left a line open on stdout or stderr, as both
+  can go to one terminal. So stderr alone can show a blank line there.
   `--cell N` runs only that cell, counting code cells from 1 as the wireframes do.
   The project is the nearest folder up with a `pyproject.toml` or `.nb/nb.db`, else the
   notebook's. It writes no pins itself: the session will, for every client (`pins`).

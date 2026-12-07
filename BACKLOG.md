@@ -261,7 +261,7 @@ finds that is not a bug goes to `IDEAS.md`.
   server is stopped and started again, `nb run` exits 0 and the run is in the new
   `.nb/nb.db`. These tests fail on the old code. The existing tests for "disk is full"
   and for `:memory:` databases pass.
-- [ ] `run-notice-own-line` **nb run glues its own messages to a cell's unfinished
+- [x] `run-notice-own-line` **nb run glues its own messages to a cell's unfinished
   line.** `print` in packages/cli/src/run.ts writes a cell's stream text as it is, and
   nothing remembers whether that text ended in a newline. nb's own stderr lines that
   follow are then glued to it. `sys.stderr.write('warn')` followed by the not-recorded

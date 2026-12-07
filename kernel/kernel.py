@@ -29,6 +29,13 @@ a line that is not a valid request (including one without a string `exec_id`
 or `req_id`) gets an `error` with `exec_id: null`. Completion and inspection
 never run user code.
 
+Imports: Python puts the folder of this file first on sys.path. Before the
+first request the kernel replaces it with the starting directory, which is the
+project folder, so cells can import the project's modules. Every standard
+module the kernel needs is loaded by then, so a project file of the same name
+(`queue.py`) can't break it. A cell that imports such a name gets the standard
+module. With PYTHONSAFEPATH set, Python adds no folder and neither does nb.
+
 File reads: while a cell runs, every file it opens for reading through
 `open`, `io.open` (and so pathlib) or a pandas `read_*` function is recorded
 by absolute path, and the list goes out in `done` as `reads`. Only paths that
@@ -62,6 +69,7 @@ import builtins
 import contextlib
 import functools
 import hashlib
+import importlib
 import inspect
 import io
 import itertools
@@ -87,6 +95,8 @@ TEXT_INLINE_LIMIT = 256 * 1024
 SUMMARY_LIMIT = 60
 STREAM_DELAY = 0.05  # seconds a write may wait for others to join its message
 STREAM_LIMIT = 64 * 1024  # characters that are sent without waiting
+# Standard modules that Python imports only to format certain errors or to parse non-ASCII names.
+LATE_MODULES = ("_colorize", "difflib", "importlib.resources.readers", "unicodedata")
 
 
 class Channel:
@@ -890,6 +900,16 @@ def flush_streams():
             pass
 
 
+def use_project_path():
+    """Let cells import from the starting directory instead of this file's folder."""
+    if getattr(sys.flags, "safe_path", False):  # new in Python 3.11
+        return  # Python added no folder for this file, so there is none to replace
+    for name in LATE_MODULES:
+        with contextlib.suppress(ModuleNotFoundError):  # some Python versions lack _colorize
+            importlib.import_module(name)
+    sys.path[0] = os.getcwd()
+
+
 def main():
     # Figures render off-screen and are sent at the end of each run.
     os.environ["MPLBACKEND"] = "Agg"
@@ -897,6 +917,7 @@ def main():
     with open(os.devnull) as null:
         os.dup2(null.fileno(), 0)
     blob_dir = os.path.abspath(os.environ.get("NB_BLOB_DIR") or os.path.join(".nb", "blobs"))
+    use_project_path()
     Kernel(Channel(), BlobStore(blob_dir)).serve()
 
 

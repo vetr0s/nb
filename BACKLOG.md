@@ -52,7 +52,7 @@ finds that is not a bug goes to `IDEAS.md`.
   cell, sends the signal once the cell has started, and sees the command exit with code
   1. A following `nb run --cell N` of another cell then finishes with exit code 0 and
   still has the variables set before the signal.
-- [ ] `project-imports` **Cells can't import the project's own modules.**
+- [x] `project-imports` **Cells can't import the project's own modules.**
   packages/server/src/kernel/process.ts starts `python kernel.py`, so Python puts the
   folder of kernel.py first on `sys.path` and never the project folder. A cell that
   imports `helper.py` from the project folder fails with ModuleNotFoundError, and nb
@@ -447,3 +447,4 @@ Review notes. The loop handles a note with the item it is tagged with. It sorts 
 - [test-cleanup] packages/format/test/export.test.ts:108 The exported-iris test starts Python with pandas and matplotlib twice within Bun's default 5 s limit, and times out on a busy machine. → Give it a longer timeout.
 - [nb-add] packages/server/src/kernel/env.ts:65 A new `.venv` gets the newest versions that `pyproject.toml` allows, even if the project has a `uv.lock`. → Decide whether nb should follow an existing lock file, for both `nb add` and new environments.
 - [test-cleanup] kernel/test_kernel.py:50 The 10 s socket timeout also covers a cell's first `import pandas`. The `FileReads` test that runs `import pandas as pd` and `pd.read_csv('b.csv')` timed out once here on uv 3.12, then passed on the next run. The cause is probably a cold import. → Give the tests that import pandas a longer timeout.
+- [nb-add] packages/server/src/session/missing.ts:19 A module file next to a notebook in a subfolder is still offered as a package. I reproduced it with `notes/near.py` and `notes/near.nb.py`: `nb run` says "The module near isn't in this project's environment. Install the package near". With `PYTHONSAFEPATH=1`, the same offer appears for a `helper.py` in the project folder. Once the offer can install, it could fetch an unrelated PyPI package. → Make no offer when `<name>.py` or a `<name>/` folder exists in the project folder or next to the notebook. Say instead that cells import from the project folder, or that PYTHONSAFEPATH turns that off. Add a test.

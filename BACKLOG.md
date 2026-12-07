@@ -305,3 +305,4 @@ notes wait for the owner to turn them into items. Keep this section last.
   that uses the same installer as `nb add` and reports progress and failure, with a test.
 - [outputs] protocol/src/client.ts `InstallOffer` isn't shown. → Show its message under the error
   with an install button that sends the op from `nb-add`, with a scene.
+- [nb-add] packages/server/src/session/missing.ts:21 A missing standard library module is offered as a package of the same name. On Python 3.12, `import distutils` fails with `No module named 'distutils'`, so the offer says to install `distutils`, but the module now comes from `setuptools`. → Before the offer can install anything, map `distutils` to `setuptools` and make no offer for other standard library names such as `tkinter`, with a test.

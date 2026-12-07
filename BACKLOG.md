@@ -119,7 +119,7 @@ means a planner writes `specs/<slug>.md` first. The loop skips items without a s
 - [x] `replay-sqlite` **Replay from SQLite.** `Session.lastRun` keeps the latest outputs in
   memory and replays stale `vars` after a restart. Rebuild the replay from SQLite and
   drop old vars after a restart or crash. deps: session-registry. Accept: test (#83).
-- [ ] `idle-shutdown` **Idle shutdown.** Kernels stop after the `[tool.nb]` idle timeout;
+- [x] `idle-shutdown` **Idle shutdown.** Kernels stop after the `[tool.nb]` idle timeout;
   outputs stay and clients are told in-memory state was lost. deps: session-registry.
   Accept: test with a short timeout.
 - [ ] `missing-module` **Missing module install.** `ModuleNotFoundError` offers an install
@@ -295,7 +295,9 @@ notes wait for the owner to turn them into items. Keep this section last.
 - [standalone] packages/server/src/session/file.ts:81 The temp file is created with default permissions and filled before `chmod` copies the notebook's mode. The text of a 0600 notebook is briefly readable by other users on every save, and stays readable if the server crashes there. The order is older than this change, but saves now run on every edit. → Create the temp file as 0600 or set the mode before writing the text, keep the default mode for a new file, and test it.
 - [standalone] packages/server/src/session/session.ts:504 Outside a restart, a failed SQLite write for an output or a run's end (e.g. a full disk) throws out of the kernel's message or exit listener, where nothing catches it. After a crash, `onKernelExit` then never reports `dead`. → Catch it, tell the clients what to do, keep the kernel state right, and test it.
 - [standalone] packages/server/src/session/session.ts `Session.runOf` starts empty, so a notebook reopened after a server restart shows no outputs, though SQLite has them. → Decide whether to show each cell's latest run with the same hash, how two cells with the same source share runs, and what freshness they get (see `restart-freshness`).
-- [standalone] CLAUDE.md:1 The file is 181 lines, over its own limit of about 170. → Prune stale or code-visible entries from the decisions log.
+- [restart-freshness] session.ts `Session.stopIdleKernel` also loses the kernel and leaves its
+  outputs `fresh`. → Give an idle stop the same freshness as a restart or crash, with a test.
+- [standalone] CLAUDE.md:1 The file is 184 lines, over its own limit of about 170. → Prune stale or code-visible entries from the decisions log.
 - [standalone] kernel/kernel.py:264 With Homebrew's Python 3.15, `sys.prefix` is a symlink (`/opt/homebrew/opt/...`) and library files open under its real path (`/opt/homebrew/Cellar/...`), so they are reported in `done.reads`. `test_reads_during_an_import_and_inside_python_are_left_out` fails there. → Ignore the real path of each prefix too.
 - [standalone] kernel/kernel.py:220 Every `flush()` sends at once, and `logging.StreamHandler` flushes after each record. A cell that logs 1000 lines still sends 1000 `stream` messages, each stored as its own SQLite row. → Decide whether rapid flushes should be batched too, since the flusher already sends within 50 ms, weighed against losing the last text if the process dies. Test it with `logging`.
 - [ws-client] packages/server/src/session/session.ts:380 If a cell is turned into markdown on disk while its run is still going, a client that joins then gets no `runStarted` for it. It still receives that run's live `output`, `vars` and `runFinished` messages. → Make the client ignore run messages for a markdown cell or for a `seq` it never saw start, and drop a cell's shown output when a snapshot turns it into markdown, with a test.

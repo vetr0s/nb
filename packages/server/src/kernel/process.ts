@@ -25,7 +25,7 @@ export interface KernelOptions {
 
 export type MessageListener = (message: KernelMessage) => void;
 /**
- * Called when a process ends on its own (not through restart or shutdown), or
+ * Called when a process ends on its own (not through restart, stop or shutdown), or
  * the first one could not start; `error` then says what happened and what to do.
  */
 export type ExitListener = (code: number | null, signal: NodeJS.Signals | null, error?: string) => void;
@@ -87,7 +87,7 @@ export class KernelProcess {
   }
 
   private async respawn(): Promise<string | undefined> {
-    await this.stop(this.child, "SIGKILL");
+    await this.kill(this.child);
     if (this.closed) return undefined;
     try {
       this.child = this.spawn();
@@ -98,10 +98,15 @@ export class KernelProcess {
     }
   }
 
-  /** Ask the kernel to exit, and kill it if it doesn't within a grace period. */
+  /** Stop the kernel for good. */
   async shutdown(): Promise<void> {
     this.closed = true;
     await this.restarting;
+    await this.stop();
+  }
+
+  /** Ask the process to exit, and kill it if it doesn't within a grace period. `restart` starts a new one. */
+  async stop(): Promise<void> {
     const child = this.child;
     if (!isRunning(child)) return;
     this.stopping.add(child);
@@ -161,11 +166,12 @@ export class KernelProcess {
     return child;
   }
 
-  private async stop(child: ChildProcess, signal: NodeJS.Signals): Promise<void> {
+  private async kill(child: ChildProcess): Promise<void> {
     if (!isRunning(child)) return;
-    this.stopping.add(child);
     const exited = waitForExit(child);
-    child.kill(signal);
+    // One that `stop` already asked to exit gets its grace period, to write its open files.
+    if (!this.stopping.has(child)) child.kill("SIGKILL");
+    this.stopping.add(child);
     await exited;
   }
 

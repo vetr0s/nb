@@ -4,6 +4,7 @@
 // when its last client leaves, since kernels outlive browser tabs.
 import { realpath } from "node:fs/promises";
 import { isAbsolute, relative, resolve, sep } from "node:path";
+import { readIdleTimeout } from "../config.ts";
 import { dbPath, openDb } from "../db/db.ts";
 import { startKernel } from "../kernel/env.ts";
 import { NotebookFile } from "./file.ts";
@@ -58,10 +59,11 @@ export class SessionRegistry {
 async function start(project: string, notebook: string): Promise<Session> {
   const file = new NotebookFile(notebook);
   const text = await file.read().catch(unreadable(notebook));
+  const idleTimeoutMinutes = await readIdleTimeout(project);
   const kernel = await startKernel(project);
   // No await before the session listens to the kernel: a failed spawn is reported only once.
   try {
-    const session = new Session({ path: relative(project, notebook), text, kernel, db: openDb(dbPath(project)) });
+    const session = new Session({ path: relative(project, notebook), text, kernel, db: openDb(dbPath(project)), idleTimeoutMinutes });
     session.follow(file);
     return session;
   } catch (err) {

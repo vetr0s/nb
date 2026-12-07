@@ -18,13 +18,16 @@
 // fails leaves the kernel `dead` and drops them. A run whose start can't be
 // recorded doesn't run: the queue is dropped and the kernel stays `idle`.
 //
+// Idle shutdown: a kernel that has run nothing for the project's idle timeout
+// is `stopped`. Outputs stay, and the next run or restart starts a new kernel.
+//
 // Follow mode: `follow(file)` watches the notebook file. When another program
 // changes it, the session reparses it, matches the new cells to the old ones
 // (so cells keep their ids and outputs), broadcasts a snapshot, re-runs only
 // the changed code cells (edited or added), and marks the code cells below the
 // first change as `order` without running them (core rule 6); a changed cell
-// that can't run (dead kernel) shows as `stale`. If the file is deleted, the
-// session keeps its document; the next save writes it back.
+// that can't run (dead or stopped kernel) shows as `stale`. If the file is
+// deleted, the session keeps its document; the next save writes it back.
 //
 // Saving: every client edit is written to the followed file at once, and edits
 // made during a save go into the next one. `disk` holds the cells as the file
@@ -77,6 +80,8 @@ export interface SessionKernel {
   interrupt(): void;
   /** Resolves once the new process runs, or to why it could not start and what to do. */
   restart(): Promise<string | undefined>;
+  /** End the process; `restart` starts a new one. */
+  stop(): Promise<void>;
   shutdown(): Promise<void>;
 }
 
@@ -88,6 +93,8 @@ export interface SessionOptions {
   /** The session owns the kernel and this database connection: `close` ends both. */
   readonly kernel: SessionKernel;
   readonly db: Database;
+  /** Stop the kernel once it has been idle this long. Absent: never. */
+  readonly idleTimeoutMinutes?: number | undefined;
   readonly now?: () => number;
 }
 
@@ -173,6 +180,8 @@ export class Session {
   private restarting = false;
   private kernelState: KernelState = "idle";
   private kernelMessage: string | undefined;
+  private readonly idleTimeoutMinutes: number | undefined;
+  private idleTimer: ReturnType<typeof setTimeout> | undefined;
   /** The run each cell's shown output came from. */
   private readonly runOf = new Map<CellId, StartedRun>();
   /** Freshness as last broadcast; cells not in it are fresh. */
@@ -189,6 +198,7 @@ export class Session {
     this.db = options.db;
     this.runs = new RunStore(options.db);
     this.now = options.now ?? Date.now;
+    this.idleTimeoutMinutes = options.idleTimeoutMinutes;
     const parsed = parse(options.text);
     this.eol = parsed.eol;
     this.cells = parsed.cells.map((cell) => ({ id: this.newId(), cell }));
@@ -198,11 +208,13 @@ export class Session {
       this.kernel.onMessage((message) => this.onKernelMessage(message)),
       this.kernel.onExit((code, signal, error) => this.onKernelExit(code, signal, error)),
     ];
+    this.resetIdleTimer();
   }
 
   /** End the session: drop the clients and queued runs, save, and stop the watches and the kernel. */
   async close(): Promise<void> {
     this.closing = true;
+    this.resetIdleTimer();
     this.clients.clear();
     this.queue.length = 0;
     for (const off of this.unsubscribe) off();
@@ -348,7 +360,8 @@ export class Session {
 
     this.updateFreshness(); // changed cells go stale, cells below go order
     const rerun = this.cells.filter((c) => changed.has(c.id) && c.cell.kind === "code");
-    if (rerun.length > 0 && this.kernelState !== "dead") {
+    // In a new kernel they would miss the variables of the cells above, and replace good outputs with errors.
+    if (rerun.length > 0 && this.kernelState !== "dead" && this.kernelState !== "stopped") {
       for (const { id, cell } of rerun) this.queue.push({ cellId: id, code: cell.source, hash: cellHash(cell) });
       this.pump();
     }
@@ -494,9 +507,13 @@ export class Session {
 
   // ── runs ──────────────────────────────────────────────────────────────────
 
-  /** Start the next queued run if the kernel is free. */
+  /** Start the next queued run if the kernel is free, and a new kernel first if it was stopped. */
   private pump(): void {
     if (this.active !== null || this.restarting || this.closing) return;
+    if (this.kernelState === "stopped") {
+      if (this.queue.length > 0) void this.restart();
+      return;
+    }
     const next = this.queue.shift();
     if (next === undefined) {
       this.setKernelState("idle");
@@ -510,6 +527,7 @@ export class Session {
       this.queue.length = 0;
       this.kernelMessage = `The cell was not run, because its run could not be recorded: ${sentence(err as Error)} Fix this, then run the cell again.`;
       this.kernelState = "idle";
+      this.resetIdleTimer();
       this.broadcast(this.kernelBroadcast()); // not setKernelState: an idle kernel has a new message too
       return;
     }
@@ -574,7 +592,7 @@ export class Session {
   private async restart(): Promise<void> {
     if (this.restarting) return;
     this.restarting = true;
-    this.queue.length = 0;
+    if (this.kernelState !== "stopped") this.queue.length = 0; // a stopped kernel's queue is what starts it
     this.dropVars();
     this.setKernelState("starting");
     let unrecorded = "";
@@ -617,6 +635,21 @@ export class Session {
     this.kernelMessage =
       error ?? "The kernel stopped unexpectedly, so in-memory state was lost. Restart the kernel to run cells again.";
     this.setKernelState("dead");
+  }
+
+  /** Start the idle timeout over, or cancel it if the kernel isn't idle or the session closes. */
+  private resetIdleTimer(): void {
+    clearTimeout(this.idleTimer);
+    const minutes = this.idleTimeoutMinutes;
+    if (minutes === undefined || this.kernelState !== "idle" || this.closing) return;
+    this.idleTimer = setTimeout(() => this.stopIdleKernel(minutes), minutes * 60_000);
+  }
+
+  private stopIdleKernel(minutes: number): void {
+    this.dropVars();
+    this.kernelMessage = `The kernel was stopped after ${minutes} min idle, so in-memory state was lost. Run the cells you need again to rebuild it.`;
+    this.setKernelState("stopped");
+    void this.kernel.stop();
   }
 
   /** Forget the variables of a kernel that is gone. */
@@ -667,6 +700,7 @@ export class Session {
   private setKernelState(state: KernelState): void {
     if (state === this.kernelState && state !== "dead") return;
     this.kernelState = state;
+    this.resetIdleTimer();
     this.broadcast(this.kernelBroadcast());
   }
 

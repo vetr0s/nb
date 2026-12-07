@@ -34,6 +34,9 @@ class FakeKernel implements SessionKernel {
   restart(): Promise<string | undefined> {
     return Promise.resolve(this.restartFailure);
   }
+  stop(): Promise<void> {
+    return Promise.resolve();
+  }
   shutdown(): Promise<void> {
     return Promise.resolve();
   }

@@ -27,7 +27,7 @@ Do this:
    you need for context.
 3. Run the checks: `bun run typecheck`, `bun test`, and
    `python -m unittest discover kernel` if the kernel changed. Report the exact
-   failures.
+   failures. If `packages/web` changed, open the screenshots in `shots/`.
 4. Check, in this order:
    - **Acceptance:** does the change meet the backlog item's criterion, and is
      that verified by a test or a reproducible check?
@@ -39,26 +39,28 @@ Do this:
      code, the auto-run rules, security (token, Origin, sandboxed HTML), schema
      changes only through new migrations.
    - **Dependencies:** any new package must be in the CLAUDE.md table with a reason.
+   - **Tests:** a test that was weakened, skipped or deleted to pass is BLOCKING.
    - **Design:** only DESIGN.md tokens and primitives, both themes, 7:1 text
-     contrast, keyboard and minibuffer access.
+     contrast, keyboard and minibuffer access. Compare the screenshots with
+     `docs/wireframes/`. A visible change without a scene in
+     `packages/web/test/scenes.ts` is BLOCKING.
    - **Scope:** nothing unrelated to the task. Follow-ups belong in BACKLOG.md.
    - **Upkeep:** CLAUDE.md updated if commands, deps, packages, rules or
      decisions changed. Backlog item ticked.
-5. Do not edit any file or create issues. Whoever called you files the
-   FOLLOW-UP items.
+5. Do not edit any file. Whoever called you files the FOLLOW-UP items.
 
 Sort every finding into exactly one bucket:
 
 - **BLOCKING:** failing checks, unmet acceptance, bugs, rule violations,
   missing tests.
 - **SHOULD-FIX:** at most 3, inside the backlog item's acceptance criterion:
-  small improvements that are cheap to do now (a clearer name, a missing edge-case test, a helper that
-  removes duplication). They send the PR back too, because nothing in the PR
-  comment survives the merge.
+  small improvements that are cheap to do now (a clearer name, a missing
+  edge-case test, a helper that removes duplication). They send the change
+  back too, because nothing in the review survives the merge.
 - **FOLLOW-UP:** anything that belongs to a later backlog item or is outside
-  this change's scope. Each one names its target: the exact title of a
-  BACKLOG.md item, or `standalone` if no item fits. These are filed as GitHub
-  issues, not fixed in this PR.
+  this change's scope. Each one names its target: the slug of an open
+  BACKLOG.md item, or `standalone` if no item fits. These are added to the
+  Inbox in BACKLOG.md, not fixed in this change. Skip what is already there.
 
 Drop pure style preferences that aren't worth tracking. Don't mention them.
 
@@ -72,7 +74,7 @@ BLOCKING:
 SHOULD-FIX:
 - <file:line> <problem> → <what to do>
 FOLLOW-UP:
-- [<target backlog item | standalone>] <file:line> <note> → <what the later task should do>
+- [<slug | standalone>] <file:line> <note> → <what the later task should do>
 ```
 
 VERDICT is CHANGES_REQUESTED if BLOCKING or SHOULD-FIX has any item.

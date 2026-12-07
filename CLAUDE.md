@@ -20,10 +20,11 @@ packages/server     Bun HTTP + WS server: sessions, kernels, SQLite, blobs, pins
 packages/cli        `nb` command (bun build --compile)
 packages/web        Vite + Preact + CodeMirror 6 frontend
 kernel/kernel.py    stdlib-only Python kernel, NDJSON over fd 3
+tools/loop.sh       the unattended loop that builds BACKLOG.md (docs/LOOP.md)
 docs/brief.md       the full product spec that backlog items refer to
 docs/wireframes/    approved v2 wireframes (reference for UI work)
 examples/iris/      sample project and notebook
-BACKLOG.md          the task list; implementation loops work from it
+BACKLOG.md          the task list; the loop works from it
 DESIGN.md           design system: Modus tokens, primitives, layout rules
 ```
 
@@ -33,6 +34,8 @@ DESIGN.md           design system: Modus tokens, primitives, layout rules
 - Dev (server + web): `bun run dev` (server 127.0.0.1:7878, web :5173)
 - Tests: `bun test` and `python -m unittest discover kernel`
 - Typecheck: `bun run typecheck`
+- Screenshots: `bun run shots` (every scene in both themes, into `shots/`)
+- Test the loop: `tools/test_loop.sh`
 - Build CLI: `bun run build:cli`
 
 ## Core rules
@@ -95,93 +98,62 @@ pack, utility belt, date library or ORM.
 - Small modules, named exports, no default exports.
 - User-facing errors say what happened and what to do next.
 - Tests are required for: format (round-trip and matching), protocol,
-  freshness rules, migrations, pins. UI tests are optional.
+  freshness rules, migrations, pins. Visible web changes need a scene in
+  `packages/web/test/scenes.ts`.
 - One logical change per commit, with a message that explains why.
 
 ## Working from the backlog
 
-- Pick the first unchecked item in `BACKLOG.md` whose dependencies are done.
-  Before starting, read the open GitHub issues labeled `loop:follow-up` whose
-  target is that item: they are review notes it must handle. Implement it,
-  make the tests and typecheck pass, and tick it off in the same change.
-- An item already done by another change (or duplicated, e.g. under "Review
-  follow-ups")? Tick it with a short note naming the change; don't redo it.
-- Found a bug or follow-up outside the current task? Add it to `BACKLOG.md`;
-  don't widen the current change.
+- `docs/LOOP.md` explains how the loop picks, reviews and merges items. Working by
+  hand, follow the same order and tick the item in the same change.
+- Read the `## Inbox` notes tagged with the item's slug first. They are part of it.
+  Delete each one once it is handled.
+- Found a bug or follow-up outside the current task? Add it to the Inbox; don't
+  widen the current change.
 - A task is done only when its acceptance criterion is met and verified.
 
 ## Decisions log
 
-Append one line per significant decision: date, decision, why.
+One line per decision the code can't show, with its reason. Extend the matching entry
+before adding one. Entries are from 2026-12-06 unless dated.
 
-- 2026-12-06: Bun + TS server and CLI, Preact web, stdlib Python kernel. Small,
-  one language for app code, minimal deps.
-- 2026-12-06: Notebook format is `.nb.py` (valid Python, `# %%` markers, metadata
-  only on the marker line). Readable, diffable, works in any editor. Export to a
-  plain `.py` file is one command.
-- 2026-12-06: SQLite (`.nb/nb.db`) for runs, outputs, lineage, file history and
-  pins. Blobs are files named by content hash. Zero deps, and it enables
-  history, search and the run log.
-- 2026-12-06: Freshness markers (fresh/stale/order) replace execution counts.
-- 2026-12-06: External save re-runs only changed cells. Input-file changes mark
-  cells stale only.
-- 2026-12-06: Modus Operandi (light) and Modus Vivendi (dark), following the
-  system setting.
-- 2026-12-06: uv for environments, with a venv + pip fallback.
-- 2026-12-06: One root `tsconfig.json` for every package. One typecheck, no
-  per-package config to keep in sync.
-- 2026-12-06: Review findings are BLOCKING, SHOULD-FIX (both fixed before merge)
-  or FOLLOW-UP (filed as `loop:follow-up` issues targeting a backlog item), so
-  no review note is lost when a PR merges.
-- 2026-12-06: `# %% [markdown]` is an alias for `[md]`, and each cell keeps the
-  spelling it was read with (`Cell.mdTag`). Jupytext files round-trip unchanged.
-  Jupytext titles and `tags=[...]` aren't parsed: plain-word titles read as
-  flags, others make an invalid marker kept verbatim (#10, #19).
-- 2026-12-06: The loop runs continuously and merges its own PRs, but only when a
-  fresh reviewer subagent approved the current head commit and CI passed.
-  Throughput over a human merge gate; the owner audits merged work afterwards.
-- 2026-12-06: Protocol messages are tagged unions on `type`. Kernel messages use
-  snake_case fields (the other end is Python); client/server messages use
-  camelCase. Clients anchor positions to cell ids, not indexes, so concurrent
-  edits don't shift them. `complete`/`inspect` get `*_reply` messages.
-- 2026-12-06: Review rounds after the first are delta reviews (fixes plus changed
-  lines only), with at most 3 SHOULD-FIX items, so reviews converge (#20, #27).
-- 2026-12-06: Vite 8 compiles Preact JSX through its built-in oxc options, so
-  no `@preact/preset-vite` dependency.
-- 2026-12-06: A marker is `# %%` at column 0 followed by whitespace or end of line
-  (`#%%`, `# %%%` are comments). `pin`/`name` need a value, `hide`/`skip` take
-  none; a bad marker tail is reported as an error with a column, not dropped.
-- 2026-12-06: The schema version is SQLite's `user_version`; each migration runs
-  in one transaction with its bump. Migrations are TS modules listed in
-  `db/migrations/index.ts`, so they bundle into the compiled CLI.
-- 2026-12-06: Every kernel request gets an answer: `execute` always ends with
-  `done`, a failed `complete`/`inspect` sends an empty reply with its `req_id`,
-  and an unreadable line gets a `ProtocolError` with `exec_id: null` (#15).
-- 2026-12-06: A cell's source keeps each line's newline; the one blank line nb
-  writes between cells is dropped on parse. An all-CRLF file becomes LF in
-  sources and keeps its line ending; a mixed file is LF and only its body lines
-  keep their CRs. A malformed marker still opens a cell and keeps its line in
-  `invalidMarker`; parse reports it and never rejects the file.
-- 2026-12-06: Serialize keeps an attr's `raw` only if it reads back as its value;
-  marker whitespace isn't kept; a body line that reads as a marker throws (#21).
-- 2026-12-06: `matchCells` takes hashes from the caller (format stays crypto-free):
-  exact hash, then bigram similarity >= 0.5, then same gap by position.
-- 2026-12-06: The kernel writes blobs to `$NB_BLOB_DIR` (default `.nb/blobs` in its
-  start dir) and forces Agg. Text over 256 KiB also goes to a blob.
-- 2026-12-06: `done.reads` skips reads made during imports and under sys.prefix,
-  /proc, /sys, /dev: config and fonts aren't data and must not mark cells stale.
-- 2026-12-06: SIGINT interrupts only user code (held while a line is written);
-  `KernelProcess` uses node:child_process, whose extra stdio pipe is duplex.
-- 2026-12-06: Schema v1 tables are STRICT; display/result data is relational
-  (`output_data`, text or blob hash), never JSON; `runs.seq` is AUTOINCREMENT.
-  Migrations run with foreign keys off and end with `foreign_key_check` (#37).
-- 2026-12-06: A joining client gets snapshot, kernel state, then each cell's last
-  run replayed (#12). A cell's hash covers kind, source and `pin` (#50).
-- 2026-12-06: Freshness measures time in run seqs: edits/inserts stamp a cell and
-  deleting a code cell stamps those below; cells as loaded carry no stamp.
-- 2026-12-06: `?token=` works only on a page load: it becomes an HttpOnly SameSite
-  cookie and is redirected away. `/ws` refuses foreign Origins. server.json (0600)
-  is a process handoff, so JSON is allowed there (core rule 4).
+- **Stack:** Bun + TS server and CLI, Preact web, stdlib Python kernel: small, one
+  language for app code. One root `tsconfig.json`. Vite 8 compiles Preact JSX itself, so
+  no preset. uv for environments, with a venv + pip fallback.
+- **Format:** `.nb.py` is valid Python with metadata only on the marker line: readable,
+  diffable, works in any editor. A marker is `# %%` at column 0 followed by whitespace
+  or end of line. `pin`/`name` need a value, `hide`/`skip` take none. A bad marker still
+  opens a cell, keeps its line in `invalidMarker` and is reported with a column.
+- `# %% [markdown]` is an alias for `[md]`, and each cell keeps its spelling
+  (`Cell.mdTag`). Jupytext titles and `tags=[...]` aren't parsed (#10, #19).
+- A cell's source keeps each line's newline; the one blank line nb writes between cells
+  is dropped on parse. An all-CRLF file becomes LF in sources and keeps its line ending.
+  A mixed file is LF, only its body lines keep their CRs, and `\r\n\r\n` is not a
+  separator there (#41).
+- **Protocol:** tagged unions on `type`; snake_case for kernel messages, camelCase for
+  clients. Clients anchor positions to cell ids, so concurrent edits don't shift them.
+- Every kernel request gets an answer: `execute` ends with `done`, a failed
+  `complete`/`inspect` sends an empty reply, an unreadable line gets a `ProtocolError`
+  with `exec_id: null` (#15).
+- **Storage:** SQLite (`.nb/nb.db`) for runs, outputs, lineage, file history and pins;
+  blobs are files named by content hash. Tables are STRICT and output data is relational,
+  never JSON (#37). Migrations are TS modules, so they bundle into the CLI. Each runs in
+  one transaction with its `user_version` bump and ends with `foreign_key_check`.
+- **Kernel:** writes blobs to `$NB_BLOB_DIR` (default `.nb/blobs` in its start dir) and
+  forces Agg. Text over 256 KiB also goes to a blob.
+- `done.reads` skips reads made during imports and under sys.prefix, /proc, /sys, /dev:
+  config and fonts aren't data and must not mark cells stale.
+- **Freshness:** fresh/stale/order markers replace execution counts. Time is measured in
+  run seqs; cells as loaded carry no stamp. A cell's hash covers kind, source and `pin`.
+- The notebook file is watched and also polled every second: macOS drops events made
+  just after a watch starts, and a missed edit would be overwritten.
+- A joining client gets snapshot, kernel state, then each cell's last run replayed (#12).
+- **Security:** `?token=` works only on a page load: it becomes an HttpOnly SameSite
+  cookie and is redirected away. `/ws` refuses foreign Origins. server.json (0600) is a
+  process handoff, so JSON is allowed there (core rule 4).
+- **Loop:** it runs on the owner's Mac and merges its own PRs, gated by a fresh reviewer
+  and CI. The script owns git and GitHub and agents only edit files, so nothing written
+  on a public repo can steer or approve a change. Follow-ups live in BACKLOG.md.
 
 ## Open questions
 

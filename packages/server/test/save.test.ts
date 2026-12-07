@@ -2,12 +2,13 @@
 import { afterEach, describe, expect, spyOn, test } from "bun:test";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import type { ClientOp, KernelRequest, ServerBroadcast } from "@nb/protocol";
 import { openDb } from "../src/db/db.ts";
 import { NotebookFile } from "../src/session/file.ts";
 import { Session, type SessionKernel } from "../src/session/session.ts";
 import { FakeClient } from "./fixtures/fake-client.ts";
+import { failFolderSync } from "./fixtures/on-sync.ts";
 
 const cleanups: (() => void)[] = [];
 afterEach(() => {
@@ -116,6 +117,33 @@ describe("saving", () => {
     edit("c1", "a = 10\n");
     expect(await worked).toEqual({ type: "save", error: null });
     expect(readFileSync(path, "utf8")).toBe(NOTEBOOK.replace("a = 1", "a = 10"));
+  });
+
+  test("after a failed folder sync, an outside edit duplicates no cell and runs none of the client's", async () => {
+    const { session, client, path, ran, edit } = await setupFile();
+    const restore = await failFolderSync(dirname(path), "EIO");
+    cleanups.push(restore);
+    const unsynced = client.next(saveState);
+    session.apply(client, { type: "insert", after: "c1", kind: "code", source: "new = 1\n" });
+    edit("c2", "b = 20\n");
+    const report = await unsynced;
+    const saved = "# %%\na = 1\n\n# %%\nnew = 1\n\n# %%\nb = 20\n\n# %%\nc = 3\n";
+    await fileBecomes(path, saved);
+    await session["saved"];
+
+    const merged = client.next((m) => m.type === "snapshot");
+    writeFileSync(path, saved.replace("c = 3", "c = 30"));
+    await merged;
+    expect(session.cellIds()).toEqual(["c1", "c4", "c2", "c3"]);
+    expect(session.text()).toBe(saved.replace("c = 3", "c = 30"));
+    expect(ran).toEqual(["c = 30\n"]);
+    expect(conflicts(client)).toEqual([]);
+    expect(report).toEqual({ type: "save", error: expect.stringMatching(/was saved, but .*EIO/) });
+
+    restore();
+    const synced = client.next(saveState);
+    edit("c1", "a = 10\n");
+    expect(await synced).toEqual({ type: "save", error: null });
   });
 
   test("edits lost because the last save failed are logged on close", async () => {

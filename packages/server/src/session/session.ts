@@ -151,7 +151,7 @@ export class Session {
   private disk: readonly Pick<Readonly<DocCell>, "id" | "cell">[];
   /** The last save requested. Saves run one after another, and never reject. */
   private saved: Promise<void> = Promise.resolve();
-  /** Why the last save failed, as last broadcast. */
+  /** Why the last save failed or might not last, as last broadcast. */
   private saveError: string | null = null;
   private closing = false;
   private nextId = 1;
@@ -240,10 +240,12 @@ export class Session {
         // When false, `reload` has merged an outside edit: save the result.
         if (await this.file.save(this.text())) this.disk = cells;
       }
-      this.setSaveError(null);
+      const unsynced = this.file?.syncError ?? null;
+      this.setSaveError(
+        unsynced && `The notebook was saved, but a power cut now could undo that: ${sentence(unsynced)} Fix this, then edit any cell to save again.`,
+      );
     } catch (err) {
-      const why = (err as Error).message.replace(/\.?$/, ".");
-      this.setSaveError(`The notebook could not be saved: ${why} Your edits are only in memory. Fix this, then edit any cell to save them all.`);
+      this.setSaveError(`The notebook could not be saved: ${sentence(err as Error)} Your edits are only in memory. Fix this, then edit any cell to save them all.`);
     }
   }
 
@@ -644,6 +646,10 @@ export class Session {
   private newId(): CellId {
     return `c${this.nextId++}`;
   }
+}
+
+function sentence(error: Error): string {
+  return error.message.replace(/\.?$/, ".");
 }
 
 function view({ id, cell }: DocCell): CellView {

@@ -144,7 +144,8 @@ before adding one. Entries are from 2026-12-06 unless dated.
 - **Saving:** client edits are saved at once. An outside edit found first is merged by cell,
   so neither side is lost. Only a cell changed on both sides is a `conflict`: the file's
   version stays and the client's goes in a new cell below, so no resolve step is needed
-  (#89, #95). If both sides moved cells, the file's order wins.
+  (#89, #95). If both sides moved cells, the file's order wins. A folder sync that fails
+  after the rename only warns, as the text is in the file; mounts without it don't warn.
 - Only `.py` files in UTF-8 open, as saving would damage others. The file is also polled
   every second: macOS drops events made just after a watch starts.
 - **Sessions:** one per notebook real path, kept until the server stops. A notebook whose

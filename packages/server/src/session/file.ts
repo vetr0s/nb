@@ -9,6 +9,9 @@
 // it compares the file with what was last read, saved or reported, and gives
 // up if they differ (#89). No system call compares and renames in one step, so
 // a write that lands between the two is still lost.
+//
+// Once renamed, the text is in the file, so the save counts even if the folder
+// sync then fails. `syncError` holds that failure, for the session to report.
 import { createHash, randomUUID } from "node:crypto";
 import { unwatchFile, watch, watchFile, type FSWatcher } from "node:fs";
 import { open, readFile, realpath, rename, rm, stat } from "node:fs/promises";
@@ -18,6 +21,8 @@ import { basename, dirname, join } from "node:path";
 const SETTLE_MS = 50;
 /** How often the file itself is checked, for changes the folder watch missed. */
 const POLL_MS = 1000;
+/** What syncing a folder fails with on a mount that doesn't support it. */
+const SYNC_UNSUPPORTED: ReadonlySet<string | undefined> = new Set(["EINVAL", "ENOTSUP", "EOPNOTSUPP"]);
 
 export function textHash(text: string | Uint8Array): string {
   return createHash("sha256").update(text).digest("hex");
@@ -26,6 +31,8 @@ export function textHash(text: string | Uint8Array): string {
 export class NotebookFile {
   /** Hash of what is on disk as far as we know: our last completed save, or the last report. */
   private knownHash: string | null = null;
+  /** Why the last completed save might not survive a power cut: the folder sync after it failed. */
+  syncError: Error | null = null;
   private watcher: FSWatcher | null = null;
   private timer: ReturnType<typeof setTimeout> | null = null;
   private onChange: ((text: string) => void) | null = null;
@@ -92,12 +99,7 @@ export class NotebookFile {
     } finally {
       await rm(temp, { force: true });
     }
-    const folder = await open(dirname(target), "r");
-    try {
-      await folder.sync(); // makes the rename durable
-    } finally {
-      await folder.close();
-    }
+    this.syncError = await syncFolder(dirname(target));
     return true;
   }
 
@@ -175,6 +177,22 @@ export class NotebookFile {
     if (hash === this.knownHash) return; // our own write, or no real change
     this.knownHash = hash;
     onChange(text);
+  }
+}
+
+/** Make a rename in the folder durable. Returns why it failed, or null: also when the mount can't sync folders. */
+async function syncFolder(path: string): Promise<Error | null> {
+  try {
+    const folder = await open(path, "r");
+    try {
+      await folder.sync();
+    } finally {
+      await folder.close();
+    }
+    return null;
+  } catch (err) {
+    const error = err as NodeJS.ErrnoException;
+    return SYNC_UNSUPPORTED.has(error.code) ? null : error;
   }
 }
 

@@ -178,7 +178,8 @@ export interface ConflictBroadcast {
 
 /**
  * Edits are saved as they arrive, so only trouble is reported: why the last
- * save failed and what to do, then null once everything is in the file again.
+ * save failed, or might not survive a power cut, and what to do. Null once
+ * everything is safely in the file again.
  */
 export interface SaveBroadcast {
   readonly type: "save";

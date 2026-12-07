@@ -18,10 +18,10 @@ import {
   writeFileSync,
   writeSync,
 } from "node:fs";
-import { open, type FileHandle } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { NotebookFile } from "../src/session/file.ts";
+import { failFolderSync, onSync } from "./fixtures/on-sync.ts";
 
 const cleanups: (() => void)[] = [];
 afterEach(() => {
@@ -184,10 +184,8 @@ describe("NotebookFile", () => {
     const { dir, path, file, changes } = setup();
     await file.read();
     file.watch((text) => changes.push(text));
-    const restore = await onSync(dir, () => writeFileSync(path, "theirs\n"));
-    const saved = await file.save("mine\n");
-    restore();
-    expect(saved).toBe(false);
+    cleanups.push(await onSync(dir, () => writeFileSync(path, "theirs\n")));
+    expect(await file.save("mine\n")).toBe(false);
     expect(readFileSync(path, "utf8")).toBe("theirs\n");
   });
 
@@ -219,12 +217,33 @@ describe("NotebookFile", () => {
     const restore = await onSync(dir, (handle) => {
       seen.push({ folder: fstatSync(handle.fd).isDirectory(), text: readFileSync(path, "utf8") });
     });
+    cleanups.push(restore);
     await file.save("new\n");
-    restore();
     expect(seen).toEqual([
       { folder: false, text: "old\n" },
       { folder: true, text: "new\n" },
     ]);
+  });
+
+  test("a failed folder sync is kept in syncError until a save syncs, and the save still counts", async () => {
+    const { dir, path, file } = setup();
+    await file.read();
+    const restore = await failFolderSync(dir, "EIO");
+    cleanups.push(restore);
+    expect(await file.save("new\n")).toBe(true);
+    expect(readFileSync(path, "utf8")).toBe("new\n");
+    expect(file.syncError?.message).toContain("EIO");
+    restore();
+    expect(await file.save("newer\n")).toBe(true);
+    expect(file.syncError).toBeNull();
+  });
+
+  test.each(["EINVAL", "ENOTSUP", "EOPNOTSUPP"])("a mount that can't sync folders (%s) is no error", async (code) => {
+    const { dir, file } = setup();
+    await file.read();
+    cleanups.push(await failFolderSync(dir, code));
+    expect(await file.save("new\n")).toBe(true);
+    expect(file.syncError).toBeNull();
   });
 
   test("saving through a symlink writes its target and keeps the link (#85)", async () => {
@@ -272,19 +291,4 @@ async function openWriter(pipe: string): Promise<number> {
       await Bun.sleep(5);
     }
   }
-}
-
-/** Call `before` ahead of every FileHandle.sync. Returns a function that undoes it. */
-async function onSync(dir: string, before: (handle: FileHandle) => void): Promise<() => void> {
-  const handle = await open(dir, "r");
-  const proto = Object.getPrototypeOf(handle) as FileHandle;
-  await handle.close();
-  const sync = proto.sync;
-  proto.sync = function (this: FileHandle) {
-    before(this);
-    return sync.call(this);
-  };
-  const restore = (): void => void (proto.sync = sync);
-  cleanups.push(restore);
-  return restore;
 }

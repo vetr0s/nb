@@ -59,8 +59,8 @@ DESIGN.md           design system: Modus tokens, primitives, layout rules
 6. **Nothing is auto-run except changed cells after an external save.** Cells
    below a change, and cells whose input files changed, are marked stale only.
 7. **Security is not optional.** Bind 127.0.0.1, require the token on every
-   request, check Origin on WebSocket upgrades, and render HTML outputs in a
-   sandboxed iframe with no access to the app's page.
+   request, check Origin on WebSocket upgrades and non-GET `/api` requests, and
+   render HTML outputs in a sandboxed iframe with no access to the app's page.
 8. **Keep the kernel stdlib-only and out of the venv.**
 9. **Change the database schema only through a new numbered migration.** Never
    edit an applied migration.
@@ -153,9 +153,11 @@ before adding one. Entries are from 2026-12-06 unless dated.
 - A joining client gets snapshot, kernel state, then each cell's last run replayed (#12).
   Sends have no backpressure limit; the idle timeout closes a client that stops reading.
 - **Security:** `?token=` works only on a page load: it becomes an HttpOnly SameSite
-  cookie and is redirected away. `/ws` refuses foreign Origins. server.json (0600) is a
-  process handoff, so JSON is allowed there (core rule 4). `/api/blobs/<hash>?project=`
-  always answers octet-stream, so an HTML blob can't run as a page of the app (#57).
+  cookie and is redirected away. `/ws` and non-GET `/api` refuse foreign Origins, as every
+  127.0.0.1 port shares the cookie. GETs aren't checked, so they must never change state
+  (#108). server.json (0600) is a process handoff, so JSON is allowed there (core rule 4).
+  `/api/blobs/<hash>?project=` always answers octet-stream, so an HTML blob can't run as a
+  page of the app (#57).
 - **Loop:** it runs on the owner's Mac and merges its own PRs, gated by a fresh reviewer
   and CI. The script owns git and GitHub and agents only edit files, so nothing written
   on a public repo can steer or approve a change. Follow-ups live in BACKLOG.md.

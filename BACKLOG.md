@@ -97,7 +97,7 @@ means a planner writes `specs/<slug>.md` first. The loop skips items without a s
   one session and connect the WS endpoint to `join`/`apply`; a second `Session` for a
   path would close the first one's live runs. Add `Session.close()`. deps: environments.
   Accept: test that opening a notebook twice over WS reuses the session (#79).
-- [ ] `origin-check` **Origin on HTTP.** Cookies are shared by every 127.0.0.1 port, so
+- [x] `origin-check` **Origin on HTTP.** Cookies are shared by every 127.0.0.1 port, so
   another local app's page can call the API. Check `Origin` on every non-GET `/api`
   request. deps: none. Accept: test that a foreign-origin POST is refused (#108).
 - [ ] `save-safety` **Save conflicts and durable saves.** An outside edit just before a

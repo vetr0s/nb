@@ -3,10 +3,10 @@
 // header (the CLI), or as the `nb_token` cookie (the browser). The first page
 // load may carry it as `?token=`: the server answers with the cookie
 // (HttpOnly, SameSite=Strict) and a redirect that drops the token from the
-// URL, so it doesn't linger in history. WebSocket upgrades on /ws also check
-// `Origin`: a browser page from another origin is refused even though its
-// request would carry the cookie. A request without an Origin (not a
-// browser, e.g. the CLI) still needs the token.
+// URL, so it doesn't linger in history. WebSocket upgrades on /ws and non-GET
+// /api requests also check `Origin`: cookies are shared by every port on
+// 127.0.0.1, so a page of another local app would carry the token. A request
+// without an Origin (not a browser, e.g. the CLI) still needs the token.
 //
 // A WebSocket on /ws?project=&path= joins that notebook's session. It is
 // accepted before the notebook is opened: creating a .venv can take longer
@@ -22,7 +22,7 @@ import type { Session, SessionClient } from "./session/session.ts";
 export type ServerOptions = {
   port: number;
   token: string;
-  /** Extra origins allowed to open the WebSocket, e.g. the Vite dev server. */
+  /** Extra origins allowed to open the WebSocket and change things through /api, e.g. the Vite dev server. */
   allowedOrigins?: readonly string[];
   /** The open notebooks. Whoever stops the server closes them. */
   sessions?: SessionRegistry;
@@ -66,11 +66,13 @@ export function createServer({ port, token, allowedOrigins = [], sessions = new 
         return firstPageLoad(url, matches(url.searchParams.get("token")));
       }
       if (!authorized(req)) return new Response("missing or wrong token", { status: 401 });
-      if (url.pathname === "/ws") {
+      if (url.pathname === "/ws" || (req.method !== "GET" && url.pathname.startsWith("/api/"))) {
         const origin = req.headers.get("origin");
         if (origin !== null && !ownOrigins(srv.port).concat(allowedOrigins).includes(origin)) {
-          return new Response(`WebSocket connections from ${origin} are not allowed.`, { status: 403 });
+          return new Response(`Requests from ${origin} are not allowed. Use nb from its own page or the CLI.`, { status: 403 });
         }
+      }
+      if (url.pathname === "/ws") {
         const data = { project: url.searchParams.get("project") ?? "", path: url.searchParams.get("path") ?? "" };
         if (srv.upgrade(req, { data })) return undefined;
         return new Response("expected a WebSocket upgrade", { status: 400 });

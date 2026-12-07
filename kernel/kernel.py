@@ -78,7 +78,9 @@ import traceback
 import types
 from time import sleep  # by name, so a cell that patches time.sleep can't reach end_flusher
 
-CELL_PREFIX = "<cell-"
+# Sources are named by run, not by cell: cells move, and a function defined in
+# an earlier run must still show the source of that run.
+RUN_PREFIX = "<run-"
 # This file, as its frames name it, so tracebacks can leave them out.
 KERNEL_FILE = inspect.currentframe().f_code.co_filename
 TEXT_INLINE_LIMIT = 256 * 1024
@@ -394,7 +396,7 @@ class Kernel:
         sys.modules["__main__"] = main
         self.ns = main.__dict__
         self.exec_id = None
-        self.cells = 0
+        self.runs = 0
         # name -> (id, type, summary) as last reported in `vars`.
         self.reported = {}
         self.reads = ReadTracker(self)
@@ -528,8 +530,8 @@ class Kernel:
 
     def run(self, code):
         """Run a cell in the shared namespace. Returns the last expression's value, else None."""
-        self.cells += 1
-        filename = f"{CELL_PREFIX}{self.cells}>"
+        self.runs += 1
+        filename = f"{RUN_PREFIX}{self.runs}>"
         # Register the source so tracebacks can show the failing line.
         linecache.cache[filename] = (len(code), None, code.splitlines(True), filename)
         tree = ast.parse(code, filename, "exec")
@@ -858,7 +860,7 @@ def cell_traceback(exc):
     kernel itself: the runner above the cell, and wrappers such as the
     tracked `open` that sit between user and library frames."""
     tb = exc.__traceback__
-    while tb is not None and not tb.tb_frame.f_code.co_filename.startswith(CELL_PREFIX):
+    while tb is not None and not tb.tb_frame.f_code.co_filename.startswith(RUN_PREFIX):
         tb = tb.tb_next
     if tb is None:  # raised before the cell ran, e.g. a SyntaxError
         return traceback.format_exception_only(type(exc), exc)

@@ -123,6 +123,22 @@ test("a run stops at the first cell that fails, with its traceback", async () =>
   expect((await nbRun(path)).err).toContain("Install the package nb_no_such_module");
 });
 
+test("a traceback names runs, not cells, and shows the source as it was in that run", async () => {
+  const path = notebook("def f():\n    return 1 / 0", "g = f", "g()  # fails");
+  for (const [call, def] of [[3, 1], [6, 4]]) {
+    const { err } = await nbRun(path);
+    expect(err).not.toContain("<cell-");
+    expect(err).toContain(`File "<run-${call}>", line 1, in <module>\n    g()  # fails\n`);
+    expect(err).toContain(`File "<run-${def}>", line 2, in f\n    return 1 / 0\n`);
+    expect(err).toContain("nb: Cell 3 failed");
+  }
+
+  notebook("def f():\n    return 2 / 0\nprint('edited')", "g = f", "g()  # fails");
+  expect(await nbRun(path, "--cell", "1")).toEqual({ code: 0, out: "edited\n", err: "" });
+  const { err } = await nbRun(path, "--cell", "3"); // g is still the f of run 4
+  expect(err).toContain('File "<run-4>", line 2, in f\n    return 1 / 0\n');
+});
+
 test("a kernel that a cell killed is replaced by the next run", async () => {
   const path = notebook("import os\nif os.path.exists('die'): os._exit(3)\nprint('alive')");
   writeFileSync(join(project, "die"), "");

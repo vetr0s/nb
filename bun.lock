@@ -11,6 +11,9 @@
     },
     "packages/cli": {
       "name": "@nb/cli",
+      "dependencies": {
+        "@nb/server": "workspace:*",
+      },
     },
     "packages/format": {
       "name": "@nb/format",

@@ -2,7 +2,10 @@
   "name": "@nb/server",
   "private": true,
   "type": "module",
-  "exports": "./src/server.ts",
+  "exports": {
+    "./serve": "./src/serve.ts",
+    "./state": "./src/state.ts"
+  },
   "scripts": {
     "dev": "bun --watch src/main.ts"
   },

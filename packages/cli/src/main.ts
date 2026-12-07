@@ -1,6 +1,7 @@
 // The `nb` command. Every subcommand talks to the server, starting it if needed;
 // none of them touch kernels, venvs, SQLite or blobs directly.
 import { parseArgs } from "node:util";
+import { serverCommand } from "./server.ts";
 
 const usage = `usage:
   nb                         open web UI for the current folder
@@ -20,9 +21,16 @@ const { values, positionals } = parseArgs({
   strict: false,
 });
 
-const [command] = positionals;
+const [command, action] = positionals;
 if (values.help || command === undefined) {
   console.log(usage);
+} else if (command === "server") {
+  try {
+    process.exitCode = await serverCommand(action);
+  } catch (err) {
+    console.error(`nb: ${(err as Error).message}`);
+    process.exit(1);
+  }
 } else {
   console.error(`nb: unknown command "${command}". Run "nb --help" for the list.\n\n${usage}`);
   process.exit(1);

@@ -1,5 +1,8 @@
 {
   "name": "@nb/cli",
   "private": true,
-  "type": "module"
+  "type": "module",
+  "dependencies": {
+    "@nb/server": "workspace:*"
+  }
 }

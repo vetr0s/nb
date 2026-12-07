@@ -19,10 +19,15 @@ export function stateDir(env: Record<string, string | undefined> = process.env):
 }
 
 export async function writeServerInfo(dir: string, info: ServerInfo): Promise<void> {
+  await writeStateFile(dir, "server.json", `${JSON.stringify(info)}\n`);
+}
+
+/** Write a file in the state folder atomically, readable by the owner only. */
+export async function writeStateFile(dir: string, name: string, text: string): Promise<void> {
   await mkdir(dir, { recursive: true, mode: 0o700 });
-  const path = join(dir, "server.json");
+  const path = join(dir, name);
   const temp = `${path}.${process.pid}.tmp`;
-  await writeFile(temp, `${JSON.stringify(info)}\n`, { mode: 0o600 });
+  await writeFile(temp, text, { mode: 0o600 });
   await chmod(temp, 0o600); // in case the file already existed with a wider mode
   await rename(temp, path);
 }

@@ -290,6 +290,8 @@ class BlobStore:
         digest = hashlib.sha256(data).hexdigest()
         target = os.path.join(self.path, digest)
         if not os.path.exists(target):
+            # `.nb` gets its own step: makedirs applies the mode only to the last folder.
+            os.makedirs(os.path.dirname(self.path), mode=0o700, exist_ok=True)
             os.makedirs(self.path, exist_ok=True)
             # Write a temp file and rename it, so a reader never sees half a blob.
             fd, tmp = tempfile.mkstemp(dir=self.path, prefix=".tmp-")

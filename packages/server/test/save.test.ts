@@ -229,11 +229,14 @@ describe("an outside edit before the client's edit was saved (#89, #95)", () => 
   });
 
   test("a saved cell without a final newline doesn't run when another cell changes", async () => {
-    const { session, path, ran, edit } = await setupFile();
+    const { path, ran, edit } = await setupFile();
     edit("c1", "a = 10");
     const saved = NOTEBOOK.replace("a = 1", "a = 10");
     await fileBecomes(path, saved);
-    session.reload(saved.replace("c = 3", "c = 30"));
+    // Through the file, because calling `reload` here could overtake the end of the save.
+    writeFileSync(path, saved.replace("c = 3", "c = 30"));
+    const deadline = performance.now() + 4000;
+    while (ran.length === 0 && performance.now() < deadline) await Bun.sleep(5);
     expect(ran).toEqual(["c = 30\n"]);
   });
 });

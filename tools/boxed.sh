@@ -18,6 +18,11 @@ for path in tools scripts .claude .github docs/LOOP.md .git .venv node_modules/.
 	locked+="(subpath (string-append (param \"HERE\") \"/$path\"))"
 done
 
+# The loop publishes the output of failed checks.
+for name in $(compgen -e | grep -iE 'token|key|secret|password|auth'); do
+	unset "$name"
+done
+
 # Later rules win, but only among rules for the same operation.
 profile='
 (version 1)

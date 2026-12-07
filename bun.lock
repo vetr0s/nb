@@ -12,6 +12,7 @@
     "packages/cli": {
       "name": "@nb/cli",
       "dependencies": {
+        "@nb/protocol": "workspace:*",
         "@nb/server": "workspace:*",
       },
     },

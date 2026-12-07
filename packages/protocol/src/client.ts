@@ -4,6 +4,8 @@
 // the sender included. Clients render broadcasts and never assume an op worked.
 // A client connects to one notebook: `/ws?project=<absolute folder>&path=<notebook,
 // relative to the project>`. A message that isn't an operation closes the connection.
+// `&headless=1` is for a client that runs the cells itself, as `nb run` does: cells
+// changed by an outside save are re-run only while a client without it is connected.
 import type { DoneMessage, ErrorMessage, OutputData, RunStatus, VarInfo } from "./kernel.ts";
 
 /** Server-assigned id of a cell. Lives in memory only, never in the file. */
@@ -77,7 +79,10 @@ export interface DeleteOp {
   readonly cellId: CellId;
 }
 
-/** Run these cells in the order given. */
+/**
+ * Run these cells in the order given. The sender hears about each of them: a
+ * `runStarted` marked `yours`, or a `rejected` if the run was dropped first.
+ */
 export interface RunOp {
   readonly type: "run";
   readonly cellIds: readonly CellId[];
@@ -88,12 +93,20 @@ export interface InterruptOp {
   readonly type: "interrupt";
 }
 
+/**
+ * Drop the sender's queued runs, and stop the running cell if the sender asked for it.
+ * Re-runs after an outside save are nobody's, so they end too. Other clients' runs go on.
+ */
+export interface CancelOp {
+  readonly type: "cancel";
+}
+
 /** Replace the kernel with a fresh process. In-memory state is lost; outputs stay. */
 export interface RestartOp {
   readonly type: "restart";
 }
 
-export type ClientOp = EditOp | InsertOp | MoveOp | DeleteOp | RunOp | InterruptOp | RestartOp;
+export type ClientOp = EditOp | InsertOp | MoveOp | DeleteOp | RunOp | InterruptOp | CancelOp | RestartOp;
 
 // ── server → clients ─────────────────────────────────────────────────────────
 
@@ -140,6 +153,8 @@ export interface RunStartedBroadcast {
   readonly type: "runStarted";
   readonly cellId: CellId;
   readonly seq: number;
+  /** Only in the copy for the client that asked for this run, and never in a replay. */
+  readonly yours?: true;
 }
 
 export interface OutputBroadcast {
@@ -203,7 +218,10 @@ export interface OpenFailedBroadcast {
   readonly message: string;
 }
 
-/** Sent only to the client whose op the server refused, saying why and what to do. */
+/**
+ * Sent only to the client whose op the server refused, saying why and what to do.
+ * Also when runs it asked for were dropped from the queue: `op` then lists only those cells.
+ */
 export interface RejectedBroadcast {
   readonly type: "rejected";
   readonly op: ClientOp;

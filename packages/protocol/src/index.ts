@@ -25,6 +25,7 @@ export type {
   VarsMessage,
 } from "./kernel.ts";
 export type {
+  CancelOp,
   CellAttr,
   CellDeletedBroadcast,
   CellEditedBroadcast,

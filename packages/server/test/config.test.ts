@@ -2,7 +2,7 @@ import { afterEach, beforeEach, expect, test } from "bun:test";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { readIdleTimeout } from "../src/config.ts";
+import { readDependencies, readIdleTimeout } from "../src/config.ts";
 
 let project: string;
 beforeEach(() => {
@@ -35,6 +35,18 @@ test("a value that isn't a usable number of minutes is refused with what to do",
   }
   pyproject("[tool.nb]\nidle-timeout-minutes = 35791\n");
   expect(await readIdleTimeout(project)).toBe(35791);
+});
+
+test("the dependencies come from [project], and must be a list of strings", async () => {
+  expect(await readDependencies(project)).toEqual([]);
+  pyproject('[project]\nname = "demo"\n');
+  expect(await readDependencies(project)).toEqual([]);
+  pyproject('[project]\ndependencies = [\n  "pandas>=2", # a comment\n  "matplotlib",\n]\n');
+  expect(await readDependencies(project)).toEqual(["pandas>=2", "matplotlib"]);
+  for (const value of ['"pandas"', "[1]", "{ pandas = 2 }"]) {
+    pyproject(`[project]\ndependencies = ${value}\n`);
+    await expect(readDependencies(project)).rejects.toThrow(/dependencies in .*pyproject\.toml must be a list of strings\. Fix it/);
+  }
 });
 
 test("a pyproject.toml that isn't valid TOML is refused with what to do", async () => {

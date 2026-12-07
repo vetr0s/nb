@@ -13,6 +13,92 @@ accept the result before it merges. The loop skips items without a slug.
 The loop adds the bugs it finds here, and builds them before anything else. What it
 finds that is not a bug goes to `IDEAS.md`.
 
+- [ ] `symlinked-prefix-reads` **Library files are reported as data under a symlinked
+  Python.** `ReadTracker.__init__` in kernel/kernel.py builds its ignored folders from
+  `os.path.abspath` of `sys.prefix` and the other prefixes. With Homebrew's Python 3.15
+  the prefix is a symlink (`/opt/homebrew/opt/...`), and library files open under its
+  real path (`/opt/homebrew/Cellar/...`). They end up in `done.reads`, so the server
+  watches them as input files and a Python upgrade can mark cells stale. Ignore both the
+  path as given and the real path of each prefix. deps: none. Accept: A kernel unittest
+  where a prefix is a symlink to the folder that holds a library file: opening the file
+  by its real path and by the symlinked path both leave `done.reads` empty, and a data
+  file outside is still reported.
+  `test_reads_during_an_import_and_inside_python_are_left_out` passes with a Python
+  whose `sys.prefix` is a symlink.
+- [ ] `traceback-cell-names` **Tracebacks name the wrong cell.** `Kernel.run` in
+  kernel/kernel.py names each run's source `<cell-N>`, where N counts the runs of this
+  kernel. `nb run` and `--cell` count code cells. From the second run on, the two
+  differ: the traceback of a 3-cell notebook says `<cell-6>`, then nb says "Cell 3
+  failed". In a longer notebook, `<cell-6>` points at another cell. Name the source
+  `<run-N>` instead, so it can't be read as a cell number. Positions in the notebook
+  change as cells are added and moved, so don't put them in the name. Keep one name per
+  run, so `linecache` still shows the right source for a function defined in an earlier
+  run. Update `CELL_PREFIX`, which `cell_traceback` uses, and the tests that expect
+  `<cell-`. deps: none. Accept: A test runs a notebook with a failing cell twice in one
+  kernel. Neither traceback contains `<cell-`, each still shows the failing source line,
+  and a function defined in an earlier run shows the source of that run after its cell
+  was edited and run again.
+- [ ] `run-end-signals` **nb run ended by SIGTERM or SIGHUP leaves its cell running.**
+  `runCell` in packages/cli/src/run.ts sends `cancel` only on SIGINT. Closing the
+  terminal (SIGHUP) or `kill` (SIGTERM) ends the process without it. On the server, a
+  closed socket only removes the client, so the running cell goes on. An endless cell
+  then blocks every later `nb run` of that notebook, whose ctrl-c can't stop it, as it
+  is another client's run. Handle SIGTERM and SIGHUP like ctrl-c: the first one sends
+  `cancel` and ends the run with exit code 1, and a second one ends the process. After a
+  SIGHUP the terminal may be gone, so a failed write must not keep the process alive or
+  skip the `cancel`. Don't make the server end the runs of every client that leaves, as
+  reloading a tab would then kill its long run. deps: none. Accept: For each of SIGTERM
+  and SIGHUP, a test in packages/cli/test/run.test.ts starts `nb run` on an endless
+  cell, sends the signal once the cell has started, and sees the command exit with code
+  1. A following `nb run --cell N` of another cell then finishes with exit code 0 and
+  still has the variables set before the signal.
+- [ ] `project-imports` **Cells can't import the project's own modules.**
+  packages/server/src/kernel/process.ts starts `python kernel.py`, so Python puts the
+  folder of kernel.py first on `sys.path` and never the project folder. A cell that
+  imports `helper.py` from the project folder fails with ModuleNotFoundError, and nb
+  then offers to install a package of that name. A cell can also import nb's own files
+  from the kernel folder, which is the state folder for the compiled CLI. In
+  kernel/kernel.py, once the kernel's own imports are done, replace that first entry
+  with the absolute path of the starting directory, which is the project folder. Do it
+  before any cell runs, and not through PYTHONPATH, as a project file named like a
+  standard module, such as `queue.py`, must not break the kernel's own imports. Check
+  for standard modules that the kernel would import only later, after the change. If
+  Python was told not to add the script's folder (`PYTHONSAFEPATH`), don't remove
+  another entry. deps: none. Accept: Kernel unittests, with a starting directory other
+  than the kernel's folder: a cell imports a module from the starting directory, the
+  folder of kernel.py is not on `sys.path`, and a kernel started in a directory that
+  holds a `queue.py` and a `json.py` that raise still runs a cell that prints.
+- [ ] `private-temp-file` **Saving a private notebook exposes its text for a moment.**
+  `NotebookFile.write` in packages/server/src/session/file.ts creates the temp file with
+  the default permissions, usually 0644, writes the whole text, and only then copies the
+  notebook's mode with `chmod`. If the folder is open to others, the text of a 0600
+  notebook is readable by other users during every save, and stays so if the server is
+  killed there. Read the notebook's mode before the temp file is created, and create it
+  with permissions no wider than that, e.g. 0600. Set the final mode with `chmod` as
+  now. A notebook that was deleted and is written back still gets the default mode.
+  deps: none. Accept: A test saves a 0600 notebook and shows that the temp file has no
+  permission bits for group or others from its creation until the rename, e.g. by
+  watching the folder during the save of a large text, and that it fails on the old
+  order. Tests also show that a 0600 and a 0644 notebook keep their modes, and that a
+  deleted notebook is written back with the default mode.
+- [ ] `record-failure-crash` **A database error during a run crashes the whole server.**
+  In packages/server/src/session/session.ts, `output`, `finish` and `onKernelExit` write
+  to SQLite from the kernel's message and exit listeners, where nothing catches an
+  error. A failed write, e.g. on a full disk, ends the server, so every open notebook
+  loses its kernel and its variables. Catch the error where an output or the end of a
+  run is recorded. Still broadcast the output and `runFinished`, tell the clients once
+  per run that it was not recorded and what to do, and go on with the queue. After a
+  kernel death, still end the active run and report `dead`. Keep the output index right,
+  so later outputs of the run can be stored. A restart already catches a failed `finish`
+  and reports it in its message: keep that report, and that the kernel is still
+  replaced. `closeStale` ends the unrecorded run in the database later. deps: none.
+  Accept: Session tests with triggers that raise "disk is full", one on `INSERT INTO
+  outputs` and one on `UPDATE runs`. With each, a run's outputs and its `runFinished`
+  still reach the clients, along with a message that says it was not recorded and what
+  to do, and the next queued cell runs. With each, a kernel that dies during a run ends
+  that run with `error` and is reported `dead`. No error leaves the kernel's listeners,
+  and the existing restart tests pass.
+
 ## Phase 0: Scaffold
 
 - [x] **Workspace skeleton.** Bun workspace, five packages, kernel, root tsconfig.
@@ -136,7 +222,7 @@ finds that is not a bug goes to `IDEAS.md`.
 
 - [x] `server-cmd` **`nb server start|stop|status`.** Uses `server.json`; `start` is
   idempotent. deps: session-registry. Accept: manual run plus test of status output.
-- [ ] `nb-run` **`nb run <file> [--cell N]`.** Headless run that prints text outputs and
+- [x] `nb-run` **`nb run <file> [--cell N]`.** Headless run that prints text outputs and
   updates the cache and pins. deps: session-registry. Accept: runs `examples/iris`
   and exits 0.
 - [ ] `nb-add` **`nb add <pkg...>`.** Installs into the project env. deps: environments.
@@ -283,8 +369,6 @@ Every item here adds or updates its scenes in `packages/web/test/scenes.ts`.
 Review notes. The loop handles a note with the item it is tagged with. It sorts the
 `[standalone]` ones into Bugs and `IDEAS.md`. Keep this section last.
 
-- [nb-run] kernel/env.ts:26 `ensureEnv` creates an empty `.venv`, so `examples/iris` can't
-  import pandas. → Decide when the dependencies in `pyproject.toml` are installed.
 - [nb-export] format/src/export.ts:20 No command calls `exportPy`. → Wire `--to py`, expose
   `keepMarkdown`, and pick its default; the brief suggests keeping markdown (#53).
 - [nb-export] kernel.py:249 Text over 256 KiB arrives as a blob, even text/html. → Resolve
@@ -308,18 +392,13 @@ Review notes. The loop handles a note with the item it is tagged with. It sorts 
 - [nb-add] packages/server/src/kernel/env.ts:55 `uv venv` creates an environment without pip, so a project made with uv can't fall back to `.venv/bin/python -m pip` if uv is later missing. → Install with uv when present; otherwise run `python -m ensurepip` first when pip is absent, and test it.
 - [outputs] packages/server/src/server.ts:75 `/api/blobs/<hash>` always answers `application/octet-stream` with `nosniff`, so an `<img src>` that points at an SVG blob won't render. → Fetch the bytes and build an object URL with the mime type from the output message. Keep the endpoint's content type as it is, and cover a blob-backed SVG in a scene.
 - [ws-client] packages/server/src/session/session.ts:379 `edit` carries the whole source with no base version. If a client sends an edit after the server merged an outside edit to the same cell, but before it received that snapshot, the edit silently replaces the outside text and no `conflict` is sent. → Decide how the client and server detect an edit made against an older version (protocol first), and report it as a conflict, with a test.
-- [standalone] packages/server/src/session/file.ts:81 The temp file is created with default permissions and filled before `chmod` copies the notebook's mode. The text of a 0600 notebook is briefly readable by other users on every save, and stays readable if the server crashes there. The order is older than this change, but saves now run on every edit. → Create the temp file as 0600 or set the mode before writing the text, keep the default mode for a new file, and test it.
-- [standalone] packages/server/src/session/session.ts:504 Outside a restart, a failed SQLite write for an output or a run's end (e.g. a full disk) throws out of the kernel's message or exit listener, where nothing catches it. After a crash, `onKernelExit` then never reports `dead`. → Catch it, tell the clients what to do, keep the kernel state right, and test it.
-- [standalone] packages/server/src/session/session.ts `Session.runOf` starts empty, so a notebook reopened after a server restart shows no outputs, though SQLite has them. → Decide whether to show each cell's latest run with the same hash, how two cells with the same source share runs, and what freshness they get (see `restart-freshness`).
 - [restart-freshness] session.ts `Session.stopIdleKernel` also loses the kernel and leaves its
   outputs `fresh`. → Give an idle stop the same freshness as a restart or crash, with a test.
-- [standalone] CLAUDE.md:1 The file is 184 lines, over its own limit of about 170. → Prune stale or code-visible entries from the decisions log.
-- [standalone] packages/server/src/kernel/process.ts `python kernel.py` puts the folder of `kernel.py` first on `sys.path`, and never the project folder. A cell can't import a module that sits next to the notebook, though a script there could. → Replace that entry with the project folder once the kernel's own imports are done, and test it.
-- [standalone] kernel/kernel.py:264 With Homebrew's Python 3.15, `sys.prefix` is a symlink (`/opt/homebrew/opt/...`) and library files open under its real path (`/opt/homebrew/Cellar/...`), so they are reported in `done.reads`. `test_reads_during_an_import_and_inside_python_are_left_out` fails there. → Ignore the real path of each prefix too.
-- [standalone] kernel/kernel.py:220 Every `flush()` sends at once, and `logging.StreamHandler` flushes after each record. A cell that logs 1000 lines still sends 1000 `stream` messages, each stored as its own SQLite row. → Decide whether rapid flushes should be batched too, since the flusher already sends within 50 ms, weighed against losing the last text if the process dies. Test it with `logging`.
 - [ws-client] packages/server/src/session/session.ts:380 If a cell is turned into markdown on disk while its run is still going, a client that joins then gets no `runStarted` for it. It still receives that run's live `output`, `vars` and `runFinished` messages. → Make the client ignore run messages for a markdown cell or for a `seq` it never saw start, and drop a cell's shown output when a snapshot turns it into markdown, with a test.
 - [nb-add] protocol/src/client.ts `InstallOffer` names a package, but no op accepts it. → Add one
   that uses the same installer as `nb add` and reports progress and failure, with a test.
 - [outputs] protocol/src/client.ts `InstallOffer` isn't shown. → Show its message under the error
   with an install button that sends the op from `nb-add`, with a scene.
 - [nb-add] packages/server/src/session/missing.ts:21 A missing standard library module is offered as a package of the same name. On Python 3.12, `import distutils` fails with `No module named 'distutils'`, so the offer says to install `distutils`, but the module now comes from `setuptools`. → Before the offer can install anything, map `distutils` to `setuptools` and make no offer for other standard library names such as `tkinter`, with a test.
+- [test-cleanup] packages/format/test/export.test.ts:108 The exported-iris test starts Python with pandas and matplotlib twice within Bun's default 5 s limit, and times out on a busy machine. → Give it a longer timeout.
+- [nb-add] packages/server/src/kernel/env.ts:65 A new `.venv` gets the newest versions that `pyproject.toml` allows, even if the project has a `uv.lock`. → Decide whether nb should follow an existing lock file, for both `nb add` and new environments.

@@ -18,6 +18,8 @@ interface OpenNotebook {
 
 export class SessionRegistry {
   private readonly notebooks = new Map<string, OpenNotebook>();
+  /** Aborts when the registry closes, to end an install that a starting session waits for. */
+  private readonly closing = new AbortController();
 
   /** The session of a notebook, started if there is none. `path` is relative to the project. */
   async open(projectDir: string, path: string): Promise<Session> {
@@ -40,9 +42,11 @@ export class SessionRegistry {
       if (known.project !== project) {
         throw new Error(`${notebook} is already open in the project ${known.project}. Open it from there.`);
       }
-      return known.session;
+      const session = await known.session;
+      await session.checkFile(); // a run asked for just after a save must run what was saved
+      return session;
     }
-    const session = start(project, notebook);
+    const session = start(project, notebook, this.closing.signal);
     this.notebooks.set(notebook, { project, session });
     session.catch(() => this.notebooks.delete(notebook)); // the next open tries again
     return session;
@@ -50,17 +54,18 @@ export class SessionRegistry {
 
   /** Close every session, those still starting included. */
   async close(): Promise<void> {
+    this.closing.abort();
     const open = [...this.notebooks.values()];
     this.notebooks.clear();
     await Promise.allSettled(open.map(async ({ session }) => (await session).close()));
   }
 }
 
-async function start(project: string, notebook: string): Promise<Session> {
+async function start(project: string, notebook: string, closing: AbortSignal): Promise<Session> {
   const file = new NotebookFile(notebook);
   const text = await file.read().catch(unreadable(notebook));
   const idleTimeoutMinutes = await readIdleTimeout(project);
-  const kernel = await startKernel(project);
+  const kernel = await startKernel(project, closing);
   // No await before the session listens to the kernel: a failed spawn is reported only once.
   try {
     const session = new Session({ path: relative(project, notebook), text, kernel, db: openDb(dbPath(project)), idleTimeoutMinutes });

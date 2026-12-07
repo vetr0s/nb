@@ -21,8 +21,9 @@
 // new kernel (#65). A restart that fails leaves the kernel `dead` and drops them.
 // A run whose start can't be recorded doesn't run: the queue is dropped and the
 // kernel stays `idle`. If an output or the end of a run can't be recorded,
-// clients still get it, with one notice per run in the kernel's message, and the
-// queue goes on. `closeStale` later ends a run whose end is missing in SQLite.
+// clients still get it, with one notice per run in the kernel's message and again
+// in `runFinished`, so the end is recorded before that is sent. The queue goes on.
+// `closeStale` later ends a run whose end is missing in SQLite.
 // Whatever drops a queued run, the client that asked for it is told, so `nb run`
 // never waits for a run that won't come.
 //
@@ -628,7 +629,6 @@ export class Session {
   /** End the active run and start the next one. */
   private end(run: StartedRun, status: RunStatus, reads: readonly string[]): void {
     this.finish(run, status, reads);
-    this.recordEnd(run, status);
     this.pump();
   }
 
@@ -660,13 +660,11 @@ export class Session {
     }
   }
 
-  private recordEnd(run: StartedRun, status: RunStatus): void {
-    this.record(run, () => this.runs.finish(run.seq, status, this.now() - run.startedAt));
-  }
-
+  /** Record the end of a run, then tell the clients. A replay of `finished` leaves `unrecorded` out. */
   private reportFinished(run: StartedRun, status: RunStatus, reads: readonly string[]): void {
+    this.record(run, () => this.runs.finish(run.seq, status, this.now() - run.startedAt));
     run.finished = { type: "runFinished", cellId: run.cellId, seq: run.seq, status, reads };
-    this.broadcast(run.finished);
+    this.broadcast(run.unrecorded === undefined ? run.finished : { ...run.finished, unrecorded: run.unrecorded });
   }
 
   private finish(run: StartedRun, status: RunStatus, reads: readonly string[]): void {
@@ -688,10 +686,7 @@ export class Session {
     this.dropVars();
     this.setKernelState("starting");
     const run = this.active;
-    if (run !== null) {
-      this.finish(run, "interrupted", []); // its done will never come
-      this.recordEnd(run, "interrupted");
-    }
+    if (run !== null) this.finish(run, "interrupted", []); // its done will never come
     const failure = await this.kernel
       .restart()
       .catch((err: Error) => `The kernel restart failed: ${sentence(err)} Fix this, then restart the kernel.`);
@@ -719,7 +714,6 @@ export class Session {
         evalue: error ?? `The kernel stopped (${signal ?? `exit code ${code}`}) while this cell ran.`,
         traceback: [],
       });
-      this.recordEnd(run, "error");
       this.active = null;
       this.reportFinished(run, "error", []);
     }

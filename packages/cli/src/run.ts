@@ -1,6 +1,7 @@
 // `nb run <file> [--cell N]`: run a notebook's code cells in its live kernel and
 // print their text outputs. This is one more client of the notebook's session, so
-// the runs are recorded, and open browser tabs show them.
+// the runs are recorded, and open browser tabs show them. If a run could not be fully
+// recorded, a notice on stderr names the cell. The exit code and the cells after it don't change.
 //
 // Cells are requested one at a time. A cell that fails then stops the run, and if
 // this process is killed, the server runs no more than the cell it was asked for.
@@ -42,7 +43,7 @@ export async function runCommand(file: string, cell: string | undefined): Promis
     const signals: NodeJS.Signals[] = ["SIGINT", "SIGTERM"];
     if (!ignoresHangup()) signals.push("SIGHUP");
     for (const { id, number } of chooseCells(snapshot.cells, cell)) {
-      const status = await runCell(session, id, signals);
+      const status = await runCell(session, id, number, signals);
       if (status === "ok") continue;
       console.error(`nb: Cell ${number} ${status === "error" ? "failed. Fix it, then run it again" : "was interrupted"}. No cell after it was run.`);
       return 1;
@@ -84,7 +85,7 @@ function ignoresHangup(): boolean {
 }
 
 /** Run one cell and print its outputs. The first of `signals` interrupts it, and the next ends this process. */
-async function runCell(session: Connection, cellId: CellId, signals: readonly NodeJS.Signals[]): Promise<RunStatus> {
+async function runCell(session: Connection, cellId: CellId, number: number, signals: readonly NodeJS.Signals[]): Promise<RunStatus> {
   let interrupted = false;
   const stopListening = (): void => signals.forEach((signal) => process.off(signal, interrupt));
   const interrupt = (): void => {
@@ -110,6 +111,8 @@ async function runCell(session: Connection, cellId: CellId, signals: readonly No
         }
       }
       if (message.type === "runFinished" && message.seq === seq) {
+        // A closed stderr is ignored here, as the exit code tells how the cell ended.
+        if (message.unrecorded !== undefined) await write(process.stderr, `nb: Cell ${number}: ${message.unrecorded}\n`).catch(() => {});
         if (printError !== undefined) throw printError;
         // The cell can have ended just before the interrupt, or have caught it.
         return interrupted ? "interrupted" : message.status;

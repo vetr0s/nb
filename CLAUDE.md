@@ -158,7 +158,9 @@ before adding one. Entries are from 2026-12-06 unless dated.
   error never stops a restart, so a cell that filled the disk can still be killed. Nor does it
   end a run that has started (2026-12-07): clients are told once per run, in the `kernel` message.
   The `idle` or `dead` that the run ends in repeats it; a later run, restart, stop or crash replaces
-  it. After one failed write, a run's later ones don't wait 5 s for a lock: that blocks all notebooks.
+  it. `runFinished.unrecorded` has it too, for `nb run`, which stops reading there. A replay leaves
+  it out, as a joining client gets the `kernel` message.
+  After one failed write, a run's later ones don't wait 5 s for a lock: that blocks all notebooks.
 - Cells import from the project folder. The kernel sets that once its own modules are loaded,
   not through PYTHONPATH, so a project's `queue.py` can't break it (2026-12-07). Under
   PYTHONSAFEPATH `sys.path` stays as it is, as that asks Python not to add such a folder.
@@ -199,8 +201,10 @@ before adding one. Entries are from 2026-12-06 unless dated.
   `NB_PORT`. Only `bun run dev` allows Vite's origin. The compiled CLI copies `kernel.py` to the state folder
   (#67) and ignores `.env` and `bunfig.toml`, as the server is shared by all projects.
 - `nb run` uses the live kernel, as a fresh one is `nb check`'s job, and stops at the first
-  cell that fails. `--cell N` runs only that cell, counting code cells from 1 as the wireframes
-  do. The project is the nearest folder up with a `pyproject.toml` or `.nb/nb.db`, else the
+  cell that fails. If one succeeded but was not fully recorded, it prints a notice on stderr, goes on
+  and exits 0 (2026-12-07): the cell's outputs were printed and the kernel holds its variables.
+  `--cell N` runs only that cell, counting code cells from 1 as the wireframes do.
+  The project is the nearest folder up with a `pyproject.toml` or `.nb/nb.db`, else the
   notebook's. It writes no pins itself: the session will, for every client (`pins`).
 - **Loop:** it runs on the owner's Mac and merges its own PRs, gated by a fresh reviewer
   and CI. The script owns git and GitHub and agents only edit files, so nothing written

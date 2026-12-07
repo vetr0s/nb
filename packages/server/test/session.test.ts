@@ -207,7 +207,7 @@ describe("Session with two clients", () => {
     await started;
     const ended = a.next(finished("c1"));
     session.apply(a, { type: "restart" });
-    expect(await ended).toMatchObject({ status: "interrupted" });
+    expect(await ended).toEqual({ type: "runFinished", cellId: "c1", seq: 1, status: "interrupted", reads: [] });
     session.apply(a, { type: "run", cellIds: ["c2"] }); // during the restart
     const out = await a.next((m) => m.type === "output" && m.cellId === "c2");
     expect(out).toMatchObject({ output: { kind: "stream", text: "fresh False\n" } });
@@ -285,7 +285,14 @@ describe("Session with two clients", () => {
     await Bun.sleep(50); // a second idle would show
     expect(a.got).toEqual([
       { type: "kernel", state: "starting" },
-      { type: "runFinished", cellId: "c1", seq: 1, status: "interrupted", reads: [] },
+      {
+        type: "runFinished",
+        cellId: "c1",
+        seq: 1,
+        status: "interrupted",
+        reads: [],
+        unrecorded: "The end of the stopped cell's run could not be recorded: disk is full. Fix this before you run cells.",
+      },
       { type: "kernel", state: "idle", message: expect.stringMatching(/was restarted.*disk is full\. Fix this/) },
     ]);
     db.run("DROP TRIGGER full");
@@ -515,7 +522,7 @@ json.loads = load_slowly`;
     const { session, a, b } = setup("# %%\nimport os\nos._exit(3)\n");
     const ended = b.next(finished("c1"));
     session.apply(a, { type: "run", cellIds: ["c1"] });
-    expect(await ended).toMatchObject({ status: "error" });
+    expect(await ended).toEqual({ type: "runFinished", cellId: "c1", seq: 1, status: "error", reads: [] });
     expect(b.got).toContainEqual(expect.objectContaining({ type: "kernel", state: "dead" }));
     expect(b.got).toContainEqual(expect.objectContaining({ type: "output", output: expect.objectContaining({ ename: "KernelDied" }) }));
     a.clear();
@@ -542,8 +549,8 @@ json.loads = load_slowly`;
         const outputs = client.got.flatMap((m) => (m.type === "output" ? [m.output] : []));
         expect(outputs.map((o) => (o.kind === "stream" ? o.text : o.kind === "result" ? o.data[0]?.text : o)).join("")).toBe("one\n'two'three\n4");
         expect(client.got.filter((m) => m.type === "runFinished")).toEqual([
-          { type: "runFinished", cellId: "c1", seq: 1, status: "ok", reads: [] },
-          { type: "runFinished", cellId: "c2", seq: 2, status: "ok", reads: [] },
+          { type: "runFinished", cellId: "c1", seq: 1, status: "ok", reads: [], unrecorded: NOT_RECORDED },
+          { type: "runFinished", cellId: "c2", seq: 2, status: "ok", reads: [], unrecorded: NOT_RECORDED },
         ]);
         expect(client.got.filter((m) => m.type === "kernel")).toEqual([
           { type: "kernel", state: "busy" },
@@ -556,6 +563,7 @@ json.loads = load_slowly`;
       const recorded = a.next(kernelIs("idle"));
       session.apply(a, { type: "run", cellIds: ["c1"] });
       expect(await recorded).toEqual({ type: "kernel", state: "idle" });
+      expect(a.got).toContainEqual({ type: "runFinished", cellId: "c1", seq: 3, status: "ok", reads: [] });
       expect(db.query("SELECT status FROM runs WHERE seq = 3").get()).toEqual({ status: "ok" });
     });
 
@@ -566,7 +574,7 @@ json.loads = load_slowly`;
       session.apply(a, { type: "run", cellIds: ["c1"] });
       expect(await dead).toMatchObject({ message: expect.stringMatching(/stopped unexpectedly.*Restart the kernel.*not fully recorded: disk is full\. Fix this/) });
       expect(b.got).toContainEqual(expect.objectContaining({ type: "output", output: expect.objectContaining({ ename: "KernelDied" }) }));
-      expect(b.got).toContainEqual({ type: "runFinished", cellId: "c1", seq: 1, status: "error", reads: [] });
+      expect(b.got).toContainEqual({ type: "runFinished", cellId: "c1", seq: 1, status: "error", reads: [], unrecorded: NOT_RECORDED });
       const idle = a.next(kernelIs("idle"));
       session.apply(a, { type: "restart" });
       await idle;
@@ -589,6 +597,7 @@ json.loads = load_slowly`;
       state: "idle",
       message: `The kernel was restarted, so variables and imports from earlier runs are gone. ${NOT_RECORDED}`,
     });
+    expect(a.got).toContainEqual({ type: "runFinished", cellId: "c1", seq: 1, status: "interrupted", reads: [], unrecorded: NOT_RECORDED });
   });
 
   test("close stops the kernel, stops listening to it and drops the clients (#80)", async () => {

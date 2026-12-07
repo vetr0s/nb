@@ -232,6 +232,39 @@ describe("Session with two clients", () => {
     expect(a.got).toEqual([expect.objectContaining({ type: "rejected", message: expect.stringContaining("Restart it") })]);
   });
 
+  test("close stops the kernel, stops listening to it and drops the clients (#80)", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "nb-close-"));
+    cleanups.push(() => rmSync(dir, { recursive: true, force: true }));
+    const db = openDb(join(dir, "nb.db"));
+    const { session, a, kernel } = setup("# %%\nimport time\nwhile True:\n    print('tick')\n    time.sleep(0.01)\n\n# %%\ny = 1\n", db);
+    const started = a.next((m) => m.type === "output");
+    session.apply(a, { type: "run", cellIds: ["c1", "c2"] });
+    await started;
+    let after = 0; // the kernel keeps printing until it is killed
+    const closed = session.close();
+    kernel.onMessage(() => (after += 1));
+    a.clear();
+    const stored = db.query("SELECT count(*) AS n FROM outputs").get();
+    await closed;
+    expect(after).toBeGreaterThan(0);
+    expect(a.got).toEqual([]);
+    expect(() => process.kill(kernel.pid ?? 0, 0)).toThrow();
+    const reopened = openDb(join(dir, "nb.db"));
+    expect(reopened.query("SELECT count(*) AS n FROM outputs").get()).toEqual(stored);
+    expect(reopened.query("SELECT status FROM runs").all()).toEqual([{ status: "interrupted" }]);
+    reopened.close();
+  });
+
+  test("a restart in progress when the session closes leaves no kernel and runs nothing", async () => {
+    const { session, a, kernel } = setup();
+    session.apply(a, { type: "restart" });
+    session.apply(a, { type: "run", cellIds: ["c1"] }); // waits for the new kernel
+    a.clear();
+    await session.close();
+    expect(a.got).toEqual([]);
+    expect(() => process.kill(kernel.pid ?? 0, 0)).toThrow();
+  });
+
   test("runs left 'running' by an earlier server are closed when the notebook opens (#71)", () => {
     const db = openDb(":memory:");
     db.run("INSERT INTO runs (notebook, cell_hash, started_at, status) VALUES ('demo.nb.py', 'h', 1, 'running')");

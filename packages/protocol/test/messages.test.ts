@@ -127,6 +127,7 @@ const broadcasts: Samples<ServerBroadcast> = {
     { type: "kernel", state: "busy" },
     { type: "kernel", state: "stopped", message: "Kernel stopped after 30 min idle; in-memory state was lost. Re-run cells to rebuild it." },
   ],
+  openFailed: [{ type: "openFailed", message: "/p/a.nb.py could not be read. Check that the file exists, then open it again." }],
   rejected: [
     { type: "rejected", op: { type: "edit", cellId: "gone", source: "" }, message: "That cell was deleted by another client. Reload to see the current notebook." },
   ],

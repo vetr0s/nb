@@ -62,6 +62,7 @@ export interface SessionKernel {
   onExit(listener: (code: number | null, signal: NodeJS.Signals | null, error?: string) => void): () => void;
   interrupt(): void;
   restart(): Promise<void>;
+  shutdown(): Promise<void>;
 }
 
 export interface SessionOptions {
@@ -69,6 +70,7 @@ export interface SessionOptions {
   readonly path: string;
   /** The notebook file's text. */
   readonly text: string;
+  /** The session owns the kernel and this database connection: `close` ends both. */
   readonly kernel: SessionKernel;
   readonly db: Database;
   readonly now?: () => number;
@@ -110,6 +112,9 @@ export function cellHash(cell: Pick<Cell, "kind" | "source" | "attrs">): string 
 export class Session {
   readonly path: string;
   private readonly kernel: SessionKernel;
+  /** Undo the kernel subscriptions. */
+  private readonly unsubscribe: readonly (() => void)[];
+  private readonly db: Database;
   private readonly runs: RunStore;
   private readonly now: () => number;
   private eol: Eol;
@@ -137,14 +142,27 @@ export class Session {
   constructor(options: SessionOptions) {
     this.path = options.path;
     this.kernel = options.kernel;
+    this.db = options.db;
     this.runs = new RunStore(options.db);
     this.now = options.now ?? Date.now;
     const parsed = parse(options.text);
     this.eol = parsed.eol;
     this.cells = parsed.cells.map((cell) => ({ id: this.newId(), cell }));
     this.runs.closeStale(this.path);
-    this.kernel.onMessage((message) => this.onKernelMessage(message));
-    this.kernel.onExit((code, signal, error) => this.onKernelExit(code, signal, error));
+    this.unsubscribe = [
+      this.kernel.onMessage((message) => this.onKernelMessage(message)),
+      this.kernel.onExit((code, signal, error) => this.onKernelExit(code, signal, error)),
+    ];
+  }
+
+  /** End the session: drop the clients and queued runs, and stop the watches and the kernel. */
+  async close(): Promise<void> {
+    this.clients.clear();
+    this.queue.length = 0;
+    this.stopWatching();
+    for (const off of this.unsubscribe) off();
+    this.runs.closeStale(this.path); // the run the shutdown cut short
+    this.db.close();
   }
 
   /** The notebook as it should be saved. */

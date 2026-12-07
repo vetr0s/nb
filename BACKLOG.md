@@ -93,7 +93,7 @@ means a planner writes `specs/<slug>.md` first. The loop skips items without a s
   `NB_BLOB_DIR` set to the project's absolute `.nb/blobs`. deps: none.
   Accept: test with uv mocked out, and a test that a blob the kernel writes is
   served by hash (#57).
-- [ ] `session-registry` **Session registry and WebSocket.** Map a notebook path to its
+- [x] `session-registry` **Session registry and WebSocket.** Map a notebook path to its
   one session and connect the WS endpoint to `join`/`apply`; a second `Session` for a
   path would close the first one's live runs. Add `Session.close()`. deps: environments.
   Accept: test that opening a notebook twice over WS reuses the session (#79).
@@ -263,10 +263,9 @@ Every item here adds or updates its scenes in `packages/web/test/scenes.ts`.
 Review notes. The loop handles a note with the item it is tagged with. `[standalone]`
 notes wait for the owner to turn them into items. Keep this section last.
 
-- [session-registry] session.ts:130 Nothing in `src` calls `Session.follow()`. → When the
-  registry creates a session, open a `NotebookFile`, `read()` it, then `follow` it (#97).
-- [session-registry] session.ts:108 The session never unsubscribes from kernel events. →
-  `Session.close()` unsubscribes, shuts the kernel down and drops clients (#80).
+- [save-safety] session.ts:257 Nothing in `src` calls `NotebookFile.save()`, so client edits
+  never reach the file. → Save after edits once the conflict check exists, and before
+  `Session.close()` ends.
 - [save-safety] session.ts:164 `Session.reload` replaces the whole document, so a client
   edit not yet saved is lost when an outside edit arrives. → Handle it here (#95).
 - [replay-sqlite] session.ts:157 A cell edited on disk or turned into markdown keeps its old

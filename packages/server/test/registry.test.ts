@@ -1,0 +1,210 @@
+import { afterEach, beforeEach, expect, test } from "bun:test";
+import { chmodSync, mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import type { ServerBroadcast } from "@nb/protocol";
+import { dbPath, openDb } from "../src/db/db.ts";
+import { createServer } from "../src/server.ts";
+import { SessionRegistry } from "../src/session/registry.ts";
+import { FakeClient } from "./fixtures/fake-client.ts";
+
+const python = Bun.which(process.env.NB_TEST_PYTHON ?? "python3");
+const NOTEBOOK = "# %%\nx = 1\n\n# %%\nprint(x)\n";
+
+let root: string;
+let project: string;
+let sessions: SessionRegistry;
+let server: ReturnType<typeof createServer>;
+
+beforeEach(() => {
+  root = realpathSync(mkdtempSync(join(tmpdir(), "nb-registry-")));
+  project = join(root, "project");
+  makeProject(project);
+  writeFileSync(join(project, "demo.nb.py"), NOTEBOOK);
+  sessions = new SessionRegistry();
+  server = createServer({ port: 0, token: "secret", sessions });
+});
+
+afterEach(async () => {
+  await server.stop(true);
+  await sessions.close();
+  rmSync(root, { recursive: true, force: true });
+});
+
+/** A project whose .venv is the test Python, so nothing has to be created. */
+function makeProject(dir: string): void {
+  mkdirSync(join(dir, ".venv", "bin"), { recursive: true });
+  writeFileSync(join(dir, ".venv", "bin", "python"), `#!/bin/sh\nexec '${python}' "$@"\n`, { mode: 0o755 });
+}
+
+/** A client on a real WebSocket. */
+class WsClient extends FakeClient {
+  readonly ws: WebSocket;
+  readonly opened: Promise<void>;
+  readonly closed: Promise<CloseEvent>;
+
+  constructor(path: string, projectDir = project) {
+    super();
+    const url = new URL(`/ws?${new URLSearchParams({ project: projectDir, path })}`, server.url);
+    this.ws = new WebSocket(url.href.replace(/^http/, "ws"), { headers: { authorization: "Bearer secret" } } as unknown as string[]);
+    this.ws.onmessage = (event) => this.send(JSON.parse(String(event.data)) as ServerBroadcast);
+    this.opened = new Promise((resolve) => (this.ws.onopen = () => resolve()));
+    this.closed = new Promise((resolve) => (this.ws.onclose = resolve));
+  }
+
+  op(op: unknown): void {
+    this.ws.send(JSON.stringify(op));
+  }
+
+  /** The first message that matches, already received or not. */
+  async see(match: (m: ServerBroadcast) => boolean): Promise<ServerBroadcast> {
+    return this.got.find(match) ?? this.next(match);
+  }
+}
+
+const snapshot = (m: ServerBroadcast): boolean => m.type === "snapshot";
+const kernel = (m: ServerBroadcast): boolean => m.type === "kernel";
+const finished = (m: ServerBroadcast): boolean => m.type === "runFinished";
+
+test("opening a notebook twice over WS reuses the session, and its live run goes on (#79)", async () => {
+  writeFileSync(join(project, "demo.nb.py"), "# %%\nimport time\nprint('go')\nwhile True: time.sleep(0.01)\n");
+  symlinkSync("demo.nb.py", join(project, "link.nb.py"));
+  const a = new WsClient("demo.nb.py");
+  await a.see(snapshot);
+  a.op({ type: "run", cellIds: ["c1"] });
+  await a.see((m) => m.type === "output");
+
+  const b = new WsClient("./link.nb.py"); // the same file under another name
+  expect(await b.see((m) => m.type === "runStarted")).toEqual({ type: "runStarted", cellId: "c1", seq: 1 });
+  expect(b.got[0]).toEqual(a.got[0] as ServerBroadcast);
+  const db = openDb(dbPath(project));
+  expect(db.query("SELECT seq, notebook, status FROM runs").all()).toEqual([{ seq: 1, notebook: "demo.nb.py", status: "running" }]);
+  db.close();
+
+  b.op({ type: "interrupt" });
+  expect(await a.see(finished)).toMatchObject({ seq: 1, status: "interrupted" });
+  expect(await b.see(finished)).toMatchObject({ seq: 1, status: "interrupted" });
+});
+
+test("two clients that open a notebook at the same moment share one session", async () => {
+  const [a, b] = [new WsClient("demo.nb.py"), new WsClient("demo.nb.py")];
+  await Promise.all([a.see(snapshot), b.see(snapshot)]);
+  a.op({ type: "edit", cellId: "c1", source: "x = 2\n" });
+  expect(await b.see((m) => m.type === "cellEdited")).toEqual({ type: "cellEdited", cellId: "c1", source: "x = 2\n" });
+});
+
+test("operations sent while the notebook is still opening are applied in order", async () => {
+  const client = new WsClient("demo.nb.py");
+  await client.opened;
+  client.op({ type: "edit", cellId: "c1", source: "x = 7\n" });
+  client.op({ type: "run", cellIds: ["c1", "c2"] });
+  expect(await client.see((m) => m.type === "output")).toMatchObject({ output: { text: "7" } });
+  expect(client.got[0]?.type).toBe("snapshot");
+});
+
+test("the session and its kernel outlive the client", async () => {
+  const first = new WsClient("demo.nb.py");
+  await first.see(snapshot);
+  first.op({ type: "run", cellIds: ["c1"] });
+  await first.see(finished);
+  first.ws.close();
+  await first.closed;
+
+  const second = new WsClient("demo.nb.py");
+  await second.see(snapshot);
+  second.op({ type: "run", cellIds: ["c2"] });
+  expect(await second.see((m) => m.type === "output")).toMatchObject({ output: { text: "1" } });
+});
+
+test("a change another program makes to the file reaches the clients (#97)", async () => {
+  const client = new WsClient("demo.nb.py");
+  await client.see(kernel);
+  client.clear();
+  writeFileSync(join(project, "demo.nb.py"), NOTEBOOK.replace("x = 1", "x = 5"));
+  expect(await client.see(snapshot)).toMatchObject({ cells: [{ id: "c1", source: "x = 5\n" }, { id: "c2" }] });
+});
+
+test("a notebook that can't be opened says why and closes, and opens once the cause is fixed", async () => {
+  const outside = join(root, "outside.nb.py");
+  writeFileSync(outside, NOTEBOOK);
+  symlinkSync(outside, join(project, "out.nb.py"));
+  const cases: [client: WsClient, message: string][] = [
+    [new WsClient("new.nb.py"), "Check that the file exists"],
+    [new WsClient("../outside.nb.py"), "is not inside the project"],
+    [new WsClient("out.nb.py"), "is not inside the project"],
+    [new WsClient("demo.nb.py", "project"), "absolute path"],
+    [new WsClient(""), "absolute path"],
+  ];
+  for (const [client, message] of cases) {
+    await client.closed;
+    expect(client.got).toEqual([{ type: "openFailed", message: expect.stringContaining(message) }]);
+  }
+  writeFileSync(join(project, "new.nb.py"), NOTEBOOK);
+  expect(await new WsClient("new.nb.py").see(snapshot)).toMatchObject({ path: "new.nb.py" });
+});
+
+test("a failed start is retried by the next open", async () => {
+  const bin = join(project, ".venv", "bin");
+  rmSync(bin, { recursive: true });
+  const broken = new WsClient("demo.nb.py");
+  await broken.closed;
+  expect(broken.got).toEqual([{ type: "openFailed", message: expect.stringContaining("has no working Python") }]);
+  makeProject(project);
+  expect(await new WsClient("demo.nb.py").see(snapshot)).toMatchObject({ path: "demo.nb.py" });
+});
+
+test("a notebook open in one project is refused in another that also contains it", async () => {
+  const inner = join(project, "inner");
+  makeProject(inner);
+  writeFileSync(join(inner, "a.nb.py"), NOTEBOOK);
+  await new WsClient("inner/a.nb.py").see(snapshot);
+  const other = new WsClient("a.nb.py", inner);
+  await other.closed;
+  expect(other.got).toEqual([{ type: "openFailed", message: expect.stringContaining(`already open in the project ${project}.`) }]);
+});
+
+test("a kernel that can't start is reported, though it fails while the notebook opens", async () => {
+  chmodSync(join(project, ".venv", "bin", "python"), 0o644);
+  const client = new WsClient("demo.nb.py");
+  expect(await client.see((m) => m.type === "kernel" && m.state === "dead")).toMatchObject({
+    message: expect.stringContaining("could not start"),
+  });
+});
+
+test("a message that isn't an operation closes that connection and changes nothing", async () => {
+  const other = new WsClient("demo.nb.py");
+  await other.see(kernel);
+  other.clear();
+  const bad = [
+    "{",
+    "null",
+    "[]",
+    '{"type":"bogus"}',
+    '{"type":"edit","cellId":"c1"}',
+    '{"type":"insert","after":null,"kind":"raw","source":""}',
+    '{"type":"move","cellId":"c1"}',
+    '{"type":"delete"}',
+    '{"type":"run","cellIds":"c1"}',
+    '{"type":"run","cellIds":[1]}',
+  ];
+  for (const message of bad) {
+    const client = new WsClient("demo.nb.py");
+    await client.see(kernel);
+    client.ws.send(message);
+    const { code, reason } = await client.closed;
+    expect({ message, code, reason }).toEqual({ message, code: 1008, reason: expect.stringContaining("reconnect") });
+  }
+  expect(other.got).toEqual([]);
+});
+
+test("closing the registry stops the kernels, even one busy with a cell", async () => {
+  writeFileSync(join(project, "demo.nb.py"), "# %%\nimport os\nprint(os.getpid())\nwhile True: pass\n");
+  const client = new WsClient("demo.nb.py");
+  await client.see(snapshot);
+  client.op({ type: "run", cellIds: ["c1"] });
+  const out = await client.see((m) => m.type === "output");
+  const pid = out.type === "output" && out.output.kind === "stream" ? Number(out.output.text) : NaN;
+  expect(process.kill(pid, 0)).toBe(true);
+  await sessions.close();
+  expect(() => process.kill(pid, 0)).toThrow();
+});

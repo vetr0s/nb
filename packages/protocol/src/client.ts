@@ -2,6 +2,8 @@
 // session's WebSocket, tagged by `type`. Clients send operations; the server
 // applies them (last edit wins), then broadcasts the result to every client,
 // the sender included. Clients render broadcasts and never assume an op worked.
+// A client connects to one notebook: `/ws?project=<absolute folder>&path=<notebook,
+// relative to the project>`. A message that isn't an operation closes the connection.
 import type { DoneMessage, ErrorMessage, OutputData, RunStatus, VarInfo } from "./kernel.ts";
 
 /** Server-assigned id of a cell. Lives in memory only, never in the file. */
@@ -163,6 +165,12 @@ export interface KernelBroadcast {
   readonly message?: string;
 }
 
+/** Sent instead of a snapshot when the notebook can't be opened; the connection then closes. */
+export interface OpenFailedBroadcast {
+  readonly type: "openFailed";
+  readonly message: string;
+}
+
 /** Sent only to the client whose op the server refused, saying why and what to do. */
 export interface RejectedBroadcast {
   readonly type: "rejected";
@@ -182,4 +190,5 @@ export type ServerBroadcast =
   | VarsBroadcast
   | FreshnessBroadcast
   | KernelBroadcast
+  | OpenFailedBroadcast
   | RejectedBroadcast;

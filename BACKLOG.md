@@ -179,7 +179,7 @@ finds that is not a bug goes to `IDEAS.md`.
   as packages/server/test/fixtures/on-sync.ts does if needed. The save then returns
   true, the new text is in the file, a 0640 notebook ends as 0600, and a 0644 one stays
   0644. The existing permission tests pass.
-- [ ] `run-unrecorded-notice` **nb run doesn't say that a run was not recorded.** When a
+- [x] `run-unrecorded-notice` **nb run doesn't say that a run was not recorded.** When a
   write to SQLite fails during a run, `record` in packages/server/src/session/session.ts
   tells the clients in a `kernel` message. `runCell` in packages/cli/src/run.ts ignores
   `kernel` messages, so `nb run` prints the outputs, writes nothing to stderr and exits
@@ -261,6 +261,34 @@ finds that is not a bug goes to `IDEAS.md`.
   server is stopped and started again, `nb run` exits 0 and the run is in the new
   `.nb/nb.db`. These tests fail on the old code. The existing tests for "disk is full"
   and for `:memory:` databases pass.
+- [ ] `run-notice-own-line` **nb run glues its own messages to a cell's unfinished
+  line.** `print` in packages/cli/src/run.ts writes a cell's stream text as it is, and
+  nothing remembers whether that text ended in a newline. nb's own stderr lines that
+  follow are then glued to it. `sys.stderr.write('warn')` followed by the not-recorded
+  notice in `runCell` gives `warnnb: Cell 1: The cell's run was not fully recorded…`, so
+  a search for `^nb: ` misses it. `print('50%', end='')` does the same where stdout and
+  stderr go to one place, such as a terminal. The line `nb: Cell N was interrupted…` in
+  `runCommand` has the same fault when a cell catches the interrupt and ends without a
+  newline. So does the `nb: ` error line in packages/cli/src/main.ts when the server
+  stops during a run. Remember for stdout and for stderr whether the last text written
+  ended in a newline. If either did not, write one newline to stderr before nb's own
+  next line, and then treat both as ended. Keep this across cells, as an earlier cell
+  can leave the line open. Cover all three places. Don't change the cell's own text, add
+  nothing to stdout, and add no newline when nb prints no line of its own. A newline or
+  notice that can't be written must not change the exit code, as now. The pipe test 'a
+  notice' in packages/cli/test/run.test.ts prints 65,536 characters without a newline
+  and counts the bytes, so its expected length grows by one. deps run-unrecorded-notice.
+  deps: none. Accept: Tests in packages/cli/test/run.test.ts. With the `UPDATE ON runs`
+  trigger, a cell that runs `sys.stderr.write('warn')` gives exactly `warn\n` and then
+  the notice on stderr, and exits 0. With the same trigger and stdout and stderr in one
+  pipe, `print('50%', end='')` gives `50%\n` and then the notice. A cell that catches
+  KeyboardInterrupt and writes `saved` to stderr without a newline gives `saved\n` and
+  then `nb: Cell 1 was interrupted. No cell after it was run.\n` after SIGINT, and exits
+  1. When the server stops during a run whose cell has written `warn` to stderr without
+  a newline, the `nb: ` error starts on its own line. Without a trigger, `print('50%',
+  end='')` gives exactly `50%` on stdout and nothing on stderr. Text that ends in a
+  newline gets no blank line after it. The other tests in the file pass, with the 'a
+  notice' length raised by one.
 
 ## Phase 0: Scaffold
 
@@ -570,3 +598,4 @@ Review notes. The loop handles a note with the item it is tagged with. It sorts 
 - [file-history] packages/server/src/db/db.ts:26 `.nb` is created 0755 and `nb.db` 0644 under umask 022 (checked by calling `openDb`). Outputs of a 0600 notebook are already stored there. Once `file_history.content` is filled, its full text will be readable by other users too, which undoes this fix. → Create `.nb` as 0700 before storing notebook text, decide what to do with existing `.nb` folders, and test the mode.
 - [mode-line] packages/server/src/session/session.ts:618 The notice says "The cell's run" without naming the cell, and the next queued run clears it. With a really full database, c1 lost an output, c2 was recorded, and the final `idle` had no message. → When showing kernel messages, keep an unrecorded-run notice visible after later runs start and show which cell it is about. If that needs a cell id or a separate message, change the protocol first.
 - [mode-line] packages/server/src/session/session.ts:567 The notice is cleared when the next queued cell starts, and its text doesn't name the cell. I queued c1 and c2 with only c1's output failing: the notice was gone within 1 ms, and the last message was a plain `idle`. A mode line that shows only the latest kernel message would never visibly show it. → Keep the notice visible until it is dismissed or that cell is recorded, and say which cell it is about. Add a scene with a queue where only the first cell fails.
+- [mode-line] packages/protocol/src/client.ts:174 `runFinished.unrecorded` now says which cell's run was not fully recorded, but a replay leaves it out, so a reloaded page loses it once a later run replaces the `kernel` message. → Use this field for the per-cell notice, and decide whether the replay should carry it.

@@ -1,6 +1,9 @@
 import ast
+import collections
+import itertools
 import json
 import os
+import re
 import signal
 import socket
 import hashlib
@@ -36,6 +39,7 @@ class KernelTest(unittest.TestCase):
             [sys.executable, str(KERNEL)],
             pass_fds=(3,),
             preexec_fn=lambda: os.dup2(theirs.fileno(), 3),
+            stdin=subprocess.PIPE,  # never written to: a read of it blocks, as at a terminal
             stdout=subprocess.PIPE,
             env={**os.environ, "NB_BLOB_DIR": str(self.blob_dir)},
         )
@@ -49,6 +53,7 @@ class KernelTest(unittest.TestCase):
         if self.proc.poll() is None:
             self.proc.kill()
             self.proc.wait()
+        self.proc.stdin.close()
         self.proc.stdout.close()
         self.lines.close()
         self.chan.close()
@@ -164,6 +169,140 @@ class Execute(KernelTest):
         msgs = self.execute("class B:\n    def __repr__(self):\n        raise RuntimeError('no')\nB()")
         self.assertEqual(msgs[0]["type"], "result")
         self.assertIn("repr failed", msgs[0]["data"][0]["text"])
+
+
+class Streams(KernelTest):
+    def printed(self, msgs):
+        """The run's output as (name, text), with neighbours of one stream joined,
+        so a flush that happens to fall between two writes changes nothing."""
+        streams = [(m["name"], m["text"]) for m in msgs if m["type"] == "stream"]
+        return [(name, "".join(text for _, text in group))
+                for name, group in itertools.groupby(streams, key=lambda s: s[0])]
+
+    def test_many_writes_become_few_messages(self):
+        msgs = self.execute("for i in range(5000): print(i)")
+        self.assertEqual(self.printed(msgs), [("stdout", "".join(f"{i}\n" for i in range(5000)))])
+        self.assertLess(len(msgs), 100)
+
+    def test_order_between_stdout_and_stderr_is_kept(self):
+        msgs = self.execute("import sys\nfor i in range(50):\n    print(i)\n    print(-i, file=sys.stderr)")
+        self.assertEqual(self.printed(msgs), [
+            pair for i in range(50) for pair in (("stdout", f"{i}\n"), ("stderr", f"{-i}\n"))])
+
+    def test_output_comes_before_the_result_error_vars_and_done(self):
+        for code, expected in [
+            ("print('a')\nprint('b')\n1", ["result", "done"]),
+            ("print('a')\nprint('b')\n1 / 0", ["error", "done"]),
+            ("print('a')\nprint('b')\nx = 1", ["vars", "done"]),
+            ("print('a')\nprint('b')", ["done"]),
+        ]:
+            msgs = self.execute(code)
+            self.assertEqual(self.printed(msgs), [("stdout", "a\nb\n")])
+            self.assertEqual([m["type"] for m in msgs[-len(expected):]], expected)
+            self.assertEqual({m["type"] for m in msgs[:-len(expected)]}, {"stream"})
+
+    def test_an_explicit_flush_sends_at_once(self):
+        msgs = self.execute("print('a', flush=True)\nprint('b', flush=True)")
+        self.assertEqual([m["text"] for m in msgs if m["type"] == "stream"][-1], "b\n")
+        self.assertGreaterEqual(len(msgs), 3)
+
+    def test_a_large_output_is_split(self):
+        msgs = self.execute("for _ in range(100): print('x' * 9999)")
+        self.assertEqual(self.printed(msgs), [("stdout", ("x" * 9999 + "\n") * 100)])
+        self.assertLess(max(len(m["text"]) for m in msgs if m["type"] == "stream"), 100_000)
+
+    def test_an_interrupt_loses_no_output(self):
+        self.send({"type": "execute", "exec_id": "e1", "code": "i = 0\nwhile True:\n    print(i)\n    i += 1"})
+        msgs = [self.recv()]
+        self.proc.send_signal(signal.SIGINT)
+        while msgs[-1]["type"] != "done":
+            msgs.append(self.recv())
+        self.assertEqual(msgs[-1]["status"], "interrupted")
+        [(_, text)] = self.printed(msgs)
+        lines = text.split("\n")[:-1]
+        self.assertEqual(lines, [str(i) for i in range(len(lines))])
+        self.assertEqual([m["type"] for m in msgs if m["type"] != "stream"], ["error", "vars", "done"])
+
+    def test_a_thread_that_outlives_its_run_never_prints_into_it(self):
+        self.send({"type": "execute", "exec_id": "e1", "code": (
+            "import threading, time\n"
+            "def spam():\n"
+            "    for _ in range(2000): print('t')\n"
+            "    time.sleep(0.2)\n"
+            "    print('late')\n"
+            "threading.Thread(target=spam).start()")})
+        self.send({"type": "execute", "exec_id": "e2", "code": "time.sleep(0.5)"})
+        msgs = [self.recv()]
+        while msgs[-1]["type"] != "done" or msgs[-1]["exec_id"] != "e2":
+            msgs.append(self.recv())
+        first_done = next(i for i, m in enumerate(msgs) if m["type"] == "done")
+        self.assertEqual({m["exec_id"] for m in msgs[:first_done + 1]}, {"e1"})
+        self.assertEqual({m["exec_id"] for m in msgs[first_done + 1:]}, {"e2"})
+
+    def test_a_signal_handler_can_print_while_the_cell_prints(self):
+        msgs = self.execute(
+            "import signal\n"
+            "_ = signal.signal(signal.SIGALRM, lambda *a: print('tick', flush=True))\n"
+            "_ = signal.setitimer(signal.ITIMER_REAL, 0.001, 0.001)\n"
+            "for _ in range(50_000): print('x')\n"
+            "_ = signal.setitimer(signal.ITIMER_REAL, 0)")
+        self.assertEqual(msgs[-1]["status"], "ok", msgs[-2])
+        [(_, text)] = self.printed(msgs)
+        self.assertEqual(text.count("x"), 50_000)
+        self.assertIn("tick", text)
+
+    def test_a_forked_child_prints_once_and_in_order(self):
+        msgs = self.execute(
+            "import os\n"
+            "print('before')\n"
+            "if os.fork() == 0:\n"
+            "    print('child')\n"
+            "    os._exit(0)\n"
+            "_ = os.wait()\n"
+            "print('after')")
+        text = "".join(m["text"] for m in msgs if m["type"] == "stream" and m["name"] == "stdout")
+        self.assertEqual(text, "before\nchild\nafter\n")
+
+    def test_the_kernel_adds_no_thread_a_cell_could_wait_for(self):
+        msgs = self.execute("import threading\nprint('x')\nlen(threading.enumerate())")
+        self.assertEqual(msgs[-2]["data"][0]["text"], "1")
+
+    def test_a_printing_cell_ends_when_the_server_is_gone(self):
+        self.execute("import os\nos.dup2(os.open(os.devnull, os.O_WRONLY), 2)")  # hide the kernel's last traceback
+        self.send({"type": "execute", "exec_id": "e2", "code": "import time\nwhile True:\n    print('tick')\n    time.sleep(0.05)"})
+        self.recv()
+        self.lines.close()
+        self.chan.close()
+        self.proc.wait(timeout=5)
+
+    def test_rebinding_the_streams_lasts_for_one_run(self):
+        msgs = self.execute("import io, sys\nsys.stdout = io.StringIO()\nsys.stderr = None\nprint('kept by the cell')")
+        self.assertEqual([m["type"] for m in msgs], ["done"])
+        msgs = self.execute("print('out')\nprint('err', file=sys.stderr)", "e2")
+        self.assertEqual(self.printed(msgs), [("stdout", "out\n"), ("stderr", "err\n")])
+
+    def test_a_figure_warning_survives_a_rebound_stderr(self):
+        # A stand-in for pyplot whose only figure can't be drawn.
+        msgs = self.execute(
+            "import sys, types\n"
+            "fake = types.ModuleType('matplotlib.pyplot')\n"
+            "fake.get_fignums = lambda: [1]\n"
+            "sys.modules['matplotlib.pyplot'] = fake\n"
+            "sys.stderr = None")
+        self.assertEqual([name for name, _ in self.printed(msgs)], ["stderr"])
+        self.assertIn("Figure 1 could not be rendered", msgs[0]["text"])
+        self.assertEqual(msgs[-1]["status"], "ok")
+
+    def test_input_raises_eof_error(self):
+        msgs = self.execute("input('Name? ')")
+        self.assertEqual(self.printed(msgs), [("stdout", "Name? ")])
+        self.assertEqual((msgs[-2]["ename"], msgs[-1]["status"]), ("EOFError", "error"))
+
+    def test_a_child_process_gets_the_empty_stdin_too(self):
+        msgs = self.execute(
+            "import subprocess, sys\n"
+            "subprocess.run([sys.executable, '-c', 'import sys; print(repr(sys.stdin.read()))'], stdout=-1).stdout")
+        self.assertEqual(msgs[0]["data"][0]["text"], repr(b"''\n"))
 
 
 class CompleteAndInspect(KernelTest):
@@ -730,9 +869,11 @@ class Interrupt(KernelTest):
             "for t in threads: t.start()\n"
             "for t in threads: t.join()")
         # print() writes the text and the newline separately; each write must
-        # arrive whole, as its own message.
-        texts = {m["text"] for m in msgs if m["type"] == "stream"}
-        self.assertEqual(texts, {"0" * 500, "1" * 500, "2" * 500, "3" * 500, "\n"})
+        # arrive whole, with no other write inside it.
+        text = "".join(m["text"] for m in msgs if m["type"] == "stream")
+        writes = re.findall(r"0{500}|1{500}|2{500}|3{500}|\n", text)
+        self.assertEqual("".join(writes), text)
+        self.assertEqual(collections.Counter(writes), {**{str(n) * 500: 300 for n in range(4)}, "\n": 1200})
         self.assertEqual(msgs[-1]["status"], "ok")
 
 

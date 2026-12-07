@@ -114,8 +114,7 @@ describe("Session with two clients", () => {
         { type: "runStarted", cellId: "c1", seq: 1 },
         { type: "runFinished", cellId: "c1", seq: 1, status: "ok", reads: [] },
         { type: "runStarted", cellId: "c3", seq: 2 },
-        { type: "output", cellId: "c3", seq: 2, output: { kind: "stream", name: "stdout", text: "1" } },
-        { type: "output", cellId: "c3", seq: 2, output: { kind: "stream", name: "stdout", text: "\n" } },
+        { type: "output", cellId: "c3", seq: 2, output: { kind: "stream", name: "stdout", text: "1\n" } },
         { type: "runFinished", cellId: "c3", seq: 2, status: "ok", reads: [] },
         { type: "kernel", state: "idle" },
       ]);
@@ -126,8 +125,7 @@ describe("Session with two clients", () => {
       { seq: 2, notebook: "demo.nb.py", status: "ok" },
     ]);
     expect(db.query("SELECT run, idx, kind, name, text FROM outputs ORDER BY idx").all()).toEqual([
-      { run: 2, idx: 0, kind: "stream", name: "stdout", text: "1" },
-      { run: 2, idx: 1, kind: "stream", name: "stdout", text: "\n" },
+      { run: 2, idx: 0, kind: "stream", name: "stdout", text: "1\n" },
     ]);
   });
 
@@ -145,7 +143,6 @@ describe("Session with two clients", () => {
       "vars",
       "runFinished",
       "runStarted",
-      "output",
       "output",
       "runFinished",
     ]);
@@ -199,7 +196,7 @@ describe("Session with two clients", () => {
     session.apply(a, { type: "edit", cellId: "c2", source: "print(x)\n" });
     session.apply(a, { type: "run", cellIds: ["c2"] });
     const out = await a.next((m) => m.type === "output" && m.cellId === "c2");
-    expect(out).toMatchObject({ output: { kind: "stream", text: "5" } });
+    expect(out).toMatchObject({ output: { kind: "stream", text: "5\n" } });
   });
 
   test("restart ends the running cell and runs requested meanwhile wait for the new kernel (#65)", async () => {
@@ -212,7 +209,7 @@ describe("Session with two clients", () => {
     expect(await ended).toMatchObject({ status: "interrupted" });
     session.apply(a, { type: "run", cellIds: ["c2"] }); // during the restart
     const out = await a.next((m) => m.type === "output" && m.cellId === "c2");
-    expect(out).toMatchObject({ output: { kind: "stream", text: "fresh" } });
+    expect(out).toMatchObject({ output: { kind: "stream", text: "fresh False\n" } });
     expect(a.got).toContainEqual({
       type: "kernel",
       state: "idle",
@@ -275,7 +272,7 @@ describe("Session with two clients", () => {
 
   test("a restart whose running cell can't be recorded still replaces the kernel, and says so (#81)", async () => {
     const { session, a, kernel, db } = setup("# %%\nprint('go')\nwhile True: pass\n\n# %%\ny = 1\n");
-    const newline = a.next((m) => m.type === "output" && m.output.kind === "stream" && m.output.text === "\n");
+    const newline = a.next((m) => m.type === "output" && m.output.kind === "stream" && m.output.text.endsWith("\n"));
     session.apply(a, { type: "run", cellIds: ["c1"] });
     await newline; // the cell's last output
     const oldPid = kernel.pid ?? 0;

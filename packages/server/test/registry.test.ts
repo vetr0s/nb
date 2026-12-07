@@ -127,7 +127,7 @@ test("operations sent while the notebook is still opening are applied in order",
   await client.opened;
   client.op({ type: "edit", cellId: "c1", source: "x = 7\n" });
   client.op({ type: "run", cellIds: ["c1", "c2"] });
-  expect(await client.see((m) => m.type === "output")).toMatchObject({ output: { text: "7" } });
+  expect(await client.see((m) => m.type === "output")).toMatchObject({ output: { text: "7\n" } });
   expect(client.got[0]?.type).toBe("snapshot");
 });
 
@@ -142,7 +142,7 @@ test("the session and its kernel outlive the client", async () => {
   const second = new WsClient("demo.nb.py");
   await second.see(snapshot);
   second.op({ type: "run", cellIds: ["c2"] });
-  expect(await second.see((m) => m.type === "output")).toMatchObject({ output: { text: "1" } });
+  expect(await second.see((m) => m.type === "output")).toMatchObject({ output: { text: "1\n" } });
 });
 
 test("a client that joins after a run with more output than Bun buffers by default gets all of it", async () => {

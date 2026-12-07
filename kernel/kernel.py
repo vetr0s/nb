@@ -11,6 +11,12 @@ ignored, so the kernel's own bookkeeping and the closing `done` can't be cut
 short. A SIGINT that lands while the main thread is writing a message is
 held until the line is written, so the pipe never carries half a message.
 
+Streams: each run starts with the kernel's own sys.stdout and sys.stderr. Their
+writes are queued and neighbours of one stream are sent as one `stream`
+message: before any other message, on `flush()`, at STREAM_LIMIT characters,
+or by a thread after STREAM_DELAY seconds. stdin is empty, so `input()` raises
+EOFError.
+
 Every request gets an answer: `execute` always ends with `done`, `complete`
 and `inspect` always get their `*_reply` (empty when anything goes wrong), and
 a line that is not a valid request (including one without a string `exec_id`
@@ -43,9 +49,11 @@ directory (`$NB_BLOB_DIR`, default `.nb/blobs` under the starting directory)
 as `<sha256>`, and the message carries the hash.
 """
 
+import _thread
 import ast
 import base64
 import builtins
+import collections
 import contextlib
 import functools
 import hashlib
@@ -55,18 +63,22 @@ import json
 import keyword
 import linecache
 import os
+import queue
 import signal
 import sys
 import tempfile
 import threading
 import traceback
 import types
+from time import sleep  # by name, so a cell that patches time.sleep can't reach the flusher
 
 CELL_PREFIX = "<cell-"
 # This file, as its frames name it, so tracebacks can leave them out.
 KERNEL_FILE = inspect.currentframe().f_code.co_filename
 TEXT_INLINE_LIMIT = 256 * 1024
 SUMMARY_LIMIT = 60
+STREAM_DELAY = 0.05  # seconds a write may wait for others to join its message
+STREAM_LIMIT = 64 * 1024  # characters that are sent without waiting
 
 
 class Channel:
@@ -77,22 +89,108 @@ class Channel:
         # Invalid UTF-8 becomes U+FFFD and then fails as invalid JSON, not a crash.
         self.rx = os.fdopen(3, "r", encoding="utf-8", errors="replace")
         self.tx = os.fdopen(os.dup(3), "w", encoding="utf-8", buffering=1)
-        # Threads (a cell's background prints) must not interleave lines.
-        self.lock = threading.Lock()
-        # True while the main thread writes, so SIGINT waits for the line to end.
+        # Threads must not interleave lines. Reentrant, because a signal handler
+        # or a __del__ can print in the middle of a send.
+        self.lock = threading.RLock()
+        # True while the main thread sends or queues, so SIGINT waits for it to end.
         self.main_sending = False
+        # What to send next, in order: ((exec_id, name), text) or (None, line).
+        self.queue = collections.deque()
+        self.queued_text = 0  # characters of stream text in the queue
+        self.text_limit = STREAM_LIMIT
+        self.draining = False
+        self.wake = queue.SimpleQueue()  # its put is safe in a signal handler
+        self.waking = False
+
+    def start_flusher(self):
+        # Not a threading.Thread: a cell that joins every thread would wait for it forever.
+        _thread.start_new_thread(self.flush_loop, ())
+        os.register_at_fork(before=self.before_fork, after_in_parent=self.lock.release,
+                            after_in_child=self.after_fork_in_child)
 
     def send(self, msg):
-        line = json.dumps(msg) + "\n"
-        main = threading.current_thread() is threading.main_thread()
-        with self.lock:
+        """Send a message, after the stream text queued before it."""
+        self.hold(self.queue_and_drain, json.dumps(msg) + "\n")
+
+    def flush(self):
+        self.hold(self.drain)
+
+    def hold(self, action, *args):
+        """Call `action` under the lock. A SIGINT waits until it is over."""
+        main = threading.get_ident() == threading.main_thread().ident
+        outer = self.main_sending
+        try:
             if main:
                 self.main_sending = True
-            try:
-                self.tx.write(line)
-            finally:
-                if main:
-                    self.main_sending = False
+            with self.lock:
+                return action(*args)
+        finally:
+            if main:
+                self.main_sending = outer
+
+    # ── call these through hold ──────────────────────────────────────────────
+
+    def queue_and_drain(self, line):
+        self.queue.append((None, line))
+        self.drain()
+
+    def queue_text(self, kernel, name, text):
+        """Queue stream text for the current run. False when no cell is running:
+        read under the lock, so no text can follow its run's `done`."""
+        exec_id = kernel.exec_id
+        if exec_id is None:
+            return False
+        self.queue.append(((exec_id, name), text))
+        self.queued_text += len(text)
+        if self.queued_text >= self.text_limit:
+            self.drain()
+        elif not self.waking:
+            self.wake.put(None)
+            self.waking = True
+        return True
+
+    def drain(self):
+        if self.draining:
+            return  # called from a signal handler: the drain it interrupted sends the rest
+        try:
+            self.draining = True
+            while self.queue:
+                stream, text = self.queue.popleft()
+                if stream is not None:
+                    texts = [text]
+                    while self.queue and self.queue[0][0] == stream:
+                        texts.append(self.queue.popleft()[1])
+                    exec_id, name = stream
+                    text = json.dumps({"type": "stream", "exec_id": exec_id, "name": name,
+                                       "text": "".join(texts)}) + "\n"
+                self.tx.write(text)
+            self.queued_text = 0
+        finally:
+            self.draining = False
+
+    # ── flusher thread and forks ─────────────────────────────────────────────
+
+    def flush_loop(self):
+        """Send queued text soon after it is written, while the cell still runs."""
+        signal.pthread_sigmask(signal.SIG_BLOCK, signal.valid_signals())  # they are for the main thread
+        try:
+            while True:
+                self.wake.get()
+                sleep(STREAM_DELAY)
+                with self.lock:
+                    self.waking = False
+                    self.drain()
+        except OSError:
+            self.text_limit = 0  # the server is gone: the cell's next write fails and ends the run
+
+    def before_fork(self):
+        self.flush()
+        self.lock.acquire()
+
+    def after_fork_in_child(self):
+        self.queue.clear()  # the parent sends these
+        self.text_limit = 0  # the flusher thread isn't copied, so send each write at once
+        self.lock.release()
 
 
 class StreamWriter(io.TextIOBase):
@@ -112,14 +210,16 @@ class StreamWriter(io.TextIOBase):
     def write(self, text):
         if not isinstance(text, str):
             raise TypeError(f"write() argument must be str, not {type(text).__name__}")
-        exec_id = self.kernel.exec_id
-        if exec_id is None:
-            # Output from a background thread after its run ended: keep it off the pipe.
-            getattr(sys, f"__{self.name}__").write(text)
-        elif text:
-            self.kernel.chan.send({"type": "stream", "exec_id": exec_id, "name": self.name, "text": text})
+        if text:
+            if not self.kernel.chan.hold(self.kernel.chan.queue_text, self.kernel, self.name, text):
+                # Output from a background thread after its run ended: keep it off the pipe.
+                getattr(sys, f"__{self.name}__").write(text)
             self.kernel.raise_held_interrupt()
         return len(text)
+
+    def flush(self):
+        self.kernel.chan.flush()
+        self.kernel.raise_held_interrupt()
 
 
 class BlobStore:
@@ -254,6 +354,8 @@ class Kernel:
         # name -> (id, type, summary) as last reported in `vars`.
         self.reported = {}
         self.reads = ReadTracker(self)
+        self.stdout = StreamWriter(self, "stdout")
+        self.stderr = StreamWriter(self, "stderr")
         self.interruptible = False  # True only while user code runs
         self.held_interrupt = False  # a SIGINT that arrived mid-write
 
@@ -269,6 +371,8 @@ class Kernel:
 
     def raise_held_interrupt(self):
         """Raise a SIGINT held back during a write, once the write is done."""
+        if self.chan.main_sending:
+            return  # a signal handler's print inside another write, which raises it
         if self.held_interrupt and self.interruptible and threading.current_thread() is threading.main_thread():
             self.held_interrupt = False
             raise KeyboardInterrupt
@@ -284,10 +388,9 @@ class Kernel:
             self.interruptible = False
 
     def serve(self):
-        sys.stdout = StreamWriter(self, "stdout")
-        sys.stderr = StreamWriter(self, "stderr")
         self.reads.install()
         signal.signal(signal.SIGINT, self.on_sigint)
+        self.chan.start_flusher()
         for line in self.chan.rx:
             if not line.strip():
                 continue
@@ -344,6 +447,7 @@ class Kernel:
             self.chan.send({"type": "done", "exec_id": exec_id, "status": "error", "reads": []})
             return
         self.exec_id = exec_id
+        sys.stdout, sys.stderr = self.stdout, self.stderr  # an earlier cell may have rebound them
         self.reads.take()  # start the run with an empty list
         self.reads.wrap_pandas()  # in case pandas came in without an import statement
         status = "ok"
@@ -468,7 +572,7 @@ class Kernel:
                                     "data": [{"mime": "image/png", "blob": blob}]})
                 except Exception as e:
                     # The cell's code ran fine, so this is a warning on stderr, not an error.
-                    sys.stderr.write(f"Figure {number} could not be rendered: {type(e).__name__}: {e}\n")
+                    self.stderr.write(f"Figure {number} could not be rendered: {type(e).__name__}: {e}\n")
         finally:
             for number in numbers:
                 try:
@@ -744,6 +848,9 @@ def flush_streams():
 def main():
     # Figures render off-screen and are sent at the end of each run.
     os.environ["MPLBACKEND"] = "Agg"
+    # Nobody can type into a cell. On fd 0, so child processes get the empty stdin too.
+    with open(os.devnull) as null:
+        os.dup2(null.fileno(), 0)
     blob_dir = os.path.abspath(os.environ.get("NB_BLOB_DIR") or os.path.join(".nb", "blobs"))
     Kernel(Channel(), BlobStore(blob_dir)).serve()
 

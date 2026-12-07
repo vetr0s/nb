@@ -56,6 +56,7 @@ export type KernelRequest = ExecuteRequest | CompleteRequest | InspectRequest | 
 
 // ── kernel → server ──────────────────────────────────────────────────────────
 
+/** Printed text, in order. One message can join many writes, and can end in the middle of a line. */
 export interface StreamMessage {
   readonly type: "stream";
   readonly exec_id: ExecId;

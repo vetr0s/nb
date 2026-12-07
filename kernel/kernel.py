@@ -17,6 +17,12 @@ message: before any other message, on `flush()`, at STREAM_LIMIT characters,
 or by a thread after STREAM_DELAY seconds. stdin is empty, so `input()` raises
 EOFError.
 
+A cell's signal handler can raise at almost any point of a send on the main
+thread. So everything stays queued until it is written, each change to the
+queue is one step, and the next send goes on where the last one stopped. The
+flusher thread lives only while text waits and is ended before a fork, because
+Python warns about a fork in a process with threads.
+
 Every request gets an answer: `execute` always ends with `done`, `complete`
 and `inspect` always get their `*_reply` (empty when anything goes wrong), and
 a line that is not a valid request (including one without a string `exec_id`
@@ -53,12 +59,12 @@ import _thread
 import ast
 import base64
 import builtins
-import collections
 import contextlib
 import functools
 import hashlib
 import inspect
 import io
+import itertools
 import json
 import keyword
 import linecache
@@ -70,7 +76,7 @@ import tempfile
 import threading
 import traceback
 import types
-from time import sleep  # by name, so a cell that patches time.sleep can't reach the flusher
+from time import sleep  # by name, so a cell that patches time.sleep can't reach end_flusher
 
 CELL_PREFIX = "<cell-"
 # This file, as its frames name it, so tracebacks can leave them out.
@@ -88,29 +94,26 @@ class Channel:
         # fd 3 may be a socket, which cannot be opened "r+", so read and write separately.
         # Invalid UTF-8 becomes U+FFFD and then fails as invalid JSON, not a crash.
         self.rx = os.fdopen(3, "r", encoding="utf-8", errors="replace")
-        self.tx = os.fdopen(os.dup(3), "w", encoding="utf-8", buffering=1)
+        self.tx = os.dup(3)
         # Threads must not interleave lines. Reentrant, because a signal handler
         # or a __del__ can print in the middle of a send.
         self.lock = threading.RLock()
         # True while the main thread sends or queues, so SIGINT waits for it to end.
         self.main_sending = False
-        # What to send next, in order: ((exec_id, name), text) or (None, line).
-        self.queue = collections.deque()
+        # What to send next, in order: ((exec_id, name), text), or (None, (line, sent))
+        # where `sent` lists how many bytes of the line each write took.
+        self.queue = []
         self.queued_text = 0  # characters of stream text in the queue
         self.text_limit = STREAM_LIMIT
         self.draining = False
-        self.wake = queue.SimpleQueue()  # its put is safe in a signal handler
-        self.waking = False
-
-    def start_flusher(self):
-        # Not a threading.Thread: a cell that joins every thread would wait for it forever.
-        _thread.start_new_thread(self.flush_loop, ())
+        self.flusher = None  # while a flusher thread waits: the queue whose put ends its wait
+        self.wrap_forks()
         os.register_at_fork(before=self.before_fork, after_in_parent=self.lock.release,
                             after_in_child=self.after_fork_in_child)
 
     def send(self, msg):
         """Send a message, after the stream text queued before it."""
-        self.hold(self.queue_and_drain, json.dumps(msg) + "\n")
+        self.hold(self.queue_and_drain, encode_line(msg))
 
     def flush(self):
         self.hold(self.drain)
@@ -131,7 +134,7 @@ class Channel:
     # ── call these through hold ──────────────────────────────────────────────
 
     def queue_and_drain(self, line):
-        self.queue.append((None, line))
+        self.queue.append((None, (line, [])))
         self.drain()
 
     def queue_text(self, kernel, name, text):
@@ -140,13 +143,12 @@ class Channel:
         exec_id = kernel.exec_id
         if exec_id is None:
             return False
+        if self.flusher is None and self.text_limit:
+            self.start_flusher()  # before the append, so no text is left waiting without it
         self.queue.append(((exec_id, name), text))
         self.queued_text += len(text)
-        if self.queued_text >= self.text_limit:
+        if self.flusher is None or self.queued_text >= self.text_limit:
             self.drain()
-        elif not self.waking:
-            self.wake.put(None)
-            self.waking = True
         return True
 
     def drain(self):
@@ -155,33 +157,68 @@ class Channel:
         try:
             self.draining = True
             while self.queue:
-                stream, text = self.queue.popleft()
+                stream, item = self.queue[0]
                 if stream is not None:
-                    texts = [text]
-                    while self.queue and self.queue[0][0] == stream:
-                        texts.append(self.queue.popleft()[1])
+                    texts = [text for _, text in itertools.takewhile(lambda entry: entry[0] == stream, self.queue)]
                     exec_id, name = stream
-                    text = json.dumps({"type": "stream", "exec_id": exec_id, "name": name,
-                                       "text": "".join(texts)}) + "\n"
-                self.tx.write(text)
+                    line = encode_line({"type": "stream", "exec_id": exec_id, "name": name, "text": "".join(texts)})
+                    self.queue[:len(texts)] = [(None, (line, []))]
+                    continue
+                line, sent = item
+                while sum(sent) < len(line):
+                    # extend and map run in C, so no handler can raise between a write and its count.
+                    sent.extend(map(os.write, [self.tx], [line[sum(sent):]]))
+                del self.queue[0]
             self.queued_text = 0
         finally:
             self.draining = False
 
+    def start_flusher(self):
+        hurry = queue.SimpleQueue()  # its put is safe in a signal handler
+        try:
+            # Not a threading.Thread: a cell that lists or joins every thread must not see it.
+            _thread.start_new_thread(self.flush_soon, (hurry,))
+            self.flusher = hurry
+        except RuntimeError as e:
+            # No thread left on this system: the text is sent at once instead.
+            if e.__traceback__.tb_next is not None:
+                raise  # it came from the cell's signal handler
+
     # ── flusher thread and forks ─────────────────────────────────────────────
 
-    def flush_loop(self):
+    def flush_soon(self, hurry):
         """Send queued text soon after it is written, while the cell still runs."""
         signal.pthread_sigmask(signal.SIG_BLOCK, signal.valid_signals())  # they are for the main thread
-        try:
-            while True:
-                self.wake.get()
-                sleep(STREAM_DELAY)
-                with self.lock:
-                    self.waking = False
-                    self.drain()
-        except OSError:
-            self.text_limit = 0  # the server is gone: the cell's next write fails and ends the run
+        with contextlib.suppress(queue.Empty):
+            hurry.get(timeout=STREAM_DELAY)
+        with self.lock:
+            self.flusher = None
+            try:
+                self.drain()
+            except OSError:
+                self.text_limit = 0  # the server is gone: the cell's next write fails and ends the run
+
+    def wrap_forks(self):
+        """Make os.fork and os.forkpty call end_flusher first. An at-fork hook can't
+        wait for it: Python drops what a signal handler raises in a hook."""
+        for name in ("fork", "forkpty"):
+            # Each next() calls end_flusher, then the real function. A Python wrapper
+            # would add a frame, and Python's fork warning would name it, not the cell.
+            calls = itertools.starmap(getattr(os, name), iter(self.end_flusher, None))
+            setattr(os, name, functools.partial(next, calls))
+
+    def end_flusher(self):
+        """Let the flusher send its text now and end. Returns the arguments for the fork."""
+        flusher = self.flusher
+        if flusher is not None:
+            flusher.put(None)
+            for _ in range(100):  # not forever: a handler that forks may have interrupted a send
+                if self.flusher is not flusher:
+                    break
+                sleep(0.001)
+        # shortcut: a guess at how long the thread takes to exit, join it once Python 3.13 is the minimum.
+        sleep(0.001)
+        return ()
 
     def before_fork(self):
         self.flush()
@@ -189,8 +226,13 @@ class Channel:
 
     def after_fork_in_child(self):
         self.queue.clear()  # the parent sends these
-        self.text_limit = 0  # the flusher thread isn't copied, so send each write at once
+        self.flusher = None  # threads aren't copied
+        self.text_limit = 0  # send each write at once: a child can end without a flush
         self.lock.release()
+
+
+def encode_line(msg):
+    return (json.dumps(msg) + "\n").encode()
 
 
 class StreamWriter(io.TextIOBase):
@@ -390,7 +432,6 @@ class Kernel:
     def serve(self):
         self.reads.install()
         signal.signal(signal.SIGINT, self.on_sigint)
-        self.chan.start_flusher()
         for line in self.chan.rx:
             if not line.strip():
                 continue

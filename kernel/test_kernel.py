@@ -251,6 +251,34 @@ class Streams(KernelTest):
         self.assertEqual(text.count("x"), 50_000)
         self.assertIn("tick", text)
 
+    def test_a_signal_handler_that_raises_loses_and_repeats_no_output(self):
+        # Each round stops a print loop after a different delay, then prints how many prints returned.
+        msgs = self.execute(
+            "import signal\n"
+            "class Stop(Exception): pass\n"
+            "def stop(*_): raise Stop\n"
+            "_ = signal.signal(signal.SIGALRM, stop)\n"
+            "for round in range(600):\n"
+            "    size, every = [(1, 1), (1, 50), (20_000, 1000)][round % 3]\n"
+            "    n = 0\n"
+            "    try:\n"
+            "        _ = signal.setitimer(signal.ITIMER_REAL, 0.0005 + round * 0.00001)\n"
+            "        while True:\n"
+            "            print(str(n) * size, flush=n % every == 0)\n"
+            "            n += 1\n"
+            "    except Stop:\n"
+            "        print(f'|{size} {n}|', end='')")
+        self.assertEqual(msgs[-1]["status"], "ok", msgs[-2])
+        [(_, text)] = self.printed(msgs)
+        parts = text.split("|")
+        self.assertEqual(len(parts), 1201)
+        for output, returned in zip(parts[::2], parts[1::2]):
+            size, n = map(int, returned.split())
+            complete = "".join(str(i) * size + "\n" for i in range(n))
+            # The print that was stopped may have written nothing, its text, or its newline too.
+            self.assertTrue(output in (complete, complete + str(n) * size, complete + str(n) * size + "\n"),
+                            f"{n} prints returned, but {output.count(chr(10))} lines arrived")
+
     def test_a_forked_child_prints_once_and_in_order(self):
         msgs = self.execute(
             "import os\n"
@@ -260,8 +288,74 @@ class Streams(KernelTest):
             "    os._exit(0)\n"
             "_ = os.wait()\n"
             "print('after')")
-        text = "".join(m["text"] for m in msgs if m["type"] == "stream" and m["name"] == "stdout")
-        self.assertEqual(text, "before\nchild\nafter\n")
+        self.assertEqual(self.printed(msgs), [("stdout", "before\nchild\nafter\n")])  # and no warning on stderr
+
+    def test_forks_never_warn_about_the_kernels_own_thread(self):
+        # The pauses end around the moment the text printed before them is sent.
+        msgs = self.execute(
+            "import os, time, warnings\n"
+            "warnings.simplefilter('always')\n"
+            "for i in range(60):\n"
+            "    print(i)\n"
+            "    time.sleep(0.04 + i * 0.0003)\n"
+            "    if os.fork() == 0: os._exit(0)\n"
+            "    _ = os.wait()")
+        self.assertEqual(self.printed(msgs), [("stdout", "".join(f"{i}\n" for i in range(60)))])
+
+    def test_a_signal_handler_can_raise_while_the_cell_forks(self):
+        # Python drops what a handler raises inside an at-fork hook, so the kernel must not wait in one.
+        msgs = self.execute(
+            "import os, signal, time\n"
+            "class Stop(Exception): pass\n"
+            "def stop(*_): raise Stop\n"
+            "_ = signal.signal(signal.SIGALRM, stop)\n"
+            "parent, stopped = os.getpid(), 0\n"
+            "for round in range(100):\n"
+            "    print('x')\n"
+            "    try:\n"
+            "        _ = signal.setitimer(signal.ITIMER_REAL, 0.0001 + round * 0.00001)\n"
+            "        if os.fork() == 0: os._exit(0)\n"
+            "        time.sleep(0.05)\n"
+            "    except Stop: stopped += 1\n"
+            "    finally:\n"
+            "        if os.getpid() != parent: os._exit(0)\n"
+            "stopped")
+        self.assertEqual(self.printed(msgs), [("stdout", "x\n" * 100)])
+        self.assertEqual(msgs[-3]["data"][0]["text"], "100")
+
+    def test_a_fork_in_a_cell_with_threads_still_warns_at_its_own_line(self):
+        if sys.version_info < (3, 12):
+            self.skipTest("Python 3.12 added the warning")
+        msgs = self.execute(
+            "import os, threading\n"
+            "end = threading.Event()\n"
+            "threading.Thread(target=end.wait).start()\n"
+            "if os.fork() == 0: os._exit(0)\n"
+            "end.set()")
+        [(name, text)] = self.printed(msgs)
+        self.assertEqual(name, "stderr")
+        self.assertTrue(text.startswith("<cell-1>:4: DeprecationWarning"), text)
+
+    def test_output_still_arrives_during_the_run_after_a_fork(self):
+        self.send({"type": "execute", "exec_id": "e1", "code": (
+            "import os\n"
+            "print('before')\n"
+            "if os.fork() == 0: os._exit(0)\n"
+            "_ = os.wait()\n"
+            "print('after')\n"
+            "while True: pass")})
+        text = ""
+        while text != "before\nafter\n":
+            text += self.recv()["text"]
+
+    def test_a_cell_can_print_when_no_thread_can_start(self):
+        msgs = self.execute(
+            "import threading\n"
+            "_ = threading.stack_size(1 << 50)\n"
+            "try: threading.Thread(target=print).start()\n"
+            "except RuntimeError: print('no threads')")
+        self.assertEqual(self.printed(msgs), [("stdout", "no threads\n")])
+        self.assertEqual(msgs[-1]["status"], "ok")
 
     def test_the_kernel_adds_no_thread_a_cell_could_wait_for(self):
         msgs = self.execute("import threading\nprint('x')\nlen(threading.enumerate())")

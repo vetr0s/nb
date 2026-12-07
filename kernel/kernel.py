@@ -34,8 +34,8 @@ File reads: while a cell runs, every file it opens for reading through
 by absolute path, and the list goes out in `done` as `reads`. Only paths that
 exist are kept, so URLs, SQL and inline text passed to pandas are ignored.
 Reads made while a module imports (config, fonts, time zones), files under
-the Python installation (sys.prefix and friends) and /proc, /sys and /dev are
-not data and are left out.
+the Python installation (sys.prefix and friends, and their real paths) and
+/proc, /sys and /dev are not data and are left out.
 pandas is wrapped when a cell imports it; the kernel never imports it.
 
 Variables: after each run (before `done`) a `vars` message lists the globals
@@ -301,7 +301,9 @@ class ReadTracker:
         self.paths = {}  # an ordered set
         self.importing = 0  # depth of `import` statements in progress
         prefixes = {sys.prefix, sys.base_prefix, sys.exec_prefix, sys.base_exec_prefix}
-        installed = tuple(os.path.join(os.path.abspath(p), "") for p in prefixes if p)
+        # Both forms: Homebrew's prefix is a symlink, and its library files open by their real path.
+        installed = tuple(os.path.join(form(p), "") for p in prefixes if p
+                          for form in (os.path.abspath, os.path.realpath))
         # Kernel interfaces libraries read for CPU counts and the like: never data.
         self.ignored = installed + ("/proc/", "/sys/", "/dev/")
 

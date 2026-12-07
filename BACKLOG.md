@@ -13,7 +13,7 @@ accept the result before it merges. The loop skips items without a slug.
 The loop adds the bugs it finds here, and builds them before anything else. What it
 finds that is not a bug goes to `IDEAS.md`.
 
-- [ ] `symlinked-prefix-reads` **Library files are reported as data under a symlinked
+- [x] `symlinked-prefix-reads` **Library files are reported as data under a symlinked
   Python.** `ReadTracker.__init__` in kernel/kernel.py builds its ignored folders from
   `os.path.abspath` of `sys.prefix` and the other prefixes. With Homebrew's Python 3.15
   the prefix is a symlink (`/opt/homebrew/opt/...`), and library files open under its
@@ -402,3 +402,4 @@ Review notes. The loop handles a note with the item it is tagged with. It sorts 
 - [nb-add] packages/server/src/session/missing.ts:21 A missing standard library module is offered as a package of the same name. On Python 3.12, `import distutils` fails with `No module named 'distutils'`, so the offer says to install `distutils`, but the module now comes from `setuptools`. → Before the offer can install anything, map `distutils` to `setuptools` and make no offer for other standard library names such as `tkinter`, with a test.
 - [test-cleanup] packages/format/test/export.test.ts:108 The exported-iris test starts Python with pandas and matplotlib twice within Bun's default 5 s limit, and times out on a busy machine. → Give it a longer timeout.
 - [nb-add] packages/server/src/kernel/env.ts:65 A new `.venv` gets the newest versions that `pyproject.toml` allows, even if the project has a `uv.lock`. → Decide whether nb should follow an existing lock file, for both `nb add` and new environments.
+- [test-cleanup] kernel/test_kernel.py:50 The 10 s socket timeout also covers a cell's first `import pandas`. The `FileReads` test that runs `import pandas as pd` and `pd.read_csv('b.csv')` timed out once here on uv 3.12, then passed on the next run. The cause is probably a cold import. → Give the tests that import pandas a longer timeout.

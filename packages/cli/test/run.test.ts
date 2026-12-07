@@ -385,6 +385,15 @@ test("the project is the nearest folder with a pyproject.toml or an nb database,
   expect(await nbRun(join(alone, "where.nb.py"))).toEqual({ code: 0, out: `${alone}\n`, err: "" });
 });
 
+test("a notebook in a subfolder imports the project's modules", async () => {
+  writeFileSync(join(project, "helper.py"), "answer = 42\n");
+  writeFileSync(join(project, "queue.py"), "raise RuntimeError('not for the kernel')\n");
+  const path = join(project, "notes", "demo.nb.py");
+  mkdirSync(join(project, "notes"));
+  writeFileSync(path, "import helper\nprint(helper.answer)\n");
+  expect(await nbRun(path)).toEqual({ code: 0, out: "42\n", err: "" });
+});
+
 test("a command that can't be run says why, and runs nothing", async () => {
   const path = notebook("open('ran', 'w').close()", " [md]\n# Notes");
   writeFileSync(join(project, "data.csv"), "a,b\n");

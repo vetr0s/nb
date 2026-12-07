@@ -31,6 +31,8 @@ class KernelTest(unittest.TestCase):
     """Drives a real kernel process over fd 3, as the server does."""
 
     command = [sys.executable, str(KERNEL)]
+    cwd = None
+    env = {}
 
     def setUp(self):
         blobs = tempfile.TemporaryDirectory()
@@ -43,7 +45,8 @@ class KernelTest(unittest.TestCase):
             preexec_fn=lambda: os.dup2(theirs.fileno(), 3),
             stdin=subprocess.PIPE,  # never written to: a read of it blocks, as at a terminal
             stdout=subprocess.PIPE,
-            env={**os.environ, "NB_BLOB_DIR": str(self.blob_dir)},
+            cwd=self.cwd,
+            env={**os.environ, "NB_BLOB_DIR": str(self.blob_dir), **self.env},
         )
         theirs.close()
         ours.settimeout(10)
@@ -932,6 +935,66 @@ class SymlinkedPrefix(KernelTest):
         paths = [str(library), str(self.link / "library.txt"), str(data)]
         msgs = self.execute(f"for path in {paths}: open(path).close()")
         self.assertEqual(msgs[-1]["reads"], [str(data)])
+
+
+class ProjectImports(KernelTest):
+    """Kernels that start in a project folder, away from kernel.py."""
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.cwd = Path(tmp.name).resolve()
+        (self.cwd / "helper.py").write_text("answer = 42\ndef fail():\n    raise ValueError(answer)\n")
+
+    def start(self, **env):
+        self.env = env
+        super().setUp()
+
+    def paths(self):
+        """The kernel's sys.path, and the one Python makes for `python -c` in the same folder."""
+        kernel = self.execute("import sys\nsys.path")[0]["data"][0]["text"]
+        python = subprocess.run([sys.executable, "-c", "import sys; print(sys.path)"], cwd=self.cwd,
+                                env={**os.environ, **self.env}, capture_output=True, text=True, check=True).stdout
+        return ast.literal_eval(kernel), ast.literal_eval(python)
+
+    def test_a_cell_imports_a_module_from_the_starting_directory(self):
+        self.start()
+        msgs = self.execute("import os\nos.chdir('/')\nimport helper\nhelper.answer")
+        self.assertEqual(msgs[0].get("data"), [{"mime": "text/plain", "text": "42"}], msgs[0])
+
+    def test_the_starting_directory_replaces_the_kernels_folder(self):
+        self.start()
+        kernel, python = self.paths()
+        self.assertEqual(kernel, [str(self.cwd), *python[1:]])
+        self.assertNotIn(KERNEL.parent.resolve(), [Path(p).resolve() for p in kernel])
+
+    def test_a_safe_path_is_left_alone(self):
+        self.start(PYTHONSAFEPATH="1")
+        kernel, python = self.paths()
+        self.assertEqual(kernel, python)
+
+    def test_files_named_like_standard_modules_never_reach_the_kernel(self):
+        for name in sys.stdlib_module_names:
+            (self.cwd / f"{name}.py").write_text("open(__file__ + '.ran', 'w').close()\nraise RuntimeError(__name__)\n")
+        self.start()
+        self.assertEqual(self.execute("print('hi')")[0].get("text"), "hi\n")
+        # Python loads some modules only to format an error like one of these.
+        for code, ename, shown in (
+            ("import helper\nhelper.fail()", "ValueError", "raise ValueError(answer)"),
+            ("é = '日本'; é.größe + 1", "AttributeError", "é.größe"),
+            ("größe", "NameError", "größe"),
+            ("fro x in y: pass", "SyntaxError", "fro x in y"),
+            ("import missing_module_for_nb", "ModuleNotFoundError", "import missing_module_for_nb"),
+        ):
+            error = self.execute(code)[0]
+            self.assertEqual(error.get("ename"), ename, error)
+            self.assertIn(shown, "".join(error["traceback"]))
+        png = self.execute("class P:\n    def _repr_png_(self): return 'aGk='\nP()")[0]
+        self.assertEqual([d["mime"] for d in png["data"]], ["image/png", "text/plain"])
+        self.send({"type": "inspect", "req_id": "r1", "code": "print", "cursor": 2})
+        self.assertIn("print(", self.recv()["text"])
+        self.shutdown()
+        self.assertEqual([p.name for p in self.cwd.glob("*.ran")], [])
 
 
 class Interrupt(KernelTest):

@@ -295,3 +295,4 @@ notes wait for the owner to turn them into items. Keep this section last.
   a new migration or in code, with a test (#73).
 - [output-history] 0001_schema_v1.ts:13 `runs` stores a hash, not the source that ran. → Store
   the source in a new migration (#70).
+- [nb-add] packages/server/src/kernel/env.ts:55 `uv venv` creates an environment without pip, so a project made with uv can't fall back to `.venv/bin/python -m pip` if uv is later missing. → Install with uv when present; otherwise run `python -m ensurepip` first when pip is absent, and test it.

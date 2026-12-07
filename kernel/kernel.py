@@ -10,9 +10,10 @@ value's reprs, figure rendering). Anywhere else, idle included, it is
 ignored, so the kernel's own bookkeeping and the closing `done` can't be cut
 short. A SIGINT that lands while the main thread is writing a message is
 held until the line is written, so the pipe never carries half a message.
-Each run sends `started` once SIGINT can interrupt it, just before its code
-runs. The server waits for that, as an earlier SIGINT would be lost, or would
-end a Python that is still starting.
+A SIGINT before the handler is installed ends the process. So the kernel sends
+`ready` after that, and the server sends no code earlier. Each run sends
+`started` once SIGINT can interrupt it, just before its code runs. The server
+holds an interrupt until then, as an earlier SIGINT would be lost.
 
 Streams: each run starts with the kernel's own sys.stdout and sys.stderr. Their
 writes are queued and neighbours of one stream are sent as one `stream`
@@ -449,6 +450,7 @@ class Kernel:
     def serve(self):
         self.reads.install()
         signal.signal(signal.SIGINT, self.on_sigint)
+        self.chan.send({"type": "ready"})
         for line in self.chan.rx:
             if not line.strip():
                 continue

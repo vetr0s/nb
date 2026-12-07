@@ -13,15 +13,16 @@
 // Runs go one at a time, in the order requested; the code is taken when the
 // run is requested. Each run is recorded in SQLite. Interrupt stops the running
 // cell and drops the queue. Cancel does that too, but spares the runs of other
-// clients. An interrupt that comes before the kernel's `started` for the run is
-// held on that run until then, and is gone with it. Restart and a kernel crash
-// also end the running cell (as interrupted / error) so every runStarted gets
-// its runFinished; runs requested during a restart wait for the new kernel (#65). A restart that
-// fails leaves the kernel `dead` and drops them. A run whose start can't be
-// recorded doesn't run: the queue is dropped and the kernel stays `idle`. If an
-// output or the end of a run can't be recorded, clients still get it, with one
-// notice per run in the kernel's message, and the queue goes on. `closeStale`
-// later ends a run whose end is missing in SQLite.
+// clients. The kernel gets a run's code once it is `ready`, so a run interrupted
+// before that ends here and its code never runs. An interrupt between that and
+// the run's `started` is held on the run, and is gone with it. Restart and a
+// kernel crash also end the running cell (as interrupted / error) so every
+// runStarted gets its runFinished; runs requested during a restart wait for the
+// new kernel (#65). A restart that fails leaves the kernel `dead` and drops them.
+// A run whose start can't be recorded doesn't run: the queue is dropped and the
+// kernel stays `idle`. If an output or the end of a run can't be recorded,
+// clients still get it, with one notice per run in the kernel's message, and the
+// queue goes on. `closeStale` later ends a run whose end is missing in SQLite.
 // Whatever drops a queued run, the client that asked for it is told, so `nb run`
 // never waits for a run that won't come.
 //
@@ -87,6 +88,8 @@ export interface SessionClient {
 
 /** What the session needs from a kernel; KernelProcess provides it. */
 export interface SessionKernel {
+  /** The current process sent its `ready`. False again as soon as a new one is spawned. */
+  readonly ready: boolean;
   send(request: KernelRequest): void;
   onMessage(listener: (message: KernelMessage) => void): () => void;
   onExit(listener: (code: number | null, signal: NodeJS.Signals | null, error?: string) => void): () => void;
@@ -578,18 +581,25 @@ export class Session {
       client.send({ type: "runStarted", cellId: next.cellId, seq, ...(client === next.from ? { yours: true } : {}) });
     }
     this.updateFreshness();
-    this.kernel.send({ type: "execute", exec_id: this.active.execId, code: next.code });
+    if (this.kernel.ready) this.execute(this.active); // else its `ready` does
   }
 
-  /** Interrupt the active run, or hold that until the kernel can take it. */
+  private execute(run: StartedRun): void {
+    this.kernel.send({ type: "execute", exec_id: run.execId, code: run.code });
+  }
+
+  /** Interrupt the active run: here if the kernel doesn't have its code yet, else once its code can take it. */
   private interrupt(run: StartedRun): void {
-    if (run.interruptible) this.kernel.interrupt();
+    if (!this.kernel.ready) this.end(run, "interrupted", []);
+    else if (run.interruptible) this.kernel.interrupt();
     else run.heldInterrupt = true;
   }
 
   private onKernelMessage(message: KernelMessage): void {
     const run = this.active;
-    if (run === null || !("exec_id" in message) || message.exec_id !== run.execId) return;
+    if (run === null) return;
+    if (message.type === "ready") this.execute(run);
+    if (!("exec_id" in message) || message.exec_id !== run.execId) return;
     switch (message.type) {
       case "started":
         run.interruptible = true;
@@ -610,11 +620,16 @@ export class Session {
         this.broadcast(run.vars);
         return;
       case "done":
-        this.finish(run, message.status, message.reads);
-        this.recordEnd(run, message.status);
-        this.pump();
+        this.end(run, message.status, message.reads);
         return;
     }
+  }
+
+  /** End the active run and start the next one. */
+  private end(run: StartedRun, status: RunStatus, reads: readonly string[]): void {
+    this.finish(run, status, reads);
+    this.recordEnd(run, status);
+    this.pump();
   }
 
   private output(run: StartedRun, output: Output): void {

@@ -41,6 +41,8 @@ const SHUTDOWN_GRACE_MS = 2000;
 
 export class KernelProcess {
   private child: ChildProcess;
+  /** The current process sent its `ready`. */
+  private isReady = false;
   private readonly messageListeners = new Set<MessageListener>();
   private readonly exitListeners = new Set<ExitListener>();
   /** Processes being stopped on purpose: their exit is not reported. */
@@ -57,6 +59,10 @@ export class KernelProcess {
   /** The current process id; it changes on restart. */
   get pid(): number | undefined {
     return this.child.pid;
+  }
+
+  get ready(): boolean {
+    return this.isReady;
   }
 
   onMessage(listener: MessageListener): () => void {
@@ -136,6 +142,7 @@ export class KernelProcess {
   }
 
   private spawn(): ChildProcess {
+    this.isReady = false;
     const child = spawn(this.options.python, [this.options.kernelPath ?? KERNEL_PATH], {
       cwd: this.options.cwd,
       env: { ...process.env, ...this.options.env },
@@ -190,6 +197,7 @@ export class KernelProcess {
     } catch {
       return; // the kernel only writes JSON lines; anything else is not a message
     }
+    if (message.type === "ready") this.isReady = true;
     for (const listener of this.messageListeners) listener(message);
   }
 }

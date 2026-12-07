@@ -53,6 +53,7 @@ class KernelTest(unittest.TestCase):
         self.chan = ours
         self.lines = ours.makefile("r", encoding="utf-8")
         self.addCleanup(self.close)
+        self.assertEqual(self.recv(), {"type": "ready"})
 
     def close(self):
         if self.proc.poll() is None:
@@ -1068,6 +1069,19 @@ class Interrupt(KernelTest):
             "os.write = write_then_sigint")
         msgs = self.execute("while True: pass", "e2")
         self.assertEqual((msgs[0]["ename"], msgs[-1]["status"]), ("KeyboardInterrupt", "interrupted"))
+
+    def test_a_sigint_that_lands_while_ready_is_sent_is_ignored(self):
+        self.close()
+        self.command = [sys.executable, "-c", (
+            "import os, runpy, signal\n"
+            "def write_then_sigint(fd, data, write=os.write):\n"
+            "    sent = write(fd, data)\n"
+            "    if b'\"ready\"' in data: signal.raise_signal(signal.SIGINT)\n"
+            "    return sent\n"
+            "os.write = write_then_sigint\n"
+            f"runpy.run_path({str(KERNEL)!r}, run_name='__main__')")]
+        self.setUp()
+        self.assertEqual(self.execute("1 + 1")[-1]["status"], "ok")
 
     def test_sigint_while_idle_is_ignored(self):
         self.execute("x = 1")

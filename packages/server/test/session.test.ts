@@ -388,81 +388,125 @@ describe("Session with two clients", () => {
   });
 
   describe("an interrupt before the cell's code runs", () => {
-    const ENDLESS = "# %%\nwhile True: pass\n\n# %%\nimport time\ntime.sleep(0.2)\n";
     const until = async (condition: () => boolean): Promise<void> => {
       while (!condition()) await Bun.sleep(5);
     };
 
-    /** A session whose kernel runs `prefix` before kernel.py. `marked` says if it made the file `mark`. */
+    /**
+     * A session whose kernel runs `prefix` before kernel.py. c1 is endless, c2 takes a moment
+     * and c3 makes the file `mark`, as `prefix` can do. `marked` says if it exists.
+     */
     function slow(prefix: string) {
       const dir = mkdtempSync(join(tmpdir(), "nb-slow-"));
       cleanups.push(() => rmSync(dir, { recursive: true, force: true }));
       const kernelPath = join(dir, "kernel.py");
       const mark = join(dir, "mark");
-      writeFileSync(kernelPath, `import os, signal, time\nmark = ${JSON.stringify(mark)}\n${prefix}\n${readFileSync(KERNEL_PATH, "utf8")}`);
-      return { ...setup(ENDLESS, openDb(":memory:"), python, kernelPath), marked: () => existsSync(mark) };
+      const text = `# %%\nwhile True: pass\n\n# %%\nimport time\ntime.sleep(0.2)\n\n# %%\nopen(${JSON.stringify(mark)}, "w").close()\n`;
+      writeFileSync(kernelPath, `import json, os, time\nmark = ${JSON.stringify(mark)}\n${prefix}\n${readFileSync(KERNEL_PATH, "utf8")}`);
+      return { ...setup(text, openDb(":memory:"), python, kernelPath), marked: () => existsSync(mark) };
     }
 
-    /** The endless c1 ends as interrupted, and c2 then runs in the same process. */
-    async function expectInterrupted({ session, a, kernel }: ReturnType<typeof slow>, op: ClientOp): Promise<void> {
+    /** The cell that was just run ends as interrupted, and c2 then runs in the same process. */
+    async function expectInterrupted({ session, a, kernel, db }: ReturnType<typeof slow>, op: ClientOp, cellId: string): Promise<void> {
       const pid = kernel.pid;
-      const ended = a.next(finished("c1"));
+      const ended = a.next(finished(cellId));
       session.apply(a, op);
       expect(await ended).toMatchObject({ status: "interrupted" });
-      const next = a.next(finished("c2"));
+      const next = a.next(kernelIs("idle"));
       session.apply(a, { type: "run", cellIds: ["c2"] });
-      expect(await next).toMatchObject({ status: "ok" });
+      await next;
+      expect(db.query("SELECT status FROM runs ORDER BY seq").values()).toEqual([["interrupted"], ["ok"]]);
       expect(kernel.pid).toBe(pid);
       expect(a.got.some((m) => m.type === "output" && m.output.kind === "error" && m.output.ename === "KernelDied")).toBe(false);
       expect(a.got.some(kernelIs("dead"))).toBe(false);
     }
 
     const DELAYED = "time.sleep(0.3)";
-    const HANDLER_FIRST = `
-install = signal.signal
-def install_slowly(*args):
-    install(*args)
+    // The kernel is ready, but takes a while to start the cell it was sent.
+    const READS_SLOWLY = `
+loads = json.loads
+def load_slowly(line):
     open(mark, "w").close()
     time.sleep(0.3)
-signal.signal = install_slowly`;
+    return loads(line)
+json.loads = load_slowly`;
 
-    test.each(["interrupt", "cancel"] as const)("%s while Python starts ends the run and keeps the kernel", async (type) => {
-      const slowly = slow(DELAYED);
-      slowly.session.apply(slowly.a, { type: "run", cellIds: ["c1"] });
-      expect(slowly.a.got.at(-1)).toMatchObject({ type: "runStarted", cellId: "c1" });
-      await expectInterrupted(slowly, { type });
+    describe.each([
+      ["an endless cell", "c1"],
+      ["a cell that only makes a file", "c3"],
+    ])("of %s", (_what, cellId) => {
+      test.each(["interrupt", "cancel"] as const)("%s while Python starts ends the run without its code, and keeps the kernel", async (type) => {
+        const slowly = slow(DELAYED);
+        slowly.session.apply(slowly.a, { type: "run", cellIds: [cellId] });
+        expect(slowly.a.got.at(-1)).toMatchObject({ type: "runStarted", cellId });
+        await expectInterrupted(slowly, { type }, cellId);
+        expect(slowly.marked()).toBe(false);
+      });
+
+      test.each(["interrupt", "cancel"] as const)("%s right after a restart ends the run without its code, and keeps the new kernel", async (type) => {
+        const slowly = slow(DELAYED);
+        const { session, a, kernel } = slowly;
+        await until(() => kernel.ready);
+        const started = a.next((m) => m.type === "runStarted");
+        session.apply(a, { type: "restart" });
+        session.apply(a, { type: "run", cellIds: [cellId] }); // waits for the new kernel
+        await started;
+        expect(kernel.ready).toBe(false); // only the old process was
+        await expectInterrupted(slowly, { type }, cellId);
+        expect(slowly.marked()).toBe(false);
+      });
     });
 
-    test.each(["interrupt", "cancel"] as const)("%s right after a restart ends the run and keeps the new kernel", async (type) => {
-      const slowly = slow(DELAYED);
-      const { session, a } = slowly;
-      const started = a.next((m) => m.type === "runStarted");
-      session.apply(a, { type: "restart" });
-      session.apply(a, { type: "run", cellIds: ["c1"] }); // waits for the new kernel
-      await started;
-      await expectInterrupted(slowly, { type });
-    });
-
-    test.each(["interrupt", "cancel"] as const)("%s once the kernel handles SIGINT, but before the code, isn't lost", async (type) => {
-      const slowly = slow(HANDLER_FIRST);
+    test.each(["interrupt", "cancel"] as const)("%s once the kernel has the code, but before it starts, isn't lost", async (type) => {
+      const slowly = slow(READS_SLOWLY);
       slowly.session.apply(slowly.a, { type: "run", cellIds: ["c1"] });
       await until(slowly.marked);
-      await expectInterrupted(slowly, { type });
+      await expectInterrupted(slowly, { type }, "c1");
     });
 
-    test("a restart kills a kernel that never gets ready, and the interrupt held for it", async () => {
+    test("cancel while Python starts lets another client's queued run go on", async () => {
+      const { session, a, b, marked } = slow(DELAYED);
+      const next = b.next(finished("c3"));
+      session.apply(a, { type: "run", cellIds: ["c1"] });
+      session.apply(b, { type: "run", cellIds: ["c3"] });
+      session.apply(a, { type: "cancel" });
+      expect(await next).toMatchObject({ status: "ok" });
+      expect(marked()).toBe(true);
+    });
+
+    test("an interrupt ends a run that waits for a hung Python, and a restart replaces that", async () => {
       const { session, a, kernel, marked } = slow("if not os.path.exists(mark):\n    open(mark, 'w').close()\n    time.sleep(600)");
       const hung = kernel.pid ?? 0;
       session.apply(a, { type: "run", cellIds: ["c1"] });
       await until(marked);
       session.apply(a, { type: "interrupt" });
+      expect(a.got.slice(-2)).toEqual([
+        { type: "runFinished", cellId: "c1", seq: 1, status: "interrupted", reads: [] },
+        { type: "kernel", state: "idle" },
+      ]);
+      const ended = a.next(finished("c1"));
+      const next = a.next(finished("c2"));
+      session.apply(a, { type: "run", cellIds: ["c1"] });
+      session.apply(a, { type: "restart" });
+      session.apply(a, { type: "run", cellIds: ["c2"] });
+      expect(await ended).toMatchObject({ seq: 2, status: "interrupted" });
+      expect(await next).toMatchObject({ status: "ok" });
+      expect(() => process.kill(hung, 0)).toThrow();
+      expect(a.got.some(kernelIs("dead"))).toBe(false);
+    });
+
+    test("a restart drops the interrupt held for the run it ends", async () => {
+      const { session, a, marked } = slow(READS_SLOWLY);
+      session.apply(a, { type: "run", cellIds: ["c1"] });
+      await until(marked);
+      session.apply(a, { type: "interrupt" });
+      expect(a.types()).not.toContain("runFinished"); // it is held
       const ended = a.next(finished("c1"));
       const next = a.next(finished("c2"));
       session.apply(a, { type: "restart" });
       session.apply(a, { type: "run", cellIds: ["c2"] });
       expect(await ended).toMatchObject({ status: "interrupted" });
       expect(await next).toMatchObject({ status: "ok" });
-      expect(() => process.kill(hung, 0)).toThrow();
       expect(a.got.some(kernelIs("dead"))).toBe(false);
     });
   });

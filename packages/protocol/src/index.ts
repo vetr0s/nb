@@ -17,6 +17,7 @@ export type {
   KernelRequest,
   OutputData,
   PinRequest,
+  ReadyMessage,
   ResultMessage,
   RunStatus,
   ShutdownRequest,

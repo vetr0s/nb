@@ -388,6 +388,21 @@ test("a run that the server drops ends the command, with the reason", async () =
   expect(await nbRun(path)).toEqual({ code: 1, out: "", err: expect.stringContaining("could not be recorded: disk is full") });
 });
 
+test("a run after .nb was deleted says to stop the server, and that helps", async () => {
+  const path = notebook("print('ran')");
+  expect(await nbRun(path)).toEqual({ code: 0, out: "ran\n", err: "" });
+  rmSync(join(project, ".nb"), { recursive: true });
+  const { code, out, err } = await nbRun(path);
+  expect({ code, out }).toEqual({ code: 1, out: "" });
+  expect(err).toMatch(/^nb: .*\.nb\/nb\.db was deleted or replaced while the notebook was open\. Run "nb server stop", then open the notebook again\..*\n$/);
+  expect((await start(["server", "stop"]).result).code).toBe(0);
+  expect((await start(["server", "start"]).result).code).toBe(0);
+  expect(await nbRun(path)).toEqual({ code: 0, out: "ran\n", err: "" });
+  const db = new Database(join(project, ".nb", "nb.db"), { readonly: true });
+  expect(db.query("SELECT notebook, status FROM runs").all()).toEqual([{ notebook: "demo.nb.py", status: "ok" }]);
+  db.close();
+}, 15_000);
+
 describe.each(["INSERT ON outputs", "UPDATE ON runs"])("when %s fails, nb run says once that the run was not fully recorded", (write) => {
   const NOTICE = "nb: Cell 1: The cell's run was not fully recorded: disk is full. Fix this, then run the cell again to record it.\n";
 

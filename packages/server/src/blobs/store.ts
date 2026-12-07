@@ -81,7 +81,7 @@ async function exists(path: string): Promise<boolean> {
 }
 
 /** ENOTDIR: a parent of the path is a file, so nothing can be stored under it. */
-function isMissing(err: unknown): boolean {
+export function isMissing(err: unknown): boolean {
   const { code } = err as NodeJS.ErrnoException;
   return code === "ENOENT" || code === "ENOTDIR";
 }

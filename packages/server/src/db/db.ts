@@ -2,8 +2,9 @@
 // pins. WAL mode so readers never block the writer. The schema only changes
 // through numbered migrations; the applied version is SQLite's `user_version`.
 import { Database } from "bun:sqlite";
-import { mkdirSync } from "node:fs";
+import { mkdirSync, statSync } from "node:fs";
 import { dirname, join } from "node:path";
+import { isMissing } from "../blobs/store.ts";
 import { MIGRATIONS } from "./migrations/index.ts";
 
 /** One schema step. `version` is its number (1, 2, 3...); `sql` may hold several statements. */
@@ -40,6 +41,26 @@ export function openDb(path: string, migrations: readonly Migration[] = MIGRATIO
     throw err;
   }
   return db;
+}
+
+/**
+ * Remember the file that `db` has just opened. The function returned tells whether it was deleted
+ * or replaced since. SQLite itself may not: it can go on writing to a deleted file.
+ */
+export function rememberFile(db: Database): () => boolean {
+  if (db.filename === ":memory:") return () => false;
+  const fileId = (): string => {
+    const { dev, ino } = statSync(db.filename, { bigint: true });
+    return `${dev}:${ino}`;
+  };
+  const opened = fileId();
+  return () => {
+    try {
+      return fileId() !== opened;
+    } catch (err) {
+      return isMissing(err); // a folder nb can't look into doesn't stop the open connection
+    }
+  };
 }
 
 /** Do `write`, which fails at once if another program has locked the database. */

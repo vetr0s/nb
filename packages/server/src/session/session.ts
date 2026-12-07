@@ -24,6 +24,9 @@
 // clients still get it, with one notice per run in the kernel's message and again
 // in `runFinished`, so the end is recorded before that is sent. The queue goes on.
 // `closeStale` later ends a run whose end is missing in SQLite.
+// If `.nb/nb.db` is deleted or replaced, the session refuses runs, and joins that
+// need outputs, until the server restarts. It never opens the new file: run numbers
+// would start over there, and earlier runs could show the outputs of others.
 // Whatever drops a queued run, the client that asked for it is told, so `nb run`
 // never waits for a run that won't come.
 //
@@ -73,7 +76,7 @@ import type {
   ServerBroadcast,
   VarsBroadcast,
 } from "@nb/protocol";
-import { withoutWaiting } from "../db/db.ts";
+import { rememberFile, withoutWaiting } from "../db/db.ts";
 import type { NotebookFile } from "./file.ts";
 import { computeFreshness } from "./freshness.ts";
 import { InputWatcher } from "./inputs.ts";
@@ -153,6 +156,8 @@ interface StartedRun extends QueuedRun {
 }
 
 const DELETED_FIRST = "The cell was not run, because it was deleted first. Add it back if you need it.";
+const DB_GONE =
+  '.nb/nb.db was deleted or replaced while the notebook was open. Run "nb server stop", then open the notebook again. This stops all kernels, so their variables are lost.';
 
 /**
  * A content hash for a cell: everything that changes what a run does. Kind
@@ -189,6 +194,7 @@ export class Session {
   /** Undo the kernel subscriptions. */
   private readonly unsubscribe: readonly (() => void)[];
   private readonly db: Database;
+  private readonly dbGone: () => boolean;
   private readonly runs: RunStore;
   private readonly now: () => number;
   private eol: Eol;
@@ -224,6 +230,7 @@ export class Session {
     this.path = options.path;
     this.kernel = options.kernel;
     this.db = options.db;
+    this.dbGone = rememberFile(options.db);
     this.runs = new RunStore(options.db);
     this.now = options.now ?? Date.now;
     this.idleTimeoutMinutes = options.idleTimeoutMinutes;
@@ -425,6 +432,7 @@ export class Session {
     for (const { id: cellId, cell } of this.cells) {
       const run = this.runOf.get(cellId);
       if (run === undefined || cell.kind !== "code") continue;
+      if (this.dbGone()) throw new Error(`The notebook's outputs could not be read, because ${DB_GONE}`);
       const { seq, vars, finished } = run;
       messages.push({ type: "runStarted", cellId, seq });
       try {
@@ -560,16 +568,16 @@ export class Session {
       this.setKernelState("idle");
       return;
     }
+    if (this.dbGone()) {
+      this.refuseQueue(`The cell was not run, because ${DB_GONE}`);
+      return;
+    }
     const startedAt = this.now();
     let seq: number;
     try {
       seq = this.runs.start(this.path, next.hash, startedAt);
     } catch (err) {
-      this.kernelMessage = `The cell was not run, because its run could not be recorded: ${sentence(err as Error)} Fix this, then run the cell again.`;
-      this.dropQueued(this.kernelMessage);
-      this.kernelState = "idle";
-      this.resetIdleTimer();
-      this.broadcast(this.kernelBroadcast()); // not setKernelState: an idle kernel has a new message too
+      this.refuseQueue(`The cell was not run, because its run could not be recorded: ${sentence(err as Error)} Fix this, then run the cell again.`);
       return;
     }
     this.queue.shift();
@@ -583,6 +591,15 @@ export class Session {
     }
     this.updateFreshness();
     if (this.kernel.ready) this.execute(this.active); // else its `ready` does
+  }
+
+  /** Drop the queue because no run can be recorded, and leave the kernel idle. */
+  private refuseQueue(message: string): void {
+    this.kernelMessage = message;
+    this.dropQueued(message);
+    this.kernelState = "idle";
+    this.resetIdleTimer();
+    this.broadcast(this.kernelBroadcast()); // not setKernelState: an idle kernel has a new message too
   }
 
   private execute(run: StartedRun): void {

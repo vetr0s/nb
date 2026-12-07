@@ -229,7 +229,7 @@ finds that is not a bug goes to `IDEAS.md`.
   code. With the SIGINT on `result` and no figures, the run ends as `ok` and the next
   run is not interrupted. The existing interrupt tests pass, including those for a
   SIGINT while idle and while `ready` is sent.
-- [ ] `deleted-nb-folder` **A notebook can't be used after its .nb folder is deleted,
+- [x] `deleted-nb-folder` **A notebook can't be used after its .nb folder is deleted,
   and the error gives advice that can't work.** `start` in
   packages/server/src/session/registry.ts opens the database once, and the session keeps
   that connection until the server stops. If `.nb` is deleted while the notebook is
@@ -289,6 +289,92 @@ finds that is not a bug goes to `IDEAS.md`.
   end='')` gives exactly `50%` on stdout and nothing on stderr. Text that ends in a
   newline gets no blank line after it. The other tests in the file pass, with the 'a
   notice' length raised by one.
+- [ ] `open-elsewhere-advice` **nb run can't follow the advice for a notebook that is
+  open in another project.** `SessionRegistry.open` in
+  packages/server/src/session/registry.ts refuses a notebook that is open under another
+  project folder with "… is already open in the project X. Open it from there." `nb run`
+  can't do that. It takes no project, ignores the current folder, and gets the project
+  from `projectOf` in packages/cli/src/run.ts, which picks the nearest folder with a
+  `pyproject.toml` or `.nb/nb.db`. That folder can change while the notebook is open. A
+  reviewer reproduced it in a folder without a `pyproject.toml`: `nb run top.nb.py`, `nb
+  run sub/in.nb.py`, `rm -rf .nb`, `nb run sub/in.nb.py`. The last command exits 1 with
+  this message. From reading the code, adding a `pyproject.toml` to `sub` while the
+  notebook is open has the same effect. Only a server stop closes a session, so every
+  later `nb run` of that notebook fails and the message never says what helps. Keep the
+  refusal, as the notebook's outputs are in the other project's `.nb`. Keep the cause
+  and the advice to open it from there, which a browser can follow. Add that running "nb
+  server stop" first lets the notebook open in the project that was asked for, and name
+  that project. Also say that this stops all kernels, so their variables are lost. Don't
+  change `projectOf` or move live sessions between projects. deps: none. Accept: The
+  test 'a notebook open in one project is refused in another that also contains it' in
+  packages/server/test/registry.test.ts also checks that the `openFailed` message names
+  both project folders and "nb server stop", and says that all kernels stop. A test in
+  packages/cli/test/run.test.ts runs a notebook in a subfolder of a project, adds a
+  `pyproject.toml` to that subfolder and runs the notebook again: it exits 1 with
+  nothing on stdout and the new message on stderr. After `nb server stop`, the same `nb
+  run` exits 0 and prints the cell's output. The message checks fail on the old code.
+- [ ] `replaced-db-leftover-wal` **Following nb's advice after nb.db was replaced
+  silently loses the restored data.** When `.nb/nb.db` is replaced while a notebook is
+  open, `DB_GONE` in packages/server/src/session/session.ts says to run "nb server stop"
+  and open the notebook again. If only `nb.db` was replaced, for example by moving a
+  backup over it, the old `nb.db-wal` and `nb.db-shm` are still next to it. SQLite
+  applies that old WAL to the new file at the next open. Reproduced on macOS with
+  `openDb` and `RunStore`: 60 runs were written, then a database with 1 run was renamed
+  over `nb.db`. `closeStale` threw "disk I/O error" and both files stayed. The next
+  `openDb` showed the 60 old runs and not the restored one. Closing the old connection
+  doesn't remove the files either. With both files deleted after the close and before
+  the next open, the restored run was there. Add this to the `DB_GONE` advice: if
+  another nb.db was put in its place, then after "nb server stop" and before opening the
+  notebook, delete `.nb/nb.db-wal` and `.nb/nb.db-shm`, unless they came with the new
+  file. Every message that uses `DB_GONE` gets it. nb must not delete these files
+  itself, as another session may already use the new database, and they may belong to
+  it. Their presence proves nothing either: on macOS they also stay after a normal
+  close. A file overwritten in place keeps its inode and isn't detected, which is out of
+  scope here. Extend the Storage entry of CLAUDE.md with the reason. deps: none. Accept:
+  A test in packages/server/test/replay.test.ts with a database file in a temp project.
+  A session records 60 runs, then a database that holds one run with another cell hash
+  is renamed over `nb.db`, with the old `-wal` and `-shm` left in place. `join` throws a
+  message that names "nb server stop", `nb.db-wal` and `nb.db-shm`, and a client that
+  asks for a run gets a `rejected` with the same advice. Both files still exist at that
+  point, so nb deleted neither. The test then follows the advice: it closes the
+  session's database connection, deletes the two files and calls `openDb`, which shows
+  exactly the one restored run. The message checks fail on the old code. The existing
+  tests for a deleted `.nb` pass with the new text.
+- [ ] `db-gone-during-run` **When .nb is deleted during a run, the notice gives advice
+  that can't work.** The session checks `dbGone` only in `Session.replay` and
+  `Session.pump` in packages/server/src/session/session.ts, so not while a cell runs. If
+  `.nb/nb.db` is deleted or replaced during a run, `Session.record` reports the raw
+  SQLite error. Reproduced on macOS with a session whose `.nb` was deleted between
+  `runStarted` and `done`: the `kernel` message and `runFinished.unrecorded` say "The
+  cell's run was not fully recorded: disk I/O error. Fix this, then run the cell again
+  to record it." Running it again can't help, as the session refuses every later run
+  until the server restarts. With a restart instead of `done`, the text is "The end of
+  the stopped cell's run could not be recorded: disk I/O error. Fix this before you run
+  cells.", which has the same fault. Where SQLite goes on writing to a deleted file,
+  which is likely on Linux but was not tested, no write fails and the run is lost
+  without a notice. Check `dbGone` when a write in `record` fails, and also when a run
+  ends, even if every write seemed to succeed. If it is true, set `unrecorded` to a text
+  that says the run was not recorded and gives the `DB_GONE` cause and advice. Do this
+  for a normal end, a restart and a kernel crash. Clients are still told once per run in
+  the `kernel` message, the run still ends with its own status, and `nb run` still exits
+  0 for a cell that succeeded. If a run already has a notice for another database error
+  when the file is found gone at its end, the new text replaces it. Keep the present
+  texts for all other database errors. A `:memory:` database still skips the check.
+  Change "not during one" in the Storage entry of CLAUDE.md, and the comment at the top
+  of session.ts if it no longer fits. deps deleted-nb-folder. deps: none. Accept:
+  Session tests with a database file in a temp project that delete `.nb` after
+  `runStarted`. When the run then ends with `done` and no output, `runFinished` has
+  status `ok`, and its `unrecorded` and the final `idle` message name `.nb/nb.db` and
+  "nb server stop". The same holds when an output arrives between the deletion and
+  `done`, and the notice is then sent once while the kernel is busy. With a restart
+  instead of `done`, `runFinished` has status `interrupted`, and its `unrecorded` and
+  the message at the end of the restart have the same cause and advice. With a kernel
+  crash, so does the `dead` message. None of these texts contains "disk I/O error", "run
+  the cell again to record it" or "Fix this before you run cells". A test in
+  packages/cli/test/run.test.ts runs a single cell that deletes `.nb` with
+  `shutil.rmtree` and prints: `nb run` exits 0, prints the output and gives the new
+  notice on stderr. These tests fail on the old code and pass on macOS and on Linux in
+  CI. The existing tests for "disk is full" pass unchanged.
 
 ## Phase 0: Scaffold
 

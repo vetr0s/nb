@@ -121,6 +121,7 @@ before adding one. Entries are from 2026-12-06 unless dated.
   language for app code. One root `tsconfig.json`. Vite 8 needs no Preact preset.
 - **Environments:** uv, else `python -m venv` + pip. Opening a project only creates a
   missing `.venv`: it installs no dependencies, and never touches an existing `.venv`.
+  A missing module gets only an offer (`Output.install`): `nb-add` builds the one installer.
 - **Format:** `.nb.py` is valid Python with metadata only on the marker line: readable,
   diffable, works in any editor. A marker is `# %%` at column 0 followed by whitespace
   or end of line. `pin`/`name` need a value, `hide`/`skip` take none. A bad marker still

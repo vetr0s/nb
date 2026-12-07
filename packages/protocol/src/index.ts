@@ -40,6 +40,7 @@ export type {
   Freshness,
   FreshnessBroadcast,
   InsertOp,
+  InstallOffer,
   KernelBroadcast,
   KernelState,
   MoveOp,

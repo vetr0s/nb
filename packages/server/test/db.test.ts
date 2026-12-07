@@ -1,6 +1,6 @@
 import { afterEach, expect, test } from "bun:test";
 import { Database } from "bun:sqlite";
-import { mkdtempSync, readdirSync, rmSync } from "node:fs";
+import { chmodSync, mkdirSync, mkdtempSync, readdirSync, rmSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { dbPath, migrate, openDb, schemaVersion, type Migration } from "../src/db/db.ts";
@@ -45,6 +45,24 @@ test("opens .nb/nb.db in WAL mode with every real migration applied", () => {
   expect(db.query<{ journal_mode: string }, []>("PRAGMA journal_mode").get()?.journal_mode).toBe("wal");
   expect(db.query<{ foreign_keys: number }, []>("PRAGMA foreign_keys").get()?.foreign_keys).toBe(1);
   expect(schemaVersion(db)).toBe(MIGRATIONS.length);
+});
+
+test.each([
+  ["a missing .nb is created for its owner only", undefined, "700"],
+  ["an .nb its owner opened to others keeps its mode", 0o755, "755"],
+])("%s", (_, existing, expected) => {
+  const dir = project();
+  chmodSync(dir, 0o755);
+  const nb = join(dir, ".nb");
+  const umask = process.umask(0o022); // a stricter one would hide the problem
+  try {
+    if (existing !== undefined) mkdirSync(nb, { mode: existing });
+    const db = track(openDb(dbPath(dir)));
+    expect(schemaVersion(db)).toBe(MIGRATIONS.length);
+  } finally {
+    process.umask(umask);
+  }
+  expect((statSync(nb).mode & 0o777).toString(8)).toBe(expected);
 });
 
 test("real migrations apply to a fresh database and reapplying is a no-op", () => {

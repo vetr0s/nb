@@ -151,6 +151,8 @@ before adding one. Entries are from 2026-12-06 unless dated.
   blobs are files named by content hash. Tables are STRICT and output data is relational,
   never JSON (#37). Migrations are TS modules, so they bundle into the CLI. Each runs in
   one transaction with its `user_version` bump and ends with `foreign_key_check`.
+  A new `.nb` gets mode 0700, as it holds the outputs of private notebooks (2026-12-07). One
+  that exists keeps its mode, as its owner may have opened it on purpose.
 - **Kernel:** forces Agg. Text over 256 KiB goes to a blob, as binary data does. A failed
   restart drops the runs requested during it, as a crash does (#81, #82). A database
   error never stops a restart, so a cell that filled the disk can still be killed. Nor does it

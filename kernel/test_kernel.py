@@ -37,7 +37,7 @@ class KernelTest(unittest.TestCase):
     def setUp(self):
         blobs = tempfile.TemporaryDirectory()
         self.addCleanup(blobs.cleanup)
-        self.blob_dir = Path(blobs.name) / "blobs"
+        self.blob_dir = Path(blobs.name) / ".nb" / "blobs"
         ours, theirs = socket.socketpair()
         self.proc = subprocess.Popen(
             self.command,
@@ -602,6 +602,14 @@ class RichOutput(KernelTest):
         second = self.result(code)[0]["blob"]
         self.assertEqual(first, second)
         self.assertEqual(os.listdir(self.blob_dir), [first])  # no temp files left either
+
+    def test_a_missing_nb_folder_is_created_for_its_owner_only(self):
+        nb = self.blob_dir.parent
+        nb.parent.chmod(0o755)
+        self.assertFalse(nb.exists())
+        self.execute("import os\nos.umask(0o022)")  # a stricter one would hide the problem
+        self.result(f"class P:\n    def _repr_png_(self): return {PNG!r}\nP()")
+        self.assertEqual(oct(nb.stat().st_mode & 0o777), "0o700")
 
     def test_all_reprs_richest_first(self):
         data = self.result(

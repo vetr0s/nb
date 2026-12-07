@@ -25,7 +25,8 @@ export function dbPath(projectDir: string): string {
  * in tests. Throws if the file was written by a newer nb.
  */
 export function openDb(path: string, migrations: readonly Migration[] = MIGRATIONS): Database {
-  if (path !== ":memory:") mkdirSync(dirname(path), { recursive: true });
+  // Outputs of a private notebook are stored here. A folder that exists keeps its mode.
+  if (path !== ":memory:") mkdirSync(dirname(path), { recursive: true, mode: 0o700 });
   const db = new Database(path, { create: true, strict: true });
   try {
     // The busy timeout comes first: switching a new file to WAL takes a lock,

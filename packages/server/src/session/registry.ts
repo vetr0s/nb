@@ -40,7 +40,9 @@ export class SessionRegistry {
     if (known !== undefined) {
       // Its outputs are in the other project's .nb, where this client wouldn't look.
       if (known.project !== project) {
-        throw new Error(`${notebook} is already open in the project ${known.project}. Open it from there.`);
+        // `nb run` finds the project itself, so only the second advice helps there.
+        const advice = `Open it from there. To open it in the project ${project} instead, run "nb server stop" first. This stops all kernels, so their variables are lost.`;
+        throw new Error(`${notebook} is already open in the project ${known.project}. ${advice}`);
       }
       const session = await known.session;
       await session.checkFile(); // a run asked for just after a save must run what was saved

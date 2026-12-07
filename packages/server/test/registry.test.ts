@@ -233,7 +233,10 @@ test("a notebook open in one project is refused in another that also contains it
   await new WsClient("inner/a.nb.py").see(snapshot);
   const other = new WsClient("a.nb.py", inner);
   await other.closed;
-  expect(other.got).toEqual([{ type: "openFailed", message: expect.stringContaining(`already open in the project ${project}.`) }]);
+  // The whole message, as the notebook's own path also contains both folders.
+  const cause = `${join(inner, "a.nb.py")} is already open in the project ${project}. Open it from there.`;
+  const advice = `To open it in the project ${inner} instead, run "nb server stop" first. This stops all kernels, so their variables are lost.`;
+  expect(other.got).toEqual([{ type: "openFailed", message: `${cause} ${advice}` }]);
 });
 
 test("a kernel that can't start is reported, though it fails while the notebook opens", async () => {

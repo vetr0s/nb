@@ -142,7 +142,7 @@ finds that is not a bug goes to `IDEAS.md`.
   is installed but before the cell's code starts, and the endless cell still ends as
   `interrupted`. These tests fail on the old code where it kills the kernel, and the
   existing interrupt and restart tests pass.
-- [ ] `private-nb-folder` **Other users can read the stored outputs of a private
+- [x] `private-nb-folder` **Other users can read the stored outputs of a private
   notebook.** `openDb` in packages/server/src/db/db.ts creates `.nb` with `mkdirSync`
   and no mode, and SQLite creates `nb.db` with the default permissions. With the usual
   umask of 022 the folder is 0755 and the database is 0644. If the project folder is
@@ -229,6 +229,38 @@ finds that is not a bug goes to `IDEAS.md`.
   code. With the SIGINT on `result` and no figures, the run ends as `ok` and the next
   run is not interrupted. The existing interrupt tests pass, including those for a
   SIGINT while idle and while `ready` is sent.
+- [ ] `deleted-nb-folder` **A notebook can't be used after its .nb folder is deleted,
+  and the error gives advice that can't work.** `start` in
+  packages/server/src/session/registry.ts opens the database once, and the session keeps
+  that connection until the server stops. If `.nb` is deleted while the notebook is
+  open, the connection still points at the deleted file. Two reviewers reproduced this
+  on macOS with `nb run a.nb.py`, `rm -rf .nb`, `nb run a.nb.py`: the second run exits 1
+  with "The notebook's outputs could not be read from .nb/nb.db: disk I/O error. Fix
+  this, then open the notebook again." That text comes from `Session.replay` in
+  packages/server/src/session/session.ts. Opening the notebook again can't help, as the
+  registry returns the same session with the same connection. `Session.pump` has the
+  same problem: it says to fix the error and run the cell again. On systems where SQLite
+  keeps writing to a deleted file, which is likely on Linux but was not tested, runs
+  would seem to be recorded and then be lost. Remember which file the connection opened,
+  by device and inode. Before `replay` reads outputs and before `pump` records a new
+  run, check that the database path still leads to that file. If it is missing or is
+  another file, refuse with a message that says `.nb/nb.db` was deleted or replaced
+  while the notebook was open, and to run "nb server stop" and then open the notebook
+  again. The message also says that this stops all kernels, so their variables are lost.
+  Don't reopen the database inside a live session: run numbers would start over, and the
+  session's earlier runs could then show the outputs of other runs. A `:memory:`
+  database has no file and skips the check. Keep the present messages for all other
+  database errors. Log the choice in the Storage entry of CLAUDE.md. deps none. deps:
+  none. Accept: Session tests with a database file in a temp project. After a cell has
+  run and `.nb` is deleted, `join` throws the new message, which names `.nb/nb.db` and
+  "nb server stop" and doesn't contain "disk I/O error". A client that was already
+  connected and asks for a run gets a `rejected` with the same cause and advice, and the
+  kernel gets no `execute`. Both also hold when `.nb` was deleted and a new database was
+  made at the same path. A test in packages/cli/test/run.test.ts runs a notebook,
+  deletes `.nb` and runs it again: it exits 1 with the new message on stderr. After the
+  server is stopped and started again, `nb run` exits 0 and the run is in the new
+  `.nb/nb.db`. These tests fail on the old code. The existing tests for "disk is full"
+  and for `:memory:` databases pass.
 
 ## Phase 0: Scaffold
 

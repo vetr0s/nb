@@ -5,6 +5,7 @@
 // Spawned with node:child_process because its extra stdio pipe is duplex.
 
 import { spawn, type ChildProcess } from "node:child_process";
+import { once } from "node:events";
 import type { Socket } from "node:net";
 import { fileURLToPath } from "node:url";
 import type { KernelMessage, KernelRequest } from "@nb/protocol";
@@ -25,7 +26,7 @@ export interface KernelOptions {
 export type MessageListener = (message: KernelMessage) => void;
 /**
  * Called when a process ends on its own (not through restart or shutdown), or
- * could not start at all; `error` then says what happened and what to do.
+ * the first one could not start; `error` then says what happened and what to do.
  */
 export type ExitListener = (code: number | null, signal: NodeJS.Signals | null, error?: string) => void;
 
@@ -38,7 +39,9 @@ export class KernelProcess {
   /** Processes being stopped on purpose: their exit is not reported. */
   private readonly stopping = new Set<ChildProcess>();
   /** The restart in progress; concurrent callers share it. */
-  private restarting: Promise<void> | null = null;
+  private restarting: Promise<string | undefined> | null = null;
+  /** Set when shutdown begins; nothing is sent or started after it. */
+  private closed = false;
 
   constructor(private readonly options: KernelOptions) {
     this.child = this.spawn();
@@ -59,10 +62,9 @@ export class KernelProcess {
     return () => this.exitListeners.delete(listener);
   }
 
-  /** Send a request. Dropped when the process isn't running (onExit says why). */
+  /** Send a request. Dropped when the process isn't running, and once shutdown began. */
   send(request: KernelRequest): void {
-    const channel = channelOf(this.child);
-    if (channel !== null && channel.writable) channel.write(`${JSON.stringify(request)}\n`);
+    if (!this.closed) this.write(request);
   }
 
   /** Raise KeyboardInterrupt in the running cell. Ignored by an idle kernel. */
@@ -73,34 +75,56 @@ export class KernelProcess {
   /**
    * Kill the process and start a fresh one. Messages from the old one stop.
    * Calls made while a restart is in progress share it, so only one new
-   * process is started.
+   * process is started. Resolves once it runs, or to why it could not start
+   * and what to do. Does nothing once shutdown began.
    */
-  restart(): Promise<void> {
-    this.restarting ??= (async () => {
-      await this.stop(this.child, "SIGKILL");
-      this.child = this.spawn();
-    })().finally(() => {
+  async restart(): Promise<string | undefined> {
+    if (this.closed) return undefined;
+    this.restarting ??= this.respawn().finally(() => {
       this.restarting = null;
     });
     return this.restarting;
   }
 
+  private async respawn(): Promise<string | undefined> {
+    await this.stop(this.child, "SIGKILL");
+    if (this.closed) return undefined;
+    try {
+      this.child = this.spawn();
+      await once(this.child, "spawn"); // rejects on "error"
+      return undefined;
+    } catch (err) {
+      return this.startFailure(err as NodeJS.ErrnoException);
+    }
+  }
+
   /** Ask the kernel to exit, and kill it if it doesn't within a grace period. */
   async shutdown(): Promise<void> {
+    this.closed = true;
     await this.restarting;
     const child = this.child;
     if (!isRunning(child)) return;
     this.stopping.add(child);
     const exited = waitForExit(child);
-    this.send({ type: "shutdown" });
+    this.write({ type: "shutdown" });
     const timer = setTimeout(() => child.kill("SIGKILL"), SHUTDOWN_GRACE_MS);
     await exited;
     clearTimeout(timer);
   }
 
+  private write(request: KernelRequest): void {
+    const channel = channelOf(this.child);
+    if (channel !== null && channel.writable) channel.write(`${JSON.stringify(request)}\n`);
+  }
+
+  private startFailure(error: NodeJS.ErrnoException): string {
+    return error.code === "ENOENT"
+      ? `Python was not found at ${this.options.python}. Recreate the project's environment (.venv), then restart the kernel.`
+      : `The kernel could not start (${error.message}). Check the project's Python, then restart the kernel.`;
+  }
+
   private spawn(): ChildProcess {
-    const { python } = this.options;
-    const child = spawn(python, [this.options.kernelPath ?? KERNEL_PATH], {
+    const child = spawn(this.options.python, [this.options.kernelPath ?? KERNEL_PATH], {
       cwd: this.options.cwd,
       env: { ...process.env, ...this.options.env },
       // stdout and stderr are the user's terminal-level output (crashes,
@@ -111,11 +135,8 @@ export class KernelProcess {
     // Unhandled, it would crash the server.
     child.on("error", (error: NodeJS.ErrnoException) => {
       if (child !== this.child || this.stopping.has(child)) return;
-      const why =
-        error.code === "ENOENT"
-          ? `Python was not found at ${python}. Recreate the project's environment (.venv), then restart the kernel.`
-          : `The kernel could not start (${error.message}). Check the project's Python, then restart the kernel.`;
-      for (const listener of this.exitListeners) listener(null, null, why);
+      if (this.restarting !== null) return; // the restart reports it
+      for (const listener of this.exitListeners) listener(null, null, this.startFailure(error));
     });
     const channel = channelOf(child);
     if (channel === null) return child; // the spawn failed; "error" reports it

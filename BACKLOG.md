@@ -106,7 +106,7 @@ means a planner writes `specs/<slug>.md` first. The loop skips items without a s
   after newer: keep one in flight plus a dirty flag (#88). fsync the temp file and
   folder around the rename, and resolve a symlinked notebook so saving keeps the link
   (#85). deps: none. Accept: a test for each.
-- [ ] `kernel-restart` **Restart failures.** `void this.restart()` has no catch, and a
+- [x] `kernel-restart` **Restart failures.** `void this.restart()` has no catch, and a
   restart that can't find Python briefly reports `idle`: report `dead` with what to do,
   and `idle` only once the new process started (#81, #82). A `restart()` after
   `shutdown()` began leaks a process: make `restart()` and `send()` no-ops once closed

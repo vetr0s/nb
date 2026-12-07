@@ -1,9 +1,9 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import { Database } from "bun:sqlite";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import type { ClientOp, ServerBroadcast } from "@nb/protocol";
+import type { ClientOp, KernelState, ServerBroadcast } from "@nb/protocol";
 import { openDb } from "../src/db/db.ts";
 import { KernelProcess } from "../src/kernel/process.ts";
 import { Session } from "../src/session/session.ts";
@@ -17,9 +17,9 @@ afterEach(async () => {
 
 const NOTEBOOK = "# %%\nx = 1\n\n# %% [md]\n# Notes\n\n# %%\nprint(x)\n";
 
-function setup(text = NOTEBOOK, db: Database = openDb(":memory:")): { session: Session; a: FakeClient; b: FakeClient; kernel: KernelProcess; db: Database } {
+function setup(text = NOTEBOOK, db: Database = openDb(":memory:"), interpreter = python): { session: Session; a: FakeClient; b: FakeClient; kernel: KernelProcess; db: Database } {
   const cwd = mkdtempSync(join(tmpdir(), "nb-session-"));
-  const kernel = new KernelProcess({ python, cwd, env: { NB_BLOB_DIR: join(cwd, "blobs") } });
+  const kernel = new KernelProcess({ python: interpreter, cwd, env: { NB_BLOB_DIR: join(cwd, "blobs") } });
   cleanups.push(() => rmSync(cwd, { recursive: true, force: true }));
   cleanups.push(() => kernel.shutdown());
   const session = new Session({ path: "demo.nb.py", text, kernel, db });
@@ -31,6 +31,7 @@ function setup(text = NOTEBOOK, db: Database = openDb(":memory:")): { session: S
 }
 
 const finished = (cellId: string) => (m: ServerBroadcast) => m.type === "runFinished" && m.cellId === cellId;
+const kernelIs = (state: KernelState) => (m: ServerBroadcast) => m.type === "kernel" && m.state === state;
 
 describe("Session with two clients", () => {
   test("each client gets a snapshot and the kernel state on join", () => {
@@ -218,6 +219,75 @@ describe("Session with two clients", () => {
       message: "The kernel was restarted, so variables and imports from earlier runs are gone.",
     });
     expect(db.query("SELECT status FROM runs WHERE seq = 1").get()).toEqual({ status: "interrupted" });
+  });
+
+  test("a restart that can't find Python goes from starting to dead, never idle, and can be retried (#82)", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "nb-python-"));
+    cleanups.push(() => rmSync(dir, { recursive: true, force: true }));
+    const removable = join(dir, "python");
+    const install = (): void => writeFileSync(removable, `#!/bin/sh\nexec "${python}" "$@"\n`, { mode: 0o755 });
+    install();
+    const { session, a } = setup(NOTEBOOK, openDb(":memory:"), removable);
+    const ran = a.next(finished("c1"));
+    session.apply(a, { type: "run", cellIds: ["c1"] });
+    await ran;
+    rmSync(removable);
+    a.clear();
+    const dead = a.next(kernelIs("dead"));
+    session.apply(a, { type: "restart" });
+    session.apply(a, { type: "run", cellIds: ["c1"] }); // waits for a kernel that never comes
+    await dead;
+    await Bun.sleep(50); // a late idle would show
+    expect(a.got).toEqual([
+      { type: "kernel", state: "starting" },
+      {
+        type: "kernel",
+        state: "dead",
+        message: `Python was not found at ${removable}. Recreate the project's environment (.venv), then restart the kernel.`,
+      },
+    ]);
+    install();
+    const idle = a.next(kernelIs("idle"));
+    session.apply(a, { type: "restart" });
+    await idle;
+    const again = a.next(finished("c1"));
+    session.apply(a, { type: "run", cellIds: ["c1"] });
+    expect(await again).toMatchObject({ status: "ok" });
+  });
+
+  test("a restart that throws is reported as dead with what to do, and can be retried (#81)", async () => {
+    const { session, a, kernel } = setup();
+    const restart = kernel.restart.bind(kernel);
+    kernel.restart = () => Promise.reject(new Error("no more processes"));
+    a.clear();
+    const dead = a.next(kernelIs("dead"));
+    session.apply(a, { type: "restart" });
+    await dead;
+    expect(a.got).toEqual([
+      { type: "kernel", state: "starting" },
+      { type: "kernel", state: "dead", message: "The kernel restart failed: no more processes. Fix this, then restart the kernel." },
+    ]);
+    kernel.restart = restart;
+    const idle = a.next(kernelIs("idle"));
+    session.apply(a, { type: "restart" });
+    await idle;
+  });
+
+  test("a restart whose running cell can't be recorded is reported, not thrown (#81)", async () => {
+    const { session, a, db } = setup("# %%\nprint('go')\nwhile True: pass\n");
+    const started = a.next((m) => m.type === "output");
+    session.apply(a, { type: "run", cellIds: ["c1"] });
+    await started;
+    db.run("CREATE TRIGGER full BEFORE UPDATE ON runs BEGIN SELECT RAISE(ABORT, 'disk is full'); END");
+    const dead = a.next(kernelIs("dead"));
+    session.apply(a, { type: "restart" });
+    expect(await dead).toMatchObject({ message: expect.stringContaining("disk is full") });
+    db.run("DROP TRIGGER full");
+    const ended = a.next(finished("c1"));
+    const idle = a.next(kernelIs("idle"));
+    session.apply(a, { type: "restart" });
+    expect(await ended).toMatchObject({ status: "interrupted" });
+    await idle;
   });
 
   test("a kernel that dies mid-run ends the run with an error and refuses new runs", async () => {

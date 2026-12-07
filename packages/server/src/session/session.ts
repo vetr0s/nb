@@ -12,7 +12,8 @@
 // run is requested. Each run is recorded in SQLite. Interrupt stops the running
 // cell and drops the queue. Restart and a kernel crash also end the running
 // cell (as interrupted / error) so every runStarted gets its runFinished;
-// runs requested during a restart wait for the new kernel (#65).
+// runs requested during a restart wait for the new kernel (#65). A restart that
+// fails leaves the kernel `dead` and drops them.
 //
 // Follow mode: `follow(file)` watches the notebook file. When another program
 // changes it, the session reparses it, matches the new cells to the old ones
@@ -69,7 +70,8 @@ export interface SessionKernel {
   onMessage(listener: (message: KernelMessage) => void): () => void;
   onExit(listener: (code: number | null, signal: NodeJS.Signals | null, error?: string) => void): () => void;
   interrupt(): void;
-  restart(): Promise<void>;
+  /** Resolves once the new process runs, or to why it could not start and what to do. */
+  restart(): Promise<string | undefined>;
   shutdown(): Promise<void>;
 }
 
@@ -537,15 +539,27 @@ export class Session {
     this.queue.length = 0;
     this.setKernelState("starting");
     const run = this.active;
-    if (run !== null) this.finish(run, "interrupted", []); // its done will never come
     try {
-      await this.kernel.restart();
-      this.kernelMessage = "The kernel was restarted, so variables and imports from earlier runs are gone.";
-    } finally {
+      if (run !== null) this.finish(run, "interrupted", []); // its done will never come
+      const failure = await this.kernel.restart();
       this.restarting = false;
+      if (failure !== undefined) {
+        this.restartFailed(failure);
+        return;
+      }
+      this.kernelMessage = "The kernel was restarted, so variables and imports from earlier runs are gone.";
+      this.setKernelState("idle"); // tells clients the state was lost
+      this.pump(); // runs requested during the restart
+    } catch (err) {
+      this.restarting = false;
+      this.restartFailed(`The kernel restart failed: ${sentence(err as Error)} Fix this, then restart the kernel.`);
     }
-    this.setKernelState("idle"); // tells clients the state was lost
-    this.pump(); // runs requested during the restart
+  }
+
+  private restartFailed(message: string): void {
+    this.queue.length = 0;
+    this.kernelMessage = message;
+    this.setKernelState("dead");
   }
 
   private onKernelExit(code: number | null, signal: NodeJS.Signals | null, error?: string): void {

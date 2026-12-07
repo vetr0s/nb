@@ -159,7 +159,7 @@ finds that is not a bug goes to `IDEAS.md`.
   `put` by the kernel's `BlobStore`, each starting without the folder, `.nb` has mode
   0700. Each test fails on the old code. Another test shows that an existing `.nb` with
   mode 0755 keeps its mode and its database still opens.
-- [ ] `save-keeps-group` **Saving a notebook gives its group permissions to another
+- [x] `save-keeps-group` **Saving a notebook gives its group permissions to another
   group.** `NotebookFile.write` in packages/server/src/session/file.ts replaces the
   notebook with a new temp file. It copies the permission bits with `chmod` but never
   the group. The new file gets the default group, which is the folder's group on macOS

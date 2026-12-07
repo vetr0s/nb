@@ -157,6 +157,9 @@ before adding one. Entries are from 2026-12-06 unless dated.
   (2026-12-07). Reopening it in a live session would start run numbers over, so earlier runs could
   show the outputs of others. A client can still join to edit if there are no outputs to read. The
   file is checked by device and inode before each run, not during one.
+  SQLite would apply a leftover `nb.db-wal` to a file put in its place, so the message says when to
+  delete it and `nb.db-shm`. nb never does: they may belong to a session on the new file, and on
+  macOS they also stay after a normal close.
 - **Kernel:** forces Agg. Text over 256 KiB goes to a blob, as binary data does. A failed
   restart drops the runs requested during it, as a crash does (#81, #82). A database
   error never stops a restart, so a cell that filled the disk can still be killed. Nor does it

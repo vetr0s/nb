@@ -157,7 +157,8 @@ interface StartedRun extends QueuedRun {
 
 const DELETED_FIRST = "The cell was not run, because it was deleted first. Add it back if you need it.";
 const DB_GONE =
-  '.nb/nb.db was deleted or replaced while the notebook was open. Run "nb server stop", then open the notebook again. This stops all kernels, so their variables are lost.';
+  '.nb/nb.db was deleted or replaced while the notebook was open. Run "nb server stop", then open the notebook again. This stops all kernels, so their variables are lost. ' +
+  "If another nb.db was put in its place, delete .nb/nb.db-wal and .nb/nb.db-shm after the stop and before you open any notebook of the project, unless they came with the new file. Old ones would overwrite its data.";
 
 /**
  * A content hash for a cell: everything that changes what a run does. Kind

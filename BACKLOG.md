@@ -68,7 +68,7 @@ finds that is not a bug goes to `IDEAS.md`.
   than the kernel's folder: a cell imports a module from the starting directory, the
   folder of kernel.py is not on `sys.path`, and a kernel started in a directory that
   holds a `queue.py` and a `json.py` that raise still runs a cell that prints.
-- [ ] `private-temp-file` **Saving a private notebook exposes its text for a moment.**
+- [x] `private-temp-file` **Saving a private notebook exposes its text for a moment.**
   `NotebookFile.write` in packages/server/src/session/file.ts creates the temp file with
   the default permissions, usually 0644, writes the whole text, and only then copies the
   notebook's mode with `chmod`. If the folder is open to others, the text of a 0600
@@ -142,6 +142,43 @@ finds that is not a bug goes to `IDEAS.md`.
   is installed but before the cell's code starts, and the endless cell still ends as
   `interrupted`. These tests fail on the old code where it kills the kernel, and the
   existing interrupt and restart tests pass.
+- [ ] `private-nb-folder` **Other users can read the stored outputs of a private
+  notebook.** `openDb` in packages/server/src/db/db.ts creates `.nb` with `mkdirSync`
+  and no mode, and SQLite creates `nb.db` with the default permissions. With the usual
+  umask of 022 the folder is 0755 and the database is 0644. If the project folder is
+  open to others, they can read the outputs of a 0600 notebook, as text outputs are
+  stored in the database. `BlobStore.put` in packages/server/src/blobs/store.ts and
+  `BlobStore.put` in kernel/kernel.py also create the folder with default permissions
+  when it is missing, e.g. after `.nb` was deleted while a kernel runs. Create `.nb`
+  with mode 0700 in all three places, as the state folder already is. In Python,
+  `os.makedirs` applies its mode only to the last folder, so `.nb` itself needs its own
+  step there. Leave the mode of a `.nb` that already exists alone, as its owner may have
+  opened it on purpose. Log that choice in the Storage entry of CLAUDE.md. deps: none.
+  Accept: Tests with umask 022 and a 0755 project folder that has no `.nb`: after
+  `openDb(dbPath(project))`, after a `put` by the server's `BlobStore`, and after a
+  `put` by the kernel's `BlobStore`, each starting without the folder, `.nb` has mode
+  0700. Each test fails on the old code. Another test shows that an existing `.nb` with
+  mode 0755 keeps its mode and its database still opens.
+- [ ] `save-keeps-group` **Saving a notebook gives its group permissions to another
+  group.** `NotebookFile.write` in packages/server/src/session/file.ts replaces the
+  notebook with a new temp file. It copies the permission bits with `chmod` but never
+  the group. The new file gets the default group, which is the folder's group on macOS
+  and usually the user's primary group on Linux. After one save of a 0640 notebook that
+  has another group, the default group can read it and the intended group no longer can.
+  Take the group from the same `stat` that gives the final mode. If the temp file's
+  group differs, set it with `handle.chown` before the `chmod`, so the new group never
+  gets the old group's permissions, and leave the owner as it is. If the group can't be
+  set, the save must still succeed. In that case give the group only the permissions
+  that others also have, so 0640 becomes 0600 and 0644 stays 0644. A notebook that was
+  already deleted before the save still gets the default group and mode. deps: none.
+  Accept: Tests in packages/server/test/file.test.ts. One gives a 0640 notebook a group
+  of the current user that differs from the group of a new file in that folder, saves
+  it, and sees the same group and mode 0640. It fails on the old code, and is skipped
+  only if the user has no such second group. Others make the temp file's group differ
+  from the notebook's and `FileHandle.chown` fail with EPERM, by patching the prototype
+  as packages/server/test/fixtures/on-sync.ts does if needed. The save then returns
+  true, the new text is in the file, a 0640 notebook ends as 0600, and a 0644 one stays
+  0644. The existing permission tests pass.
 
 ## Phase 0: Scaffold
 
@@ -448,3 +485,4 @@ Review notes. The loop handles a note with the item it is tagged with. It sorts 
 - [nb-add] packages/server/src/kernel/env.ts:65 A new `.venv` gets the newest versions that `pyproject.toml` allows, even if the project has a `uv.lock`. → Decide whether nb should follow an existing lock file, for both `nb add` and new environments.
 - [test-cleanup] kernel/test_kernel.py:50 The 10 s socket timeout also covers a cell's first `import pandas`. The `FileReads` test that runs `import pandas as pd` and `pd.read_csv('b.csv')` timed out once here on uv 3.12, then passed on the next run. The cause is probably a cold import. → Give the tests that import pandas a longer timeout.
 - [nb-add] packages/server/src/session/missing.ts:19 A module file next to a notebook in a subfolder is still offered as a package. I reproduced it with `notes/near.py` and `notes/near.nb.py`: `nb run` says "The module near isn't in this project's environment. Install the package near". With `PYTHONSAFEPATH=1`, the same offer appears for a `helper.py` in the project folder. Once the offer can install, it could fetch an unrelated PyPI package. → Make no offer when `<name>.py` or a `<name>/` folder exists in the project folder or next to the notebook. Say instead that cells import from the project folder, or that PYTHONSAFEPATH turns that off. Add a test.
+- [file-history] packages/server/src/db/db.ts:26 `.nb` is created 0755 and `nb.db` 0644 under umask 022 (checked by calling `openDb`). Outputs of a 0600 notebook are already stored there. Once `file_history.content` is filled, its full text will be readable by other users too, which undoes this fix. → Create `.nb` as 0700 before storing notebook text, decide what to do with existing `.nb` folders, and test the mode.

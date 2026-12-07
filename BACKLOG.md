@@ -417,7 +417,7 @@ finds that is not a bug goes to `IDEAS.md`.
   packages/cli/test/run.test.ts runs a.nb.py, renames a backup over `.nb/nb.db` and runs
   b.nb.py: it exits 1 with nothing on stdout and the message on stderr. The tests for a
   replaced and for a deleted `nb.db` fail on the old code.
-- [ ] `wal-or-shm-deleted` **When only nb.db-wal or nb.db-shm is deleted, nb gives
+- [x] `wal-or-shm-deleted` **When only nb.db-wal or nb.db-shm is deleted, nb gives
   advice that can't work.** `rememberFile` in packages/server/src/db/db.ts remembers
   only `nb.db` by device and inode. If `.nb/nb.db-wal` or `.nb/nb.db-shm` is deleted or
   replaced while a notebook is open, `nb.db` is unchanged and `dbGone` stays false.
@@ -515,6 +515,55 @@ finds that is not a bug goes to `IDEAS.md`.
   on the old code on macOS and pass on macOS and on Linux in CI. The existing tests
   where the whole `.nb` is deleted, or is replaced by one with its own `nb.db-wal`,
   still open B and pass unchanged.
+- [ ] `second-notebook-lost-wal` **Opening a second notebook after only nb.db-wal or
+  nb.db-shm was deleted fails with a bare error or loses runs.**
+  `Session.checkLeftovers` in packages/server/src/session/session.ts throws only if
+  `dbGone()` is true. If `.nb/nb.db-wal` or `.nb/nb.db-shm` is deleted or replaced while
+  notebook A is open and `nb.db` is unchanged, `start` in
+  packages/server/src/session/registry.ts goes on to `openDb` for notebook B. A's
+  connection still uses the lost file, so the two connections no longer share one WAL
+  and one index. Confirmed on macOS with two sessions: for both files the check lets the
+  open go on, and opening B then throws a bare "disk I/O error". With the WAL deleted,
+  the failed open also makes a new `nb.db-wal`. `nb run b.nb.py` prints only "nb: disk
+  I/O error" each time until the server stops. A reviewer also reproduced lost data with
+  Homebrew's SQLite, standing in for Linux. A recorded 20 runs, the WAL was checkpointed
+  and deleted, B opened and recorded 5 runs without a notice, and B closed before A.
+  Afterwards the database held 5 of A's runs and none of B's. Build this after
+  `wal-or-shm-deleted`, which adds `walFiles` and the text in `dbLost`, and reuse both.
+  Also refuse the open if `nb.db` is unchanged for an open session of the same project
+  and any of its `walFiles` is gone. The message starts with "The notebook was not
+  opened, because", names the lost file and the notebook that was open, and then gives
+  the advice that `dbLost` gives for a lost file: run "nb server stop", this stops all
+  kernels, and recent runs may be missing. It leaves out the advice about deleting old
+  files, as no other `nb.db` was put in place. Make this new check only for a session
+  whose database connection is still open. SQLite itself can delete both files when the
+  last connection closes, and the registry keeps closed sessions in `started`, so a
+  notebook that still starts while the server stops must not be told that a file was
+  lost. Keep the present check for a replaced or deleted `nb.db` as it is, also for
+  closed sessions. Keep allowing the open if `nb.db` and both other files are gone or
+  replaced. Keep the check right before `openDb` with no await between them. Only `stat`
+  the files and never open, delete or recreate them. A file that was moved away and back
+  or got a hard link, which no inode shows, is out of scope. So is recovering runs that
+  were only in a deleted WAL. Rename `checkLeftovers` if the name no longer fits,
+  correct its comment and the one in registry.ts, and extend the Storage entry of
+  CLAUDE.md. deps: none. Accept: Tests in the "opening a second notebook" group of
+  packages/server/test/registry.test.ts, which runs for a plain and for a linked
+  `nb.db`, each run once for `nb.db-wal` and once for `nb.db-shm`. After demo.nb.py has
+  recorded its runs and only that file is deleted, opening b.nb.py gives an `openFailed`
+  whose whole message names the lost file, demo.nb.py and "nb server stop", and contains
+  neither "disk I/O error" nor the advice to delete files. The deleted file has not been
+  made again, the bytes of `nb.db` are unchanged, and the kernel started for b.nb.py has
+  ended. The same message comes when the file is replaced by another one instead of
+  deleted, and the replacement's bytes are unchanged. A notebook of another project
+  still opens. A test closes the only open session normally, so its connection is
+  closed, makes sure that `nb.db-wal` and `nb.db-shm` are gone, and shows that a
+  notebook that is still starting is not refused for a lost file. A test in
+  packages/cli/test/run.test.ts runs a.nb.py, deletes `.nb/nb.db-wal` and runs b.nb.py:
+  `nb run` exits 1 with the same cause and advice on stderr. After the server is
+  stopped, `nb run b.nb.py` exits 0 without a notice and its run is in `.nb/nb.db`. The
+  refusal tests fail on the old code, and all tests pass on macOS and on Linux in CI.
+  The existing tests of the group, such as those where `nb.db` is replaced, the whole
+  `.nb` is deleted, or the server stops during the open, pass unchanged.
 
 ## Phase 0: Scaffold
 
@@ -826,6 +875,6 @@ Review notes. The loop handles a note with the item it is tagged with. It sorts 
 - [mode-line] packages/server/src/session/session.ts:567 The notice is cleared when the next queued cell starts, and its text doesn't name the cell. I queued c1 and c2 with only c1's output failing: the notice was gone within 1 ms, and the last message was a plain `idle`. A mode line that shows only the latest kernel message would never visibly show it. → Keep the notice visible until it is dismissed or that cell is recorded, and say which cell it is about. Add a scene with a queue where only the first cell fails.
 - [mode-line] packages/protocol/src/client.ts:174 `runFinished.unrecorded` now says which cell's run was not fully recorded, but a replay leaves it out, so a reloaded page loses it once a later run replaces the `kernel` message. → Use this field for the per-cell notice, and decide whether the replay should carry it.
 - [test-cleanup] kernel/kernel.py:446 No test notices if `user_code` stops resetting `interruptible` when it raises a held SIGINT. I moved the raise out of the `try` and all 103 kernel tests still passed. With a SIGINT on `result` and another inside `plt.close`, that broken version left both figures open, while the current code closes them. → Add a kernel test with a fake pyplot whose `close` raises SIGINT after a held one stopped the drawing. Assert that every figure is closed, only one `error` is sent and the next run ends as `ok`.
-- [wal-or-shm-deleted] packages/server/src/session/registry.ts:76 If `nb.db` is replaced and the old `nb.db-wal` is deleted or replaced too, but the open session's `nb.db-shm` stays, opening a second notebook is allowed and can still fail. With two `openDb` connections on macOS, the second one's open or first write threw "disk I/O error". The restored runs were intact after both were closed. → Also refuse the open while the `nb.db-shm` at the path is the one an open session remembers, with the same cause and advice, and test both cases.
-- [wal-or-shm-deleted] packages/server/src/session/session.ts:274 An old `nb.db-shm` that stays behind while `nb.db-wal` is replaced or deleted still breaks the second notebook. Reproduced on macOS with a SessionRegistry script. With `nb.db` and its own `nb.db-wal` moved in over the old files, B opens, but every run is rejected with "its run could not be recorded: disk I/O error. Fix this, then run the cell again." With `nb.db` replaced or deleted and only the old WAL deleted, opening B fails with the bare text "disk I/O error". Restored runs were not lost: they were all readable once the server process had ended. That item now puts opening a second notebook in this state out of scope. → Once the session remembers `nb.db-shm`, also refuse the open if `nb.db` is gone and the remembered `-shm` is still at its path, with the same "nb server stop" advice.
-- [wal-or-shm-deleted] packages/server/src/session/session.ts:448 If `nb.db` is moved away and the same file is moved back while a.nb.py is open, its inode matches again and `dbGone` is false. On macOS the open connection still fails: the next `nb run a.nb.py` exits 1 with "could not be read from .nb/nb.db: disk I/O error. Fix this, then open the notebook again." Reopening can't help, as the session keeps that connection. origin/main does the same. A user can reach this by undoing the move after the new refusal. → Say "nb server stop" here too. Checking the inodes of the WAL and shm won't catch it, as all three files are unchanged.
+- [second-notebook-old-shm] packages/server/src/session/session.ts:276 This item is already built: `checkLeftovers` also refuses the open for an old `nb.db-shm`, both acceptance tests are in registry.test.ts, and CLAUDE.md is updated. → Check it against its acceptance criterion and tick it without further code.
+- [second-notebook-old-shm] packages/server/src/session/session.ts:276 This change already does what that item asks, because the Inbox notes tagged `wal-or-shm-deleted` asked for the same. `checkLeftovers` also refuses while the remembered `nb.db-shm` is there, the method and its comment are renamed, and the Storage entry is corrected. Both acceptance tests are in registry.test.ts for a plain and a linked `nb.db`, and all four cases fail on the old code on macOS. → Tick the item when this merges instead of building it again.
+- [second-notebook-old-shm] packages/server/src/session/session.ts:276 This change already does what that item asks, because the notes tagged for this one required it. `checkLeftovers` also looks at the remembered `nb.db-shm`, the CLAUDE.md sentences are corrected, and both acceptance tests are in registry.test.ts for a plain and a linked `nb.db`. → Check the item against the merged code and tick it instead of building it again.

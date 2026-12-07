@@ -5,7 +5,13 @@ are done. Each item names its acceptance criterion, and `docs/brief.md` has the
 spec details.
 
 An item the loop may build starts with its slug, and `deps:` lists slugs. `(spec)`
-means a planner writes `specs/<slug>.md` first. The loop skips items without a slug.
+means a planner writes `specs/<slug>.md` first, and `(owner)` means the owner has to
+accept the result before it merges. The loop skips items without a slug.
+
+## Bugs
+
+The loop adds the bugs it finds here, and builds them before anything else. What it
+finds that is not a bug goes to `IDEAS.md`.
 
 ## Phase 0: Scaffold
 
@@ -141,6 +147,13 @@ means a planner writes `specs/<slug>.md` first. The loop skips items without a s
   deps: server-cmd. Accept: test.
 - [ ] `nb-new` **`nb new [name]`.** Scratch project in `~/nb-scratch/` with numpy, pandas,
   matplotlib. deps: environments. Accept: test with uv mocked out.
+- [ ] `audit-core` **Audit the server, kernel and CLI.** Use them together as a user
+  would, on a copy of `examples/iris`: run, edit, restart, interrupt, export, two clients
+  at once, a full disk, a killed server. Read the code as a whole for dead paths, doubled
+  logic and rules in CLAUDE.md that it breaks. Fix what is small and clearly wrong, report
+  the rest as follow-ups, and prune CLAUDE.md to 170 lines. deps: idle-shutdown,
+  missing-module, server-cmd, nb-run, nb-add, nb-export, nb-ls, nb-new. Accept: each fix
+  has a test, and what was tried is in the final message.
 
 ## Phase 4: Web
 
@@ -155,7 +168,7 @@ Every item here adds or updates its scenes in `packages/web/test/scenes.ts`.
 - [ ] `ui-primitives` (spec) **UI primitives.** `Button`, `IconButton`, `Chip`, `Menu`,
   `Minibuffer`, `ModeLine`, `Dialog`, `Toast` in `src/ui/`, tokens only. deps: fonts.
   Accept: one scene shows them all.
-- [ ] `document-column` (spec) **Document column.** Cells render in order, 28px apart, per
+- [ ] `document-column` (spec) (owner) **Document column.** Cells render in order, 28px apart, per
   DESIGN.md cell anatomy. deps: ws-client, fonts. Accept: scene matches `v2Notebook`.
 - [ ] `editor-protocol` **Completion and inspect details.** State that `cursor`/`start`/`end`
   are UTF-16 code units and convert in the kernel (#30). Clamp `start`/`end` in empty
@@ -191,6 +204,13 @@ Every item here adds or updates its scenes in `packages/web/test/scenes.ts`.
   finishes. deps: ws-client. Accept: test.
 - [ ] `nb-open` **`nb` (no args).** Starts the server if needed and opens the web UI for the
   current folder. deps: server-cmd, document-column. Accept: test of the URL it opens.
+- [ ] `audit-web` **Audit the web app.** Work through `docs/brief.md` in the real app in
+  both themes, by mouse and by keyboard alone, with a long notebook, long output and two
+  windows. Compare every screen with `docs/wireframes/` and with the others. Fix what is
+  small and clearly wrong, report the rest as follow-ups, and prune CLAUDE.md to 170 lines.
+  deps: code-editing, markdown-cells, outputs, sandboxed-html, mode-line, minibuffer,
+  theme-toggle, sidebar, follow-ui. Accept: each fix has a test or a scene, and what was
+  tried is in the final message.
 
 ## Phase 5: Batteries v1
 
@@ -260,8 +280,8 @@ Every item here adds or updates its scenes in `packages/web/test/scenes.ts`.
 
 ## Inbox
 
-Review notes. The loop handles a note with the item it is tagged with. `[standalone]`
-notes wait for the owner to turn them into items. Keep this section last.
+Review notes. The loop handles a note with the item it is tagged with. It sorts the
+`[standalone]` ones into Bugs and `IDEAS.md`. Keep this section last.
 
 - [server-cmd] kernel/process.ts:12 `KERNEL_PATH` doesn't exist inside the compiled CLI. →
   Embed `kernel.py` and write it to a known place (#67).

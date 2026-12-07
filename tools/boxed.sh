@@ -10,6 +10,11 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 here=$(pwd -P)
 home=$(cd ~ && pwd -P)
+# A worktree's .git is a file that names the clone, and the other repositories are next to that.
+clone=$here
+if [[ -f .git ]]; then
+	clone=$(sed -n 's|^gitdir: \(.*\)/\.git/worktrees/.*|\1|p' .git)
+fi
 
 # Things that run outside the sandbox: hooks, settings, scripts, and whatever is first on PATH. The
 # autoformat hook runs prettier if a project has it. Keep in step with UNWRITABLE in tools/loop.sh.
@@ -44,4 +49,4 @@ profile='
 '
 # perl's alarm survives exec, and macOS has no timeout command.
 exec perl -e 'alarm shift; exec @ARGV' "${BOXED_LIMIT:-900}" \
-	sandbox-exec -D "HERE=$here" -D "SIBLINGS=$(dirname "$here")" -D "HOME=$home" -p "$profile" "$@"
+	sandbox-exec -D "HERE=$here" -D "SIBLINGS=$(dirname "$clone")" -D "HOME=$home" -p "$profile" "$@"

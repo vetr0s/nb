@@ -25,7 +25,7 @@ finds that is not a bug goes to `IDEAS.md`.
   file outside is still reported.
   `test_reads_during_an_import_and_inside_python_are_left_out` passes with a Python
   whose `sys.prefix` is a symlink.
-- [ ] `traceback-cell-names` **Tracebacks name the wrong cell.** `Kernel.run` in
+- [x] `traceback-cell-names` **Tracebacks name the wrong cell.** `Kernel.run` in
   kernel/kernel.py names each run's source `<cell-N>`, where N counts the runs of this
   kernel. `nb run` and `--cell` count code cells. From the second run on, the two
   differ: the traceback of a 3-cell notebook says `<cell-6>`, then nb says "Cell 3
@@ -98,6 +98,23 @@ finds that is not a bug goes to `IDEAS.md`.
   to do, and the next queued cell runs. With each, a kernel that dies during a run ends
   that run with `error` and is reported `dead`. No error leaves the kernel's listeners,
   and the existing restart tests pass.
+- [ ] `traceback-source-lines` **Tracebacks show the wrong source line.** `Kernel.run`
+  in kernel/kernel.py registers a cell's source in `linecache.cache` as
+  `code.splitlines(True)`. `str.splitlines` also splits at form feed, U+2028 and other
+  characters that Python does not count as line ends. Every later line then shifts, so
+  the traceback gives the right line number with another line's text. The cell `s =
+  'a<U+2028>b'`, `x = 1`, `1 / 0` reports line 3 but shows `x = 1`. A form feed on its
+  own line does the same. The last line also lacks a newline when the code has none, and
+  Python 3.12 then draws the `~~^~~` markers one column too far right. `session.ts`
+  passes a client's source on unchanged, so the kernel can get such code. Split only at
+  `\n`, `\r\n` and `\r`, and end the last line with a newline, as `linecache` does for
+  files. Change only the lines registered in `linecache`, not the code that is parsed
+  and run. deps: none. Accept: Kernel unittests run cells that end in `1 / 0` after a
+  string holding U+2028 and after a line holding only a form feed. Each traceback shows
+  `1 / 0` as the source of the failing line. Cells with `\r\n` and `\r` line ends show
+  it too. A test sends `x = 1\n1 / 0` with and without a final newline, and the two
+  tracebacks are the same apart from the `<run-N>` name, including the marker columns on
+  Python 3.12.
 
 ## Phase 0: Scaffold
 

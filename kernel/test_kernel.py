@@ -336,7 +336,7 @@ class Streams(KernelTest):
             "end.set()")
         [(name, text)] = self.printed(msgs)
         self.assertEqual(name, "stderr")
-        self.assertTrue(text.startswith("<cell-1>:4: DeprecationWarning"), text)
+        self.assertTrue(text.startswith("<run-1>:4: DeprecationWarning"), text)
 
     def test_output_still_arrives_during_the_run_after_a_fork(self):
         self.send({"type": "execute", "exec_id": "e1", "code": (
@@ -888,7 +888,7 @@ class FileReads(KernelTest):
         msgs = self.execute(code, "tb")
         [error] = [m for m in msgs if m["type"] == "error"]
         self.assertEqual(error["ename"], ename)
-        self.assertTrue(any("<cell-" in line for line in error["traceback"]), error["traceback"])
+        self.assertTrue(any("<run-" in line for line in error["traceback"]), error["traceback"])
         self.assertFalse(any("kernel.py" in line for line in error["traceback"]), error["traceback"])
 
     def test_tracebacks_leave_out_the_wrappers(self):

@@ -29,8 +29,11 @@
 // would start over there, and earlier runs could show the outputs of others. A run
 // during which that happens goes on and keeps its status, and its notice says so. The
 // file is also checked at the run's end, as SQLite can go on writing to a deleted one.
-// While the session's WAL is still where SQLite would look for it, no other notebook of
-// the project can be opened.
+// While the session's `nb.db-wal` or `nb.db-shm` is still where SQLite would look for it,
+// no other notebook of the project can be opened.
+// A session that lost only its `nb.db-wal` or `nb.db-shm` refuses the same runs and joins,
+// as its connection can't get them back. Its writes may still reach `nb.db`, so the notice
+// of a run during which that happens says that it may not have been recorded.
 // Whatever drops a queued run, the client that asked for it is told, so `nb run`
 // never waits for a run that won't come.
 //
@@ -64,7 +67,7 @@
 // broadcast. A joining client gets, after the replay, a `freshness` message
 // listing the non-fresh cells.
 import { createHash } from "node:crypto";
-import type { Database } from "bun:sqlite";
+import { SQLiteError, type Database } from "bun:sqlite";
 import { matchCells, parse, serialize, type Cell, type Eol } from "@nb/format";
 import type {
   CellId,
@@ -160,6 +163,7 @@ interface StartedRun extends QueuedRun {
 }
 
 const DELETED_FIRST = "The cell was not run, because it was deleted first. Add it back if you need it.";
+const STOP_SERVER = 'Run "nb server stop", then open the notebook again. This stops all kernels, so their variables are lost.';
 
 /**
  * A content hash for a cell: everything that changes what a run does. Kind
@@ -197,7 +201,8 @@ export class Session {
   private readonly unsubscribe: readonly (() => void)[];
   private readonly db: Database;
   private readonly dbGone: () => boolean;
-  private readonly walGone: () => boolean;
+  /** `nb.db-wal` and `nb.db-shm`, by how their names end. Empty if the database isn't in WAL mode. */
+  private readonly walFiles: readonly { readonly end: string; readonly gone: () => boolean }[];
   private readonly runs: RunStore;
   private readonly now: () => number;
   private eol: Eol;
@@ -234,7 +239,9 @@ export class Session {
     this.kernel = options.kernel;
     this.db = options.db;
     this.dbGone = rememberFile(() => this.db.filename);
-    this.walGone = rememberFile(() => `${followLinks(this.db.filename)}-wal`);
+    this.walFiles = ["-wal", "-shm"]
+      .map((end) => ({ end, gone: rememberFile(() => `${followLinks(this.db.filename)}${end}`) }))
+      .filter(({ gone }) => !gone()); // one that was never there can't be lost
     this.runs = new RunStore(options.db);
     this.now = options.now ?? Date.now;
     this.idleTimeoutMinutes = options.idleTimeoutMinutes;
@@ -265,19 +272,42 @@ export class Session {
     this.db.close();
   }
 
-  /** Throw if this session's WAL was left at the path of another `nb.db`: SQLite would apply it to that file. */
-  checkLeftoverWal(): void {
-    if (this.dbGone() && !this.walGone()) throw new Error(`The notebook was not opened, because ${this.dbGoneAdvice(this.path)}`);
+  /** Throw if this session's WAL or the index of it was left next to another `nb.db`: SQLite would use it for that file. */
+  checkLeftovers(): void {
+    if (this.dbGone() && this.walFiles.some(({ gone }) => !gone())) throw new Error(`The notebook was not opened, because ${this.dbGoneAdvice(this.path)}`);
   }
 
-  /** What happened to `.nb/nb.db` and what helps. If it is a link, the old files are where it leads. */
+  /** What happened to `.nb/nb.db` and what helps. */
   private dbGoneAdvice(notebook = "the notebook"): string {
-    const file = followLinks(this.db.filename);
-    const shown = file === this.db.filename ? ".nb/nb.db" : file;
+    const shown = this.shownDb();
     return (
-      `.nb/nb.db was deleted or replaced while ${notebook} was open. Run "nb server stop", then open the notebook again. This stops all kernels, so their variables are lost. ` +
+      `.nb/nb.db was deleted or replaced while ${notebook} was open. ${STOP_SERVER} ` +
       `If another nb.db was put in its place, delete ${shown}-wal and ${shown}-shm after the stop and before you open any notebook of the project, unless they came with the new file. Old ones would overwrite its data.`
     );
+  }
+
+  /** Why this session can't use its database any more, and what helps. `err` is what a failed read or write threw. */
+  private dbLost(err?: unknown): string | undefined {
+    if (this.dbGone()) return this.dbGoneAdvice();
+    const shown = this.shownDb();
+    const advice = `${STOP_SERVER} Recent runs may be missing from the database.`;
+    const lost = this.walFiles.find(({ gone }) => gone());
+    if (lost !== undefined) return `${shown}${lost.end} was deleted or replaced while the notebook was open. ${advice}`;
+    // Apple's SQLite never uses a file again that was moved or got a hard link, even if that is undone.
+    if (err instanceof SQLiteError && err.code === "SQLITE_IOERR_VNODE") {
+      return `${shown}, ${shown}-wal or ${shown}-shm was moved, deleted or hard-linked while the notebook was open, and undoing that doesn't help. ${advice}`;
+    }
+    return undefined;
+  }
+
+  /** How messages name the database. If `.nb/nb.db` is a link, the files next to it are where it leads. */
+  private shownDb(): string {
+    try {
+      const file = followLinks(this.db.filename);
+      return file === this.db.filename ? ".nb/nb.db" : file;
+    } catch {
+      return ".nb/nb.db"; // nb can't look where it leads, and a message must not fail for that
+    }
   }
 
   /** The notebook as it should be saved. */
@@ -451,12 +481,15 @@ export class Session {
     for (const { id: cellId, cell } of this.cells) {
       const run = this.runOf.get(cellId);
       if (run === undefined || cell.kind !== "code") continue;
-      if (this.dbGone()) throw new Error(`The notebook's outputs could not be read, because ${this.dbGoneAdvice()}`);
+      const lost = this.dbLost();
+      if (lost !== undefined) throw new Error(`The notebook's outputs could not be read, because ${lost}`);
       const { seq, vars, finished } = run;
       messages.push({ type: "runStarted", cellId, seq });
       try {
         for (const output of this.runs.outputs(seq)) messages.push({ type: "output", cellId, seq, output });
       } catch (err) {
+        const lost = this.dbLost(err);
+        if (lost !== undefined) throw new Error(`The notebook's outputs could not be read, because ${lost}`);
         throw new Error(`The notebook's outputs could not be read from .nb/nb.db: ${sentence(err as Error)} Fix this, then open the notebook again.`);
       }
       if (vars !== undefined) messages.push(vars);
@@ -587,8 +620,9 @@ export class Session {
       this.setKernelState("idle");
       return;
     }
-    if (this.dbGone()) {
-      this.refuseQueue(`The cell was not run, because ${this.dbGoneAdvice()}`);
+    const lost = this.dbLost();
+    if (lost !== undefined) {
+      this.refuseQueue(`The cell was not run, because ${lost}`);
       return;
     }
     const startedAt = this.now();
@@ -596,7 +630,8 @@ export class Session {
     try {
       seq = this.runs.start(this.path, next.hash, startedAt);
     } catch (err) {
-      this.refuseQueue(`The cell was not run, because its run could not be recorded: ${sentence(err as Error)} Fix this, then run the cell again.`);
+      const why = this.dbLost(err) ?? `its run could not be recorded: ${sentence(err as Error)} Fix this, then run the cell again.`;
+      this.refuseQueue(`The cell was not run, because ${why}`);
       return;
     }
     this.queue.shift();
@@ -683,16 +718,20 @@ export class Session {
       if (run.unrecorded === undefined) write();
       else withoutWaiting(this.db, write);
     } catch (err) {
-      if (run.unrecorded !== undefined) return;
+      if (run.unrecorded !== undefined || this.noteLoss(run, err)) return;
       const why = sentence(err as Error);
-      if (this.dbGone()) this.setRunLost(run);
-      else if (this.restarting) this.setUnrecorded(run, `The end of the stopped cell's run could not be recorded: ${why} Fix this before you run cells.`);
+      if (this.restarting) this.setUnrecorded(run, `The end of the stopped cell's run could not be recorded: ${why} Fix this before you run cells.`);
       else this.setUnrecorded(run, `The cell's run was not fully recorded: ${why} Fix this, then run the cell again to record it.`);
     }
   }
 
-  private setRunLost(run: StartedRun): void {
-    this.setUnrecorded(run, `The cell's run was not recorded, because ${this.dbGoneAdvice()}`);
+  /** If the database was lost during a run, keep that as why SQLite lacks the run. Returns whether it was. */
+  private noteLoss(run: StartedRun, err?: unknown): boolean {
+    const lost = this.dbLost(err);
+    if (lost === undefined) return false;
+    const recorded = this.dbGone() ? "was not" : "may not have been"; // writes can reach an `nb.db` that is still there
+    this.setUnrecorded(run, `The cell's run ${recorded} recorded, because ${lost}`);
+    return true;
   }
 
   /** Keep why SQLite lacks a part of a run. A run's second notice only reaches clients with its end. */
@@ -707,7 +746,7 @@ export class Session {
   /** Record the end of a run, then tell the clients. A replay of `finished` leaves `unrecorded` out. */
   private reportFinished(run: StartedRun, status: RunStatus, reads: readonly string[]): void {
     this.record(run, () => this.runs.finish(run.seq, status, this.now() - run.startedAt));
-    if (this.dbGone()) this.setRunLost(run); // SQLite can go on writing to a deleted file
+    this.noteLoss(run); // SQLite can go on writing to a deleted file
     run.finished = { type: "runFinished", cellId: run.cellId, seq: run.seq, status, reads };
     this.broadcast(run.unrecorded === undefined ? run.finished : { ...run.finished, unrecorded: run.unrecorded });
   }

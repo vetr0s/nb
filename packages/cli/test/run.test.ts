@@ -421,6 +421,21 @@ test("a cell that deletes .nb still prints and exits 0, and a notice says to sto
   expect(err).toMatch(/^nb: Cell 1: The cell's run was not recorded, because \.nb\/nb\.db was deleted or replaced while the notebook was open\. Run "nb server stop", then open the notebook again\..*\n$/);
 });
 
+test("a cell that deletes nb.db-wal still prints and exits 0, and its notice says what helps", async () => {
+  const path = notebook("import os\nos.unlink('.nb/nb.db-wal')\nprint('ran')");
+  const lost =
+    '.nb/nb.db-wal was deleted or replaced while the notebook was open. Run "nb server stop", then open the notebook again. This stops all kernels, so their variables are lost. Recent runs may be missing from the database.\n';
+  expect(await nbRun(path)).toEqual({ code: 0, out: "ran\n", err: `nb: Cell 1: The cell's run may not have been recorded, because ${lost}` });
+  expect(await nbRun(path)).toEqual({ code: 1, out: "", err: `nb: The notebook's outputs could not be read, because ${lost}` });
+  expect((await start(["server", "stop"]).result).code).toBe(0);
+  expect((await start(["server", "start"]).result).code).toBe(0);
+  notebook("print('again')");
+  expect(await nbRun(path)).toEqual({ code: 0, out: "again\n", err: "" });
+  const db = new Database(join(project, ".nb", "nb.db"), { readonly: true });
+  expect(db.query("SELECT status FROM runs JOIN outputs ON run = seq WHERE text = 'again\n'").all()).toEqual([{ status: "ok" }]);
+  db.close();
+}, 15_000);
+
 test("a second notebook is refused after a backup was moved over nb.db, as the old WAL would overwrite it", async () => {
   const path = notebook("print('ran')");
   const second = join(project, "b.nb.py");

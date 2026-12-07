@@ -133,4 +133,65 @@ describe("KernelProcess", () => {
     expect(await exited).toContain("Python was not found at /nonexistent/nb-test/python");
     await kernel.shutdown();
   });
+
+  test("a restart that can't find Python resolves to why, and the next one can work (#82)", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "nb-python-"));
+    dirs.push(dir);
+    const removable = join(dir, "python");
+    const install = (): void => writeFileSync(removable, `#!/bin/sh\nexec "${python}" "$@"\n`, { mode: 0o755 });
+    install();
+    const kernel = start({ python: removable });
+    const exits: unknown[] = [];
+    kernel.onExit((...exit) => exits.push(exit));
+    await run(kernel, "e1", "x = 1");
+    rmSync(removable);
+    expect(await kernel.restart()).toContain(`Python was not found at ${removable}`);
+    expect(exits).toEqual([]); // reported once, to the caller
+    install();
+    expect(await kernel.restart()).toBeUndefined();
+    expect(textResult(await run(kernel, "e2", "1 + 1"))).toBe("2");
+  });
+
+  test("a restart after shutdown began starts no process (#68)", async () => {
+    const kernel = start();
+    await run(kernel, "e1", "x = 1");
+    const before = kernel.pid;
+    const closed = kernel.shutdown();
+    await Promise.all([closed, kernel.restart()]);
+    await kernel.restart();
+    expect(kernel.pid).toBe(before);
+    expect(isAlive(before ?? 0)).toBe(false);
+  });
+
+  test("a shutdown during a restart leaves no process", async () => {
+    const kernel = start();
+    await run(kernel, "e1", "x = 1");
+    await Promise.all([kernel.restart(), kernel.shutdown()]);
+    expect(isAlive(kernel.pid ?? 0)).toBe(false);
+  });
+
+  test("a request sent after shutdown began is dropped (#68)", async () => {
+    // A kernel that logs the requests it gets, and lingers so a late one is seen.
+    const dir = mkdtempSync(join(tmpdir(), "nb-kernel-log-"));
+    dirs.push(dir);
+    const kernelPath = join(dir, "kernel.py");
+    const log = join(dir, "log");
+    writeFileSync(
+      kernelPath,
+      `import json, os, threading
+for line in open(3):
+    type = json.loads(line)["type"]
+    with open(${JSON.stringify(log)}, "a") as log:
+        log.write(type + "\\n")
+    if type == "shutdown":
+        threading.Timer(0.3, os._exit, [0]).start()
+`,
+    );
+    const kernel = start({ kernelPath });
+    kernel.send({ type: "execute", exec_id: "e1", code: "1" });
+    const closed = kernel.shutdown();
+    kernel.send({ type: "execute", exec_id: "e2", code: "2" });
+    await closed;
+    expect(readFileSync(log, "utf8")).toBe("execute\nshutdown\n");
+  });
 });

@@ -12,7 +12,9 @@
 // run is requested. Each run is recorded in SQLite. Interrupt stops the running
 // cell and drops the queue. Restart and a kernel crash also end the running
 // cell (as interrupted / error) so every runStarted gets its runFinished;
-// runs requested during a restart wait for the new kernel (#65).
+// runs requested during a restart wait for the new kernel (#65). A restart that
+// fails leaves the kernel `dead` and drops them. A run whose start can't be
+// recorded doesn't run: the queue is dropped and the kernel stays `idle`.
 //
 // Follow mode: `follow(file)` watches the notebook file. When another program
 // changes it, the session reparses it, matches the new cells to the old ones
@@ -69,7 +71,8 @@ export interface SessionKernel {
   onMessage(listener: (message: KernelMessage) => void): () => void;
   onExit(listener: (code: number | null, signal: NodeJS.Signals | null, error?: string) => void): () => void;
   interrupt(): void;
-  restart(): Promise<void>;
+  /** Resolves once the new process runs, or to why it could not start and what to do. */
+  restart(): Promise<string | undefined>;
   shutdown(): Promise<void>;
 }
 
@@ -477,7 +480,16 @@ export class Session {
       return;
     }
     const startedAt = this.now();
-    const seq = this.runs.start(this.path, next.hash, startedAt);
+    let seq: number;
+    try {
+      seq = this.runs.start(this.path, next.hash, startedAt);
+    } catch (err) {
+      this.queue.length = 0;
+      this.kernelMessage = `The cell was not run, because its run could not be recorded: ${sentence(err as Error)} Fix this, then run the cell again.`;
+      this.kernelState = "idle";
+      this.broadcast(this.kernelBroadcast()); // not setKernelState: an idle kernel has a new message too
+      return;
+    }
     this.clock = seq;
     this.active = { ...next, seq, execId: `run-${seq}`, startedAt, outputs: 0 };
     this.kernelMessage = undefined; // a restart or crash notice is old news once a run starts
@@ -519,7 +531,6 @@ export class Session {
   }
 
   private finish(run: ActiveRun, status: RunStatus, reads: readonly string[]): void {
-    this.runs.finish(run.seq, status, this.now() - run.startedAt);
     this.active = null;
     this.readsOf.set(run.cellId, reads);
     // An input change stamped before this run started is answered by it; one
@@ -528,6 +539,7 @@ export class Session {
     if (cell?.inputsChangedAt !== undefined && cell.inputsChangedAt < run.seq) delete cell.inputsChangedAt;
     this.inputs.set(new Set([...this.readsOf.values()].flat()));
     this.record(run.cellId, { type: "runFinished", cellId: run.cellId, seq: run.seq, status, reads });
+    this.runs.finish(run.seq, status, this.now() - run.startedAt); // last, as it can throw and the run is over anyway
     this.pump();
   }
 
@@ -536,14 +548,24 @@ export class Session {
     this.restarting = true;
     this.queue.length = 0;
     this.setKernelState("starting");
-    const run = this.active;
-    if (run !== null) this.finish(run, "interrupted", []); // its done will never come
+    let unrecorded = "";
     try {
-      await this.kernel.restart();
-      this.kernelMessage = "The kernel was restarted, so variables and imports from earlier runs are gone.";
-    } finally {
-      this.restarting = false;
+      if (this.active !== null) this.finish(this.active, "interrupted", []); // its done will never come
+    } catch (err) {
+      // The kernel must still be replaced. `closeStale` ends the run in the database later.
+      unrecorded = ` The end of the stopped cell's run could not be recorded: ${sentence(err as Error)} Fix this before you run cells.`;
     }
+    const failure = await this.kernel
+      .restart()
+      .catch((err: Error) => `The kernel restart failed: ${sentence(err)} Fix this, then restart the kernel.`);
+    this.restarting = false;
+    if (failure !== undefined) {
+      this.queue.length = 0;
+      this.kernelMessage = failure + unrecorded;
+      this.setKernelState("dead");
+      return;
+    }
+    this.kernelMessage = `The kernel was restarted, so variables and imports from earlier runs are gone.${unrecorded}`;
     this.setKernelState("idle"); // tells clients the state was lost
     this.pump(); // runs requested during the restart
   }

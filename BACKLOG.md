@@ -106,7 +106,7 @@ means a planner writes `specs/<slug>.md` first. The loop skips items without a s
   after newer: keep one in flight plus a dirty flag (#88). fsync the temp file and
   folder around the rename, and resolve a symlinked notebook so saving keeps the link
   (#85). deps: none. Accept: a test for each.
-- [ ] `kernel-restart` **Restart failures.** `void this.restart()` has no catch, and a
+- [x] `kernel-restart` **Restart failures.** `void this.restart()` has no catch, and a
   restart that can't find Python briefly reports `idle`: report `dead` with what to do,
   and `idle` only once the new process started (#81, #82). A `restart()` after
   `shutdown()` began leaks a process: make `restart()` and `send()` no-ops once closed
@@ -295,3 +295,5 @@ notes wait for the owner to turn them into items. Keep this section last.
 - [outputs] packages/server/src/server.ts:75 `/api/blobs/<hash>` always answers `application/octet-stream` with `nosniff`, so an `<img src>` that points at an SVG blob won't render. → Fetch the bytes and build an object URL with the mime type from the output message. Keep the endpoint's content type as it is, and cover a blob-backed SVG in a scene.
 - [ws-client] packages/server/src/session/session.ts:379 `edit` carries the whole source with no base version. If a client sends an edit after the server merged an outside edit to the same cell, but before it received that snapshot, the edit silently replaces the outside text and no `conflict` is sent. → Decide how the client and server detect an edit made against an older version (protocol first), and report it as a conflict, with a test.
 - [standalone] packages/server/src/session/file.ts:81 The temp file is created with default permissions and filled before `chmod` copies the notebook's mode. The text of a 0600 notebook is briefly readable by other users on every save, and stays readable if the server crashes there. The order is older than this change, but saves now run on every edit. → Create the temp file as 0600 or set the mode before writing the text, keep the default mode for a new file, and test it.
+- [standalone] packages/server/src/session/session.ts:504 Outside a restart, a failed SQLite write for an output or a run's end (e.g. a full disk) throws out of the kernel's message or exit listener, where nothing catches it. After a crash, `onKernelExit` then never reports `dead`. → Catch it, tell the clients what to do, keep the kernel state right, and test it.
+- [standalone] CLAUDE.md:1 The file is 179 lines (177 before this change), over its own limit of about 170. → Prune stale or code-visible entries from the decisions log.

@@ -21,6 +21,7 @@ packages/cli        `nb` command (bun build --compile)
 packages/web        Vite + Preact + CodeMirror 6 frontend
 kernel/kernel.py    stdlib-only Python kernel, NDJSON over fd 3
 tools/loop.sh       the unattended loop that builds BACKLOG.md (docs/LOOP.md)
+tools/project.sh    what the loop has to know about nb: checks, setup, sandbox, prompts
 docs/brief.md       the full product spec that backlog items refer to
 docs/wireframes/    approved v2 wireframes (reference for UI work)
 examples/iris/      sample project and notebook
@@ -174,7 +175,7 @@ before adding one. Entries are from 2026-12-06 unless dated.
   One server per user, `bun run dev` included: a second refuses to run, even on another
   `NB_PORT`. Only `bun run dev` allows Vite's origin. The compiled CLI copies `kernel.py` to the state folder
   (#67) and ignores `.env` and `bunfig.toml`, as the server is shared by all projects.
-- **Loop:** it runs on the owner's Mac and merges its own PRs, gated by a fresh reviewer
+- **Loop:** it runs on the owner's Mac and merges its own PRs, gated by fresh reviewers
   and CI. The script owns git and GitHub and agents only edit files, so nothing written
   on a public repo can steer or approve a change. Follow-ups live in BACKLOG.md.
 

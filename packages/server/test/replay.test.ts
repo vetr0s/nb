@@ -2,11 +2,12 @@
 // and variables only from the kernel that still holds them (#83, #93).
 import { Database } from "bun:sqlite";
 import { afterEach, describe, expect, test } from "bun:test";
-import { chmodSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdtempSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { KernelMessage, KernelRequest, Output, ServerBroadcast } from "@nb/protocol";
 import { dbPath, openDb } from "../src/db/db.ts";
+import { RunStore } from "../src/session/runs.ts";
 import { Session, type SessionKernel } from "../src/session/session.ts";
 import { FakeClient } from "./fixtures/fake-client.ts";
 
@@ -281,7 +282,8 @@ describe("replay to a client that joins late", () => {
 
 describe("a .nb folder that changes while the notebook is open", () => {
   const GONE =
-    '.nb/nb.db was deleted or replaced while the notebook was open. Run "nb server stop", then open the notebook again. This stops all kernels, so their variables are lost.';
+    '.nb/nb.db was deleted or replaced while the notebook was open. Run "nb server stop", then open the notebook again. This stops all kernels, so their variables are lost. ' +
+    "If another nb.db was put in its place, delete .nb/nb.db-wal and .nb/nb.db-shm after the stop and before you open any notebook of the project, unless they came with the new file. Old ones would overwrite its data.";
 
   function setupProject(): Setup & { project: string; nb: string } {
     const project = mkdtempSync(join(tmpdir(), "nb-gone-"));
@@ -311,6 +313,30 @@ describe("a .nb folder that changes while the notebook is open", () => {
       { type: "kernel", state: "idle", message },
     ]);
     expect(kernel.sent).toEqual([]);
+  });
+
+  test("a backup moved over nb.db: the advice keeps the old runs out of it", () => {
+    const { session, client, db, run, project } = setupProject();
+    for (let seq = 1; seq <= 60; seq++) run("c1", seq, "old");
+    const backup = join(project, "backup.db");
+    const saved = openDb(backup);
+    new RunStore(saved).start("demo.nb.py", "restored", 0);
+    saved.close();
+    const path = dbPath(project);
+    renameSync(backup, path);
+
+    expect(() => session.join(new FakeClient())).toThrow(new Error(`The notebook's outputs could not be read, because ${GONE}`));
+    client.clear();
+    session.apply(client, { type: "run", cellIds: ["c1"] });
+    expect(client.got).toContainEqual({ type: "rejected", op: { type: "run", cellIds: ["c1"] }, message: `The cell was not run, because ${GONE}` });
+    const leftover = [`${path}-wal`, `${path}-shm`];
+    expect(leftover.map((file) => existsSync(file))).toEqual([true, true]); // nb can't know whose they are
+
+    db.close();
+    for (const file of leftover) rmSync(file, { force: true });
+    const reopened = openDb(path);
+    cleanups.push(() => reopened.close());
+    expect(reopened.query("SELECT seq, cell_hash FROM runs").all()).toEqual([{ seq: 1, cell_hash: "restored" }]);
   });
 
   test("deleted before any run: there are no outputs to read, so a client can still join to edit", () => {

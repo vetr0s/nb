@@ -4,12 +4,14 @@
 // the server's own writes, recognized by content hash (docs/brief.md, "Cell
 // identity and external edits"). `Session.follow` reacts to them.
 import { createHash, randomUUID } from "node:crypto";
-import { watch, type FSWatcher } from "node:fs";
+import { unwatchFile, watch, watchFile, type FSWatcher } from "node:fs";
 import { chmod, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
 import { basename, dirname, join } from "node:path";
 
 /** Editors often save in several steps; changes this close together are reported once. */
 const SETTLE_MS = 50;
+/** How often the file itself is checked, for changes the folder watch missed. */
+const POLL_MS = 1000;
 
 export function textHash(text: string): string {
   return createHash("sha256").update(text).digest("hex");
@@ -74,25 +76,34 @@ export class NotebookFile {
   /**
    * Call `onChange` with the new text whenever another program changes the
    * file. Watches the folder, since an atomic save by an editor replaces the
-   * file (a new inode) and a watch on the old file would go quiet.
+   * file (a new inode) and a watch on the old file would go quiet. macOS can
+   * drop events made just after a watch starts, so the file is also checked
+   * once now and polled. Call `read` first: what it saw is not a change.
    */
   watch(onChange: (text: string) => void): void {
     this.close();
     this.onChange = onChange;
     const name = basename(this.path);
     this.watcher = watch(dirname(this.path), (_event, file) => {
-      if (file !== null && file.toString() !== name) return;
-      if (this.timer !== null) clearTimeout(this.timer);
-      this.timer = setTimeout(() => {
-        this.timer = null;
-        void this.check();
-      }, SETTLE_MS);
+      if (file === null || file.toString() === name) this.changed();
     });
+    watchFile(this.path, { interval: POLL_MS }, this.changed);
+    this.changed();
   }
+
+  /** Check the file once it has been quiet for SETTLE_MS. */
+  private readonly changed = (): void => {
+    if (this.timer !== null) clearTimeout(this.timer);
+    this.timer = setTimeout(() => {
+      this.timer = null;
+      void this.check();
+    }, SETTLE_MS);
+  };
 
   close(): void {
     this.watcher?.close();
     this.watcher = null;
+    unwatchFile(this.path, this.changed);
     this.onChange = null;
     if (this.timer !== null) clearTimeout(this.timer);
     this.timer = null;

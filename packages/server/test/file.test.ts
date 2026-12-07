@@ -22,8 +22,14 @@ function setup(initial = "# %%\nx = 1\n"): { dir: string; path: string; file: No
   return { dir, path, file, changes };
 }
 
-/** Long enough for the watcher to fire and settle. */
+/** Long enough for the watcher to fire and settle, for tests that expect no report. */
 const settle = (): Promise<void> => Bun.sleep(300);
+
+/** Wait until `count` changes were reported. macOS can take over a second. */
+async function reported(changes: readonly string[], count: number): Promise<void> {
+  const deadline = performance.now() + 4000;
+  while (changes.length < count && performance.now() < deadline) await Bun.sleep(5);
+}
 
 describe("NotebookFile", () => {
   test("save writes the whole text and leaves no temp file", async () => {
@@ -71,7 +77,7 @@ describe("NotebookFile", () => {
     file.watch((text) => changes.push(text));
     for (let i = 0; i < 5; i++) await file.save(`v${i}\n`);
     writeFileSync(path, "theirs\n");
-    await settle();
+    await reported(changes, 1);
     expect(changes).toEqual(["theirs\n"]);
   });
 
@@ -87,7 +93,7 @@ describe("NotebookFile", () => {
     rmSync(path, { recursive: true });
     // The text that never got saved, written by someone else, is a real change.
     writeFileSync(path, "failed\n");
-    await settle();
+    await reported(changes, 1);
     expect(changes).toEqual(["failed\n"]);
   });
 
@@ -96,7 +102,7 @@ describe("NotebookFile", () => {
     await file.read();
     file.watch((text) => changes.push(text));
     writeFileSync(path, "# %%\ntheirs = 1\n");
-    await settle();
+    await reported(changes, 1);
     expect(changes).toEqual(["# %%\ntheirs = 1\n"]);
   });
 
@@ -115,9 +121,9 @@ describe("NotebookFile", () => {
     file.watch((text) => changes.push(text));
     writeFileSync(join(dir, "edit.tmp"), "one\n");
     renameSync(join(dir, "edit.tmp"), path);
-    await settle();
+    await reported(changes, 1);
     writeFileSync(path, "two\n");
-    await settle();
+    await reported(changes, 2);
     expect(changes).toEqual(["one\n", "two\n"]);
   });
 
@@ -126,7 +132,7 @@ describe("NotebookFile", () => {
     await file.read();
     file.watch((text) => changes.push(text));
     for (let i = 0; i < 5; i++) writeFileSync(path, `v${i}\n`);
-    await settle();
+    await reported(changes, 1);
     expect(changes).toEqual(["v4\n"]);
   });
 

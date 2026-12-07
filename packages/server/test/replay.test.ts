@@ -2,7 +2,7 @@
 // and variables only from the kernel that still holds them (#83, #93).
 import { Database } from "bun:sqlite";
 import { afterEach, describe, expect, test } from "bun:test";
-import { chmodSync, existsSync, mkdtempSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { KernelBroadcast, KernelMessage, KernelRequest, Output, RunStatus, ServerBroadcast } from "@nb/protocol";
@@ -401,6 +401,24 @@ describe("a .nb folder that changes while the notebook is open", () => {
     const reopened = openDb(path);
     cleanups.push(() => reopened.close());
     expect(reopened.query("SELECT seq, cell_hash FROM runs").all()).toEqual([{ seq: 1, cell_hash: "restored" }]);
+  });
+
+  test("a backup moved over the file that nb.db links to: the advice names the old files there", () => {
+    const project = realpathSync(mkdtempSync(join(tmpdir(), "nb-gone-")));
+    cleanups.push(() => rmSync(project, { recursive: true, force: true }));
+    const real = join(project, "real.db");
+    mkdirSync(join(project, ".nb"));
+    symlinkSync("../real.db", dbPath(project));
+    const { session, client, run } = setup(openDb(dbPath(project)));
+    run("c1", 1, "one");
+    const backup = join(project, "backup.db");
+    openDb(backup).close();
+    renameSync(backup, real);
+
+    const gone = GONE.replace(".nb/nb.db-wal and .nb/nb.db-shm", `${real}-wal and ${real}-shm`);
+    expect(() => session.join(new FakeClient())).toThrow(new Error(`The notebook's outputs could not be read, because ${gone}`));
+    session.apply(client, { type: "run", cellIds: ["c1"] });
+    expect(client.got).toContainEqual({ type: "rejected", op: { type: "run", cellIds: ["c1"] }, message: `The cell was not run, because ${gone}` });
   });
 
   test("deleted before any run: there are no outputs to read, so a client can still join to edit", () => {

@@ -2,8 +2,8 @@
 // pins. WAL mode so readers never block the writer. The schema only changes
 // through numbered migrations; the applied version is SQLite's `user_version`.
 import { Database } from "bun:sqlite";
-import { mkdirSync, statSync } from "node:fs";
-import { dirname, join } from "node:path";
+import { mkdirSync, readlinkSync, realpathSync, statSync } from "node:fs";
+import { basename, dirname, isAbsolute, join } from "node:path";
 import { isMissing } from "../blobs/store.ts";
 import { MIGRATIONS } from "./migrations/index.ts";
 
@@ -44,15 +44,30 @@ export function openDb(path: string, migrations: readonly Migration[] = MIGRATIO
 }
 
 /**
- * Remember a file that SQLite has just opened. The function returned tells whether it is gone: deleted,
- * replaced or never there. SQLite itself may not notice, as it can go on writing to a deleted file.
+ * The file that SQLite opens for `path`: where its links lead, even if nothing is there. SQLite keeps
+ * the WAL next to that file, not next to a link.
  */
-export function rememberFile(path: string): () => boolean {
-  if (path === ":memory:") return () => false;
-  const opened = fileId(path);
+export function followLinks(path: string): string {
+  try {
+    const target = readlinkSync(path);
+    const next = isAbsolute(target) ? target : `${dirname(path)}/${target}`;
+    // `join` and the plain realpathSync drop a folder before "..", even if it is a link to another place.
+    return followLinks(join(realpathSync.native(dirname(next)), basename(next)));
+  } catch {
+    return path; // not a link, or one into a missing folder
+  }
+}
+
+/**
+ * Remember a file that SQLite has just opened. The function returned tells whether it isn't at `locate()` now:
+ * deleted, replaced or never there. SQLite may not notice, as it can go on writing to a deleted file.
+ */
+export function rememberFile(locate: () => string): () => boolean {
+  if (locate() === ":memory:") return () => false;
+  const opened = fileId(locate());
   return () => {
     try {
-      const now = fileId(path);
+      const now = fileId(locate());
       return now === undefined || now !== opened;
     } catch {
       return false; // a folder nb can't look into doesn't stop the open connection

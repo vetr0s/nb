@@ -137,6 +137,9 @@ before adding one. Entries are from 2026-12-06 unless dated.
   `complete`/`inspect` sends an empty reply, an unreadable line gets a `ProtocolError`
   with `exec_id: null` (#15). So does every cell a client asks to run: a `runStarted` marked
   `yours`, or a `rejected` if it was dropped, so `nb run` can't wait forever.
+- A run's `started` says that SIGINT now reaches its code (2026-12-07). The session holds an
+  earlier interrupt on the run until then, as it would kill a starting Python or be ignored. The
+  `execute` isn't held, so a cell that takes under a millisecond can still run and end `ok`.
 - Changed cells re-run after an outside save only while a client that isn't `headless` is
   connected (2026-12-07). With none, nobody sees or can stop the re-run, and `nb run` would
   wait for it and run the cell twice. On ctrl-c, SIGTERM, SIGHUP or a closed pipe, `nb run` sends

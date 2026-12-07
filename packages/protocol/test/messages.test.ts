@@ -17,6 +17,7 @@ const kernelRequests: Samples<KernelRequest> = {
 };
 
 const kernelMessages: Samples<KernelMessage> = {
+  started: [{ type: "started", exec_id: "e1" }],
   stream: [
     { type: "stream", exec_id: "e1", name: "stdout", text: "hello\n" },
     { type: "stream", exec_id: "e1", name: "stderr", text: "warning: ünïcode ✓\n" },

@@ -13,9 +13,10 @@
 // Runs go one at a time, in the order requested; the code is taken when the
 // run is requested. Each run is recorded in SQLite. Interrupt stops the running
 // cell and drops the queue. Cancel does that too, but spares the runs of other
-// clients. Restart and a kernel crash also end the running
-// cell (as interrupted / error) so every runStarted gets its runFinished;
-// runs requested during a restart wait for the new kernel (#65). A restart that
+// clients. An interrupt that comes before the kernel's `started` for the run is
+// held on that run until then, and is gone with it. Restart and a kernel crash
+// also end the running cell (as interrupted / error) so every runStarted gets
+// its runFinished; runs requested during a restart wait for the new kernel (#65). A restart that
 // fails leaves the kernel `dead` and drops them. A run whose start can't be
 // recorded doesn't run: the queue is dropped and the kernel stays `idle`. If an
 // output or the end of a run can't be recorded, clients still get it, with one
@@ -89,6 +90,7 @@ export interface SessionKernel {
   send(request: KernelRequest): void;
   onMessage(listener: (message: KernelMessage) => void): () => void;
   onExit(listener: (code: number | null, signal: NodeJS.Signals | null, error?: string) => void): () => void;
+  /** Only for a run that sent `started`. */
   interrupt(): void;
   /** Resolves once the new process runs, or to why it could not start and what to do. */
   restart(): Promise<string | undefined>;
@@ -132,6 +134,10 @@ interface StartedRun extends QueuedRun {
   readonly seq: number;
   readonly execId: string;
   readonly startedAt: number;
+  /** The kernel sent its `started`, so an interrupt reaches it. */
+  interruptible: boolean;
+  /** It was interrupted before that, so the kernel must still be told. */
+  heldInterrupt: boolean;
   /** How many outputs it has in SQLite. */
   outputs: number;
   /** Why SQLite lacks a part of it, as the clients were told. */
@@ -490,13 +496,13 @@ export class Session {
       }
       case "interrupt": {
         this.dropQueued("The cell was not run, because the notebook was interrupted first. Run the cell again.");
-        if (this.active !== null) this.kernel.interrupt();
+        if (this.active !== null) this.interrupt(this.active);
         return;
       }
       case "cancel": {
         const ends = (run: QueuedRun): boolean => run.from === from || run.from === undefined;
         this.dropQueued("The cell was not run, because it was cancelled first. Run the cell again if you need it.", ends);
-        if (this.active !== null && ends(this.active)) this.kernel.interrupt();
+        if (this.active !== null && ends(this.active)) this.interrupt(this.active);
         return;
       }
       case "restart": {
@@ -564,7 +570,7 @@ export class Session {
     }
     this.queue.shift();
     this.clock = seq;
-    this.active = { ...next, seq, execId: `run-${seq}`, startedAt, outputs: 0 };
+    this.active = { ...next, seq, execId: `run-${seq}`, startedAt, interruptible: false, heldInterrupt: false, outputs: 0 };
     this.kernelMessage = undefined; // a restart or crash notice is old news once a run starts
     this.setKernelState("busy");
     this.runOf.set(next.cellId, this.active);
@@ -575,10 +581,20 @@ export class Session {
     this.kernel.send({ type: "execute", exec_id: this.active.execId, code: next.code });
   }
 
+  /** Interrupt the active run, or hold that until the kernel can take it. */
+  private interrupt(run: StartedRun): void {
+    if (run.interruptible) this.kernel.interrupt();
+    else run.heldInterrupt = true;
+  }
+
   private onKernelMessage(message: KernelMessage): void {
     const run = this.active;
     if (run === null || !("exec_id" in message) || message.exec_id !== run.execId) return;
     switch (message.type) {
+      case "started":
+        run.interruptible = true;
+        if (run.heldInterrupt) this.kernel.interrupt();
+        return;
       case "stream":
         this.output(run, { kind: "stream", name: message.name, text: message.text });
         return;

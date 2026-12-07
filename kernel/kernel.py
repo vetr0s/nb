@@ -10,6 +10,9 @@ value's reprs, figure rendering). Anywhere else, idle included, it is
 ignored, so the kernel's own bookkeeping and the closing `done` can't be cut
 short. A SIGINT that lands while the main thread is writing a message is
 held until the line is written, so the pipe never carries half a message.
+Each run sends `started` once SIGINT can interrupt it, just before its code
+runs. The server waits for that, as an earlier SIGINT would be lost, or would
+end a Python that is still starting.
 
 Streams: each run starts with the kernel's own sys.stdout and sys.stderr. Their
 writes are queued and neighbours of one stream are sent as one `stream`
@@ -509,6 +512,8 @@ class Kernel:
         try:
             try:
                 with self.user_code():
+                    self.chan.send({"type": "started", "exec_id": exec_id})
+                    self.raise_held_interrupt()  # the server may answer before the send is over
                     value = self.run(code)
                 if value is not None:
                     with self.user_code():  # reprs are user code too

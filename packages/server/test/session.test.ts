@@ -1,11 +1,11 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import { Database } from "bun:sqlite";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { ClientOp, KernelState, ServerBroadcast } from "@nb/protocol";
 import { openDb } from "../src/db/db.ts";
-import { KernelProcess } from "../src/kernel/process.ts";
+import { KERNEL_PATH, KernelProcess } from "../src/kernel/process.ts";
 import { Session } from "../src/session/session.ts";
 import { FakeClient } from "./fixtures/fake-client.ts";
 
@@ -17,9 +17,9 @@ afterEach(async () => {
 
 const NOTEBOOK = "# %%\nx = 1\n\n# %% [md]\n# Notes\n\n# %%\nprint(x)\n";
 
-function setup(text = NOTEBOOK, db: Database = openDb(":memory:"), interpreter = python): { session: Session; a: FakeClient; b: FakeClient; kernel: KernelProcess; db: Database } {
+function setup(text = NOTEBOOK, db: Database = openDb(":memory:"), interpreter = python, kernelPath = KERNEL_PATH): { session: Session; a: FakeClient; b: FakeClient; kernel: KernelProcess; db: Database } {
   const cwd = mkdtempSync(join(tmpdir(), "nb-session-"));
-  const kernel = new KernelProcess({ python: interpreter, cwd, env: { NB_BLOB_DIR: join(cwd, "blobs") } });
+  const kernel = new KernelProcess({ python: interpreter, cwd, kernelPath, env: { NB_BLOB_DIR: join(cwd, "blobs") } });
   cleanups.push(() => rmSync(cwd, { recursive: true, force: true }));
   cleanups.push(() => kernel.shutdown());
   const session = new Session({ path: "demo.nb.py", text, kernel, db });
@@ -385,6 +385,86 @@ describe("Session with two clients", () => {
     const stopped = b.next(finished("c2"));
     session.apply(a, { type: "cancel" });
     expect(await stopped).toMatchObject({ status: "interrupted" });
+  });
+
+  describe("an interrupt before the cell's code runs", () => {
+    const ENDLESS = "# %%\nwhile True: pass\n\n# %%\nimport time\ntime.sleep(0.2)\n";
+    const until = async (condition: () => boolean): Promise<void> => {
+      while (!condition()) await Bun.sleep(5);
+    };
+
+    /** A session whose kernel runs `prefix` before kernel.py. `marked` says if it made the file `mark`. */
+    function slow(prefix: string) {
+      const dir = mkdtempSync(join(tmpdir(), "nb-slow-"));
+      cleanups.push(() => rmSync(dir, { recursive: true, force: true }));
+      const kernelPath = join(dir, "kernel.py");
+      const mark = join(dir, "mark");
+      writeFileSync(kernelPath, `import os, signal, time\nmark = ${JSON.stringify(mark)}\n${prefix}\n${readFileSync(KERNEL_PATH, "utf8")}`);
+      return { ...setup(ENDLESS, openDb(":memory:"), python, kernelPath), marked: () => existsSync(mark) };
+    }
+
+    /** The endless c1 ends as interrupted, and c2 then runs in the same process. */
+    async function expectInterrupted({ session, a, kernel }: ReturnType<typeof slow>, op: ClientOp): Promise<void> {
+      const pid = kernel.pid;
+      const ended = a.next(finished("c1"));
+      session.apply(a, op);
+      expect(await ended).toMatchObject({ status: "interrupted" });
+      const next = a.next(finished("c2"));
+      session.apply(a, { type: "run", cellIds: ["c2"] });
+      expect(await next).toMatchObject({ status: "ok" });
+      expect(kernel.pid).toBe(pid);
+      expect(a.got.some((m) => m.type === "output" && m.output.kind === "error" && m.output.ename === "KernelDied")).toBe(false);
+      expect(a.got.some(kernelIs("dead"))).toBe(false);
+    }
+
+    const DELAYED = "time.sleep(0.3)";
+    const HANDLER_FIRST = `
+install = signal.signal
+def install_slowly(*args):
+    install(*args)
+    open(mark, "w").close()
+    time.sleep(0.3)
+signal.signal = install_slowly`;
+
+    test.each(["interrupt", "cancel"] as const)("%s while Python starts ends the run and keeps the kernel", async (type) => {
+      const slowly = slow(DELAYED);
+      slowly.session.apply(slowly.a, { type: "run", cellIds: ["c1"] });
+      expect(slowly.a.got.at(-1)).toMatchObject({ type: "runStarted", cellId: "c1" });
+      await expectInterrupted(slowly, { type });
+    });
+
+    test.each(["interrupt", "cancel"] as const)("%s right after a restart ends the run and keeps the new kernel", async (type) => {
+      const slowly = slow(DELAYED);
+      const { session, a } = slowly;
+      const started = a.next((m) => m.type === "runStarted");
+      session.apply(a, { type: "restart" });
+      session.apply(a, { type: "run", cellIds: ["c1"] }); // waits for the new kernel
+      await started;
+      await expectInterrupted(slowly, { type });
+    });
+
+    test.each(["interrupt", "cancel"] as const)("%s once the kernel handles SIGINT, but before the code, isn't lost", async (type) => {
+      const slowly = slow(HANDLER_FIRST);
+      slowly.session.apply(slowly.a, { type: "run", cellIds: ["c1"] });
+      await until(slowly.marked);
+      await expectInterrupted(slowly, { type });
+    });
+
+    test("a restart kills a kernel that never gets ready, and the interrupt held for it", async () => {
+      const { session, a, kernel, marked } = slow("if not os.path.exists(mark):\n    open(mark, 'w').close()\n    time.sleep(600)");
+      const hung = kernel.pid ?? 0;
+      session.apply(a, { type: "run", cellIds: ["c1"] });
+      await until(marked);
+      session.apply(a, { type: "interrupt" });
+      const ended = a.next(finished("c1"));
+      const next = a.next(finished("c2"));
+      session.apply(a, { type: "restart" });
+      session.apply(a, { type: "run", cellIds: ["c2"] });
+      expect(await ended).toMatchObject({ status: "interrupted" });
+      expect(await next).toMatchObject({ status: "ok" });
+      expect(() => process.kill(hung, 0)).toThrow();
+      expect(a.got.some(kernelIs("dead"))).toBe(false);
+    });
   });
 
   test("a kernel that dies mid-run ends the run with an error and refuses new runs", async () => {

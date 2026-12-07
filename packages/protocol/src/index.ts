@@ -20,6 +20,7 @@ export type {
   ResultMessage,
   RunStatus,
   ShutdownRequest,
+  StartedMessage,
   StreamMessage,
   VarInfo,
   VarsMessage,

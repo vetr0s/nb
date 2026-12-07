@@ -74,7 +74,7 @@ export class KernelProcess {
     if (!this.closed) this.write(request);
   }
 
-  /** Raise KeyboardInterrupt in the running cell. Ignored by an idle kernel. */
+  /** Raise KeyboardInterrupt in the running cell, once it sent `started`. Ends a process that is still starting. */
   interrupt(): void {
     this.child.kill("SIGINT");
   }

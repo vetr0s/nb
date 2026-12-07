@@ -154,7 +154,8 @@ before adding one. Entries are from 2026-12-06 unless dated.
 - **Sessions:** one per notebook real path, kept until the server stops. A notebook whose
   real path is outside `?project=`, or open in another project, is refused: its outputs
   live in one `.nb` (#79). `/ws` upgrades first, so `openFailed` can tell a browser why.
-- A joining client gets snapshot, kernel state, then each cell's last run replayed (#12).
+- The replay to a joining client (#12) covers this session's runs, not an earlier server's:
+  #83 asked for no more. Edited code keeps its output, marked `stale`; markdown has none (#93).
   Sends have no backpressure limit; the idle timeout closes a client that stops reading.
 - **Security:** `?token=` works only on a page load: it becomes an HttpOnly SameSite
   cookie and is redirected away. `/ws` and non-GET `/api` refuse foreign Origins, as every

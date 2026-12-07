@@ -94,7 +94,8 @@ export type ClientOp = EditOp | InsertOp | MoveOp | DeleteOp | RunOp | Interrupt
  * latest run replayed (runStarted, output..., vars, runFinished), then a
  * `freshness` message listing the non-fresh cells (if any), then a `save`
  * message if the last save failed, so a client that joins late sees what the
- * others see.
+ * others see. A replayed error has its traceback entries joined into one. A
+ * markdown cell has no run: one that was code before shows no output.
  */
 export interface SnapshotBroadcast {
   readonly type: "snapshot";
@@ -147,6 +148,7 @@ export interface RunFinishedBroadcast {
   readonly reads: DoneMessage["reads"];
 }
 
+/** Globals a run set or changed. All cells' are lost, so drop them, when the kernel is neither `idle` nor `busy`. */
 export interface VarsBroadcast {
   readonly type: "vars";
   readonly cellId: CellId;

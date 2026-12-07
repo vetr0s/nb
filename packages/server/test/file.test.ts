@@ -116,6 +116,15 @@ describe("NotebookFile", () => {
     expect((statSync(path).mode & 0o777).toString(8)).toBe(expected);
   });
 
+  test("the temp file gets its group before the group gets any permissions", async () => {
+    const { dir, path, file } = setup();
+    chmodSync(path, 0o640);
+    const modes: string[] = [];
+    cleanups.push(await failChown(dir, ({ fd }) => modes.push((fstatSync(fd).mode & 0o777).toString(8))));
+    expect(await file.save("new\n")).toBe(true);
+    expect(modes).toEqual(["600"]);
+  });
+
   test("the temp file of a private notebook is never open to group or others", async () => {
     const umask = process.umask(0o022); // a stricter one would hide the problem
     cleanups.push(() => void process.umask(umask));

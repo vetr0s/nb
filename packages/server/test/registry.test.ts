@@ -1,11 +1,13 @@
-import { afterEach, beforeEach, expect, test } from "bun:test";
-import { chmodSync, mkdirSync, mkdtempSync, readFileSync, readlinkSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import type { Database } from "bun:sqlite";
+import { afterEach, beforeEach, describe, expect, test } from "bun:test";
+import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readlinkSync, realpathSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { ServerBroadcast } from "@nb/protocol";
 import { dbPath, openDb } from "../src/db/db.ts";
 import { createServer } from "../src/server.ts";
 import { SessionRegistry } from "../src/session/registry.ts";
+import { RunStore } from "../src/session/runs.ts";
 import { FakeClient } from "./fixtures/fake-client.ts";
 
 const python = Bun.which(process.env.NB_TEST_PYTHON ?? "python3");
@@ -237,6 +239,120 @@ test("a notebook open in one project is refused in another that also contains it
   const cause = `${join(inner, "a.nb.py")} is already open in the project ${project}. Open it from there.`;
   const advice = `To open it in the project ${inner} instead, run "nb server stop" first. This stops all kernels, so their variables are lost.`;
   expect(other.got).toEqual([{ type: "openFailed", message: `${cause} ${advice}` }]);
+});
+
+describe("opening a second notebook after the database of an open one was deleted or replaced", () => {
+  const REFUSED =
+    'The notebook was not opened, because .nb/nb.db was deleted or replaced while demo.nb.py was open. Run "nb server stop", then open the notebook again. This stops all kernels, so their variables are lost. ' +
+    "If another nb.db was put in its place, delete .nb/nb.db-wal and .nb/nb.db-shm after the stop and before you open any notebook of the project, unless they came with the new file. Old ones would overwrite its data.";
+  let nb: string;
+  let path: string;
+
+  beforeEach(async () => {
+    nb = join(project, ".nb");
+    path = dbPath(project);
+    writeFileSync(join(project, "b.nb.py"), NOTEBOOK);
+    // Each kernel adds its pid to a file.
+    writeFileSync(join(project, ".venv", "bin", "python"), `#!/bin/sh\necho $$ >> '${join(root, "pids")}'\nexec '${python}' "$@"\n`);
+    const client = new WsClient("demo.nb.py");
+    await client.see(snapshot);
+    client.op({ type: "run", cellIds: ["c1", "c2", "c1"] });
+    await client.see((m) => m.type === "runFinished" && m.seq === 3);
+  });
+
+  /** A database with one run, whose cell hash is "restored". */
+  function saveRun(file: string): Database {
+    const db = openDb(file);
+    new RunStore(db).start("demo.nb.py", "restored", 0);
+    return db;
+  }
+
+  function moveBackupOverDb(): void {
+    const backup = join(root, "backup.db");
+    saveRun(backup).close();
+    renameSync(backup, path);
+  }
+
+  function recorded(): unknown[] {
+    const db = openDb(path);
+    const runs = db.query("SELECT seq, notebook, cell_hash FROM runs ORDER BY seq").all();
+    db.close();
+    return runs;
+  }
+
+  function kernelsAlive(): number {
+    const pids = readFileSync(join(root, "pids"), "utf8").trim().split("\n");
+    return pids.filter((pid) => {
+      try {
+        return process.kill(Number(pid), 0);
+      } catch {
+        return false;
+      }
+    }).length;
+  }
+
+  const RESTORED = { seq: 1, notebook: "demo.nb.py", cell_hash: "restored" };
+
+  test("a backup moved over nb.db: it is refused, and the advice keeps the restored run", async () => {
+    moveBackupOverDb();
+    const restored = readFileSync(path);
+    expect(await new WsClient("b.nb.py").see(() => true)).toEqual({ type: "openFailed", message: REFUSED });
+    expect(kernelsAlive()).toBe(1); // only the open notebook's
+    const leftover = [`${path}-wal`, `${path}-shm`];
+    expect(leftover.map((file) => existsSync(file))).toEqual([true, true]);
+    expect(readFileSync(path).equals(restored)).toBe(true);
+
+    await sessions.close();
+    for (const file of leftover) rmSync(file);
+    expect(recorded()).toEqual([RESTORED]);
+  });
+
+  test("a backup moved over nb.db: it is also refused if the server stops while it opens", async () => {
+    moveBackupOverDb();
+    const restored = readFileSync(path);
+    const opening = sessions.open(project, "b.nb.py").then(() => "opened", (err: Error) => err.message);
+    await sessions.close();
+    expect(await opening).toBe(REFUSED);
+    expect(readFileSync(path).equals(restored)).toBe(true);
+  });
+
+  test("only nb.db deleted: it is refused, and no new one is made", async () => {
+    rmSync(path);
+    expect(await new WsClient("b.nb.py").see(() => true)).toEqual({ type: "openFailed", message: REFUSED });
+    expect(existsSync(path)).toBe(false);
+  });
+
+  test("the whole .nb deleted: it opens, and its run is recorded in a new one", async () => {
+    rmSync(nb, { recursive: true });
+    const client = new WsClient("b.nb.py");
+    await client.see(snapshot);
+    client.op({ type: "run", cellIds: ["c1"] });
+    expect(await client.see(finished)).toEqual({ type: "runFinished", cellId: "c1", seq: 1, status: "ok", reads: [] });
+    expect(recorded()).toEqual([{ seq: 1, notebook: "b.nb.py", cell_hash: expect.any(String) }]);
+  });
+
+  test(".nb replaced by one with its own nb.db-wal: it opens, and the runs in that WAL are kept", async () => {
+    const other = join(root, "other");
+    const db = saveRun(dbPath(other));
+    rmSync(nb, { recursive: true });
+    mkdirSync(nb);
+    for (const end of ["", "-wal"]) copyFileSync(`${dbPath(other)}${end}`, `${path}${end}`); // before `close` empties the WAL
+    db.close();
+    expect(statSync(`${path}-wal`).size).toBeGreaterThan(0);
+    const client = new WsClient("b.nb.py");
+    await client.see(snapshot);
+    client.op({ type: "run", cellIds: ["c1"] });
+    expect(await client.see(finished)).toEqual({ type: "runFinished", cellId: "c1", seq: 2, status: "ok", reads: [] });
+    expect(recorded()).toEqual([RESTORED, { seq: 2, notebook: "b.nb.py", cell_hash: expect.any(String) }]);
+  });
+
+  test("a notebook of another project opens", async () => {
+    rmSync(path);
+    const other = join(root, "other");
+    makeProject(other);
+    writeFileSync(join(other, "b.nb.py"), NOTEBOOK);
+    expect(await new WsClient("b.nb.py", other).see(() => true)).toMatchObject({ type: "snapshot", path: "b.nb.py" });
+  });
 });
 
 test("a kernel that can't start is reported, though it fails while the notebook opens", async () => {

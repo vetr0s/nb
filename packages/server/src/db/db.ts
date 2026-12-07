@@ -44,23 +44,31 @@ export function openDb(path: string, migrations: readonly Migration[] = MIGRATIO
 }
 
 /**
- * Remember the file that `db` has just opened. The function returned tells whether it was deleted
- * or replaced since. SQLite itself may not: it can go on writing to a deleted file.
+ * Remember a file that SQLite has just opened. The function returned tells whether it is gone: deleted,
+ * replaced or never there. SQLite itself may not notice, as it can go on writing to a deleted file.
  */
-export function rememberFile(db: Database): () => boolean {
-  if (db.filename === ":memory:") return () => false;
-  const fileId = (): string => {
-    const { dev, ino } = statSync(db.filename, { bigint: true });
-    return `${dev}:${ino}`;
-  };
-  const opened = fileId();
+export function rememberFile(path: string): () => boolean {
+  if (path === ":memory:") return () => false;
+  const opened = fileId(path);
   return () => {
     try {
-      return fileId() !== opened;
-    } catch (err) {
-      return isMissing(err); // a folder nb can't look into doesn't stop the open connection
+      const now = fileId(path);
+      return now === undefined || now !== opened;
+    } catch {
+      return false; // a folder nb can't look into doesn't stop the open connection
     }
   };
+}
+
+/** Which file is at a path, by device and inode. Undefined if there is none. */
+function fileId(path: string): string | undefined {
+  try {
+    const { dev, ino } = statSync(path, { bigint: true });
+    return `${dev}:${ino}`;
+  } catch (err) {
+    if (isMissing(err)) return undefined;
+    throw err;
+  }
 }
 
 /** Do `write`, which fails at once if another program has locked the database. */

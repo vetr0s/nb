@@ -1,9 +1,9 @@
 import { afterEach, expect, test } from "bun:test";
 import { Database } from "bun:sqlite";
-import { chmodSync, mkdirSync, mkdtempSync, readdirSync, rmSync, statSync } from "node:fs";
+import { chmodSync, mkdirSync, mkdtempSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { dbPath, migrate, openDb, schemaVersion, type Migration } from "../src/db/db.ts";
+import { dbPath, migrate, openDb, rememberFile, schemaVersion, type Migration } from "../src/db/db.ts";
 import { MIGRATIONS } from "../src/db/migrations/index.ts";
 
 const dirs: string[] = [];
@@ -63,6 +63,14 @@ test.each([
     process.umask(umask);
   }
   expect((statSync(nb).mode & 0o777).toString(8)).toBe(expected);
+});
+
+test("a WAL that was not there when it was remembered counts as gone, even if one is made later", () => {
+  const wal = join(project(), "nb.db-wal"); // SQLite puts it elsewhere if nb.db is a link
+  const gone = rememberFile(wal);
+  expect(gone()).toBe(true);
+  writeFileSync(wal, "");
+  expect(gone()).toBe(true);
 });
 
 test("real migrations apply to a fresh database and reapplying is a no-op", () => {

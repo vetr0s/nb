@@ -29,6 +29,7 @@
 // would start over there, and earlier runs could show the outputs of others. A run
 // during which that happens goes on and keeps its status, and its notice says so. The
 // file is also checked at the run's end, as SQLite can go on writing to a deleted one.
+// While the session's WAL is still there, no other notebook of the project can be opened.
 // Whatever drops a queued run, the client that asked for it is told, so `nb run`
 // never waits for a run that won't come.
 //
@@ -158,9 +159,10 @@ interface StartedRun extends QueuedRun {
 }
 
 const DELETED_FIRST = "The cell was not run, because it was deleted first. Add it back if you need it.";
-const DB_GONE =
-  '.nb/nb.db was deleted or replaced while the notebook was open. Run "nb server stop", then open the notebook again. This stops all kernels, so their variables are lost. ' +
+const dbGoneWhileOpen = (notebook: string): string =>
+  `.nb/nb.db was deleted or replaced while ${notebook} was open. Run "nb server stop", then open the notebook again. This stops all kernels, so their variables are lost. ` +
   "If another nb.db was put in its place, delete .nb/nb.db-wal and .nb/nb.db-shm after the stop and before you open any notebook of the project, unless they came with the new file. Old ones would overwrite its data.";
+const DB_GONE = dbGoneWhileOpen("the notebook");
 const RUN_LOST = `The cell's run was not recorded, because ${DB_GONE}`;
 
 /**
@@ -199,6 +201,7 @@ export class Session {
   private readonly unsubscribe: readonly (() => void)[];
   private readonly db: Database;
   private readonly dbGone: () => boolean;
+  private readonly walGone: () => boolean;
   private readonly runs: RunStore;
   private readonly now: () => number;
   private eol: Eol;
@@ -234,7 +237,8 @@ export class Session {
     this.path = options.path;
     this.kernel = options.kernel;
     this.db = options.db;
-    this.dbGone = rememberFile(options.db);
+    this.dbGone = rememberFile(options.db.filename);
+    this.walGone = rememberFile(`${options.db.filename}-wal`);
     this.runs = new RunStore(options.db);
     this.now = options.now ?? Date.now;
     this.idleTimeoutMinutes = options.idleTimeoutMinutes;
@@ -263,6 +267,11 @@ export class Session {
     await this.kernel.shutdown();
     this.runs.closeStale(this.path); // the run the shutdown cut short
     this.db.close();
+  }
+
+  /** Throw if this session's WAL was left at the path of another `nb.db`: SQLite would apply it to that file. */
+  checkLeftoverWal(): void {
+    if (this.dbGone() && !this.walGone()) throw new Error(`The notebook was not opened, because ${dbGoneWhileOpen(this.path)}`);
   }
 
   /** The notebook as it should be saved. */

@@ -4,9 +4,9 @@
 Mac, and merges them to `main`. The owner audits merged work afterwards.
 
 ```
-fetch main ─▶ next item ─▶ (planner) ─▶ sde ─▶ checks ─▶ reviewer ─▶ PR + CI ─▶ merge
-                                         ▲        │          │           │
-                                         └────────┴── fix ◀──┴───────────┘
+fetch main ─▶ next item ─▶ (planner) ─▶ sde ─▶ checks ─▶ PR ─▶ reviewer ─▶ CI ─▶ merge
+                                         ▲        │               │         │
+                                         └────────┴───── fix ◀────┴─────────┘
 ```
 
 Every role is a fresh `claude -p` session that can only edit files. The script runs the
@@ -43,9 +43,31 @@ agents in `~/.claude/agents`. The reviewer is `.claude/agents/reviewer.md`.
 - **Giving up:** an item is blocked after 4 failed rounds, on a conflict with `main`, or
   when it changes a protected file. Its work stays on `loop/<slug>` in the clone, and
   items that need it wait.
-- **Usage limits and crashes** wait 30 minutes and retry without using up a round.
+- **Usage limits and network outages** are waited out, however long they take. A crash is
+  retried every 30 minutes, 24 times. None of these uses up a round.
 - **Protected files:** `tools/`, `scripts/`, `.claude/`, `.github/` and this file. Only
   the owner changes what judges or runs the agents.
+
+## On GitHub
+
+The pull request opens once the checks pass, before the first review. Every review and CI
+failure is a comment on it, and one label says where it stands:
+
+| Label | Meaning |
+|---|---|
+| `loop:needs-review` | the reviewer has it |
+| `loop:changes-requested` | the sde is fixing it |
+| `loop:approved` | it merges when CI passes |
+| `loop:needs-human` | blocked, and the last comment says why |
+
+A blocked item is always on GitHub. If it changes a protected file, that work is not
+pushed, and an issue stands in when there is no pull request yet.
+
+This is a record. The loop reads no comment or label, so replying there changes nothing.
+To steer an item, add a note tagged `[<slug>]` to the Inbox on `main` before it starts.
+
+GitHub notifies nobody, because the loop acts as the owner. A Mac notification appears
+when an item is blocked and when the loop stops or finishes.
 
 ## Follow-ups
 
@@ -68,4 +90,6 @@ verdict and CI output of the current item.
 
 - Skim merged PRs. Anything wrong becomes a backlog item or a tagged Inbox note.
 - Turn `[standalone]` notes into items, or delete them.
-- Look at blocked items in `status`. Fix the item's text or its branch, then `retry`.
+- Look at what is labeled `loop:needs-human`. Either finish that pull request and merge
+  it, or fix the item's text on `main` and `retry`, which reuses the pull request. Close
+  the issue, if there is one.

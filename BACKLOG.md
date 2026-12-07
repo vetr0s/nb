@@ -313,7 +313,7 @@ finds that is not a bug goes to `IDEAS.md`.
   `pyproject.toml` to that subfolder and runs the notebook again: it exits 1 with
   nothing on stdout and the new message on stderr. After `nb server stop`, the same `nb
   run` exits 0 and prints the cell's output. The message checks fail on the old code.
-- [ ] `replaced-db-leftover-wal` **Following nb's advice after nb.db was replaced
+- [x] `replaced-db-leftover-wal` **Following nb's advice after nb.db was replaced
   silently loses the restored data.** When `.nb/nb.db` is replaced while a notebook is
   open, `DB_GONE` in packages/server/src/session/session.ts says to run "nb server stop"
   and open the notebook again. If only `nb.db` was replaced, for example by moving a
@@ -375,6 +375,48 @@ finds that is not a bug goes to `IDEAS.md`.
   `shutil.rmtree` and prints: `nb run` exits 0, prints the output and gives the new
   notice on stderr. These tests fail on the old code and pass on macOS and on Linux in
   CI. The existing tests for "disk is full" pass unchanged.
+- [ ] `second-notebook-old-wal` **Opening a second notebook after nb.db was replaced
+  silently loses the restored data.** `start` in packages/server/src/session/registry.ts
+  calls `openDb(dbPath(project))` for each notebook and never asks the project's open
+  sessions whether their database file is still there. Only `Session.replay` and
+  `Session.pump` in packages/server/src/session/session.ts check `dbGone`, and only for
+  their own session. A new session remembers the file it finds, so its own check passes.
+  If notebook A is open and a backup is moved over `.nb/nb.db`, the old `nb.db-wal` is
+  still next to it. Opening notebook B of the same project then makes SQLite apply that
+  old WAL to the restored file. Three reviewers reproduced this on macOS, two of them
+  with the real CLI: `nb run b.nb.py` exits 0 with no warning, and the `DB_GONE` advice
+  appears only at the next `nb run a.nb.py`. Following it is then too late, as the
+  database holds A's old runs and not the restored ones. If only `nb.db` is deleted, `nb
+  run b.nb.py` fails with the bare text "nb: disk I/O error". The advice from
+  `replaced-db-leftover-wal` doesn't help here, as nothing shows it before B is opened.
+  Let a session also remember its `nb.db-wal` by device and inode when it opens the
+  database. The session's connection keeps that file open, so its inode can't be reused
+  meanwhile. Right before `openDb`, with no await in between, check every session of the
+  same project that has already opened its database. Refuse the open if `nb.db` is
+  missing or is another file for that session, and the `nb.db-wal` at the path is still
+  the one it remembers. Don't wait for sessions that are still starting, as two that
+  start together could wait for each other. The message gives the `DB_GONE` cause and
+  advice, worded for a notebook that was not open itself. The kernel started for the
+  refused notebook is shut down, as for other errors there. Keep allowing the open when
+  the whole `.nb` was deleted, or when the new file came with its own `nb.db-wal`, as
+  the old WAL can't be applied then. nb still deletes neither `nb.db-wal` nor
+  `nb.db-shm`. A file overwritten in place keeps its inode and stays out of scope. A
+  `:memory:` database skips the check. Extend the Storage entry of CLAUDE.md with the
+  rule. deps: none. Accept: Tests in packages/server/test/registry.test.ts with two
+  notebooks in one project. Notebook A is opened and records several runs, then a closed
+  database that holds one run with another cell hash is renamed over `.nb/nb.db`, with
+  the old `-wal` and `-shm` left in place. Opening B fails with a message that names
+  `.nb/nb.db`, "nb server stop", `nb.db-wal` and `nb.db-shm`. Both files still exist
+  after that, and the bytes of `nb.db` are unchanged. The test then follows the advice:
+  it closes the registry, deletes the two files and calls `openDb`, which shows exactly
+  the one restored run. When only `nb.db` is deleted, opening B fails with the same
+  cause and advice, the message doesn't contain "disk I/O error", and no new `nb.db` is
+  created. When the whole `.nb` is deleted, B opens and its run is recorded in the new
+  `.nb/nb.db`. When `.nb` is replaced by a folder whose `nb.db` came with its own
+  `nb.db-wal`, B opens and the runs in that WAL are kept. A test in
+  packages/cli/test/run.test.ts runs a.nb.py, renames a backup over `.nb/nb.db` and runs
+  b.nb.py: it exits 1 with nothing on stdout and the message on stderr. The tests for a
+  replaced and for a deleted `nb.db` fail on the old code.
 
 ## Phase 0: Scaffold
 

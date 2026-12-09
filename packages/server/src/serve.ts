@@ -6,9 +6,9 @@
 import { unpackKernel } from "./kernel/process.ts";
 import { createServer, type ServerOptions } from "./server.ts";
 import { SessionRegistry } from "./session/registry.ts";
-import { findServer, removeServerInfo, stateDir, writeServerInfo } from "./state.ts";
+import { findServer, removeServerInfo, stateDir, writeServerInfo, type ServerInfo } from "./state.ts";
 
-export async function serve(allowedOrigins: readonly string[] = []): Promise<void> {
+export async function serve(allowedOrigins: readonly string[] = []): Promise<ServerInfo> {
   const dir = stateDir();
   // shortcut: two servers started in the same instant on different ports both pass, lock a file if that happens
   const found = await findServer(dir);
@@ -19,7 +19,8 @@ export async function serve(allowedOrigins: readonly string[] = []): Promise<voi
   const sessions = new SessionRegistry();
   const server = listen({ port: wantedPort(), token, allowedOrigins, sessions });
   await unpackKernel();
-  await writeServerInfo(dir, { port: server.port ?? 0, token, pid: process.pid });
+  const info: ServerInfo = { port: server.port ?? 0, token, pid: process.pid };
+  await writeServerInfo(dir, info);
   console.log(`nb server on ${server.url} (token in ${dir}/server.json)`);
 
   for (const signal of ["SIGINT", "SIGTERM"] as const) {
@@ -28,6 +29,7 @@ export async function serve(allowedOrigins: readonly string[] = []): Promise<voi
       void Promise.all([removeServerInfo(dir), sessions.close()]).finally(() => process.exit(0));
     });
   }
+  return info;
 }
 
 function listen(options: ServerOptions): ReturnType<typeof createServer> {

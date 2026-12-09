@@ -46,6 +46,7 @@ describe("Session with two clients", () => {
           { id: "c2", kind: "md", source: "Notes\n", attrs: [] },
           { id: "c3", kind: "code", source: "print(x)\n", attrs: [] },
         ],
+        version: 0,
       });
       expect(client.got[1]).toEqual({ type: "kernel", state: "idle" });
     }
@@ -55,8 +56,8 @@ describe("Session with two clients", () => {
     const { session, a, b } = setup();
     a.clear();
     b.clear();
-    session.apply(a, { type: "edit", cellId: "c1", source: "x = 2\n" });
-    session.apply(b, { type: "edit", cellId: "c1", source: "x = 3\n" });
+    session.apply(a, { type: "edit", cellId: "c1", source: "x = 2\n", version: 0 });
+    session.apply(b, { type: "edit", cellId: "c1", source: "x = 3\n", version: 0 });
     const edits: ServerBroadcast[] = [
       { type: "cellEdited", cellId: "c1", source: "x = 2\n" },
       { type: "cellEdited", cellId: "c1", source: "x = 3\n" },
@@ -86,7 +87,7 @@ describe("Session with two clients", () => {
     a.clear();
     b.clear();
     const bad: ClientOp[] = [
-      { type: "edit", cellId: "c99", source: "" },
+      { type: "edit", cellId: "c99", source: "", version: 0 },
       { type: "move", cellId: "c1", after: "c1" },
       { type: "run", cellIds: ["c2"] },
       { type: "insert", after: "c99", kind: "code", source: "" },
@@ -196,7 +197,7 @@ describe("Session with two clients", () => {
     expect(await interrupted).toMatchObject({ status: "interrupted" });
     await idle;
     expect(a.got.some((m) => m.type === "runStarted" && m.cellId === "c2")).toBe(false);
-    session.apply(a, { type: "edit", cellId: "c2", source: "print(x)\n" });
+    session.apply(a, { type: "edit", cellId: "c2", source: "print(x)\n", version: 0 });
     session.apply(a, { type: "run", cellIds: ["c2"] });
     const out = await a.next((m) => m.type === "output" && m.cellId === "c2");
     expect(out).toMatchObject({ output: { kind: "stream", text: "5\n" } });

@@ -276,7 +276,7 @@ describe("replay to a client that joins late", () => {
     db.run("ALTER TABLE outputs RENAME TO gone");
     const late = new FakeClient();
     expect(() => session.join(late)).toThrow(/outputs could not be read.*Fix this, then open the notebook again/);
-    session.apply(client, { type: "edit", cellId: "c2", source: "y\n" });
+    session.apply(client, { type: "edit", cellId: "c2", source: "y\n", version: 0 });
     expect(late.got).toEqual([]); // no snapshot either: the server sends openFailed instead
   });
 });

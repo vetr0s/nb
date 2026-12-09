@@ -21,7 +21,7 @@ bun install
 ## Commands
 
 ```sh
-bun run dev                          # server on 127.0.0.1:7878 and web UI on :5173
+bun run dev                          # server on 127.0.0.1:7878 and web UI on :5173; open the link it prints
 bun test                             # TypeScript tests
 python3 -m unittest discover kernel  # kernel tests
 bun run typecheck

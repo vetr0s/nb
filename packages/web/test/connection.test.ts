@@ -1,0 +1,99 @@
+// `connect` against a stand-in for the nb server: the socket it opens, and what the page says when it closes.
+import { afterEach, expect, test } from "bun:test";
+import type { Server, ServerWebSocket } from "bun";
+import { PROTOCOL_VERSION, type ServerBroadcast } from "@nb/protocol";
+import { connect } from "../src/connection.ts";
+import { createStore, type Store } from "../src/store.ts";
+
+const NO_SERVER = "Could not connect to the nb server. Start it if it isn't running, then open the link it prints, which carries the token this page needs.";
+const LOST = "Lost the connection to the nb server. Reload the page to reconnect. If the server restarted, open the new link it prints.";
+
+const servers: Server<undefined>[] = [];
+afterEach(async () => {
+  for (const server of servers.splice(0)) await server.stop(true);
+});
+
+interface Fake {
+  readonly page: URL;
+  /** The path and query of each request, upgrades included. */
+  readonly requests: string[];
+}
+
+/** A server that runs `open` on each socket, or refuses every upgrade as the nb server does without the token. */
+function fakeServer(open: (ws: ServerWebSocket<undefined>) => void, refuse = false): Fake {
+  const requests: string[] = [];
+  const server = Bun.serve<undefined>({
+    hostname: "127.0.0.1",
+    port: 0,
+    fetch(req, srv) {
+      const url = new URL(req.url);
+      requests.push(url.pathname + url.search);
+      if (refuse) return new Response("missing or wrong token", { status: 401 });
+      return srv.upgrade(req, { data: undefined }) ? undefined : new Response("expected a WebSocket upgrade", { status: 400 });
+    },
+    websocket: { open, message() {} },
+  });
+  servers.push(server);
+  return { page: new URL(`http://127.0.0.1:${server.port}/?project=/p&path=a.nb.py&headless=1&x=1`), requests };
+}
+
+const send = (ws: ServerWebSocket<undefined>, message: ServerBroadcast): void => void ws.send(JSON.stringify(message));
+const SNAPSHOT: ServerBroadcast = { type: "snapshot", protocol: PROTOCOL_VERSION, path: "a.nb.py", version: 0, cells: [{ id: "c1", kind: "code", source: "", attrs: [] }] };
+
+/** Connect, and resolve once the socket has closed and the store took it in. */
+function closed(store: Store, page: URL): Promise<WebSocket> {
+  const ws = connect(store, page);
+  return new Promise((resolve) => ws.addEventListener("close", () => resolve(ws)));
+}
+
+test("opens /ws with only the page's project and path", async () => {
+  const { page, requests } = fakeServer((ws) => ws.close());
+  const ws = await closed(createStore(), page);
+  expect(ws.url).toBe(`ws://127.0.0.1:${page.port}/ws?project=%2Fp&path=a.nb.py`);
+  expect(requests).toEqual(["/ws?project=%2Fp&path=a.nb.py"]);
+});
+
+test("applies each message in order", async () => {
+  const kernel: ServerBroadcast = { type: "kernel", state: "idle" };
+  const { page } = fakeServer((ws) => {
+    send(ws, SNAPSHOT);
+    send(ws, { type: "cellEdited", cellId: "c1", source: "x = 1\n" });
+    send(ws, kernel);
+  });
+  const store = createStore();
+  connect(store, page);
+  while (store.kernel.value === null) await Bun.sleep(5);
+  expect(store.path.value).toBe("a.nb.py");
+  expect(store.cells.value).toEqual([{ id: "c1", kind: "code", source: "x = 1\n", attrs: [] }]);
+  expect(store.kernel.value).toEqual(kernel);
+  expect(store.closed.value).toBeNull();
+});
+
+test("a socket refused before any snapshot says to start the server and open its link", async () => {
+  const { page } = fakeServer(() => {}, true);
+  const store = createStore();
+  await closed(store, page);
+  expect(store.closed.value).toBe(NO_SERVER);
+});
+
+test("a socket closed after a snapshot says the connection was lost", async () => {
+  const { page } = fakeServer((ws) => {
+    send(ws, SNAPSHOT);
+    ws.close();
+  });
+  const store = createStore();
+  await closed(store, page);
+  expect(store.path.value).toBe("a.nb.py");
+  expect(store.closed.value).toBe(LOST);
+});
+
+test("openFailed's message stays after the server closes the socket", async () => {
+  const message = "/p/a.nb.py could not be read (ENOENT). Check that the file exists and is readable UTF-8 text, then open it again.";
+  const { page } = fakeServer((ws) => {
+    send(ws, { type: "openFailed", message });
+    ws.close();
+  });
+  const store = createStore();
+  await closed(store, page);
+  expect(store.closed.value).toBe(message);
+});

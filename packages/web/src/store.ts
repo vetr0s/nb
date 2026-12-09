@@ -1,0 +1,175 @@
+// The notebook as the server last described it, in signals the views render
+// from. `applyBroadcast` applies one server message; nothing else writes here
+// except the connection, which sets `closed`. Values are the objects the server
+// sent, so a view can tell by identity what changed.
+//
+// Run messages for a cell that is markdown or unknown here are ignored, and so
+// are `output` and `runFinished` for a seq this client never saw start: a cell
+// turned into markdown during its run still gets them, without a `runStarted`
+// for a client that joined meanwhile.
+import { batch, signal, type Signal } from "@preact/signals";
+import type {
+  CellId,
+  CellView,
+  InstallBroadcast,
+  KernelBroadcast,
+  Output,
+  RejectedBroadcast,
+  RunFinishedBroadcast,
+  ServerBroadcast,
+  VarInfo,
+} from "@nb/protocol";
+
+/** A cell's latest run. */
+export interface Run {
+  readonly seq: number;
+  readonly outputs: readonly Output[];
+  /** Absent while it runs. */
+  readonly finished?: RunFinishedBroadcast;
+}
+
+export interface Store {
+  /** Null until the first snapshot. */
+  readonly path: Signal<string | null>;
+  readonly cells: Signal<readonly CellView[]>;
+  readonly runs: Signal<ReadonlyMap<CellId, Run>>;
+  readonly vars: Signal<ReadonlyMap<CellId, readonly VarInfo[]>>;
+  /** Cells that aren't fresh. */
+  readonly freshness: Signal<ReadonlyMap<CellId, "stale" | "order">>;
+  readonly kernel: Signal<KernelBroadcast | null>;
+  readonly conflicts: Signal<ReadonlyMap<CellId, string>>;
+  readonly saveError: Signal<string | null>;
+  /** The latest message of each package's install. */
+  readonly installs: Signal<ReadonlyMap<string, InstallBroadcast>>;
+  /** The latest op the server refused from this client. */
+  readonly rejected: Signal<RejectedBroadcast | null>;
+  /** Why the page has no notebook, or none any more. */
+  readonly closed: Signal<string | null>;
+  /** That of the last snapshot. Edits send it. */
+  version: number;
+}
+
+export function createStore(): Store {
+  return {
+    path: signal(null),
+    cells: signal([]),
+    runs: signal(new Map()),
+    vars: signal(new Map()),
+    freshness: signal(new Map()),
+    kernel: signal(null),
+    conflicts: signal(new Map()),
+    saveError: signal(null),
+    installs: signal(new Map()),
+    rejected: signal(null),
+    closed: signal(null),
+    version: 0,
+  };
+}
+
+export function applyBroadcast(store: Store, message: ServerBroadcast): void {
+  switch (message.type) {
+    case "snapshot": {
+      const ids = new Set(message.cells.map((cell) => cell.id));
+      const code = new Set(message.cells.flatMap((cell) => (cell.kind === "code" ? [cell.id] : [])));
+      batch(() => {
+        store.path.value = message.path;
+        store.cells.value = message.cells;
+        store.runs.value = only(store.runs.value, code);
+        store.vars.value = only(store.vars.value, code);
+        store.freshness.value = only(store.freshness.value, ids);
+        store.conflicts.value = only(store.conflicts.value, ids);
+      });
+      store.version = message.version;
+      return;
+    }
+    case "cellEdited":
+      store.cells.value = store.cells.value.map((cell) => (cell.id === message.cellId ? { ...cell, source: message.source } : cell));
+      return;
+    case "cellInserted":
+      store.cells.value = placed(store.cells.value, message.cell, message.after);
+      return;
+    case "cellMoved": {
+      const cell = store.cells.value.find((c) => c.id === message.cellId);
+      if (cell === undefined) return;
+      store.cells.value = placed(store.cells.value.filter((c) => c !== cell), cell, message.after);
+      return;
+    }
+    case "cellDeleted": {
+      const ids = new Set(store.cells.value.flatMap((cell) => (cell.id === message.cellId ? [] : [cell.id])));
+      batch(() => {
+        store.cells.value = store.cells.value.filter((cell) => ids.has(cell.id));
+        store.runs.value = only(store.runs.value, ids);
+        store.vars.value = only(store.vars.value, ids);
+        store.freshness.value = only(store.freshness.value, ids);
+        store.conflicts.value = only(store.conflicts.value, ids);
+      });
+      return;
+    }
+    case "runStarted":
+      if (!store.cells.value.some((cell) => cell.id === message.cellId && cell.kind === "code")) return;
+      store.runs.value = new Map(store.runs.value).set(message.cellId, { seq: message.seq, outputs: [] });
+      return;
+    case "output": {
+      const run = store.runs.value.get(message.cellId);
+      if (run?.seq !== message.seq) return;
+      store.runs.value = new Map(store.runs.value).set(message.cellId, { ...run, outputs: [...run.outputs, message.output] });
+      return;
+    }
+    case "runFinished": {
+      const run = store.runs.value.get(message.cellId);
+      if (run?.seq !== message.seq) return;
+      store.runs.value = new Map(store.runs.value).set(message.cellId, { ...run, finished: message });
+      return;
+    }
+    case "vars":
+      if (!store.runs.value.has(message.cellId)) return;
+      store.vars.value = new Map(store.vars.value).set(message.cellId, message.vars);
+      return;
+    case "freshness": {
+      const next = new Map(store.freshness.value);
+      for (const { cellId, state } of message.cells) {
+        if (state === "fresh") next.delete(cellId);
+        else next.set(cellId, state);
+      }
+      store.freshness.value = next;
+      return;
+    }
+    case "kernel":
+      batch(() => {
+        store.kernel.value = message;
+        // Any other state means the process that held them is gone.
+        if (message.state !== "idle" && message.state !== "busy") store.vars.value = new Map();
+      });
+      return;
+    case "conflict":
+      store.conflicts.value = new Map(store.conflicts.value).set(message.cellId, message.message);
+      return;
+    case "save":
+      store.saveError.value = message.error;
+      return;
+    case "install":
+      store.installs.value = new Map(store.installs.value).set(message.package, message);
+      return;
+    case "openFailed":
+      store.closed.value = message.message;
+      return;
+    case "rejected":
+      store.rejected.value = message;
+      return;
+    case "joined": // the page shows each message as it comes, so it needs no end to the replay
+      return;
+    default:
+      message satisfies never; // a new broadcast without a case fails the typecheck
+  }
+}
+
+/** `map` without the entries whose key `keep` lacks. */
+function only<V>(map: ReadonlyMap<CellId, V>, keep: ReadonlySet<CellId>): ReadonlyMap<CellId, V> {
+  return new Map([...map].filter(([id]) => keep.has(id)));
+}
+
+/** `cells` with `cell` placed after the cell `after`, or first for null. */
+function placed(cells: readonly CellView[], cell: CellView, after: CellId | null): CellView[] {
+  const index = after === null ? 0 : cells.findIndex((c) => c.id === after) + 1;
+  return [...cells.slice(0, index), cell, ...cells.slice(index)];
+}

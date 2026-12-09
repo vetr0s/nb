@@ -144,7 +144,7 @@ describe("follow mode", () => {
     const file = new NotebookFile(path);
     await file.read();
     session.follow(file);
-    session.apply(client, { type: "edit", cellId: "c1", source: "a = 10\n" });
+    session.apply(client, { type: "edit", cellId: "c1", source: "a = 10\n", version: 0 });
     await file.save(session.text());
     await Bun.sleep(300);
     expect(client.types()).toEqual(["cellEdited"]); // no reload of our own save
@@ -209,7 +209,7 @@ describe("follow mode", () => {
   test("a client joining late gets the freshness of non-fresh cells (#78)", async () => {
     const { session, client } = setup();
     await runFirst(session, client, ["c1", "c3"]);
-    session.apply(client, { type: "edit", cellId: "c1", source: "a = 5\n" });
+    session.apply(client, { type: "edit", cellId: "c1", source: "a = 5\n", version: 0 });
     const late = new FakeClient();
     session.join(late);
     expect(late.got.slice(-2)).toEqual([{ type: "freshness", cells: [{ cellId: "c1", state: "stale" }, { cellId: "c3", state: "order" }] }, { type: "joined" }]);

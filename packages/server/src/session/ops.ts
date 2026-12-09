@@ -12,12 +12,12 @@ export function parseOp(text: string): ClientOp | null {
   }
 }
 
-function isOp({ type, cellId, cellIds, after, kind, source, package: name }: Record<string, unknown>): boolean {
+function isOp({ type, cellId, cellIds, after, kind, source, version, package: name }: Record<string, unknown>): boolean {
   const hasAfter = after === null || typeof after === "string";
   const known = type as ClientOp["type"];
   switch (known) {
     case "edit":
-      return typeof cellId === "string" && typeof source === "string";
+      return typeof cellId === "string" && typeof source === "string" && typeof version === "number";
     case "insert":
       return hasAfter && (kind === "code" || kind === "md") && typeof source === "string";
     case "move":

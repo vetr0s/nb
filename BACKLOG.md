@@ -691,7 +691,7 @@ finds that is not a bug goes to `IDEAS.md`.
 - [x] `nb-run` **`nb run <file> [--cell N]`.** Headless run that prints text outputs and
   updates the cache and pins. deps: session-registry. Accept: runs `examples/iris`
   and exits 0.
-- [ ] `nb-add` **`nb add <pkg...>`.** Installs into the project env. deps: environments.
+- [x] `nb-add` **`nb add <pkg...>`.** Installs into the project env. deps: environments.
   Accept: test with uv mocked out.
 - [ ] `nb-export` **`nb export <file> --to html|py|md [--hide-code]`.** deps: none.
   Accept: snapshot tests for each format.
@@ -835,12 +835,6 @@ Every item here adds or updates its scenes in `packages/web/test/scenes.ts`.
 Review notes. The loop handles a note with the item it is tagged with. It sorts the
 `[standalone]` ones into Bugs and `IDEAS.md`. Keep this section last.
 
-- [nb-add] server/src/session/missing.ts:21 `import foo_` offers to install `foo_`, which no
-  package can be called. → Require a letter or digit at the end, with a test.
-- [nb-add] server/src/session/missing.ts:23 A typo or a missing local file is offered under its
-  own name, so one click could install an unrelated or hostile package. → Offer nothing for
-  standard library modules, and word any name outside the alias map as a guess that says to
-  check the spelling and the local files first.
 - [nb-export] format/src/export.ts:20 No command calls `exportPy`. → Wire `--to py`, expose
   `keepMarkdown`, and pick its default; the brief suggests keeping markdown (#53).
 - [nb-export] kernel.py:249 Text over 256 KiB arrives as a blob, even text/html. → Resolve
@@ -861,23 +855,19 @@ Review notes. The loop handles a note with the item it is tagged with. It sorts 
   a new migration or in code, with a test (#73).
 - [output-history] 0001_schema_v1.ts:13 `runs` stores a hash, not the source that ran. → Store
   the source in a new migration (#70).
-- [nb-add] packages/server/src/kernel/env.ts:55 `uv venv` creates an environment without pip, so a project made with uv can't fall back to `.venv/bin/python -m pip` if uv is later missing. → Install with uv when present; otherwise run `python -m ensurepip` first when pip is absent, and test it.
 - [outputs] packages/server/src/server.ts:75 `/api/blobs/<hash>` always answers `application/octet-stream` with `nosniff`, so an `<img src>` that points at an SVG blob won't render. → Fetch the bytes and build an object URL with the mime type from the output message. Keep the endpoint's content type as it is, and cover a blob-backed SVG in a scene.
 - [ws-client] packages/server/src/session/session.ts:379 `edit` carries the whole source with no base version. If a client sends an edit after the server merged an outside edit to the same cell, but before it received that snapshot, the edit silently replaces the outside text and no `conflict` is sent. → Decide how the client and server detect an edit made against an older version (protocol first), and report it as a conflict, with a test.
 - [restart-freshness] session.ts `Session.stopIdleKernel` also loses the kernel and leaves its
   outputs `fresh`. → Give an idle stop the same freshness as a restart or crash, with a test.
 - [ws-client] packages/server/src/session/session.ts:380 If a cell is turned into markdown on disk while its run is still going, a client that joins then gets no `runStarted` for it. It still receives that run's live `output`, `vars` and `runFinished` messages. → Make the client ignore run messages for a markdown cell or for a `seq` it never saw start, and drop a cell's shown output when a snapshot turns it into markdown, with a test.
-- [nb-add] protocol/src/client.ts `InstallOffer` names a package, but no op accepts it. → Add one
-  that uses the same installer as `nb add` and reports progress and failure, with a test.
 - [outputs] protocol/src/client.ts `InstallOffer` isn't shown. → Show its message under the error
   with an install button that sends the op from `nb-add`, with a scene.
-- [nb-add] packages/server/src/session/missing.ts:21 A missing standard library module is offered as a package of the same name. On Python 3.12, `import distutils` fails with `No module named 'distutils'`, so the offer says to install `distutils`, but the module now comes from `setuptools`. → Before the offer can install anything, map `distutils` to `setuptools` and make no offer for other standard library names such as `tkinter`, with a test.
 - [test-cleanup] packages/format/test/export.test.ts:108 The exported-iris test starts Python with pandas and matplotlib twice within Bun's default 5 s limit, and times out on a busy machine. → Give it a longer timeout.
-- [nb-add] packages/server/src/kernel/env.ts:65 A new `.venv` gets the newest versions that `pyproject.toml` allows, even if the project has a `uv.lock`. → Decide whether nb should follow an existing lock file, for both `nb add` and new environments.
 - [test-cleanup] kernel/test_kernel.py:50 The 10 s socket timeout also covers a cell's first `import pandas`. The `FileReads` test that runs `import pandas as pd` and `pd.read_csv('b.csv')` timed out once here on uv 3.12, then passed on the next run. The cause is probably a cold import. → Give the tests that import pandas a longer timeout.
-- [nb-add] packages/server/src/session/missing.ts:19 A module file next to a notebook in a subfolder is still offered as a package. I reproduced it with `notes/near.py` and `notes/near.nb.py`: `nb run` says "The module near isn't in this project's environment. Install the package near". With `PYTHONSAFEPATH=1`, the same offer appears for a `helper.py` in the project folder. Once the offer can install, it could fetch an unrelated PyPI package. → Make no offer when `<name>.py` or a `<name>/` folder exists in the project folder or next to the notebook. Say instead that cells import from the project folder, or that PYTHONSAFEPATH turns that off. Add a test.
 - [file-history] packages/server/src/db/db.ts:26 `.nb` is created 0755 and `nb.db` 0644 under umask 022 (checked by calling `openDb`). Outputs of a 0600 notebook are already stored there. Once `file_history.content` is filled, its full text will be readable by other users too, which undoes this fix. → Create `.nb` as 0700 before storing notebook text, decide what to do with existing `.nb` folders, and test the mode.
 - [mode-line] packages/server/src/session/session.ts:618 The notice says "The cell's run" without naming the cell, and the next queued run clears it. With a really full database, c1 lost an output, c2 was recorded, and the final `idle` had no message. → When showing kernel messages, keep an unrecorded-run notice visible after later runs start and show which cell it is about. If that needs a cell id or a separate message, change the protocol first.
 - [mode-line] packages/server/src/session/session.ts:567 The notice is cleared when the next queued cell starts, and its text doesn't name the cell. I queued c1 and c2 with only c1's output failing: the notice was gone within 1 ms, and the last message was a plain `idle`. A mode line that shows only the latest kernel message would never visibly show it. → Keep the notice visible until it is dismissed or that cell is recorded, and say which cell it is about. Add a scene with a queue where only the first cell fails.
 - [mode-line] packages/protocol/src/client.ts:174 `runFinished.unrecorded` now says which cell's run was not fully recorded, but a replay leaves it out, so a reloaded page loses it once a later run replaces the `kernel` message. → Use this field for the per-cell notice, and decide whether the replay should carry it.
 - [test-cleanup] kernel/kernel.py:446 No test notices if `user_code` stops resetting `interruptible` when it raises a held SIGINT. I moved the raise out of the `try` and all 103 kernel tests still passed. With a SIGINT on `result` and another inside `plt.close`, that broken version left both figures open, while the current code closes them. → Add a kernel test with a fake pyplot whose `close` raises SIGINT after a held one stopped the drawing. Assert that every figure is closed, only one `error` is sent and the next run ends as `ok`.
+- [outputs] packages/protocol/src/client.ts:50 `Output.hint` and the `install` broadcast aren't shown in the web app. → Show the hint under the error, show the install state on the offer's button, and add a scene for each.
+- [outputs] packages/protocol/src/client.ts:165,234 The web client renders neither the new `Output.hint` nor the `install` broadcast (`installing`/`installed`/`failed`). Grep finds no consumer in `packages/web/src`. The existing `[outputs]` note covers only `InstallOffer`. → Show the hint under the error, show install progress and its result next to the offer's button, and add a scene for each state.

@@ -27,7 +27,7 @@ function setup(text = NOTEBOOK) {
   cleanups.push(() => rmSync(dir, { recursive: true, force: true }));
   const kernel = new KernelProcess({ python, cwd: dir, env: { NB_BLOB_DIR: join(dir, "blobs") } });
   const db = openDb(":memory:");
-  const session = new Session({ path: "demo.nb.py", text, kernel, db, idleTimeoutMinutes: IDLE_MS / 60_000 });
+  const session = new Session({ project: dir, path: "demo.nb.py", text, kernel, db, idleTimeoutMinutes: IDLE_MS / 60_000 });
   let closed: Promise<void> | undefined;
   const close = (): Promise<void> => (closed ??= session.close());
   cleanups.push(close);

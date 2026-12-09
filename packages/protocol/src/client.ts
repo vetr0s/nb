@@ -46,6 +46,8 @@ export type Output =
       readonly evalue: ErrorMessage["evalue"];
       readonly traceback: ErrorMessage["traceback"];
       readonly install?: InstallOffer;
+      /** Why cells can't import a module that is one of the user's own files, and what to do. Never with `install`. */
+      readonly hint?: string;
     };
 
 /** stopped: ended after the idle timeout; a run or restart starts a new one. dead: crashed or failed to start; needs a restart. */
@@ -106,7 +108,16 @@ export interface RestartOp {
   readonly type: "restart";
 }
 
-export type ClientOp = EditOp | InsertOp | MoveOp | DeleteOp | RunOp | InterruptOp | CancelOp | RestartOp;
+/**
+ * Install a package into the project's environment, e.g. the one in an `InstallOffer`. All clients
+ * hear how it goes (`install`). Nothing new starts while that package is being installed.
+ */
+export interface InstallOp {
+  readonly type: "install";
+  readonly package: string;
+}
+
+export type ClientOp = EditOp | InsertOp | MoveOp | DeleteOp | RunOp | InterruptOp | CancelOp | RestartOp | InstallOp;
 
 // ── server → clients ─────────────────────────────────────────────────────────
 
@@ -115,9 +126,10 @@ export type ClientOp = EditOp | InsertOp | MoveOp | DeleteOp | RunOp | Interrupt
  * reparsed. On connect it is followed by the kernel state, then each cell's
  * latest run replayed (runStarted, output..., vars, runFinished), then a
  * `freshness` message listing the non-fresh cells (if any), then a `save`
- * message if the last save failed, so a client that joins late sees what the
- * others see. A replayed error has its traceback entries joined into one. A
- * markdown cell has no run: one that was code before shows no output.
+ * message if the last save failed, then an `install` message for each install
+ * that still runs, so a client that joins late sees what the others see. A
+ * replayed error has its traceback entries joined into one. A markdown cell
+ * has no run: one that was code before shows no output.
  */
 export interface SnapshotBroadcast {
   readonly type: "snapshot";
@@ -218,6 +230,15 @@ export interface SaveBroadcast {
   readonly error: string | null;
 }
 
+/** How an install that a client asked for goes: `installing`, then one of the others. No cell runs because of it. */
+export interface InstallBroadcast {
+  readonly type: "install";
+  readonly package: string;
+  readonly state: "installing" | "installed" | "failed";
+  /** What happened and what to do, for people. */
+  readonly message: string;
+}
+
 /** Sent instead of a snapshot when the notebook can't be opened; the connection then closes. */
 export interface OpenFailedBroadcast {
   readonly type: "openFailed";
@@ -248,5 +269,6 @@ export type ServerBroadcast =
   | KernelBroadcast
   | ConflictBroadcast
   | SaveBroadcast
+  | InstallBroadcast
   | OpenFailedBroadcast
   | RejectedBroadcast;

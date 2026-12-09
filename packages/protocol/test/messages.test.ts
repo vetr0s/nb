@@ -77,6 +77,7 @@ const clientOps: Samples<ClientOp> = {
   interrupt: [{ type: "interrupt" }],
   cancel: [{ type: "cancel" }],
   restart: [{ type: "restart" }],
+  install: [{ type: "install", package: "pyyaml" }],
 };
 
 const broadcasts: Samples<ServerBroadcast> = {
@@ -129,6 +130,23 @@ const broadcasts: Samples<ServerBroadcast> = {
         install: { package: "pyyaml", message: "The module yaml isn't installed. Install the package pyyaml, then run the cell again." },
       },
     },
+    {
+      type: "output",
+      cellId: "c1",
+      seq: 7,
+      output: {
+        kind: "error",
+        ename: "ModuleNotFoundError",
+        evalue: "No module named 'near'",
+        traceback: [],
+        hint: "Cells import from the project folder, so they don't find notes/near.py. Move it there, then run the cell again.",
+      },
+    },
+  ],
+  install: [
+    { type: "install", package: "pyyaml", state: "installing", message: "Installing pyyaml in /p/.venv." },
+    { type: "install", package: "pyyaml", state: "installed", message: "Installed pyyaml in /p/.venv. Run the cells that need it." },
+    { type: "install", package: "pandsa", state: "failed", message: "pandsa could not be installed. Fix the problem below, then try again.\nno such package" },
   ],
   runFinished: [
     { type: "runFinished", cellId: "c1", seq: 7, status: "error", reads: [] },

@@ -126,6 +126,16 @@ before adding one. Entries are from 2026-12-06 unless dated.
   is removed and the next open retries. Not `uv sync`, which writes a `uv.lock`. An existing
   `.venv` is never touched: a missing module gets only an offer (`Output.install`) for `nb add`.
   One that holds `nb-unfinished.txt` is nb's own, cut short by a crash: it is made again.
+  `nb add` and the `install` op only install into `.venv` (2026-12-08): pip can't write
+  `pyproject.toml`, and `uv add` needs a `[project]` table and writes a `uv.lock`. Their message
+  says to list the package there. A `uv.lock` is not followed either, as pip can't read it: run
+  `uv sync` to use it, and nb keeps that `.venv`. Installs into one `.venv` go one at a time, as
+  pip has no lock. uv installs, else the `.venv`'s pip, after `ensurepip` if `uv venv` made it.
+  Ctrl-c in `nb add` ends the install, not the `.venv`'s creation, which a notebook may wait for.
+- A `ModuleNotFoundError` offers no package for a module of any Python's standard library, and
+  names outside the alias map are worded as a guess (2026-12-08): anyone can publish a package
+  under a free name. A `<name>.py` or `<name>/` in the project folder or next to the notebook
+  gets `Output.hint` instead, which says why cells don't find it.
 - **Format:** `.nb.py` is valid Python with metadata only on the marker line: readable,
   diffable, works in any editor. A marker is `# %%` at column 0 followed by whitespace
   or end of line. `pin`/`name` need a value, `hide`/`skip` take none. A bad marker still
@@ -228,7 +238,9 @@ before adding one. Entries are from 2026-12-06 unless dated.
   can go to one terminal. So stderr alone can show a blank line there.
   `--cell N` runs only that cell, counting code cells from 1 as the wireframes do.
   The project is the nearest folder up with a `pyproject.toml` or `.nb/nb.db`, else the
-  notebook's. It writes no pins itself: the session will, for every client (`pins`).
+  notebook's. `nb add` looks up from the current folder in the same way, and installs through
+  `POST /api/packages` (2026-12-08). It writes no pins itself: the session will, for every client (`pins`).
+  Its installer runs in the current folder, as uv and pip read `./x`, `x.whl`, `pkg @ ./x` and `file:x` from there.
 - **Loop:** it runs on the owner's Mac and merges its own PRs, gated by fresh reviewers
   and CI. The script owns git and GitHub and agents only edit files, so nothing written
   on a public repo can steer or approve a change. Follow-ups live in BACKLOG.md.

@@ -18,8 +18,10 @@ import { constants } from "node:os";
 import { dirname, join, relative, resolve } from "node:path";
 import { text } from "node:stream/consumers";
 import type { BlobHash, CellId, CellView, ClientOp, Output, RunStatus, ServerBroadcast } from "@nb/protocol";
-import { getFromServer, type ServerInfo } from "@nb/server/state";
+import { askServer, type ServerInfo } from "@nb/server/state";
 import { startServer } from "./server.ts";
+
+export const OTHER_VERSION = 'The server speaks another version of nb. Run "nb server stop", then try again.';
 
 /** A notebook that takes longer to open is waiting for its project's packages. */
 const SLOW_OPEN_MS = 1000;
@@ -32,7 +34,7 @@ export async function runCommand(file: string, cell: string | undefined): Promis
   const notebook = await realpath(resolve(file)).catch((err: Error) => {
     throw new Error(`${file} could not be opened (${err.message}). Check the path, then try again.`);
   });
-  const project = projectOf(notebook);
+  const project = projectOf(dirname(notebook));
   const { info } = await startServer();
   const session = new Connection(info, project, relative(project, notebook));
   const slow = setTimeout(() => console.error("nb: Opening the notebook. The first time, this installs the project's packages."), SLOW_OPEN_MS);
@@ -41,7 +43,7 @@ export async function runCommand(file: string, cell: string | undefined): Promis
     clearTimeout(slow);
     if (snapshot.type === "openFailed") throw new Error(snapshot.message);
     const kernel = await session.next();
-    if (snapshot.type !== "snapshot" || kernel.type !== "kernel") throw new Error('The server speaks another version of nb. Run "nb server stop", then try again.');
+    if (snapshot.type !== "snapshot" || kernel.type !== "kernel") throw new Error(OTHER_VERSION);
     if (kernel.state === "dead") session.send({ type: "restart" }); // its variables are gone anyway
     const signals: NodeJS.Signals[] = ["SIGINT", "SIGTERM"];
     if (!ignoresHangup()) signals.push("SIGHUP");
@@ -58,13 +60,12 @@ export async function runCommand(file: string, cell: string | undefined): Promis
   }
 }
 
-/** The nearest folder above the notebook that is a project, else the notebook's own folder. */
-function projectOf(notebook: string): string {
-  const own = dirname(notebook);
-  for (let dir = own; ; dir = dirname(dir)) {
+/** The nearest project that a folder is or is in, else the folder itself. */
+export function projectOf(folder: string): string {
+  for (let dir = folder; ; dir = dirname(dir)) {
     // nb.db: a folder without a pyproject.toml that was opened as a project before.
     if (existsSync(join(dir, "pyproject.toml")) || existsSync(join(dir, ".nb", "nb.db"))) return dir;
-    if (dir === dirname(dir)) return own;
+    if (dir === dirname(dir)) return folder;
   }
 }
 
@@ -131,7 +132,8 @@ async function print(output: Output, session: Connection): Promise<void> {
     await write(process[output.name], output.text);
   } else if (output.kind === "error") {
     const traceback = output.traceback.join("") || `${output.ename}: ${output.evalue}\n`;
-    await write(process.stderr, output.install === undefined ? traceback : `${traceback}${output.install.message}\n`);
+    const advice = output.install?.message ?? output.hint;
+    await write(process.stderr, advice === undefined ? traceback : `${traceback}${advice}\n`);
   } else {
     const plain = output.data.find((d) => d.mime === "text/plain");
     if (plain !== undefined) await write(process.stdout, `${plain.text ?? (await session.blob(plain.blob))}\n`);
@@ -190,7 +192,7 @@ class Connection {
 
   /** A text too long for a message. */
   async blob(hash: BlobHash): Promise<string> {
-    const res = await getFromServer(this.info, `/api/blobs/${hash}?${new URLSearchParams({ project: this.project })}`);
+    const res = await askServer(this.info, `/api/blobs/${hash}?${new URLSearchParams({ project: this.project })}`);
     const body = await text(res);
     if (res.statusCode !== 200) throw new Error(`An output could not be read (${body}). Run the cell again.`);
     return body;

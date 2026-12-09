@@ -1,8 +1,9 @@
 // A project's Python environment, `<project>/.venv`, and the kernel that runs
 // in it. uv creates the environment when it is installed, `python -m venv`
 // (which brings pip) otherwise. A new environment gets the dependencies that
-// pyproject.toml lists. An existing .venv is the user's: it is used as it is, and
-// never repaired, deleted or installed into.
+// pyproject.toml lists. An existing .venv is the user's: it is used as it is, never
+// repaired or deleted, and only `installPackages` changes it, when a person asks for
+// a package. That writes neither pyproject.toml nor uv.lock.
 //
 // The Python is there long before the packages are, so a .venv whose creation was
 // cut short would pass for the user's. nb therefore keeps a file, UNFINISHED, in it
@@ -18,12 +19,15 @@ import { KernelProcess } from "./process.ts";
 
 const UNFINISHED = "nb-unfinished.txt";
 const UNFINISHED_TEXT = `nb has not finished creating this environment.
-If that was cut short, nb empties this folder and starts over when it next opens a notebook.
+If that was cut short, nb empties this folder and starts over when it next opens a notebook or installs a package.
 To keep the folder as it is, delete this file.
 `;
 
 /** Environments being created, by path; concurrent callers share one creation. */
 const creating = new Map<string, Promise<string>>();
+
+/** The last install into each environment, by its Python. They go one at a time, as pip doesn't lock the folder. */
+const installs = new Map<string, Promise<void>>();
 
 /** Start a kernel in the project's environment, creating the environment if there is none. `stop` ends the creation. */
 export async function startKernel(projectDir: string, stop?: AbortSignal): Promise<KernelProcess> {
@@ -44,6 +48,35 @@ export async function ensureEnv(projectDir: string, stop?: AbortSignal): Promise
     .finally(() => creating.delete(venv));
   creating.set(venv, created);
   return created;
+}
+
+/**
+ * Install packages into the project's `.venv`, which is created if there is none. Resolves to what was
+ * done and what to do next. `cancel` ends only the install, as a notebook may wait for the creation too.
+ * The installer runs in `from`, so relative paths in `packages` start there.
+ */
+export async function installPackages(projectDir: string, packages: readonly string[], stop: AbortSignal, cancel = stop, from = projectDir): Promise<string> {
+  const cwd = resolve(projectDir);
+  const python = await ensureEnv(cwd, stop);
+  const installed = Promise.allSettled([installs.get(python)]).then(() => installInto(python, packages, resolve(from), AbortSignal.any([stop, cancel])));
+  installs.set(python, installed);
+  const names = packages.join(", ");
+  await installed.catch((err: Error) => {
+    throw new Error(`${names} could not be installed. Fix the problem below, then try again.\n${err.message}`);
+  });
+  return (
+    `Installed ${names} in ${join(cwd, ".venv")}. Run the cells that need this now. A running kernel keeps the versions that it has imported until it is restarted. ` +
+    "A new .venv gets only the dependencies in pyproject.toml, so list new packages there too."
+  );
+}
+
+async function installInto(python: string, packages: readonly string[], cwd: string, stop: AbortSignal): Promise<void> {
+  const uv = onPath("uv");
+  if (uv !== null) return run(uvInstall(uv, python, ["--", ...packages]), cwd, stop);
+  // An environment that uv made has no pip.
+  const hasPip = await run([python, ["-I", "-c", "import pip"]], cwd, stop).then(() => true, () => false);
+  if (!hasPip) await run([python, ["-I", "-m", "ensurepip"]], cwd, stop);
+  await run(pipInstall(python, packages), cwd, stop);
 }
 
 async function createEnv(cwd: string, venv: string, stop?: AbortSignal): Promise<void> {
@@ -102,20 +135,29 @@ async function run([command, args]: Command, cwd: string, stop?: AbortSignal): P
 
 /** How to create the environment, and how to install the dependencies into it. */
 function envCommands(venv: string, dependencies: readonly string[]): { create: Command; install: Command } {
-  const PATH = process.env.PATH ?? "";
   const created = join(venv, "bin", "python");
-  const uv = Bun.which("uv", { PATH });
+  const uv = onPath("uv");
   if (uv !== null) {
     // --allow-existing: the folder holds UNFINISHED. -r, not the names: uv then follows `[tool.uv.sources]` too.
-    return { create: [uv, ["venv", venv, "--allow-existing"]], install: [uv, ["pip", "install", "--python", created, "-r", "pyproject.toml"]] };
+    return { create: [uv, ["venv", venv, "--allow-existing"]], install: uvInstall(uv, created, ["-r", "pyproject.toml"]) };
   }
-  const python = Bun.which("python3", { PATH }) ?? Bun.which("python", { PATH });
+  const python = onPath("python3") ?? onPath("python");
   if (python === null) {
     throw new Error("Neither uv nor Python was found. Install uv (https://docs.astral.sh/uv/) or Python 3, then try again.");
   }
-  // -I: a venv.py or json.py in the project must not shadow the standard library.
-  return {
-    create: [python, ["-I", "-m", "venv", venv]],
-    install: [created, ["-I", "-m", "pip", "install", "--disable-pip-version-check", "--", ...dependencies]],
-  };
+  // -I, here and for pip: a venv.py or json.py in the project must not shadow the standard library.
+  return { create: [python, ["-I", "-m", "venv", venv]], install: pipInstall(created, dependencies) };
+}
+
+function uvInstall(uv: string, python: string, what: readonly string[]): Command {
+  return [uv, ["pip", "install", "--python", python, ...what]];
+}
+
+function pipInstall(python: string, packages: readonly string[]): Command {
+  return [python, ["-I", "-m", "pip", "install", "--disable-pip-version-check", "--", ...packages]];
+}
+
+/** Where a program is on the PATH that the process has now. */
+function onPath(program: string): string | null {
+  return Bun.which(program, { PATH: process.env.PATH ?? "" });
 }

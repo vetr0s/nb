@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join, relative } from "node:path";
 import type { KernelMessage } from "@nb/protocol";
 import { hashBytes } from "../src/blobs/store.ts";
-import { ensureEnv, startKernel } from "../src/kernel/env.ts";
+import { ensureEnv, installPackages, startKernel } from "../src/kernel/env.ts";
 import type { KernelProcess } from "../src/kernel/process.ts";
 import { createServer } from "../src/server.ts";
 
@@ -162,6 +162,11 @@ test("stopping a creation ends the installer and all it started, and leaves noth
   stop.abort();
   expect(await created).toBe("stopped");
   expect(existsSync(join(project, ".venv"))).toBe(false);
+  await gone(pid);
+});
+
+/** Wait until a process has ended and the system has reaped it. */
+async function gone(pid: number): Promise<void> {
   const isAlive = (): boolean => {
     try {
       return process.kill(pid, 0);
@@ -169,7 +174,88 @@ test("stopping a creation ends the installer and all it started, and leaves noth
       return false;
     }
   };
-  while (isAlive()) await Bun.sleep(10); // until the system has reaped it
+  while (isAlive()) await Bun.sleep(10);
+}
+
+const never = new AbortController().signal;
+
+test("uv installs packages into the .venv, which is created first if there is none", async () => {
+  tool("uv", `[ "$1" = pip ] || ${uvVenv}`);
+  declare("pandas");
+  const venv = join(project, ".venv");
+  const into = `uv in ${project}: pip install --python ${join(venv, "bin", "python")}`;
+  expect(await installPackages(project, ["numpy", "polars>=1"], never)).toStartWith(`Installed numpy, polars>=1 in ${venv}. `);
+  expect(calls()).toEqual([`uv in ${project}: venv ${venv} --allow-existing`, `${into} -r pyproject.toml`, `${into} -- numpy polars>=1`]);
+  await installPackages(project, ["--upgrade"], never);
+  expect(calls().slice(3)).toEqual([`${into} -- --upgrade`]); // a package name, never an option
+});
+
+test("installing changes neither pyproject.toml nor uv.lock", async () => {
+  tool("uv", `[ "$1" = pip ] || ${uvVenv}`);
+  declare("pandas");
+  const before = readFileSync(join(project, "pyproject.toml"), "utf8");
+  expect(await installPackages(project, ["numpy"], never)).toContain("pyproject.toml");
+  expect(readFileSync(join(project, "pyproject.toml"), "utf8")).toBe(before);
+  expect(existsSync(join(project, "uv.lock"))).toBe(false);
+});
+
+test("without uv, a .venv that uv made without pip gets pip first", async () => {
+  const venv = join(project, ".venv");
+  expect(Bun.spawnSync([python ?? "", "-m", "venv", "--without-pip", venv]).exitCode).toBe(0);
+  writeFileSync(join(project, "pip.py"), "raise SystemExit('the project shadowed pip')");
+  await installPackages(project, [`nbdemo @ file://${makeWheel()}`], never);
+  expect(Bun.spawnSync([join(venv, "bin", "python"), "-c", "import nbdemo; print(nbdemo.answer)"]).stdout.toString()).toBe("42\n");
+  await expect(installPackages(project, ["--version"], never)).rejects.toThrow("Invalid requirement");
+}, 120_000);
+
+test("without uv, a .venv with pip uses it as it is", async () => {
+  tool("python", "");
+  mkdirSync(join(project, ".venv"));
+  symlinkSync(bin, join(project, ".venv", "bin"));
+  await installPackages(project, ["numpy"], never);
+  expect(calls()).toEqual([`python in ${project}: -I -c import pip`, `python in ${project}: -I -m pip install --disable-pip-version-check -- numpy`]);
+});
+
+test("a package that can't be installed is reported, and the .venv stays", async () => {
+  tool("uv", `[ "$1" = pip ] && echo "no such package" >&2 && exit 1\n${uvVenv}`);
+  await expect(installPackages(project, ["pandsa"], never)).rejects.toThrow(/^pandsa could not be installed\. Fix the problem below, then try again\.\n[^]*no such package/);
+  expect(existsSync(join(project, ".venv", "bin", "python"))).toBe(true);
+});
+
+test("installs into one .venv go one at a time, also after one that failed", async () => {
+  tool("uv", uvVenv);
+  await ensureEnv(project);
+  const steps = join(root, "steps");
+  tool("uv", `echo "start $6" >> '${steps}'\n/bin/sleep 0.2\necho "end $6" >> '${steps}'\n[ "$6" != bad ]`);
+  const results = await Promise.allSettled(["bad", "good", "last"].map((name) => installPackages(project, [name], never)));
+  expect(results.map((r) => r.status)).toEqual(["rejected", "fulfilled", "fulfilled"]);
+  expect(readFileSync(steps, "utf8")).toBe("start bad\nend bad\nstart good\nend good\nstart last\nend last\n");
+});
+
+test("cancelling an install ends the installer and all it started, and keeps the .venv", async () => {
+  tool("uv", uvVenv);
+  await ensureEnv(project);
+  const { installing } = slowUv();
+  const cancel = new AbortController();
+  const installed = installPackages(project, ["numpy"], never, cancel.signal).then(() => "installed", () => "cancelled");
+  const pid = await installing();
+  cancel.abort();
+  expect(await installed).toBe("cancelled");
+  await gone(pid);
+  expect(existsSync(join(project, ".venv", "bin", "python"))).toBe(true);
+});
+
+test("cancelling an install doesn't end the creation of the .venv, which a notebook may wait for", async () => {
+  const go = join(root, "go");
+  tool("uv", `while [ ! -e '${go}' ]; do /bin/sleep 0.05; done\n${uvVenv}`);
+  const cancel = new AbortController();
+  const installed = installPackages(project, ["numpy"], never, cancel.signal).then(() => "installed", () => "cancelled");
+  const notebook = ensureEnv(project);
+  cancel.abort();
+  writeFileSync(go, "");
+  expect(existsSync(await notebook)).toBe(true);
+  expect(await installed).toBe("cancelled");
+  expect(calls()).toHaveLength(1);
 });
 
 test("notebooks opened together share one creation", async () => {

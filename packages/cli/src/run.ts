@@ -17,7 +17,7 @@ import { realpath } from "node:fs/promises";
 import { constants } from "node:os";
 import { dirname, join, relative, resolve } from "node:path";
 import { buffer } from "node:stream/consumers";
-import type { BlobHash, CellId, CellView, ClientOp, KernelBroadcast, Output, RunStatus, ServerBroadcast, SnapshotBroadcast } from "@nb/protocol";
+import { PROTOCOL_VERSION, type BlobHash, type CellId, type CellView, type ClientOp, type KernelBroadcast, type Output, type RunStatus, type ServerBroadcast, type SnapshotBroadcast } from "@nb/protocol";
 import { askServer, type ServerInfo } from "@nb/server/state";
 import { startServer } from "./server.ts";
 
@@ -66,7 +66,7 @@ export async function openNotebook(file: string): Promise<{ session: Connection;
     const snapshot = await session.next();
     if (snapshot.type === "openFailed") throw new Error(snapshot.message);
     const kernel = await session.next();
-    if (snapshot.type !== "snapshot" || kernel.type !== "kernel") throw new Error(OTHER_VERSION);
+    if (snapshot.type !== "snapshot" || snapshot.protocol !== PROTOCOL_VERSION || kernel.type !== "kernel") throw new Error(OTHER_VERSION);
     return { session, snapshot, kernel };
   } catch (err) {
     session.close();

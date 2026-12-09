@@ -5,17 +5,18 @@
 //
 // html and md are reports: prose, code and outputs. They join the notebook's session as
 // one more client, so they show what a tab that joins now shows: each code cell's latest
-// output from this server, as it is, while it runs or after its code was edited. A cell
-// marked `hide` is left out with its outputs, and --hide-code leaves out all code. An
-// output shows as the first of its types the format lists. Text too long for a message
-// is read from its blob (#56). Images are inline, as data URLs, so a report is one file.
+// output from this server, as it is, while it runs or after its code was edited. Code
+// cells with no run in this server, `skip` aside, are counted on stderr. A cell marked
+// `hide` shows only its outputs, and --hide-code does that for every code cell. An output
+// shows as the first of its types the format lists. Text too long for a message is read
+// from its blob (#56). Images are inline, as data URLs, so a report is one file.
 // HTML outputs are inline too, as a report has no app page or token to keep them from,
 // but the page runs no scripts.
 import { readFile } from "node:fs/promises";
 import { basename } from "node:path";
 import { exportPy, parse } from "@nb/format";
 import type { BlobHash, CellId, CellView, Output, OutputData } from "@nb/protocol";
-import { cantOpen, errorText, openNotebook, write } from "./run.ts";
+import { cantOpen, errorText, openNotebook, ownLine, write } from "./run.ts";
 
 export type ReportFormat = "html" | "md";
 
@@ -55,6 +56,12 @@ export async function exportCommand(file: string, to: string | undefined, hideCo
     }
     const report = await renderReport({ path: snapshot.path, cells: snapshot.cells, outputs }, to, hideCode, (hash) => session.blob(hash));
     await write(process.stdout, report);
+    // Not `skip` cells: `nb run` leaves them out, so its advice can't help.
+    const notRun = snapshot.cells.filter((c) => c.kind === "code" && c.source.trim() !== "" && !c.attrs.some((a) => a.key === "skip") && !outputs.has(c.id)).length;
+    if (notRun > 0) {
+      const cells = notRun === 1 ? "1 code cell has" : `${notRun} code cells have`;
+      console.error(ownLine(`${cells} not run in this server, so the report shows no output for them. Run "nb run ${file}" first to include them.`));
+    }
     return 0;
   } finally {
     session.close();
@@ -81,9 +88,9 @@ export async function renderReport(report: Report, to: ReportFormat, hideCode: b
 
   const sections: string[][] = [];
   for (const cell of report.cells) {
-    if (cell.attrs.some((a) => a.key === "hide")) continue;
+    const hidden = cell.attrs.some((a) => a.key === "hide");
     const parts: string[] = [];
-    if ((cell.kind === "md" || !hideCode) && cell.source.trim() !== "") {
+    if (!hidden && (cell.kind === "md" || !hideCode) && cell.source.trim() !== "") {
       parts.push(cell.kind === "md" ? format.prose(chomp(cell.source)) : format.code(chomp(cell.source)));
     }
     for (const output of joinStreams(report.outputs.get(cell.id) ?? [])) {

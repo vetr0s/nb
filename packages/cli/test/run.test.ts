@@ -5,7 +5,7 @@ import { Database } from "bun:sqlite";
 import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
-import type { ServerBroadcast } from "@nb/protocol";
+import { PROTOCOL_VERSION, type ServerBroadcast } from "@nb/protocol";
 import { readServerInfo, writeServerInfo } from "@nb/server/state";
 import { FakeClient } from "../../server/test/fixtures/fake-client.ts";
 
@@ -366,7 +366,7 @@ test.each<[what: string, paused: ServerBroadcast[], resumed: ServerBroadcast[], 
     fetch: (req, srv) => (srv.upgrade(req) ? undefined : Response.json({ ok: true, pid: process.pid })),
     websocket: {
       open(ws) {
-        send(ws, { type: "snapshot", path: "demo.nb.py", cells: [{ id: "c1", kind: "code", source: "", attrs: [] }] });
+        send(ws, { type: "snapshot", protocol: PROTOCOL_VERSION, path: "demo.nb.py", cells: [{ id: "c1", kind: "code", source: "", attrs: [] }] });
         send(ws, { type: "kernel", state: "idle" });
       },
       message(ws) {

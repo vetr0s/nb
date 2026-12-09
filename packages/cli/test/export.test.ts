@@ -6,7 +6,9 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { parse } from "@nb/format";
 import type { BlobHash, CellView, Output } from "@nb/protocol";
+import { writeServerInfo } from "@nb/server/state";
 import { renderReport, type Report } from "../src/export.ts";
+import { OTHER_VERSION } from "../src/run.ts";
 
 const REPO = resolve(import.meta.dir, "../../..");
 const FIXTURES = join(import.meta.dir, "fixtures", "export");
@@ -43,7 +45,7 @@ const OUTPUTS = new Map<string, Output[]>([
   ["c4", [{ kind: "result", data: [{ mime: "text/html", text: TABLE }, { mime: "text/csv", text: "species,x\nsetosa,5.0\n" }, { mime: "text/plain", text: "species    x\nsetosa   5.0" }] }]],
   ["c5", [{ kind: "display", data: [{ mime: "image/png", blob: PNG }] }]],
   ["c6", [{ kind: "result", data: [{ mime: "image/svg+xml", text: SVG }, { mime: "text/plain", text: "Logo [made] with \\ marks" }] }]],
-  ["c7", [stdout("kept out of reports\n")]],
+  ["c7", [stdout("output kept in reports\n")]],
   ["c8", [{ kind: "error", ename: "ZeroDivisionError", evalue: "division by zero", traceback: [TRACEBACK] }]],
   ["c10", [{ kind: "result", data: [{ mime: "text/html", blob: HTML }, { mime: "text/plain", blob: TEXT }] }]],
 ]);
@@ -55,8 +57,28 @@ describe("reports", () => {
     expect(await renderReport(REPORT, to, false, readBlob)).toBe(snapshot(`report.${to}`));
   });
 
-  test("a cell marked hide is left out with its outputs", async () => {
-    for (const to of ["html", "md"] as const) expect(await renderReport(REPORT, to, false, readBlob)).not.toContain("kept out of reports");
+  test("a cell marked hide shows its outputs and not its source", async () => {
+    const draft: Report = { path: "a.nb.py", cells: cellsOf("# %% [md] hide\n# Draft notes\n"), outputs: new Map() };
+    for (const to of ["html", "md"] as const) {
+      const report = await renderReport(REPORT, to, false, readBlob);
+      expect(report).not.toContain("code kept out of reports");
+      expect(report).toContain("output kept in reports");
+      expect(await renderReport(draft, to, false, readBlob)).not.toContain("Draft notes");
+    }
+  });
+
+  test("the iris example shows the figure its prose promises, without the hidden plot code", async () => {
+    const iris: Report = {
+      path: "iris.nb.py",
+      cells: cellsOf(readFileSync(join(REPO, "examples/iris/iris.nb.py"), "utf8")),
+      outputs: new Map([["c4", [{ kind: "display", data: [{ mime: "image/svg+xml", text: SVG }] }]]]),
+    };
+    const html = await renderReport(iris, "html", false, readBlob);
+    expect(html).toContain('<img src="data:image/svg+xml;base64,');
+    expect(html).not.toContain("df.plot.scatter");
+    const md = await renderReport(iris, "md", false, readBlob);
+    expect(md).toContain("![Figure](data:image/svg+xml;base64,");
+    expect(md).not.toContain("df.plot.scatter");
   });
 
   test("--hide-code keeps the prose and the outputs", async () => {
@@ -154,20 +176,45 @@ test("html and md show the outputs the notebook's session has, blob-backed text 
   writeFileSync(join(project, "pyproject.toml"), "");
   const path = join(project, "demo.nb.py");
   const big = "class Big:\n    def _repr_html_(self): return '<b>' + 'h' * 300_000 + '</b>'\n    def __repr__(self): return 't' * 300_000\nBig()";
-  writeFileSync(path, `# %% [md]\n# # Report\n\n# %%\nprint('out')\n\n# %%\n${big}\n\n# %% hide\nprint('hidden')\n`);
+  writeFileSync(path, `# %% [md]\n# # Report\n\n# %%\nprint('out')\n\n# %%\n${big}\n\n# %% hide\nprint('hidden')\n\n# %% skip\nprint('skipped')\n`);
 
   const before = await nb("export", path, "--to", "html");
-  expect({ code: before.code, err: before.err }).toEqual({ code: 0, err: "" });
+  expect({ code: before.code, err: before.err }).toEqual({
+    code: 0,
+    err: `nb: 3 code cells have not run in this server, so the report shows no output for them. Run "nb run ${path}" first to include them.\n`,
+  });
   expect(before.out).toContain("<h1>Report</h1>");
   expect(before.out).toContain("<pre class=\"code\"><code>print(&#x27;out&#x27;)</code></pre>\n</section>");
 
   expect((await nb("run", path)).code).toBe(0);
   const html = await nb("export", path, "--to", "html");
-  expect(html.code).toBe(0);
+  expect({ code: html.code, err: html.err }).toEqual({ code: 0, err: "" });
   expect(html.out).toContain("<pre><samp>out</samp></pre>");
   expect(html.out.includes(`\n<b>${"h".repeat(300_000)}</b>\n`)).toBe(true); // not toContain: a failure would print it all
-  expect(html.out).not.toContain("hidden");
+  expect(html.out).toContain("<section>\n<pre><samp>hidden</samp></pre>\n</section>");
+  expect(html.out).not.toContain("print(&#x27;hidden&#x27;)");
   const md = await nb("export", path, "--to", "md", "--hide-code");
-  expect(md.code).toBe(0);
-  expect(md.out === `# Report\n\n\`\`\`\nout\n\`\`\`\n\n\`\`\`\n${"t".repeat(300_000)}\n\`\`\`\n`).toBe(true);
+  expect({ code: md.code, err: md.err }).toEqual({ code: 0, err: "" });
+  expect(md.out === `# Report\n\n\`\`\`\nout\n\`\`\`\n\n\`\`\`\n${"t".repeat(300_000)}\n\`\`\`\n\n\`\`\`\nhidden\n\`\`\`\n`).toBe(true);
+});
+
+test("a server of an older nb, which never says the replay is over, is reported instead of waited for", async () => {
+  const server = Bun.serve({
+    hostname: "127.0.0.1",
+    port: 0,
+    fetch: (req, srv) => (srv.upgrade(req) ? undefined : Response.json({ ok: true, pid: process.pid })),
+    websocket: {
+      open(ws) {
+        ws.send(JSON.stringify({ type: "snapshot", path: "report.nb.py", cells: [] })); // no `protocol`
+        ws.send(JSON.stringify({ type: "kernel", state: "idle" }));
+      },
+      message() {},
+    },
+  });
+  await writeServerInfo(join(root, "old-state", "nb"), { port: server.port ?? 0, token: "t", pid: process.pid });
+  try {
+    expect(await nbWith("old-state", ["export", NOTEBOOK, "--to", "md"])).toEqual({ code: 1, out: "", err: `nb: ${OTHER_VERSION}\n` });
+  } finally {
+    await server.stop(true);
+  }
 });

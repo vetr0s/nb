@@ -89,6 +89,7 @@ import type {
   ServerBroadcast,
   VarsBroadcast,
 } from "@nb/protocol";
+import { PROTOCOL_VERSION } from "@nb/protocol";
 import { followLinks, rememberFile, withoutWaiting } from "../db/db.ts";
 import { installPackages } from "../kernel/env.ts";
 import type { NotebookFile } from "./file.ts";
@@ -457,7 +458,7 @@ export class Session {
     }
     // A queued run of a changed cell holds code that is no longer in the file.
     this.dropQueued("The cell was not run, because it changed in the file first. Run the cell again.", (run) => changed.has(run.cellId));
-    this.broadcast({ type: "snapshot", path: this.path, cells: this.cells.map(view) });
+    this.broadcast({ type: "snapshot", protocol: PROTOCOL_VERSION, path: this.path, cells: this.cells.map(view) });
     for (const message of conflicts) this.broadcast(message);
     void this.save(); // the clients' side of the merge
 
@@ -480,7 +481,7 @@ export class Session {
   join(client: SessionClient): () => void {
     const replay = this.replay(); // first, as it can throw
     this.clients.add(client);
-    client.send({ type: "snapshot", path: this.path, cells: this.cells.map(view) });
+    client.send({ type: "snapshot", protocol: PROTOCOL_VERSION, path: this.path, cells: this.cells.map(view) });
     client.send(this.kernelBroadcast());
     for (const message of replay) client.send(message);
     const notFresh = [...this.freshness].map(([cellId, state]) => ({ cellId, state }));

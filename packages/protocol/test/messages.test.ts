@@ -84,6 +84,7 @@ const broadcasts: Samples<ServerBroadcast> = {
   snapshot: [
     {
       type: "snapshot",
+      protocol: 1,
       path: "examples/iris/iris.nb.py",
       cells: [
         { id: "c1", kind: "code", source: "import pandas as pd\n", attrs: [] },

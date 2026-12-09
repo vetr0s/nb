@@ -144,6 +144,8 @@ before adding one. Entries are from 2026-12-06 unless dated.
   (`Cell.mdTag`). Jupytext titles and `tags=[...]` aren't parsed (#10, #19).
 - **Protocol:** tagged unions on `type`; snake_case for kernel messages, camelCase for
   clients. Clients anchor positions to cell ids, so concurrent edits don't shift them.
+  `snapshot.protocol` is `PROTOCOL_VERSION` (2026-12-08). The CLI stops at another one with `OTHER_VERSION`:
+  a server outlives upgrades, and one older than `joined` would leave `nb export` waiting.
 - Every kernel request gets an answer: `execute` ends with `done`, a failed
   `complete`/`inspect` sends an empty reply, an unreadable line gets a `ProtocolError`
   with `exec_id: null` (#15). So does every cell a client asks to run: a `runStarted` marked
@@ -245,8 +247,10 @@ before adding one. Entries are from 2026-12-06 unless dated.
 - `nb export` writes to stdout (2026-12-08). `--to py` is `exportPy` of the file and needs no server. It keeps
   markdown as comments unless `--no-markdown`, as the brief leans that way (#53). html and md join the session,
   so they show what a joining tab does: each code cell's latest output in this server, stale or still running,
-  with no marks. `hide` leaves a cell and its outputs out of them, not just its code, as `--hide-code` is the
-  flag for that. A script keeps it, as later cells may need it. `skip` only changes runs, so reports keep it.
+  with no marks. Code cells with no run in this server, `skip` aside, are counted on stderr, as after a restart
+  the report lacks their outputs. `hide` drops a cell's code or prose from them and keeps its outputs, as the brief's iris
+  example hides only the code of its plot. A script keeps the code, as later cells may need it. `skip` only
+  changes runs, so reports keep it.
   md shows images or text/plain: raw HTML breaks at a blank line and renderers strip it. Images are data URLs,
   so a report is one file. HTML outputs are inline, as an iframe can't size itself to a table without a script.
   The report has no app page or token to protect, and its CSP runs no script.

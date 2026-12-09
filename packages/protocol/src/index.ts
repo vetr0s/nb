@@ -64,3 +64,4 @@ export type {
   SnapshotBroadcast,
   VarsBroadcast,
 } from "./client.ts";
+export { PROTOCOL_VERSION } from "./client.ts";

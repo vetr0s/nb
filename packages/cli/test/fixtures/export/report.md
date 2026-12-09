@@ -40,6 +40,10 @@ Logo()
 
 ![Logo \[made\] with \\ marks](data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHdpZHRoPSI4IiBoZWlnaHQ9IjgiLz4=)
 
+```
+output kept in reports
+```
+
 ````python
 fence = "```"
 1 / 0

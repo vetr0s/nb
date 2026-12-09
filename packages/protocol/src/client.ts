@@ -8,6 +8,12 @@
 // changed by an outside save are re-run only while a client without it is connected.
 import type { DoneMessage, ErrorMessage, OutputData, RunStatus, VarInfo } from "./kernel.ts";
 
+/**
+ * Raise it when a client message changes in a way that the other side of an older nb would misread
+ * or wait for. A server that predates it sends none. 1: `joined`.
+ */
+export const PROTOCOL_VERSION = 1;
+
 /** Server-assigned id of a cell. Lives in memory only, never in the file. */
 export type CellId = string;
 
@@ -133,6 +139,8 @@ export type ClientOp = EditOp | InsertOp | MoveOp | DeleteOp | RunOp | Interrupt
  */
 export interface SnapshotBroadcast {
   readonly type: "snapshot";
+  /** The server's `PROTOCOL_VERSION`. A client of another one stops, as it could wait for a message that never comes. */
+  readonly protocol: number;
   readonly path: string;
   readonly cells: readonly CellView[];
 }

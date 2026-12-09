@@ -15,6 +15,7 @@ fig = df.plot.scatter(x="petal_length", y="petal_width")
 
 Logo()
 
-token = "kept out of reports"
+token = "code kept out of reports"
+print("output kept in reports")
 
 big

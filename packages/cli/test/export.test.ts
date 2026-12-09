@@ -97,6 +97,21 @@ describe("reports", () => {
     expect(await renderReport(report, "md", false, readBlob)).toBe("```python\nx\n```\n\n```\nKeyError: 'x'\n```\n");
   });
 
+  test("stream text shows as a terminal leaves it: each line's last progress frame, with no colour codes", async () => {
+    const red: Output = { kind: "stream", name: "stderr", text: "\u001b[31mred\u001b[0m\n" };
+    const outputs = [stdout("progress\r50%\r"), stdout("100%\n"), red, stdout("a\r\nb\n")];
+    const report: Report = { path: "a.nb.py", cells: cellsOf("# %%\nrun()\n"), outputs: new Map([["c1", outputs]]) };
+    for (const to of ["html", "md"] as const) {
+      const text = await renderReport(report, to, true, readBlob);
+      for (const kept of ["100%", "red", "a", "b"]) expect(text).toContain(kept);
+      for (const gone of ["50%", "\u001b", "\r"]) expect(text).not.toContain(gone);
+    }
+    expect(await renderReport(report, "md", true, readBlob)).toBe("```\n100%\nred\na\nb\n```\n");
+    expect(await renderReport(report, "html", true, readBlob)).toContain("<pre><samp>100%\nred\na\nb</samp></pre>");
+    const below: Report = { ...report, outputs: new Map([["c1", [stdout("first\nstep 1\rstep 2\r\n")]]]) };
+    expect(await renderReport(below, "md", true, readBlob)).toBe("```\nfirst\nstep 2\n```\n");
+  });
+
   test("a notebook with nothing to show exports as an empty markdown file", async () => {
     expect(await renderReport({ path: "a.nb.py", cells: cellsOf("# %%\n\n# %% hide\nx\n"), outputs: new Map() }, "md", false, readBlob)).toBe("");
   });

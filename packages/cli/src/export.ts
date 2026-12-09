@@ -9,9 +9,10 @@
 // cells with no run in this server, `skip` aside, are counted on stderr. A cell marked
 // `hide` shows only its outputs, and --hide-code does that for every code cell. An output
 // shows as the first of its types the format lists. Text too long for a message is read
-// from its blob (#56). Images are inline, as data URLs, so a report is one file.
-// HTML outputs are inline too, as a report has no app page or token to keep them from,
-// but the page runs no scripts.
+// from its blob (#56). Stream text shows as a terminal leaves it: a progress bar keeps
+// only its last frame, and colour codes are dropped. Images are inline, as data URLs, so
+// a report is one file. HTML outputs are inline too, as a report has no app page or token
+// to keep them from, but the page runs no scripts.
 import { readFile } from "node:fs/promises";
 import { basename } from "node:path";
 import { exportPy, parse } from "@nb/format";
@@ -74,7 +75,7 @@ export async function renderReport(report: Report, to: ReportFormat, hideCode: b
   const read = async (data: OutputData): Promise<string> => data.text ?? new TextDecoder().decode(await blob(data.blob));
 
   const show = async (output: Output): Promise<string | undefined> => {
-    if (output.kind === "stream") return format.text(chomp(output.text));
+    if (output.kind === "stream") return format.text(chomp(asTerminal(output.text)));
     if (output.kind === "error") return format.error(chomp(errorText(output)));
     const data = format.mimes.map((mime) => output.data.find((d) => d.mime === mime)).find((d) => d !== undefined);
     if (data === undefined) return undefined;
@@ -179,4 +180,19 @@ function joinStreams(outputs: readonly Output[]): Output[] {
     else joined.push(output);
   }
   return joined;
+}
+
+/** An ANSI CSI sequence, such as an SGR colour: ESC [, parameter bytes, intermediate bytes, a final byte. */
+const CSI = /\u001b\[[0-?]*[ -/]*[@-~]/g;
+
+/** Stream text as a terminal leaves it: each line from its last `\r`, a trailing one aside, and no CSI sequences. */
+function asTerminal(text: string): string {
+  return text
+    .replace(CSI, "")
+    .split("\n")
+    .map((line) => {
+      const kept = line.replace(/\r+$/, "");
+      return kept.slice(kept.lastIndexOf("\r") + 1);
+    })
+    .join("\n");
 }

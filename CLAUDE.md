@@ -255,6 +255,8 @@ before adding one. Entries are from 2026-12-06 unless dated.
   md shows images or text/plain: raw HTML breaks at a blank line and renderers strip it. Images are data URLs,
   so a report is one file. HTML outputs are inline, as an iframe can't size itself to a table without a script.
   The report has no app page or token to protect, and its CSP runs no script.
+  Stream text keeps each line's text after its last `\r` and loses ANSI CSI codes, as a terminal shows it. Other
+  outputs and other escapes stay as they are: the item asked for no more.
 - **Fonts** (2026-12-08)**:** `web/src/fonts` has only the upright `wght` faces, all subsets, as no wireframe
   uses italics. They take the family names the tokens use, so an installed copy can't stand in.
 - **Loop:** it runs on the owner's Mac and merges its own PRs, gated by fresh reviewers

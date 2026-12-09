@@ -1,5 +1,6 @@
 import { render } from "preact";
 import { App } from "./app.tsx";
+import "./fonts/fonts.css";
 import "./ui/tokens.css";
 import "./app.css";
 

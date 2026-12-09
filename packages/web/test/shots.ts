@@ -38,6 +38,8 @@ async function shoot(url: string, scene: Scene, theme: Theme): Promise<void> {
   });
   await view.navigate(url);
   await scene.steps?.(view);
+  // Fonts load when layout first needs them, which can be after the load event.
+  await view.evaluate("(document.body.offsetHeight, document.fonts.ready.then(() => true))");
   const shown = await view.evaluate<string>("document.documentElement.dataset.theme");
   if (shown !== theme) report(`the page shows theme ${shown}`);
   const overflow = await view.evaluate<number>("document.documentElement.scrollWidth - innerWidth");

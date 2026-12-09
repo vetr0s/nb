@@ -3,6 +3,7 @@
   "private": true,
   "type": "module",
   "dependencies": {
+    "@nb/format": "workspace:*",
     "@nb/protocol": "workspace:*",
     "@nb/server": "workspace:*"
   }

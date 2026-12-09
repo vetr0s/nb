@@ -3,7 +3,7 @@ import { Database } from "bun:sqlite";
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import type { ClientOp, KernelState, ServerBroadcast } from "@nb/protocol";
+import { PROTOCOL_VERSION, type ClientOp, type KernelState, type ServerBroadcast } from "@nb/protocol";
 import { openDb } from "../src/db/db.ts";
 import { KERNEL_PATH, KernelProcess } from "../src/kernel/process.ts";
 import { Session } from "../src/session/session.ts";
@@ -39,6 +39,7 @@ describe("Session with two clients", () => {
     for (const client of [a, b]) {
       expect(client.got[0]).toEqual({
         type: "snapshot",
+        protocol: PROTOCOL_VERSION,
         path: "demo.nb.py",
         cells: [
           { id: "c1", kind: "code", source: "x = 1\n", attrs: [] },
@@ -146,6 +147,7 @@ describe("Session with two clients", () => {
       "runStarted",
       "output",
       "runFinished",
+      "joined",
     ]);
     // Running a cell again replaces its replayed run.
     const again = a.next(finished("c1"));

@@ -62,6 +62,7 @@ test("every client hears how an install goes, one that joins meanwhile too, and 
   session.apply(b, { type: "install", package: "scikit-learn" });
   await installing();
   session.join(late);
+  expect(late.types().slice(-2)).toEqual(["install", "joined"]);
   const done = late.next(ended);
   writeFileSync(go, "");
   await done;

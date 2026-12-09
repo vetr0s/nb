@@ -114,7 +114,7 @@ describe("saving", () => {
     expect(readFileSync(path, "utf8")).toBe(NOTEBOOK);
     const late = new FakeClient();
     session.join(late);
-    expect(late.got).toContainEqual(report);
+    expect(late.got.slice(-2)).toEqual([report, { type: "joined" }]);
     const worked = client.next(saveState);
     edit("c1", "a = 10\n");
     expect(await worked).toEqual({ type: "save", error: null });

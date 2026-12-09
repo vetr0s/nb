@@ -46,6 +46,7 @@ export type {
   InstallBroadcast,
   InstallOffer,
   InstallOp,
+  JoinedBroadcast,
   KernelBroadcast,
   KernelState,
   MoveOp,
@@ -63,3 +64,4 @@ export type {
   SnapshotBroadcast,
   VarsBroadcast,
 } from "./client.ts";
+export { PROTOCOL_VERSION } from "./client.ts";

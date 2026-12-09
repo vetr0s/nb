@@ -2,10 +2,12 @@
 // another spelling or a link finds the same one: a second session would close
 // the first one's live runs and start a second kernel. A session stays open
 // when its last client leaves, since kernels outlive browser tabs.
+import type { Database } from "bun:sqlite";
 import { realpath } from "node:fs/promises";
 import { isAbsolute, relative, resolve, sep } from "node:path";
 import { readIdleTimeout } from "../config.ts";
 import { dbPath, openDb } from "../db/db.ts";
+import { knownProjects, openIndex, recordProject } from "../db/projects.ts";
 import { installPackages, startKernel } from "../kernel/env.ts";
 import { NotebookFile } from "./file.ts";
 import { Session } from "./session.ts";
@@ -23,6 +25,9 @@ export class SessionRegistry {
   /** Aborts when the registry closes, to end an install that a starting session or `nb add` waits for. */
   private readonly closing = new AbortController();
 
+  /** `index` is the index of known projects. The default one is kept in memory only. */
+  constructor(private readonly index: Database = openIndex(":memory:")) {}
+
   /** The session of a notebook, started if there is none. `path` is relative to the project. */
   async open(projectDir: string, path: string): Promise<Session> {
     if (!isAbsolute(projectDir) || path === "") {
@@ -38,6 +43,7 @@ export class SessionRegistry {
     if (!notebook.endsWith(".py")) {
       throw new Error(`${notebook} is not a notebook. Open a .nb.py file or a plain .py file.`);
     }
+    this.record(project);
     const known = this.notebooks.get(notebook);
     if (known !== undefined) {
       // Its outputs are in the other project's .nb, where this client wouldn't look.
@@ -60,6 +66,20 @@ export class SessionRegistry {
   async install(projectDir: string, packages: readonly string[], cwd: string, cancel: AbortSignal): Promise<string> {
     const project = await realpath(projectDir).catch(unreadable(projectDir));
     return installPackages(project, packages, this.closing.signal, cancel, cwd);
+  }
+
+  /** The folders of the known projects, the one opened last first. */
+  projects(): string[] {
+    return knownProjects(this.index);
+  }
+
+  /** Only logged when it fails, as the list must not keep a notebook from opening. */
+  private record(project: string): void {
+    try {
+      recordProject(this.index, project);
+    } catch (err) {
+      console.error(`${project} was not added to ${this.index.filename} (${(err as Error).message}).`);
+    }
   }
 
   /** Close every session, those still starting included. */

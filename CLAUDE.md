@@ -258,6 +258,10 @@ before adding one. Entries are from 2026-12-06 unless dated.
   Stream text keeps each line's text after its last `\r` and loses ANSI CSI codes, as a terminal shows it. Other
   outputs and other escapes stay as they are: the item asked for no more. A run of stream text left only
   whitespace shows no block, so a bare `print()` is dropped too.
+- `nb ls` prints the real paths of known projects, last opened first, and nothing else, for scripts (2026-12-08).
+  The server keeps them in `index.db` in the state folder and adds one each time a notebook in it opens. Nothing else
+  adds one, nor removes a deleted folder: the item asked for no more. A failed write there is only logged, as it must
+  not stop a notebook from opening. `nb ls` asks the server for the list (`GET /api/projects`), as core rule 3 says.
 - **Fonts** (2026-12-08)**:** `web/src/fonts` has only the upright `wght` faces, all subsets, as no wireframe
   uses italics. They take the family names the tokens use, so an installed copy can't stand in.
 - **Loop:** it runs on the owner's Mac and merges its own PRs, gated by fresh reviewers

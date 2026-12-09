@@ -3,6 +3,7 @@
 // SIGTERM. It refuses to run beside the server that server.json records, as nb
 // could no longer find that one. Of two servers started at once on one port,
 // only one gets it, and only that one writes server.json.
+import { indexPath, openIndex } from "./db/projects.ts";
 import { unpackKernel } from "./kernel/process.ts";
 import { createServer, type ServerOptions } from "./server.ts";
 import { SessionRegistry } from "./session/registry.ts";
@@ -16,7 +17,7 @@ export async function serve(allowedOrigins: readonly string[] = []): Promise<voi
     throw new Error(`An nb server is already running on port ${found.info.port} (pid ${found.info.pid}). Stop it with "nb server stop", then try again.`);
   }
   const token = crypto.randomUUID();
-  const sessions = new SessionRegistry();
+  const sessions = new SessionRegistry(openIndex(indexPath(dir)));
   const server = listen({ port: wantedPort(), token, allowedOrigins, sessions });
   await unpackKernel();
   await writeServerInfo(dir, { port: server.port ?? 0, token, pid: process.pid });

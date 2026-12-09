@@ -1,7 +1,8 @@
-// The `nb` command. Every subcommand talks to the server, starting it if needed;
-// none of them touch kernels, venvs, SQLite or blobs directly.
+// The `nb` command. Every subcommand that needs more than the notebook file talks to
+// the server, starting it if needed; none of them touch kernels, venvs, SQLite or blobs directly.
 import { parseArgs } from "node:util";
 import { addCommand } from "./add.ts";
+import { exportCommand } from "./export.ts";
 import { ownLine, runCommand } from "./run.ts";
 import { serverCommand } from "./server.ts";
 
@@ -11,7 +12,8 @@ const usage = `usage:
   nb run <file> [--cell N]   headless run; prints text outputs, updates cache and pins
   nb attach <file>           REPL on the live kernel; entries land in Scratch
   nb add <pkg...>            install into the project env
-  nb export <file> --to html|py|md [--hide-code]
+  nb export <file> --to html|md [--hide-code]   report with outputs, to stdout
+  nb export <file> --to py [--no-markdown]      plain script, to stdout
   nb check <file>            clean-room reproducibility check
   nb history <file>          list or restore saved versions of the file
   nb ls | nb gc | nb server start|stop|status`;
@@ -20,7 +22,13 @@ const usage = `usage:
 async function main(args: string[]): Promise<number> {
   const { values, positionals } = parseArgs({
     args,
-    options: { help: { type: "boolean", short: "h" }, cell: { type: "string" } },
+    options: {
+      help: { type: "boolean", short: "h" },
+      cell: { type: "string" },
+      to: { type: "string" },
+      "hide-code": { type: "boolean" },
+      "no-markdown": { type: "boolean" },
+    },
     allowPositionals: true,
   });
   const [command, target, ...rest] = positionals;
@@ -37,6 +45,9 @@ async function main(args: string[]): Promise<number> {
     case "add":
       if (target === undefined) throw new Error('"nb add" needs at least one package. Run nb add <pkg...>.');
       return addCommand([target, ...rest]);
+    case "export":
+      if (target === undefined || rest.length > 0) throw new Error('"nb export" takes one notebook. Run nb export <file> --to html|py|md.');
+      return exportCommand(target, values.to, values["hide-code"] === true, values["no-markdown"] === true);
     default:
       throw new Error(`unknown command "${command}". Run "nb --help" for the list.\n\n${usage}`);
   }

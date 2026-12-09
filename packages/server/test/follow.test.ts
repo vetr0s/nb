@@ -193,7 +193,7 @@ describe("follow mode", () => {
     const headless = new FakeClient();
     session.join({ headless: true, send: (message) => headless.send(message) });
     expect(headless.got[1]).toEqual({ type: "kernel", state: "idle" });
-    expect(headless.got.at(-1)).toEqual({ type: "freshness", cells: [{ cellId: "c1", state: "stale" }] });
+    expect(headless.got.slice(-2)).toEqual([{ type: "freshness", cells: [{ cellId: "c1", state: "stale" }] }, { type: "joined" }]);
     headless.clear();
     session.reload(NOTEBOOK.replace("a = 1", "a = 3"));
     expect(headless.types()).toEqual(["snapshot"]);
@@ -212,7 +212,7 @@ describe("follow mode", () => {
     session.apply(client, { type: "edit", cellId: "c1", source: "a = 5\n", version: 0 });
     const late = new FakeClient();
     session.join(late);
-    expect(late.got.at(-1)).toEqual({ type: "freshness", cells: [{ cellId: "c1", state: "stale" }, { cellId: "c3", state: "order" }] });
+    expect(late.got.slice(-2)).toEqual([{ type: "freshness", cells: [{ cellId: "c1", state: "stale" }, { cellId: "c3", state: "order" }] }, { type: "joined" }]);
   });
 
   test("deleting a code cell marks the code cells below it order (#92)", async () => {

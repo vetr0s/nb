@@ -564,6 +564,33 @@ finds that is not a bug goes to `IDEAS.md`.
   refusal tests fail on the old code, and all tests pass on macOS and on Linux in CI.
   The existing tests of the group, such as those where `nb.db` is replaced, the whole
   `.nb` is deleted, or the server stops during the open, pass unchanged.
+- [x] `report-terminal-text` **Reports print progress updates and colour codes as raw
+  text.** `renderReport` in packages/cli/src/export.ts passes stream text to
+  `format.text` unchanged after `joinStreams`. Progress bars such as tqdm write `\r`
+  updates even when not on a terminal, and coloured logs write ANSI escapes. In an md
+  report the file holds raw `ESC[31m` and `\r` bytes. In an html report, the HTML parser
+  turns each lone `\r` into a newline, so every progress frame shows on its own line,
+  and ESC shows as a stray character. `nb run` is unaffected because a terminal reads
+  these codes. After joining the streams, apply each `\r` as a terminal would: on each
+  line keep only the text after the last `\r`, treat `\r\n` as a plain line end, and do
+  not let a `\r` at the end of a line erase it. Strip ANSI CSI sequences, SGR colours
+  included. Do this once for both formats, before escaping. deps: none. Accept: A
+  renderReport test in packages/cli/test gives a cell the stream outputs
+  `progress\r50%\r100%\n`, split across two stream messages, then
+  `\u001b[31mred\u001b[0m\n` and `a\r\nb\n`. For both html and md, the report contains
+  `100%`, `red`, `a` and `b`, and contains no `50%`, no `\u001b` and no `\r`.
+- [x] `report-blank-stream` **Reports show an empty block for stream text that leaves
+  nothing visible.** `show` in `renderReport` (packages/cli/src/export.ts:78) always
+  wraps a stream in `format.text` after `asTerminal` and `chomp`, even when the result
+  is blank. tqdm with `leave=False` ends with `\r<spaces>\r`, so its whole stream
+  becomes a line of spaces. A lone `\u001b[0m` becomes an empty string. Either one gives
+  an empty fenced block in md and an empty `<pre>` in html, where a terminal shows
+  nothing. In `show`, return `undefined` for a stream whose text after `asTerminal` is
+  only whitespace, so the cell gets no part for it. deps: none. Accept: A renderReport
+  test with hideCode true gives one cell the stream outputs `\r 50%\r 100%\r \r` and
+  `\u001b[0m`, and a second cell the stream `ok\n`. For md the report contains exactly
+  one "```" fence pair, which holds `ok`. For html it contains exactly one `<pre>`,
+  which holds `ok`.
 
 ## Phase 0: Scaffold
 
@@ -693,7 +720,7 @@ finds that is not a bug goes to `IDEAS.md`.
   and exits 0.
 - [x] `nb-add` **`nb add <pkg...>`.** Installs into the project env. deps: environments.
   Accept: test with uv mocked out.
-- [ ] `nb-export` **`nb export <file> --to html|py|md [--hide-code]`.** deps: none.
+- [x] `nb-export` **`nb export <file> --to html|py|md [--hide-code]`.** deps: none.
   Accept: snapshot tests for each format.
 - [ ] `nb-ls` **`nb ls`.** Lists known projects from `~/.local/state/nb/index.db`.
   deps: server-cmd. Accept: test.
@@ -835,10 +862,6 @@ Every item here adds or updates its scenes in `packages/web/test/scenes.ts`.
 Review notes. The loop handles a note with the item it is tagged with. It sorts the
 `[standalone]` ones into Bugs and `IDEAS.md`. Keep this section last.
 
-- [nb-export] format/src/export.ts:20 No command calls `exportPy`. → Wire `--to py`, expose
-  `keepMarkdown`, and pick its default; the brief suggests keeping markdown (#53).
-- [nb-export] kernel.py:249 Text over 256 KiB arrives as a blob, even text/html. → Resolve
-  blob-backed text (#56).
 - [outputs] kernel.py:249 Text over 256 KiB arrives as a blob, even text/html. → Resolve
   blob-backed text (#56).
 - [ws-client] main.ts:9 Nothing gives the page on :5173 its token in dev. → Decide how, e.g.
@@ -873,3 +896,6 @@ Review notes. The loop handles a note with the item it is tagged with. It sorts 
 - [outputs] packages/protocol/src/client.ts:165,234 The web client renders neither the new `Output.hint` nor the `install` broadcast (`installing`/`installed`/`failed`). Grep finds no consumer in `packages/web/src`. The existing `[outputs]` note covers only `InstallOffer`. → Show the hint under the error, show install progress and its result next to the offer's button, and add a scene for each state.
 - [audit-web] CLAUDE.md:1 CLAUDE.md is now 262 lines, against its own ~170 limit. → Prune it during the audit as planned.
 - [markdown-cells] packages/web/src/fonts/fonts.css:1 Only the upright faces are bundled. Markdown `*emphasis*` rendered by `marked` as `<em>` will get a slanted Inter that the browser fakes. → When markdown cells render, either add the `wght-italic` files from the same tarballs or style `em` without italics, and show it in a scene.
+- [audit-core] CLAUDE.md is at 268 lines, against the ~170 target. This change adds 8 more. → Prune it as part of audit-core.
+- [audit-core] packages/server/src/session/registry.ts:77 `nb export --to html|md` opens a full session, so it runs `startKernel`. That builds a missing `.venv`, which needs the network, then leaves a kernel running. With no idle timeout set, that kernel never stops. On a project with no `.venv` and no network access, the export failed with ".venv could not be created", though a report only reads outputs. → Let a client join a session to read outputs without starting the env or kernel, or start the kernel only on the first run.
+- [outputs] packages/cli/src/export.ts:189 The web client has no stream output rendering yet, and nothing in `packages/web/src` handles `\r` or ANSI codes. Once it renders streams, a tqdm bar would show every frame in the tab while the report shows only the last one. → When `outputs` renders stream text, apply the same `\r` and CSI rules as `asTerminal`, from one shared place, so the tab and the report match.

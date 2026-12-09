@@ -156,6 +156,8 @@ export function applyBroadcast(store: Store, message: ServerBroadcast): void {
     case "rejected":
       store.rejected.value = message;
       return;
+    case "joined": // the page shows each message as it comes, so it needs no end to the replay
+      return;
     default:
       message satisfies never; // a new broadcast without a case fails the typecheck
   }

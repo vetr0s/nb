@@ -73,6 +73,7 @@ describe("idle shutdown", () => {
       { type: "runStarted", cellId: "c2", seq: 2 },
       { type: "output", cellId: "c2", seq: 2, output: { kind: "stream", name: "stdout", text: "1\n" } },
       { type: "runFinished", cellId: "c2", seq: 2, status: "ok", reads: [] },
+      { type: "joined" },
     ]);
   });
 

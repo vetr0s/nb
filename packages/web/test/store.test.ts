@@ -1,7 +1,8 @@
 // Applying each broadcast to the store. One case per broadcast type, keyed by
 // `type`, so a new broadcast without a case fails the typecheck.
 import { expect, test } from "bun:test";
-import type { CellView, KernelState, ServerBroadcast } from "@nb/protocol";
+import { Signal } from "@preact/signals";
+import { PROTOCOL_VERSION, type CellView, type KernelState, type ServerBroadcast } from "@nb/protocol";
 import { applyBroadcast, createStore, type Store } from "../src/store.ts";
 
 const C1: CellView = { id: "c1", kind: "code", source: "x = 1\n", attrs: [] };
@@ -11,7 +12,7 @@ const C3: CellView = { id: "c3", kind: "code", source: "print(x)\n", attrs: [{ k
 /** A store that got a snapshot of `cells`, then `messages`. */
 function storeWith(messages: readonly ServerBroadcast[] = [], cells: readonly CellView[] = [C1, C2, C3]): Store {
   const store = createStore();
-  applyAll(store, [{ type: "snapshot", path: "demo.nb.py", version: 0, cells }, ...messages]);
+  applyAll(store, [{ type: "snapshot", protocol: PROTOCOL_VERSION, path: "demo.nb.py", version: 0, cells }, ...messages]);
   return store;
 }
 
@@ -28,7 +29,7 @@ const cases: Record<ServerBroadcast["type"], readonly [string, () => void]> = {
     "snapshot sets the path, the cells and the version",
     () => {
       const store = createStore();
-      applyBroadcast(store, { type: "snapshot", path: "demo.nb.py", version: 2, cells: [C1, C2] });
+      applyBroadcast(store, { type: "snapshot", protocol: PROTOCOL_VERSION, path: "demo.nb.py", version: 2, cells: [C1, C2] });
       expect(store.path.value).toBe("demo.nb.py");
       expect(store.cells.value).toEqual([C1, C2]);
       expect(store.cells.value[0]).toBe(C1);
@@ -180,6 +181,16 @@ const cases: Record<ServerBroadcast["type"], readonly [string, () => void]> = {
       expect(store.rejected.value).toBe(latest);
     },
   ],
+  joined: [
+    "joined changes nothing",
+    () => {
+      const store = storeWith([started("c1", 7), { type: "freshness", cells: [{ cellId: "c1", state: "stale" }] }]);
+      const values = (): unknown[] => Object.values(store).map((value: unknown) => (value instanceof Signal ? value.value : value));
+      const before = values();
+      applyBroadcast(store, { type: "joined" });
+      expect(values()).toEqual(before);
+    },
+  ],
 };
 
 for (const [name, check] of Object.values(cases)) test(name, check);
@@ -218,13 +229,13 @@ test("a snapshot drops the run and vars of a cell it turns into markdown, and ev
     { type: "conflict", cellId, message: "Keep one." },
   ]);
   const store = storeWith([...messages, { type: "freshness", cells: [{ cellId: "c1", state: "stale" }, { cellId: "c3", state: "stale" }] }]);
-  applyBroadcast(store, { type: "snapshot", path: "demo.nb.py", version: 1, cells: [{ ...C1, kind: "md" }, C2, C3] });
+  applyBroadcast(store, { type: "snapshot", protocol: PROTOCOL_VERSION, path: "demo.nb.py", version: 1, cells: [{ ...C1, kind: "md" }, C2, C3] });
   expect([...store.runs.value.keys()]).toEqual(["c3"]);
   expect([...store.vars.value.keys()]).toEqual(["c3"]);
   expect([...store.freshness.value.keys()]).toEqual(["c1", "c3"]);
   expect([...store.conflicts.value.keys()]).toEqual(["c1", "c3"]);
 
-  applyBroadcast(store, { type: "snapshot", path: "demo.nb.py", version: 2, cells: [C2, C3] });
+  applyBroadcast(store, { type: "snapshot", protocol: PROTOCOL_VERSION, path: "demo.nb.py", version: 2, cells: [C2, C3] });
   expect([...store.runs.value.keys()]).toEqual(["c3"]);
   expect([...store.vars.value.keys()]).toEqual(["c3"]);
   expect([...store.freshness.value.keys()]).toEqual(["c3"]);

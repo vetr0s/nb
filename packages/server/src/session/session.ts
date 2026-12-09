@@ -6,7 +6,8 @@
 //
 // A client that joins gets a snapshot, then the kernel state, then each
 // cell's latest run replayed as runStarted / output / vars / runFinished, so a
-// second tab or `nb attach` sees the same outputs (#12). The outputs are read
+// second tab, `nb attach` or `nb export` sees the same outputs (#12). `joined` ends
+// what it gets at once (see `SnapshotBroadcast`). The outputs are read
 // from SQLite. Variables are kept in memory and dropped when the kernel that
 // holds them restarts or dies (#83). Markdown cells have no run to replay (#93).
 //
@@ -93,6 +94,7 @@ import type {
   ServerBroadcast,
   VarsBroadcast,
 } from "@nb/protocol";
+import { PROTOCOL_VERSION } from "@nb/protocol";
 import { followLinks, rememberFile, withoutWaiting } from "../db/db.ts";
 import { installPackages } from "../kernel/env.ts";
 import type { NotebookFile } from "./file.ts";
@@ -488,7 +490,7 @@ export class Session {
     }
     // A queued run of a changed cell holds code that is no longer in the file.
     this.dropQueued("The cell was not run, because it changed in the file first. Run the cell again.", (run) => changed.has(run.cellId));
-    this.broadcast({ type: "snapshot", path: this.path, cells: this.cells.map(view), version: this.version });
+    this.broadcast({ type: "snapshot", protocol: PROTOCOL_VERSION, path: this.path, cells: this.cells.map(view), version: this.version });
     for (const message of conflicts) this.broadcast(message);
     void this.save(); // the clients' side of the merge
 
@@ -511,13 +513,14 @@ export class Session {
   join(client: SessionClient): () => void {
     const replay = this.replay(); // first, as it can throw
     this.clients.add(client);
-    client.send({ type: "snapshot", path: this.path, cells: this.cells.map(view), version: this.version });
+    client.send({ type: "snapshot", protocol: PROTOCOL_VERSION, path: this.path, cells: this.cells.map(view), version: this.version });
     client.send(this.kernelBroadcast());
     for (const message of replay) client.send(message);
     const notFresh = [...this.freshness].map(([cellId, state]) => ({ cellId, state }));
     if (notFresh.length > 0) client.send({ type: "freshness", cells: notFresh }); // #78
     if (this.saveError !== null) client.send({ type: "save", error: this.saveError });
     for (const message of this.installing.values()) client.send(message);
+    client.send({ type: "joined" });
     return () => this.clients.delete(client);
   }
 

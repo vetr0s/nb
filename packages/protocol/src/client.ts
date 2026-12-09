@@ -8,6 +8,12 @@
 // changed by an outside save are re-run only while a client without it is connected.
 import type { DoneMessage, ErrorMessage, OutputData, RunStatus, VarInfo } from "./kernel.ts";
 
+/**
+ * Raise it when a client message changes in a way that the other side of an older nb would misread
+ * or wait for. A server that predates it sends none. 1: `joined`.
+ */
+export const PROTOCOL_VERSION = 1;
+
 /** Server-assigned id of a cell. Lives in memory only, never in the file. */
 export type CellId = string;
 
@@ -135,12 +141,14 @@ export type ClientOp = EditOp | InsertOp | MoveOp | DeleteOp | RunOp | Interrupt
  * latest run replayed (runStarted, output..., vars, runFinished), then a
  * `freshness` message listing the non-fresh cells (if any), then a `save`
  * message if the last save failed, then an `install` message for each install
- * that still runs, so a client that joins late sees what the others see. A
- * replayed error has its traceback entries joined into one. A markdown cell
- * has no run: one that was code before shows no output.
+ * that still runs, so a client that joins late sees what the others see, then
+ * `joined`. A replayed error has its traceback entries joined into one. A
+ * markdown cell has no run: one that was code before shows no output.
  */
 export interface SnapshotBroadcast {
   readonly type: "snapshot";
+  /** The server's `PROTOCOL_VERSION`. A client of another one stops, as it could wait for a message that never comes. */
+  readonly protocol: number;
   readonly path: string;
   readonly cells: readonly CellView[];
   /** Counts the snapshots sent for outside changes to the file: 0 at first, 1 more with each, for late joiners too. Edits echo it. */
@@ -255,6 +263,11 @@ export interface OpenFailedBroadcast {
   readonly message: string;
 }
 
+/** Ends what a joining client is sent at once (see `SnapshotBroadcast`): what comes later is news. */
+export interface JoinedBroadcast {
+  readonly type: "joined";
+}
+
 /**
  * Sent only to the client whose op the server refused, saying why and what to do.
  * Also when runs it asked for were dropped from the queue: `op` then lists only those cells.
@@ -281,4 +294,5 @@ export type ServerBroadcast =
   | SaveBroadcast
   | InstallBroadcast
   | OpenFailedBroadcast
+  | JoinedBroadcast
   | RejectedBroadcast;

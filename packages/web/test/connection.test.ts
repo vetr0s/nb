@@ -1,7 +1,7 @@
 // `connect` against a stand-in for the nb server: the socket it opens, and what the page says when it closes.
 import { afterEach, expect, test } from "bun:test";
 import type { Server, ServerWebSocket } from "bun";
-import type { ServerBroadcast } from "@nb/protocol";
+import { PROTOCOL_VERSION, type ServerBroadcast } from "@nb/protocol";
 import { connect } from "../src/connection.ts";
 import { createStore, type Store } from "../src/store.ts";
 
@@ -38,7 +38,7 @@ function fakeServer(open: (ws: ServerWebSocket<undefined>) => void, refuse = fal
 }
 
 const send = (ws: ServerWebSocket<undefined>, message: ServerBroadcast): void => void ws.send(JSON.stringify(message));
-const SNAPSHOT: ServerBroadcast = { type: "snapshot", path: "a.nb.py", version: 0, cells: [{ id: "c1", kind: "code", source: "", attrs: [] }] };
+const SNAPSHOT: ServerBroadcast = { type: "snapshot", protocol: PROTOCOL_VERSION, path: "a.nb.py", version: 0, cells: [{ id: "c1", kind: "code", source: "", attrs: [] }] };
 
 /** Connect, and resolve once the socket has closed and the store took it in. */
 function closed(store: Store, page: URL): Promise<WebSocket> {

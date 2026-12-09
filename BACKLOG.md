@@ -741,7 +741,7 @@ Every item here adds or updates its scenes in `packages/web/test/scenes.ts`.
 - [x] `fonts` **Self-hosted fonts.** Inter and JetBrains Mono served from the app, no CDN.
   Take the woff2 files and licenses from the `@fontsource-variable` npm tarballs and
   commit them; don't add the packages. deps: none. Accept: a scene shows both fonts.
-- [ ] `ws-client` (spec) **WS client.** Connects with the token, applies broadcasts to
+- [x] `ws-client` (spec) **WS client.** Connects with the token, applies broadcasts to
   signals (add `@preact/signals`). `bun run shots` starts a real server with a fixture
   notebook. deps: session-registry. Accept: test of applying each broadcast.
 - [ ] `ui-primitives` (spec) **UI primitives.** `Button`, `IconButton`, `Chip`, `Menu`,
@@ -864,8 +864,6 @@ Review notes. The loop handles a note with the item it is tagged with. It sorts 
 
 - [outputs] kernel.py:249 Text over 256 KiB arrives as a blob, even text/html. → Resolve
   blob-backed text (#56).
-- [ws-client] main.ts:9 Nothing gives the page on :5173 its token in dev. → Decide how, e.g.
-  print a `?token=` URL and proxy `/ws` and `/api` through Vite. Document it (#110).
 - [document-column] web/src/app.css:12 The mode line sits under the content, not at the
   bottom: `#app` has no height, so `.shell`'s 100% has nothing to fill. → Fix it.
 - [var-hints] kernel.py:300 `vars` never reports a deleted global. → Decide between a removed
@@ -879,10 +877,8 @@ Review notes. The loop handles a note with the item it is tagged with. It sorts 
 - [output-history] 0001_schema_v1.ts:13 `runs` stores a hash, not the source that ran. → Store
   the source in a new migration (#70).
 - [outputs] packages/server/src/server.ts:75 `/api/blobs/<hash>` always answers `application/octet-stream` with `nosniff`, so an `<img src>` that points at an SVG blob won't render. → Fetch the bytes and build an object URL with the mime type from the output message. Keep the endpoint's content type as it is, and cover a blob-backed SVG in a scene.
-- [ws-client] packages/server/src/session/session.ts:379 `edit` carries the whole source with no base version. If a client sends an edit after the server merged an outside edit to the same cell, but before it received that snapshot, the edit silently replaces the outside text and no `conflict` is sent. → Decide how the client and server detect an edit made against an older version (protocol first), and report it as a conflict, with a test.
 - [restart-freshness] session.ts `Session.stopIdleKernel` also loses the kernel and leaves its
   outputs `fresh`. → Give an idle stop the same freshness as a restart or crash, with a test.
-- [ws-client] packages/server/src/session/session.ts:380 If a cell is turned into markdown on disk while its run is still going, a client that joins then gets no `runStarted` for it. It still receives that run's live `output`, `vars` and `runFinished` messages. → Make the client ignore run messages for a markdown cell or for a `seq` it never saw start, and drop a cell's shown output when a snapshot turns it into markdown, with a test.
 - [outputs] protocol/src/client.ts `InstallOffer` isn't shown. → Show its message under the error
   with an install button that sends the op from `nb-add`, with a scene.
 - [test-cleanup] packages/format/test/export.test.ts:108 The exported-iris test starts Python with pandas and matplotlib twice within Bun's default 5 s limit, and times out on a busy machine. → Give it a longer timeout.
@@ -899,3 +895,4 @@ Review notes. The loop handles a note with the item it is tagged with. It sorts 
 - [audit-core] CLAUDE.md is at 268 lines, against the ~170 target. This change adds 8 more. → Prune it as part of audit-core.
 - [audit-core] packages/server/src/session/registry.ts:77 `nb export --to html|md` opens a full session, so it runs `startKernel`. That builds a missing `.venv`, which needs the network, then leaves a kernel running. With no idle timeout set, that kernel never stops. On a project with no `.venv` and no network access, the export failed with ".venv could not be created", though a report only reads outputs. → Let a client join a session to read outputs without starting the env or kernel, or start the kernel only on the first run.
 - [outputs] packages/cli/src/export.ts:189 The web client has no stream output rendering yet, and nothing in `packages/web/src` handles `\r` or ANSI codes. Once it renders streams, a tqdm bar would show every frame in the tab while the report shows only the last one. → When `outputs` renders stream text, apply the same `\r` and CSI rules as `asTerminal`, from one shared place, so the tab and the report match.
+- [var-hints] packages/web/src/store.ts:108 `runStarted` replaces a cell's run but keeps its old `vars`. The kernel sends `vars` only for changed globals (kernel.py:668), so a re-run that changes nothing sends none. The server's new run then has no `vars` and the replay sends none. The result is that a live client shows the earlier run's vars and a client that joins shows nothing. Repro: a store test that applies snapshot, runStarted 1, vars, runStarted 2 ends with vars for c1. A store fed the replay (snapshot, runStarted 2) has none. → Decide whether a cell's hints survive a re-run that reports nothing. Then make the store and the replay agree, with a test.

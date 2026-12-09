@@ -53,6 +53,7 @@ sde)
 	echo "agents may not edit this" >>BACKLOG.md
 	case $slug in
 	good) result=$'Done.\n\n**FOLLOW-UP:**\n- [standalone] code-good:2 stale\n- [good] too late for this item' ;;
+	already) rm code-already ;;
 	badchecks) touch broken ;;
 	meddler) echo '# mine' >>tools/boxed.sh ;;
 	disputed) ((n == 1)) || result="The finding is wrong: proof" ;;
@@ -113,7 +114,7 @@ STUB
 cat >"$tmp/bin/push-to-main" <<'STUB'
 #!/usr/bin/env bash
 dir=$(mktemp -d)
-until git clone -q "$ORIGIN" "$dir/repo" && cd "$dir/repo" && echo main >"$1" && { [[ -z ${SLUG:-} ]] || sed -i '' "s/^## Features/&\\n\\n- [ ] \`$SLUG\` **Typo.** deps: nonsense./" BACKLOG.md; } && echo "- [last] from the owner" >>BACKLOG.md &&
+until git clone -q "$ORIGIN" "$dir/repo" && cd "$dir/repo" && echo main >"$1" && { [[ -z ${SLUG:-} ]] || sed -i '' "s/^## Features/&\\n\\n- [ ] \`$SLUG\` **Typo.** deps: nonsense./" BACKLOG.md; } && echo "- [last] from the owner: $1" >>BACKLOG.md &&
 	git add -A && git commit -qm "Owner's push" && git push -q origin main; do
 	cd / && rm -r "$dir/repo"
 done
@@ -134,6 +135,7 @@ case "$1 $2" in
 	;;
 "pr list") cat "$CALLS/pr.$(flag --head "$@" | tr / -)" 2>/dev/null || true ;;
 "pr create")
+	[[ $(git -C "$ORIGIN" rev-list --count "main..$(flag --head "$@")") != 0 ]] || exit 1 # like the real one
 	until mkdir "$CALLS/creating" 2>/dev/null; do sleep 0.1; done
 	head=$(flag --head "$@") n=$(($(cat "$CALLS/count" 2>/dev/null || echo 0) + 1))
 	echo "$n" | tee "$CALLS/count" >"$CALLS/pr.${head/\//-}"
@@ -251,6 +253,7 @@ cat >BACKLOG.md <<'EOF'
 - [ ] `cifails` **Fails CI once.**
 - [ ] `conflict` **Conflicts with main.**
 - [ ] `racing` **Main moves while its CI runs.**
+- [ ] `already` **An earlier item did this too.**
 - [ ] `disputed` **Gets a wrong finding.**
 - [ ] `screen` (spec) (owner) **Waits for the owner.**
 - [ ] `on-screen` **Needs that.** deps: screen.
@@ -302,10 +305,11 @@ tools/loop.sh run >"$tmp/out" 2>&1 || code=$?
 expect "a branch that moved after approval is not merged, and the loop stops" "$code $(merged moved)" "1 approved"
 expect "an item without (spec) gets no planner" "$(count fixed planner)" "0"
 expect "one rejection of three sends it back, and one reviewer checks the fix" "$(merged fixed) $(sort "$CALLS/fixed.reviews" | tr '\n' ' ')" "merged break contract delta use "
+expect "an item that needs no change is reviewed and ticked" "$(merged already) $(count already reviewer)" "merged 3"
 expect "a wrong finding can be disputed" "$(merged disputed) $(count disputed sde)" "merged 2"
 expect "a long title is not cut" "$(git -C "$ORIGIN" log --format=%s main | grep -c 'Add disputed with a title that is longer than most but still fits (#')" "1"
 expect "the loop builds the bugs it finds" "$(merged good-2)" "merged"
-expect "labels and comments tell the story of the reviews" "$(cat "$CALLS/story.fixed")" "opened: Passes the second review
+expect "labels and comments tell the story of the reviews" "$(grep -v 'Notes that fit no item' "$CALLS/story.fixed")" "opened: Passes the second review
 needs-review
 changes-requested
 comment: Round 1 of 4
@@ -334,7 +338,7 @@ expect "a merge whose answer was lost is not repeated" "$(git -C "$ORIGIN" log -
 expect "a conflict with main goes back to sde and is reviewed" "$(merged conflict) $(main code-conflict) $(tail -n1 "$CALLS/conflict.reviews")" "merged 2 delta"
 expect "a push to main during CI is brought in" "$(merged racing) $(git -C "$ORIGIN" log --format=%H --grep '^Add racing' main | xargs -I% git -C "$ORIGIN" show %:raced) $(count racing sde)" "merged main 1"
 expect "the conflict does not use up a round" "$(grep -c 'conflict: round' .loop/log)" "0"
-expect "what the owner adds to the backlog meanwhile survives" "$(git -C "$ORIGIN" log --format=%H --grep '^Add conflict' main | xargs -I% git -C "$ORIGIN" show %:BACKLOG.md | grep -c 'from the owner')" "1"
+expect "what the owner adds to the backlog meanwhile survives" "$(git -C "$ORIGIN" log --format=%H --grep '^Add conflict' main | xargs -I% git -C "$ORIGIN" show %:BACKLOG.md | grep -c 'from the owner: code-conflict')" "1"
 expect "an (owner) item waits once it is approved" "$(merged screen) $(merged on-screen) $(tail -n2 "$CALLS/story.screen" | head -n1) $(grep -c '^screen waits' "$CALLS/notified")" "waiting todo needs-human 1"
 expect "blocked work stays off main" "$(main broken)$(main code-rejected)" ""
 expect "test code cannot escape its sandbox" "$(sort -u "$CALLS/tried" | xargs -n1 basename | grep -E '^good(\.use)?$' | sort | tr '\n' ' ')$(sort -u "$CALLS/escaped" 2>/dev/null)" "good good.use "

@@ -92,10 +92,10 @@ What the sde and the reviewers notice outside the item goes to `## Inbox` in `BA
 when it merges, each note tagged with the item it belongs to. That item's sde handles it.
 
 A note that fits no item is tagged `[standalone]`. Before each merge, a triage session
-checks those against the code. A confirmed bug becomes an item under `## Bugs`, which is
-built before anything else. At most 10 can be open, and more wait in the Inbox. Everything
-else goes to `IDEAS.md` or, if it is no longer true, is dropped. The pull request lists
-what was decided and why.
+checks those against the code. A confirmed bug that people would run into in ordinary use
+becomes an item under `## Bugs`, which comes first in the backlog. At most 10 can be open,
+and more wait in the Inbox. Everything else, rare faults included, goes to `IDEAS.md` or, if
+it is no longer true, is dropped. The pull request lists what was decided and why.
 
 ## Isolation
 

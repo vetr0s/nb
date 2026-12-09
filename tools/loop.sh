@@ -381,6 +381,11 @@ commit_work() {
 		in_tree checkout -q "$base" -- "$file"
 	done
 	in_tree add -A
+	if [[ $(in_tree rev-list --count origin/main..HEAD) == 0 ]]; then
+		# Maybe main already does this. GitHub opens no pull request without a commit, not even to tick it.
+		in_tree commit -qm "$message" --allow-empty
+		return
+	fi
 	in_tree diff --cached --quiet && ! in_tree rev-parse -q --verify MERGE_HEAD >/dev/null && return
 	in_tree commit -qm "$message"
 }
@@ -462,6 +467,7 @@ review_as() {
 review() {
 	local slug=$1 last=$STATE/$1.verdict lens lenses prompt about job failed=
 	about="The whole change is origin/main...HEAD. If specs/$slug.md exists, it is part of the acceptance criterion, and so are the notes tagged [$slug] under '## Inbox' on origin/main.
+If that is empty, the engineer found the item already done on main. Approve only if you confirm that.
 All checks pass on this commit, so do not repeat them. Run what you need to prove a finding.
 This folder is a throwaway copy. Change anything in it that helps you find out, with Write and Edit. Nothing here is kept but your reply.
 $REVIEW_RULES"
@@ -548,8 +554,8 @@ triage() {
 		return
 	fi
 	result=$(agent "$slug" triage "These notes came out of reviews and fit no open item in BACKLOG.md. Sort every one, by its number. Read the code each one names and change no files.
-- bug: you confirmed in the code that the product does something wrong today: wrong output, a crash, a hang, lost data, or a security hole. It becomes a backlog item that an engineer builds without asking anyone. Give a short kebab-case slug, a title, the text (the cause, where it is, and what should happen), and an acceptance criterion that a test can prove. If several notes are one bug, make one of them the bug and drop the others.
-- idea: anything else worth keeping, such as a feature, a cleanup, a speedup, or a question only the owner can settle.
+- bug: you confirmed in the code that the product does something wrong today that a person would run into in ordinary use: wrong output, a crash, a hang, lost data, or a security hole. It becomes a backlog item that an engineer builds without asking anyone. Give a short kebab-case slug, a title, the text (the cause, where it is, and what should happen), and an acceptance criterion that a test can prove. If several notes are one bug, make one of them the bug and drop the others.
+- idea: anything else worth keeping, such as a feature, a cleanup, a speedup, or a question only the owner can settle. Also a real fault that takes something unusual, such as deleting the product's own files while it runs, a signal at one exact moment, a full disk, or several faults at once. Each bug you file is built before the features, and its review finds rarer ones.
 - drop: no longer true, or already covered by an open item, another note, or IDEAS.md.
 In doubt between bug and idea, choose idea. Give the reason for each in one sentence.
 

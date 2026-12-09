@@ -462,6 +462,22 @@ test("a second notebook is refused after a backup was moved over nb.db, as the o
   expect(err).toMatch(/^nb: The notebook was not opened, because \.nb\/nb\.db was deleted or replaced while demo\.nb\.py was open\. Run "nb server stop", .*delete \.nb\/nb\.db-wal and \.nb\/nb\.db-shm after the stop.*\n$/);
 });
 
+test("a second notebook is refused after nb.db-wal was deleted, and stopping the server helps", async () => {
+  const path = notebook("print('ran')");
+  const second = join(project, "b.nb.py");
+  cpSync(path, second);
+  expect(await nbRun(path)).toEqual({ code: 0, out: "ran\n", err: "" });
+  rmSync(join(project, ".nb", "nb.db-wal"));
+  const lost =
+    'The notebook was not opened, because .nb/nb.db-wal was deleted or replaced while demo.nb.py was open. Run "nb server stop", then open the notebook again. This stops all kernels, so their variables are lost. Recent runs may be missing from the database.\n';
+  expect(await nbRun(second)).toEqual({ code: 1, out: "", err: `nb: ${lost}` });
+  expect((await start(["server", "stop"]).result).code).toBe(0);
+  expect(await nbRun(second)).toEqual({ code: 0, out: "ran\n", err: "" });
+  const db = new Database(join(project, ".nb", "nb.db"), { readonly: true });
+  expect(db.query("SELECT status FROM runs WHERE notebook = 'b.nb.py'").all()).toEqual([{ status: "ok" }]);
+  db.close();
+}, 15_000);
+
 describe.each(["INSERT ON outputs", "UPDATE ON runs"])("when %s fails, nb run says once that the run was not fully recorded", (write) => {
   const NOTICE = "nb: Cell 1: The cell's run was not fully recorded: disk is full. Fix this, then run the cell again to record it.\n";
 

@@ -33,7 +33,9 @@
 // no other notebook of the project can be opened.
 // A session that lost only its `nb.db-wal` or `nb.db-shm` refuses the same runs and joins,
 // as its connection can't get them back. Its writes may still reach `nb.db`, so the notice
-// of a run during which that happens says that it may not have been recorded.
+// of a run during which that happens says that it may not have been recorded. Until that
+// connection closes, no other notebook of the project can be opened either: SQLite would
+// make new files for it, which this session's connection doesn't use.
 // Whatever drops a queued run, the client that asked for it is told, so `nb run`
 // never waits for a run that won't come.
 //
@@ -172,6 +174,7 @@ interface StartedRun extends QueuedRun {
 
 const DELETED_FIRST = "The cell was not run, because it was deleted first. Add it back if you need it.";
 const STOP_SERVER = 'Run "nb server stop", then open the notebook again. This stops all kernels, so their variables are lost.';
+const LOST_ADVICE = `${STOP_SERVER} Recent runs may be missing from the database.`;
 
 /**
  * A content hash for a cell: everything that changes what a run does. Kind
@@ -212,6 +215,7 @@ export class Session {
   private readonly dbGone: () => boolean;
   /** `nb.db-wal` and `nb.db-shm`, by how their names end. Empty if the database isn't in WAL mode. */
   private readonly walFiles: readonly { readonly end: string; readonly gone: () => boolean }[];
+  private dbClosed = false;
   private readonly runs: RunStore;
   private readonly now: () => number;
   private eol: Eol;
@@ -283,11 +287,18 @@ export class Session {
     await this.kernel.shutdown();
     this.runs.closeStale(this.path); // the run the shutdown cut short
     this.db.close();
+    this.dbClosed = true;
   }
 
-  /** Throw if this session's WAL or the index of it was left next to another `nb.db`: SQLite would use it for that file. */
-  checkLeftovers(): void {
-    if (this.dbGone() && this.walFiles.some(({ gone }) => !gone())) throw new Error(`The notebook was not opened, because ${this.dbGoneAdvice(this.path)}`);
+  /**
+   * Throw if another notebook of the project must not open the database now. SQLite would use this session's WAL
+   * or the index of it for another `nb.db`, or give that notebook new ones that this session's connection doesn't use.
+   */
+  checkOtherOpen(): void {
+    let why: string | undefined;
+    if (this.dbGone()) why = this.walFiles.some(({ gone }) => !gone()) ? this.dbGoneAdvice(this.path) : undefined;
+    else if (!this.dbClosed) why = this.walLost(this.path); // SQLite may delete both files at the last close
+    if (why !== undefined) throw new Error(`The notebook was not opened, because ${why}`);
   }
 
   /** What happened to `.nb/nb.db` and what helps. */
@@ -302,15 +313,21 @@ export class Session {
   /** Why this session can't use its database any more, and what helps. `err` is what a failed read or write threw. */
   private dbLost(err?: unknown): string | undefined {
     if (this.dbGone()) return this.dbGoneAdvice();
-    const shown = this.shownDb();
-    const advice = `${STOP_SERVER} Recent runs may be missing from the database.`;
-    const lost = this.walFiles.find(({ gone }) => gone());
-    if (lost !== undefined) return `${shown}${lost.end} was deleted or replaced while the notebook was open. ${advice}`;
+    const lost = this.walLost();
+    if (lost !== undefined) return lost;
     // Apple's SQLite never uses a file again that was moved or got a hard link, even if that is undone.
     if (err instanceof SQLiteError && err.code === "SQLITE_IOERR_VNODE") {
-      return `${shown}, ${shown}-wal or ${shown}-shm was moved, deleted or hard-linked while the notebook was open, and undoing that doesn't help. ${advice}`;
+      const shown = this.shownDb();
+      return `${shown}, ${shown}-wal or ${shown}-shm was moved, deleted or hard-linked while the notebook was open, and undoing that doesn't help. ${LOST_ADVICE}`;
     }
     return undefined;
+  }
+
+  /** Which of `nb.db-wal` and `nb.db-shm` is lost, and what helps. Undefined if neither is. */
+  private walLost(notebook = "the notebook"): string | undefined {
+    const lost = this.walFiles.find(({ gone }) => gone());
+    if (lost === undefined) return undefined;
+    return `${this.shownDb()}${lost.end} was deleted or replaced while ${notebook} was open. ${LOST_ADVICE}`;
   }
 
   /** How messages name the database. If `.nb/nb.db` is a link, the files next to it are where it leads. */

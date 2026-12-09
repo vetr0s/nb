@@ -515,7 +515,7 @@ finds that is not a bug goes to `IDEAS.md`.
   on the old code on macOS and pass on macOS and on Linux in CI. The existing tests
   where the whole `.nb` is deleted, or is replaced by one with its own `nb.db-wal`,
   still open B and pass unchanged.
-- [ ] `second-notebook-lost-wal` **Opening a second notebook after only nb.db-wal or
+- [x] `second-notebook-lost-wal` **Opening a second notebook after only nb.db-wal or
   nb.db-shm was deleted fails with a bare error or loses runs.**
   `Session.checkLeftovers` in packages/server/src/session/session.ts throws only if
   `dbGone()` is true. If `.nb/nb.db-wal` or `.nb/nb.db-shm` is deleted or replaced while

@@ -21,6 +21,7 @@ packages/cli        `nb` command (bun build --compile)
 packages/web        Vite + Preact + CodeMirror 6 frontend
 kernel/kernel.py    stdlib-only Python kernel, NDJSON over fd 3
 tools/loop.sh       the unattended loop that builds BACKLOG.md (docs/LOOP.md)
+tools/project.sh    what the loop has to know about nb: checks, setup, sandbox, prompts
 docs/brief.md       the full product spec that backlog items refer to
 docs/wireframes/    approved v2 wireframes (reference for UI work)
 examples/iris/      sample project and notebook
@@ -228,7 +229,7 @@ before adding one. Entries are from 2026-12-06 unless dated.
   `--cell N` runs only that cell, counting code cells from 1 as the wireframes do.
   The project is the nearest folder up with a `pyproject.toml` or `.nb/nb.db`, else the
   notebook's. It writes no pins itself: the session will, for every client (`pins`).
-- **Loop:** it runs on the owner's Mac and merges its own PRs, gated by a fresh reviewer
+- **Loop:** it runs on the owner's Mac and merges its own PRs, gated by fresh reviewers
   and CI. The script owns git and GitHub and agents only edit files, so nothing written
   on a public repo can steer or approve a change. Follow-ups live in BACKLOG.md.
 

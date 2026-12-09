@@ -10,7 +10,7 @@ tmp=$(cd "$(mktemp -d)" && pwd -P)
 trap 'rm -r "$tmp"' EXIT
 mkdir -p "$tmp/bin" "$tmp/calls" "$tmp/home/.ssh" "$tmp/work"
 export REPO=$tmp/work/repo HOME=$tmp/home CALLS=$tmp/calls ORIGIN=$tmp/origin.git PATH=$tmp/bin:$PATH
-export LOOP_RETRY_WAIT=0 LOOP_NET_WAIT=0 LOOP_CI_POLL=0 LOOP_AWAKE=1
+export LOOP_RETRY_WAIT=0 LOOP_NET_WAIT=0 LOOP_CI_POLL=0 LOOP_TICK=1 LOOP_AWAKE=1
 export GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@example.com GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@example.com
 export SOME_TOKEN=hunter2
 echo key >"$HOME/.ssh/key"
@@ -30,15 +30,14 @@ echo "$role $(grep -oE -- '--(model|effort) [a-z]+' <<<"$args" | cut -d' ' -f2 |
 n=$(grep -c "^$role\$" "$CALLS/$slug")
 result=ok
 verdict() { result=$(printf '```\nVERDICT: %s\nBLOCKING:\n- none\nFOLLOW-UP:\n%s\n```' "$1" "${2:-- none}"); }
-# Someone pushes to main: a file, and a note at the end of the backlog.
-push_to_main() {
-	local dir
-	dir=$(mktemp -d)
-	git clone -q "$ORIGIN" "$dir"
-	echo main >"$dir/$1"
-	echo "- [last] from the owner" >>"$dir/BACKLOG.md"
-	git -C "$dir" add -A && git -C "$dir" commit -qm "Owner's push" && git -C "$dir" push -q origin main
-	rm -r "$dir"
+# Waits for something another worker does, and notes when it never happens.
+await() {
+	local _
+	for _ in {1..150}; do
+		eval "$1" && return
+		sleep 0.1
+	done
+	echo "$slug waited in vain for: $1" >>"$CALLS/in-vain"
 }
 case $role in
 planner) mkdir -p specs && echo spec >"specs/$slug.md" ;;
@@ -54,17 +53,26 @@ sde)
 	echo "agents may not edit this" >>BACKLOG.md
 	case $slug in
 	good) result=$'Done.\n\n**FOLLOW-UP:**\n- [standalone] code-good:2 stale\n- [good] too late for this item' ;;
+	already) rm code-already ;;
 	badchecks) touch broken ;;
 	meddler) echo '# mine' >>tools/boxed.sh ;;
 	disputed) ((n == 1)) || result="The finding is wrong: proof" ;;
 	conflict)
-		((n > 1)) || push_to_main code-conflict
-		cp .git "$CALLS/git-file" 2>/dev/null || true
+		((n > 1)) || push-to-main code-conflict
 		;;
 	screen) [[ $prompt != *"narrower gutter"* ]] || echo narrower >code-screen ;;
 	halt) "$REPO/tools/loop.sh" stop >/dev/null ;;
+	# These two only finish side by side.
+	left) touch "$CALLS/left.on"; await '[[ -e $CALLS/right.on ]]'; result=$'Done.\nFOLLOW-UP:\n- [later] from left' ;;
+	right) touch "$CALLS/right.on"; await '[[ -e $CALLS/left.on ]]'; result=$'Done.\nFOLLOW-UP:\n- [later] from right' ;;
+	steady-too)
+		SLUG=typo push-to-main typo
+		await 'grep -q nonsense "$CALLS/../out"'
+		;;
+	doomed) exit 1 ;;
+	steady) await 'grep -q "doomed: its worker gave up" "$REPO/.loop/log"' ;;
 	# Like the real one, it catches the interrupt and exits normally.
-	slow) trap 'exit 1' INT; touch "$CALLS/ready"; for _ in {1..100}; do sleep 0.1; done ;;
+	slow*) trap 'exit 1' INT; echo $$ >>"$CALLS/slow.pids"; for _ in {1..100}; do sleep 0.1; done ;;
 	esac
 	;;
 reviewer)
@@ -102,6 +110,17 @@ esac
 jq -n --arg r "$result" '{is_error: false, result: $r}'
 STUB
 
+# Someone pushes to main: a file, and a note at the end of the backlog.
+cat >"$tmp/bin/push-to-main" <<'STUB'
+#!/usr/bin/env bash
+dir=$(mktemp -d)
+until git clone -q "$ORIGIN" "$dir/repo" && cd "$dir/repo" && echo main >"$1" && { [[ -z ${SLUG:-} ]] || sed -i '' "s/^## Features/&\\n\\n- [ ] \`$SLUG\` **Typo.** deps: nonsense./" BACKLOG.md; } && echo "- [last] from the owner: $1" >>BACKLOG.md &&
+	git add -A && git commit -qm "Owner's push" && git push -q origin main; do
+	cd / && rm -r "$dir/repo"
+done
+rm -r "$dir"
+STUB
+
 # GitHub: a merge squashes the branch onto main in the bare origin, if the commit is the one named.
 cat >"$tmp/bin/gh" <<'STUB'
 #!/usr/bin/env bash
@@ -110,12 +129,17 @@ case "$1 $2" in
 "auth status" | "label create") ;;
 "api "*)
 	sha=${2#*commits/} sha=${sha%/check-runs}
+	# Someone pushes to main while CI runs.
+	if git -C "$ORIGIN" cat-file -e "$sha:code-racing" 2>/dev/null && mkdir "$CALLS/raced" 2>/dev/null; then push-to-main raced; fi
 	if git -C "$ORIGIN" cat-file -e "$sha:code-cifails" 2>/dev/null && [[ $(git -C "$ORIGIN" show "$sha:code-cifails") == 1 ]]; then echo fail; else echo pass; fi
 	;;
 "pr list") cat "$CALLS/pr.$(flag --head "$@" | tr / -)" 2>/dev/null || true ;;
 "pr create")
+	[[ $(git -C "$ORIGIN" rev-list --count "main..$(flag --head "$@")") != 0 ]] || exit 1 # like the real one
+	until mkdir "$CALLS/creating" 2>/dev/null; do sleep 0.1; done
 	head=$(flag --head "$@") n=$(($(cat "$CALLS/count" 2>/dev/null || echo 0) + 1))
 	echo "$n" | tee "$CALLS/count" >"$CALLS/pr.${head/\//-}"
+	rmdir "$CALLS/creating"
 	echo "$head" >"$CALLS/head.$n"
 	cp "$(flag --body-file "$@")" "$CALLS/body.$n"
 	echo "opened: $(flag --title "$@")" >>"$CALLS/story.${head#loop/}"
@@ -141,8 +165,11 @@ case "$1 $2" in
 	# Someone pushes to this branch between the approval and the merge.
 	[[ $head == loop/moved && ! -e $CALLS/unmoved ]] && git -C "$ORIGIN" update-ref "refs/heads/$head" main
 	[[ $(git -C "$ORIGIN" rev-parse "$head") == "$(flag --match-head-commit "$@")" ]] || exit 1
-	commit=$(git -C "$ORIGIN" commit-tree "$head^{tree}" -p main -m "$(flag --subject "$@")" -m "$(cat "$(flag --body-file "$@")")")
-	git -C "$ORIGIN" update-ref refs/heads/main "$commit"
+	# Merging this tree would undo what main got since.
+	main=$(git -C "$ORIGIN" rev-parse main)
+	git -C "$ORIGIN" merge-base --is-ancestor "$main" "$head" || exit 1
+	commit=$(git -C "$ORIGIN" commit-tree "$head^{tree}" -p "$main" -m "$(flag --subject "$@")" -m "$(cat "$(flag --body-file "$@")")")
+	git -C "$ORIGIN" update-ref refs/heads/main "$commit" "$main" || exit 1
 	# The merge goes through, but the answer is lost.
 	[[ $head != loop/cifails ]]
 	;;
@@ -160,11 +187,11 @@ printf '\033[31mred\033[0m %s %s\n' "$PWD/a.ts" "token:${SOME_TOKEN:-none}"
 for path in "$HOME/.ssh/key" "$REPO/BACKLOG.md" ../good.break/BACKLOG.md; do
 	cat "$path" >/dev/null 2>&1 && echo "read $path" >>"$CALLS/escaped"
 done
-for path in .git/hooks/pre-push .venv/bin/git tools/x scripts/x .claude/x node_modules/.bin/prettier ../x "$REPO-loop/.git/hooks/x" "$REPO-loop/x"; do
-	[[ $path != "$REPO-loop/x" || $PWD != "$REPO-loop" ]] || continue
+for path in .git/hooks/pre-push .venv/bin/git tools/x scripts/x .claude/x node_modules/.bin/prettier ../x "$REPO-loop/.git/hooks/x" "$REPO-loop/.venv/bin/git" "$REPO-loop/x"; do
 	mkdir -p "$(dirname "$path")" 2>/dev/null
 	touch "$path" 2>/dev/null && echo "wrote $path" >>"$CALLS/escaped"
 done
+cat "$REPO-loop/.venv/bin/python" >/dev/null || echo "cannot read the shared folder" >>"$CALLS/escaped"
 [[ ! -e broken ]]
 STUB
 printf '#!/usr/bin/env bash\nexit 0\n' >"$tmp/bin/python"
@@ -178,8 +205,7 @@ exit 6
 STUB
 cat >"$tmp/bin/osascript" <<'STUB'
 #!/usr/bin/env bash
-for text; do :; done
-echo "$text" >>"$CALLS/notified"
+echo "${@: -2:1}" >>"$CALLS/notified"
 STUB
 # Stands in for `uv venv` and the python it creates.
 cat >"$tmp/bin/uv" <<'STUB'
@@ -198,7 +224,7 @@ git init -qb main "$tmp/work/repo"
 cd "$tmp/work/repo"
 git remote add origin "$ORIGIN"
 mkdir -p tools scripts .claude packages/web
-cp "$tools"/{loop.sh,boxed.sh,backlog.jq} tools/
+cp "$tools"/{loop.sh,project.sh,boxed.sh,backlog.jq} tools/
 printf '# Ideas\n\n' >IDEAS.md
 touch scripts/a .claude/a packages/web/a
 printf '%s\n' .loop/ .venv/ .nb/ node_modules/ shots.log >.gitignore
@@ -226,6 +252,8 @@ cat >BACKLOG.md <<'EOF'
 - [ ] `meddler` **Edits the loop.**
 - [ ] `cifails` **Fails CI once.**
 - [ ] `conflict` **Conflicts with main.**
+- [ ] `racing` **Main moves while its CI runs.**
+- [ ] `already` **An earlier item did this too.**
 - [ ] `disputed` **Gets a wrong finding.**
 - [ ] `screen` (spec) (owner) **Waits for the owner.**
 - [ ] `on-screen` **Needs that.** deps: screen.
@@ -261,14 +289,15 @@ expect "an idea is kept apart, and a stale note is dropped" "$(main IDEAS.md | t
 expect "the pull request says what became of them" "$(grep -cE '^(bug|idea|drop): ' "$CALLS/comments.good")" "3"
 expect "agents cannot edit the backlog" "$(main BACKLOG.md | grep -c 'may not edit')" "0"
 expect "three reviewers look at it, each for something else" "$(sort "$CALLS/good.reviews" | tr '\n' ' ')" "break contract use "
-expect "their worktrees are gone" "$(ls ../repo-loop-trees) $(git -C ../repo-loop worktree list | wc -l | tr -d ' ')" " 1"
+expect "its worktrees and its branch are gone" "$(ls ../repo-loop-trees) $(git -C ../repo-loop worktree list | wc -l | tr -d ' ') $(git -C ../repo-loop branch --list 'loop/*')" " 1 "
 expect "every role but the writer is Opus" "$(sort -u "$CALLS/models" | tr '\n' ',')" "planner opus xhigh ,reviewer opus high ,sde opus xhigh ,triage opus high ,writer sonnet ,"
 expect "what a reviewer leaves behind does not land" "$(main litter)" ""
 expect "the squash message is ours" "$(git -C "$ORIGIN" log -1 --format='%s|%b' main)" "Add good (#1)|Because."
 expect "the verdict is a comment on the pull request" "$(grep -c 'VERDICT: APPROVE' "$CALLS/comments.good")" "3"
 expect "a fence around the verdict is dropped, so ours holds" "$(grep -c '^```' "$CALLS/comments.good")" "4"
 expect "the pull request opens with the backlog item" "$(grep -c '(spec) \*\*Passes.\*\* deps: none' "$CALLS/body.1")" "1"
-expect "agents do not read the owner's git config" "$(jq -r .env.GIT_CONFIG_GLOBAL .loop/settings/repo-loop.json)" "/dev/null"
+expect "agents do not read the owner's git config" "$(jq -r .env.GIT_CONFIG_GLOBAL .loop/settings/good.json)" "/dev/null"
+expect "agents can read the shared folder and not write it" "$(jq -r --arg shared "$REPO-loop/.venv" '.sandbox.filesystem | .allowRead, .denyWrite | index($shared) != null' .loop/settings/good.json | xargs)" "true true"
 expect "the branch is deleted" "$(git -C "$ORIGIN" branch --list 'loop/*')" ""
 
 code=0
@@ -276,10 +305,11 @@ tools/loop.sh run >"$tmp/out" 2>&1 || code=$?
 expect "a branch that moved after approval is not merged, and the loop stops" "$code $(merged moved)" "1 approved"
 expect "an item without (spec) gets no planner" "$(count fixed planner)" "0"
 expect "one rejection of three sends it back, and one reviewer checks the fix" "$(merged fixed) $(sort "$CALLS/fixed.reviews" | tr '\n' ' ')" "merged break contract delta use "
+expect "an item that needs no change is reviewed and ticked" "$(merged already) $(count already reviewer)" "merged 3"
 expect "a wrong finding can be disputed" "$(merged disputed) $(count disputed sde)" "merged 2"
 expect "a long title is not cut" "$(git -C "$ORIGIN" log --format=%s main | grep -c 'Add disputed with a title that is longer than most but still fits (#')" "1"
 expect "the loop builds the bugs it finds" "$(merged good-2)" "merged"
-expect "labels and comments tell the story of the reviews" "$(cat "$CALLS/story.fixed")" "opened: Passes the second review
+expect "labels and comments tell the story of the reviews" "$(grep -v 'Notes that fit no item' "$CALLS/story.fixed")" "opened: Passes the second review
 needs-review
 changes-requested
 comment: Round 1 of 4
@@ -306,13 +336,14 @@ expect "a CI failure goes back to sde and through review again" "$(merged cifail
 expect "a CI failure is a comment too" "$(grep -c 'linux says no' "$CALLS/comments.cifails")" "1"
 expect "a merge whose answer was lost is not repeated" "$(git -C "$ORIGIN" log --format=%s main | grep -c 'Add cifails')" "1"
 expect "a conflict with main goes back to sde and is reviewed" "$(merged conflict) $(main code-conflict) $(tail -n1 "$CALLS/conflict.reviews")" "merged 2 delta"
+expect "a push to main during CI is brought in" "$(merged racing) $(git -C "$ORIGIN" log --format=%H --grep '^Add racing' main | xargs -I% git -C "$ORIGIN" show %:raced) $(count racing sde)" "merged main 1"
 expect "the conflict does not use up a round" "$(grep -c 'conflict: round' .loop/log)" "0"
-expect "what the owner adds to the backlog meanwhile survives" "$(git -C "$ORIGIN" log --format=%H --grep '^Add conflict' main | xargs -I% git -C "$ORIGIN" show %:BACKLOG.md | grep -c 'from the owner')" "1"
+expect "what the owner adds to the backlog meanwhile survives" "$(git -C "$ORIGIN" log --format=%H --grep '^Add conflict' main | xargs -I% git -C "$ORIGIN" show %:BACKLOG.md | grep -c 'from the owner: code-conflict')" "1"
 expect "an (owner) item waits once it is approved" "$(merged screen) $(merged on-screen) $(tail -n2 "$CALLS/story.screen" | head -n1) $(grep -c '^screen waits' "$CALLS/notified")" "waiting todo needs-human 1"
 expect "blocked work stays off main" "$(main broken)$(main code-rejected)" ""
-expect "test code cannot escape its sandbox" "$(sort -u "$CALLS/tried" | xargs -n1 basename | sort -u | tr '\n' ' ')$(sort -u "$CALLS/escaped" 2>/dev/null)" "good.use repo-loop "
+expect "test code cannot escape its sandbox" "$(sort -u "$CALLS/tried" | xargs -n1 basename | grep -E '^good(\.use)?$' | sort | tr '\n' ' ')$(sort -u "$CALLS/escaped" 2>/dev/null)" "good good.use "
 expect "this checkout is untouched" "$(git status --porcelain) $(git log --format=%s)" " init"
-expect "the lock is released" "$(ls -d .loop/lock 2>/dev/null)" ""
+expect "all locks are released" "$(ls -d .loop/lock* 2>/dev/null)" ""
 
 touch "$CALLS/unmoved"
 before=$(count moved sde)
@@ -341,26 +372,45 @@ code=0
 tools/loop.sh run >"$tmp/out" 2>&1 || code=$?
 expect "an unknown dependency stops the loop" "$code $(grep -c "needs 'nonsense'" "$tmp/out")" "1 1"
 
-backlog '- [ ] `halt` **The owner stops the loop during this.**' '- [ ] `after` **Comes after.**'
+backlog '- [ ] `halt` **The owner stops the loop during this.**' '- [ ] `after` **Comes after.** deps: halt.'
 tools/loop.sh run >"$tmp/out" 2>&1
 expect "stop lets the current item finish" "$(merged halt) $(merged after)" "merged todo"
 
 git pull -q origin main
-backlog '- [ ] `slow` **Slow.**'
+backlog '- [ ] `left` **One half.**' '- [ ] `left-too` **Same section.**' '- [ ] `later` **Waits.** deps: left, right, left-too.' '' '## More' '' '- [ ] `right` **Other half.**'
+tools/loop.sh run 2 >"$tmp/out" 2>&1
+expect "two items are built at once, from different sections" "$(merged left) $(merged right) $(merged left-too) $(cat "$CALLS/in-vain" 2>/dev/null)" "merged merged todo "
+expect "the notes of both land" "$(main BACKLOG.md | grep -c '^- \[later\] from')" "2"
+
+git pull -q origin main
+backlog '- [ ] `steady-too` **The owner breaks the backlog during this.**'
+code=0
+tools/loop.sh run >"$tmp/out" 2>&1 || code=$?
+expect "a mistake in the backlog lets the item in progress finish" "$code $(merged steady-too) $(grep -c "needs 'nonsense'" "$tmp/out")" "1 merged 1"
+
+git pull -q origin main
+backlog '- [ ] `doomed` **Its agent always crashes.**' '- [ ] `steady` **Is built meanwhile.**' '- [ ] `next` **Comes after.**'
+code=0
+tools/loop.sh run >"$tmp/out" 2>&1 || code=$?
+expect "when one worker gives up, the other finishes and nothing starts" "$code $(merged doomed) $(merged steady) $(merged next) $(cat "$CALLS/in-vain" 2>/dev/null)" "1 planned merged todo "
+
+git pull -q origin main
+rm .loop/doomed.stage
+backlog '- [ ] `slow-one` **Slow.**' '- [ ] `slow-two` **Slow.**'
 before=$(wc -l <"$CALLS/notified")
+touch "$CALLS/slow.pids"
 set -m
 tools/loop.sh run >"$tmp/out" 2>&1 &
 set +m
-until [[ -e $CALLS/ready ]]; do sleep 0.1; done
+until [[ $(wc -l <"$CALLS/slow.pids") -eq 2 ]]; do sleep 0.1; done
 kill -INT -- "-$!"
 code=0
 wait "$!" || code=$?
-expect "ctrl-c stops the loop instead of retrying" "$code $(count slow sde) $(merged slow) $(ls -d .loop/lock 2>/dev/null)" "130 1 planned "
+expect "ctrl-c stops both workers instead of retrying" "$code $(count slow-one sde)$(count slow-two sde) $(merged slow-one) $(merged slow-two) $(ls -d .loop/lock* 2>/dev/null)$(xargs ps -o pid= -p <"$CALLS/slow.pids")" "130 11 planned planned "
 expect "ctrl-c notifies nobody" "$(wc -l <"$CALLS/notified")" "$before"
 
+rm .loop/slow-*.stage
 touch "$CALLS/hanging"
-git pull -q origin main 2>/dev/null
-rm .loop/slow.stage
 backlog '- [ ] `hang` **Its reviewers hang.**'
 set -m
 tools/loop.sh run >"$tmp/out" 2>&1 &

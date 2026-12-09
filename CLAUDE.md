@@ -230,8 +230,9 @@ before adding one. Entries are from 2026-12-06 unless dated.
   127.0.0.1 port shares the cookie. GETs aren't checked, so they must never change state
   (#108). server.json (0600) is a process handoff, so JSON is allowed there (core rule 4).
   `/api/blobs/<hash>?project=` always answers octet-stream, so an HTML blob can't run as a
-  page of the app (#57). In dev, Vite proxies `/ws`, `/api/` and page loads with `?token=`, keeping
-  the Origin, so the page has one origin; `bun run dev` prints that link, for examples/iris (#110).
+  page of the app (#57). In dev, Vite binds 127.0.0.1, not `localhost` (::1 on macOS), and
+  proxies `/ws`, `/api/` and page loads with `?token=`, keeping the Origin, so the page has one
+  origin; `bun run dev` prints that link, for examples/iris (#110).
 - **CLI** (2026-12-07)**:** a server runs only if its pid is alive and `/api/health` takes its
   token and answers with that pid; no other pid is signalled (#109). The check uses `node:http`,
   as Bun's `fetch` sends the token to `HTTP_PROXY`. `status` exits 1 when none runs, for scripts.

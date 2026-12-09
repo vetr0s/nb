@@ -5,7 +5,7 @@ import type { ServerBroadcast } from "@nb/protocol";
 import { SessionRegistry } from "@nb/server/registry";
 import { createServer as createNbServer } from "@nb/server/server";
 import { createServer as createVite, type ViteDevServer } from "vite";
-import { nbProxy } from "../vite.config.ts";
+import config, { nbProxy } from "../vite.config.ts";
 
 const TOKEN = "proxy-test-token";
 const COOKIE = `nb_token=${TOKEN}`;
@@ -24,7 +24,7 @@ beforeAll(async () => {
     root: join(import.meta.dir, ".."),
     configFile: false,
     logLevel: "error",
-    server: { host: "127.0.0.1", port, strictPort: true, proxy: nbProxy(nb.port ?? 0) },
+    server: { ...config.server, port, strictPort: true, proxy: nbProxy(nb.port ?? 0) },
   });
   await vite.listen();
 });
@@ -61,5 +61,13 @@ test("through Vite, /ws and /api keep the page's Origin", async () => {
   await new Promise((resolve) => foreign.addEventListener("close", resolve));
   expect(seen).toEqual([]);
 
-  expect((await fetch(`${page}/api/health`, { headers: { cookie: COOKIE } })).status).toBe(200);
+  // Vite answers any path it doesn't proxy with index.html and a 200, so check the body.
+  const health = await fetch(`${page}/api/health`, { headers: { cookie: COOKIE } });
+  expect(await health.json()).toEqual({ ok: true, pid: process.pid });
+
+  const install = await fetch(`${page}/api/packages?project=/nonexistent`, {
+    method: "POST",
+    headers: { cookie: COOKIE, origin: "http://127.0.0.1:1" },
+  });
+  expect(install.status).toBe(403);
 });

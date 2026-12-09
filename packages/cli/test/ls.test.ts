@@ -1,6 +1,7 @@
 // Drives the real `nb ls` command, with a state folder of its own.
+import { Database } from "bun:sqlite";
 import { afterEach, beforeEach, expect, test } from "bun:test";
-import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { writeServerInfo } from "@nb/server/state";
@@ -51,6 +52,30 @@ test("it lists the projects whose notebooks were opened, the one opened last fir
   expect((await nb(["server", "stop"])).code).toBe(0);
   expect(await nb(["ls"])).toEqual({ code: 0, out: `${b}\n${a}\n`, err: "" });
 }, 20_000);
+
+test("a damaged index.db, or one from a newer nb, leaves the list in memory, and the server log says why", async () => {
+  const a = makeProject("a");
+  const state = join(root, "state", "nb");
+  const index = join(state, "index.db");
+  mkdirSync(state, { recursive: true });
+  const damaged = () => writeFileSync(index, "not a database, not a database, not a database, not a database, not a database");
+  const newer = () => {
+    const db = new Database(index);
+    db.run("PRAGMA journal_mode = WAL"); // as every nb writes it
+    db.run("PRAGMA user_version = 9");
+    db.close();
+  };
+  for (const make of [damaged, newer]) {
+    rmSync(index, { force: true });
+    make();
+    const before = readFileSync(index);
+    expect((await nb(["run", join(a, "a.nb.py")])).code).toBe(0);
+    expect(await nb(["ls"])).toEqual({ code: 0, out: `${a}\n`, err: "" });
+    expect(readFileSync(join(state, "server.log"), "utf8")).toContain(`${index} could not be opened (`);
+    expect((await nb(["server", "stop"])).code).toBe(0);
+    expect(readFileSync(index)).toEqual(before);
+  }
+}, 30_000);
 
 test("with no projects yet, it prints no folder and says why on stderr", async () => {
   expect(await nb(["ls"])).toEqual({ code: 0, out: "", err: "No projects yet. A project is listed once a notebook in it has been opened.\n" });

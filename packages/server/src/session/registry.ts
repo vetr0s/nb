@@ -43,7 +43,6 @@ export class SessionRegistry {
     if (!notebook.endsWith(".py")) {
       throw new Error(`${notebook} is not a notebook. Open a .nb.py file or a plain .py file.`);
     }
-    this.record(project);
     const known = this.notebooks.get(notebook);
     if (known !== undefined) {
       // Its outputs are in the other project's .nb, where this client wouldn't look.
@@ -54,11 +53,14 @@ export class SessionRegistry {
       }
       const session = await known.session;
       await session.checkFile(); // a run asked for just after a save must run what was saved
+      this.record(project);
       return session;
     }
-    const session = this.start(project, notebook);
-    this.notebooks.set(notebook, { project, session });
-    session.catch(() => this.notebooks.delete(notebook)); // the next open tries again
+    const starting = this.start(project, notebook);
+    this.notebooks.set(notebook, { project, session: starting });
+    starting.catch(() => this.notebooks.delete(notebook)); // the next open tries again
+    const session = await starting;
+    this.record(project);
     return session;
   }
 

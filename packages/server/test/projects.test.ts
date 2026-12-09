@@ -67,8 +67,19 @@ test("a notebook that can't be opened adds no project", async () => {
   const a = makeProject("a");
   makeProject("b");
   writeFileSync(join(a, "data.csv"), "a\n");
-  for (const path of ["missing.nb.py", "data.csv", "../b/a.nb.py"]) await expect(sessions.open(a, path)).rejects.toThrow();
+  writeFileSync(join(a, "bad.py"), new Uint8Array([0xff, 0xfe]));
+  for (const path of ["missing.nb.py", "data.csv", "../b/a.nb.py", "bad.py"]) await expect(sessions.open(a, path)).rejects.toThrow();
   expect(await listed()).toEqual([]);
+});
+
+test("a notebook refused as open in another project adds no project", async () => {
+  const outer = makeProject("outer");
+  const inner = join(outer, "inner");
+  mkdirSync(inner);
+  writeFileSync(join(inner, "n.nb.py"), "# %%\nx = 1\n");
+  await sessions.open(outer, "inner/n.nb.py");
+  await expect(sessions.open(inner, "n.nb.py")).rejects.toThrow(`already open in the project ${outer}`);
+  expect(await listed()).toEqual([outer]);
 });
 
 test("a notebook still opens when its project can't be written to index.db, and the server log says why", async () => {

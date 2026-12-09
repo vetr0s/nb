@@ -3,6 +3,7 @@
 // SIGTERM. It refuses to run beside the server that server.json records, as nb
 // could no longer find that one. Of two servers started at once on one port,
 // only one gets it, and only that one writes server.json.
+import type { Database } from "bun:sqlite";
 import { indexPath, openIndex } from "./db/projects.ts";
 import { unpackKernel } from "./kernel/process.ts";
 import { createServer, type ServerOptions } from "./server.ts";
@@ -17,7 +18,7 @@ export async function serve(allowedOrigins: readonly string[] = []): Promise<voi
     throw new Error(`An nb server is already running on port ${found.info.port} (pid ${found.info.pid}). Stop it with "nb server stop", then try again.`);
   }
   const token = crypto.randomUUID();
-  const sessions = new SessionRegistry(openIndex(indexPath(dir)));
+  const sessions = new SessionRegistry(openIndexOrMemory(indexPath(dir)));
   const server = listen({ port: wantedPort(), token, allowedOrigins, sessions });
   await unpackKernel();
   await writeServerInfo(dir, { port: server.port ?? 0, token, pid: process.pid });
@@ -28,6 +29,17 @@ export async function serve(allowedOrigins: readonly string[] = []): Promise<voi
       void server.stop(true); // no new notebooks or operations while the kernels stop
       void Promise.all([removeServerInfo(dir), sessions.close()]).finally(() => process.exit(0));
     });
+  }
+}
+
+/** Only logged when it fails, as the list must not keep a notebook from opening. */
+function openIndexOrMemory(path: string): Database {
+  try {
+    return openIndex(path);
+  } catch (err) {
+    const fix = 'To fix it, update nb if a newer one wrote the file, or else move the file away. Then run "nb server stop".';
+    console.error(`${path} could not be opened (${(err as Error).message}). nb ls lists only the projects opened while this server runs. ${fix}`);
+    return openIndex(":memory:");
   }
 }
 

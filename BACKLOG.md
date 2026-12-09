@@ -564,7 +564,7 @@ finds that is not a bug goes to `IDEAS.md`.
   refusal tests fail on the old code, and all tests pass on macOS and on Linux in CI.
   The existing tests of the group, such as those where `nb.db` is replaced, the whole
   `.nb` is deleted, or the server stops during the open, pass unchanged.
-- [ ] `report-terminal-text` **Reports print progress updates and colour codes as raw
+- [x] `report-terminal-text` **Reports print progress updates and colour codes as raw
   text.** `renderReport` in packages/cli/src/export.ts passes stream text to
   `format.text` unchanged after `joinStreams`. Progress bars such as tqdm write `\r`
   updates even when not on a terminal, and coloured logs write ANSI escapes. In an md
@@ -579,6 +579,18 @@ finds that is not a bug goes to `IDEAS.md`.
   `progress\r50%\r100%\n`, split across two stream messages, then
   `\u001b[31mred\u001b[0m\n` and `a\r\nb\n`. For both html and md, the report contains
   `100%`, `red`, `a` and `b`, and contains no `50%`, no `\u001b` and no `\r`.
+- [ ] `report-blank-stream` **Reports show an empty block for stream text that leaves
+  nothing visible.** `show` in `renderReport` (packages/cli/src/export.ts:78) always
+  wraps a stream in `format.text` after `asTerminal` and `chomp`, even when the result
+  is blank. tqdm with `leave=False` ends with `\r<spaces>\r`, so its whole stream
+  becomes a line of spaces. A lone `\u001b[0m` becomes an empty string. Either one gives
+  an empty fenced block in md and an empty `<pre>` in html, where a terminal shows
+  nothing. In `show`, return `undefined` for a stream whose text after `asTerminal` is
+  only whitespace, so the cell gets no part for it. deps: none. Accept: A renderReport
+  test with hideCode true gives one cell the stream outputs `\r 50%\r 100%\r \r` and
+  `\u001b[0m`, and a second cell the stream `ok\n`. For md the report contains exactly
+  one "```" fence pair, which holds `ok`. For html it contains exactly one `<pre>`,
+  which holds `ok`.
 
 ## Phase 0: Scaffold
 
@@ -886,4 +898,4 @@ Review notes. The loop handles a note with the item it is tagged with. It sorts 
 - [markdown-cells] packages/web/src/fonts/fonts.css:1 Only the upright faces are bundled. Markdown `*emphasis*` rendered by `marked` as `<em>` will get a slanted Inter that the browser fakes. → When markdown cells render, either add the `wght-italic` files from the same tarballs or style `em` without italics, and show it in a scene.
 - [audit-core] CLAUDE.md is at 268 lines, against the ~170 target. This change adds 8 more. → Prune it as part of audit-core.
 - [audit-core] packages/server/src/session/registry.ts:77 `nb export --to html|md` opens a full session, so it runs `startKernel`. That builds a missing `.venv`, which needs the network, then leaves a kernel running. With no idle timeout set, that kernel never stops. On a project with no `.venv` and no network access, the export failed with ".venv could not be created", though a report only reads outputs. → Let a client join a session to read outputs without starting the env or kernel, or start the kernel only on the first run.
-- [standalone] packages/protocol/src/client.ts:15 `PROTOCOL_VERSION` stays right only if whoever changes a client message remembers to raise it. No test catches a missed raise. This was carried over from the last verdict. → Say in the protocol package's header comment when to raise it, or add a check to `messages.test.ts`.
+- [outputs] packages/cli/src/export.ts:189 The web client has no stream output rendering yet, and nothing in `packages/web/src` handles `\r` or ANSI codes. Once it renders streams, a tqdm bar would show every frame in the tab while the report shows only the last one. → When `outputs` renders stream text, apply the same `\r` and CSI rules as `asTerminal`, from one shared place, so the tab and the report match.

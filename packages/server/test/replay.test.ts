@@ -82,11 +82,12 @@ function setup(db: Database = openDb(":memory:")): Setup {
   return { session, client, kernel, db, run };
 }
 
-/** What a client that joins now gets after the snapshot and the kernel state. */
+/** What a client that joins now gets after the snapshot and the kernel state, and before `joined`, which ends it. */
 function replay(session: Session): ServerBroadcast[] {
   const late = new FakeClient();
   session.join(late)();
-  return late.got.slice(2);
+  expect(late.got.at(-1)).toEqual({ type: "joined" });
+  return late.got.slice(2, -1);
 }
 
 const started = (cellId: string, seq: number): ServerBroadcast => ({ type: "runStarted", cellId, seq });

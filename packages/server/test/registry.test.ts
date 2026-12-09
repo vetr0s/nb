@@ -416,7 +416,7 @@ test("a kernel that can't start is reported, though it fails while the notebook 
 
 test("a message that isn't an operation closes that connection and changes nothing", async () => {
   const other = new WsClient("demo.nb.py");
-  await other.see(kernel);
+  await other.see((m) => m.type === "joined");
   other.clear();
   const bad = [
     "{",

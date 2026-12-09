@@ -146,6 +146,7 @@ describe("Session with two clients", () => {
       "runStarted",
       "output",
       "runFinished",
+      "joined",
     ]);
     // Running a cell again replaces its replayed run.
     const again = a.next(finished("c1"));

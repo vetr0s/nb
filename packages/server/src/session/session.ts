@@ -6,7 +6,8 @@
 //
 // A client that joins gets a snapshot, then the kernel state, then each
 // cell's latest run replayed as runStarted / output / vars / runFinished, so a
-// second tab or `nb attach` sees the same outputs (#12). The outputs are read
+// second tab, `nb attach` or `nb export` sees the same outputs (#12). `joined` ends
+// what it gets at once (see `SnapshotBroadcast`). The outputs are read
 // from SQLite. Variables are kept in memory and dropped when the kernel that
 // holds them restarts or dies (#83). Markdown cells have no run to replay (#93).
 //
@@ -486,6 +487,7 @@ export class Session {
     if (notFresh.length > 0) client.send({ type: "freshness", cells: notFresh }); // #78
     if (this.saveError !== null) client.send({ type: "save", error: this.saveError });
     for (const message of this.installing.values()) client.send(message);
+    client.send({ type: "joined" });
     return () => this.clients.delete(client);
   }
 

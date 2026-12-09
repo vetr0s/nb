@@ -127,9 +127,9 @@ export type ClientOp = EditOp | InsertOp | MoveOp | DeleteOp | RunOp | Interrupt
  * latest run replayed (runStarted, output..., vars, runFinished), then a
  * `freshness` message listing the non-fresh cells (if any), then a `save`
  * message if the last save failed, then an `install` message for each install
- * that still runs, so a client that joins late sees what the others see. A
- * replayed error has its traceback entries joined into one. A markdown cell
- * has no run: one that was code before shows no output.
+ * that still runs, so a client that joins late sees what the others see, then
+ * `joined`. A replayed error has its traceback entries joined into one. A
+ * markdown cell has no run: one that was code before shows no output.
  */
 export interface SnapshotBroadcast {
   readonly type: "snapshot";
@@ -245,6 +245,11 @@ export interface OpenFailedBroadcast {
   readonly message: string;
 }
 
+/** Ends what a joining client is sent at once (see `SnapshotBroadcast`): what comes later is news. */
+export interface JoinedBroadcast {
+  readonly type: "joined";
+}
+
 /**
  * Sent only to the client whose op the server refused, saying why and what to do.
  * Also when runs it asked for were dropped from the queue: `op` then lists only those cells.
@@ -271,4 +276,5 @@ export type ServerBroadcast =
   | SaveBroadcast
   | InstallBroadcast
   | OpenFailedBroadcast
+  | JoinedBroadcast
   | RejectedBroadcast;

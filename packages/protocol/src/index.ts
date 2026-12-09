@@ -46,6 +46,7 @@ export type {
   InstallBroadcast,
   InstallOffer,
   InstallOp,
+  JoinedBroadcast,
   KernelBroadcast,
   KernelState,
   MoveOp,

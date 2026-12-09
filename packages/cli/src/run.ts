@@ -16,8 +16,8 @@ import { existsSync } from "node:fs";
 import { realpath } from "node:fs/promises";
 import { constants } from "node:os";
 import { dirname, join, relative, resolve } from "node:path";
-import { text } from "node:stream/consumers";
-import type { BlobHash, CellId, CellView, ClientOp, Output, RunStatus, ServerBroadcast } from "@nb/protocol";
+import { buffer } from "node:stream/consumers";
+import type { BlobHash, CellId, CellView, ClientOp, KernelBroadcast, Output, RunStatus, ServerBroadcast, SnapshotBroadcast } from "@nb/protocol";
 import { askServer, type ServerInfo } from "@nb/server/state";
 import { startServer } from "./server.ts";
 
@@ -31,19 +31,8 @@ const openLines = new Set<NodeJS.WriteStream>();
 
 /** Run the notebook, or only its `cell`-th code cell. Resolves to the exit code. */
 export async function runCommand(file: string, cell: string | undefined): Promise<number> {
-  const notebook = await realpath(resolve(file)).catch((err: Error) => {
-    throw new Error(`${file} could not be opened (${err.message}). Check the path, then try again.`);
-  });
-  const project = projectOf(dirname(notebook));
-  const { info } = await startServer();
-  const session = new Connection(info, project, relative(project, notebook));
-  const slow = setTimeout(() => console.error("nb: Opening the notebook. The first time, this installs the project's packages."), SLOW_OPEN_MS);
+  const { session, snapshot, kernel } = await openNotebook(file);
   try {
-    const snapshot = await session.next();
-    clearTimeout(slow);
-    if (snapshot.type === "openFailed") throw new Error(snapshot.message);
-    const kernel = await session.next();
-    if (snapshot.type !== "snapshot" || kernel.type !== "kernel") throw new Error(OTHER_VERSION);
     if (kernel.state === "dead") session.send({ type: "restart" }); // its variables are gone anyway
     const signals: NodeJS.Signals[] = ["SIGINT", "SIGTERM"];
     if (!ignoresHangup()) signals.push("SIGHUP");
@@ -55,8 +44,35 @@ export async function runCommand(file: string, cell: string | undefined): Promis
     }
     return 0;
   } finally {
-    clearTimeout(slow);
     session.close();
+  }
+}
+
+/** Why the notebook the user named can't be read, and what to do. */
+export function cantOpen(file: string, err: Error): Error {
+  return new Error(`${file} could not be opened (${err.message}). Check the path, then try again.`);
+}
+
+/** Join a notebook's session, which the server opens if it must. The caller closes the connection. */
+export async function openNotebook(file: string): Promise<{ session: Connection; snapshot: SnapshotBroadcast; kernel: KernelBroadcast }> {
+  const notebook = await realpath(resolve(file)).catch((err: Error) => {
+    throw cantOpen(file, err);
+  });
+  const project = projectOf(dirname(notebook));
+  const { info } = await startServer();
+  const session = new Connection(info, project, relative(project, notebook));
+  const slow = setTimeout(() => console.error("nb: Opening the notebook. The first time, this installs the project's packages."), SLOW_OPEN_MS);
+  try {
+    const snapshot = await session.next();
+    if (snapshot.type === "openFailed") throw new Error(snapshot.message);
+    const kernel = await session.next();
+    if (snapshot.type !== "snapshot" || kernel.type !== "kernel") throw new Error(OTHER_VERSION);
+    return { session, snapshot, kernel };
+  } catch (err) {
+    session.close();
+    throw err;
+  } finally {
+    clearTimeout(slow);
   }
 }
 
@@ -131,18 +147,22 @@ async function print(output: Output, session: Connection): Promise<void> {
   if (output.kind === "stream") {
     await write(process[output.name], output.text);
   } else if (output.kind === "error") {
-    const traceback = output.traceback.join("") || `${output.ename}: ${output.evalue}\n`;
     const advice = output.install?.message ?? output.hint;
-    await write(process.stderr, advice === undefined ? traceback : `${traceback}${advice}\n`);
+    await write(process.stderr, advice === undefined ? errorText(output) : `${errorText(output)}${advice}\n`);
   } else {
     const plain = output.data.find((d) => d.mime === "text/plain");
-    if (plain !== undefined) await write(process.stdout, `${plain.text ?? (await session.blob(plain.blob))}\n`);
+    if (plain !== undefined) await write(process.stdout, `${plain.text ?? (await session.blob(plain.blob)).toString()}\n`);
   }
+}
+
+/** The traceback, or the error's type and message when it has none. */
+export function errorText(error: Extract<Output, { kind: "error" }>): string {
+  return error.traceback.join("") || `${error.ename}: ${error.evalue}\n`;
 }
 
 // Waits until the text is written, as `process.exit` drops what isn't. Not with `Bun.write`: on a full
 // pipe it repeats text, or blocks the event loop until the server drops this client for its silence.
-function write(stream: NodeJS.WriteStream, text: string): Promise<void> {
+export function write(stream: NodeJS.WriteStream, text: string): Promise<void> {
   return new Promise((resolve, reject) => {
     stream.once("error", reject); // a closed pipe; without a listener, it would also crash the process
     stream.write(text, (err) => {
@@ -182,7 +202,7 @@ class Connection {
 
   async next(): Promise<ServerBroadcast> {
     const { value } = await this.messages.read();
-    if (value === undefined) throw new Error('The nb server stopped before the run ended. Run "nb server start", then try again.');
+    if (value === undefined) throw new Error('The nb server stopped before the command ended. Run "nb server start", then try again.');
     return value;
   }
 
@@ -190,11 +210,11 @@ class Connection {
     this.socket.send(JSON.stringify(op));
   }
 
-  /** A text too long for a message. */
-  async blob(hash: BlobHash): Promise<string> {
+  /** Output data too long for a message. */
+  async blob(hash: BlobHash): Promise<Buffer> {
     const res = await askServer(this.info, `/api/blobs/${hash}?${new URLSearchParams({ project: this.project })}`);
-    const body = await text(res);
-    if (res.statusCode !== 200) throw new Error(`An output could not be read (${body}). Run the cell again.`);
+    const body = await buffer(res);
+    if (res.statusCode !== 200) throw new Error(`An output could not be read (${body.toString()}). Run the cell again.`);
     return body;
   }
 

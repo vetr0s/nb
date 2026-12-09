@@ -1,0 +1,68 @@
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="script-src 'none'">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>report.nb.py</title>
+<style>
+:root { color-scheme: light dark; --bg: #ffffff; --fg: #000000; --bg-dim: #f2f2f2; --border: #9f9f9f; --err: #a60000; }
+@media (prefers-color-scheme: dark) { :root { --bg: #000000; --fg: #ffffff; --bg-dim: #1e1e1e; --border: #646464; --err: #ff5f59; } }
+body { margin: 0; background: var(--bg); color: var(--fg); font: 15px/1.6 Inter, system-ui, sans-serif; }
+main { max-width: 760px; margin: 0 auto; padding: 40px 20px; }
+section + section { margin-top: 28px; }
+section > * { margin: 12px 0 0; }
+section > :first-child { margin-top: 0; }
+h1 { font-size: 30px; }
+h2 { font-size: 22px; }
+h3 { font-size: 18px; }
+pre { font: 13.5px/1.6 "JetBrains Mono", ui-monospace, monospace; white-space: pre-wrap; overflow-wrap: anywhere; }
+pre.code { background: var(--bg-dim); padding: 12px 14px; border-radius: 4px; }
+pre.error { color: var(--err); }
+img { display: block; max-width: 100%; border: 1px solid var(--border); }
+</style>
+</head>
+<body>
+<main>
+<section>
+<pre class="code"><code>&quot;&quot;&quot;Text before the first marker is code.&quot;&quot;&quot;</code></pre>
+</section>
+<section>
+<h1>Iris quick look</h1>
+<p>Load the <em>sample</em> data &amp; plot it.</p>
+</section>
+<section>
+<pre class="code"><code>import sys
+print(&quot;a &lt; b&quot;)
+print(&quot;careful&quot;, file=sys.stderr)
+print(&quot;done&quot;)</code></pre>
+<pre><samp>a &lt; b
+careful
+done</samp></pre>
+</section>
+<section>
+<pre class="code"><code>df.groupby(&quot;species&quot;).mean()</code></pre>
+<table><tr><th>species</th><th>x</th></tr><tr><td>setosa</td><td>5.0</td></tr></table>
+</section>
+<section>
+<pre class="code"><code>fig = df.plot.scatter(x=&quot;petal_length&quot;, y=&quot;petal_width&quot;)</code></pre>
+<img src="data:image/png;base64,iVBORw==" alt="Figure">
+</section>
+<section>
+<pre class="code"><code>Logo()</code></pre>
+<img src="data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHdpZHRoPSI4IiBoZWlnaHQ9IjgiLz4=" alt="Logo [made] with \ marks">
+</section>
+<section>
+<pre class="code"><code>fence = &quot;```&quot;
+1 / 0</code></pre>
+<pre class="error"><samp>Traceback (most recent call last):
+  File &quot;&lt;cell&gt;&quot;, line 2, in &lt;module&gt;
+ZeroDivisionError: division by zero</samp></pre>
+</section>
+<section>
+<pre class="code"><code>big</code></pre>
+<p>big html</p>
+</section>
+</main>
+</body>
+</html>

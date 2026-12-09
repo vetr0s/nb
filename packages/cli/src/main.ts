@@ -1,6 +1,7 @@
 // The `nb` command. Every subcommand talks to the server, starting it if needed;
 // none of them touch kernels, venvs, SQLite or blobs directly.
 import { parseArgs } from "node:util";
+import { ownLine, runCommand } from "./run.ts";
 import { serverCommand } from "./server.ts";
 
 const usage = `usage:
@@ -14,24 +15,32 @@ const usage = `usage:
   nb history <file>          list or restore saved versions of the file
   nb ls | nb gc | nb server start|stop|status`;
 
-const { values, positionals } = parseArgs({
-  args: Bun.argv.slice(2),
-  options: { help: { type: "boolean", short: "h" } },
-  allowPositionals: true,
-  strict: false,
-});
-
-const [command, action] = positionals;
-if (values.help || command === undefined) {
-  console.log(usage);
-} else if (command === "server") {
-  try {
-    process.exitCode = await serverCommand(action);
-  } catch (err) {
-    console.error(`nb: ${(err as Error).message}`);
-    process.exit(1);
+/** Run the command line. Resolves to the exit code. */
+async function main(args: string[]): Promise<number> {
+  const { values, positionals } = parseArgs({
+    args,
+    options: { help: { type: "boolean", short: "h" }, cell: { type: "string" } },
+    allowPositionals: true,
+  });
+  const [command, target, ...rest] = positionals;
+  if (values.help || command === undefined) {
+    console.log(usage);
+    return 0;
   }
-} else {
-  console.error(`nb: unknown command "${command}". Run "nb --help" for the list.\n\n${usage}`);
+  switch (command) {
+    case "server":
+      return serverCommand(target);
+    case "run":
+      if (target === undefined || rest.length > 0) throw new Error('"nb run" takes one notebook. Run nb run <file> [--cell N].');
+      return runCommand(target, values.cell);
+    default:
+      throw new Error(`unknown command "${command}". Run "nb --help" for the list.\n\n${usage}`);
+  }
+}
+
+try {
+  process.exitCode = await main(Bun.argv.slice(2));
+} catch (err) {
+  console.error(ownLine((err as Error).message));
   process.exit(1);
 }

@@ -1,6 +1,6 @@
 // Drives the real `nb server` command, each test with its own state folder and port.
 import { afterEach, beforeEach, expect, test } from "bun:test";
-import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { findServer, readServerInfo, writeServerInfo, type ServerInfo } from "@nb/server/state";
@@ -217,6 +217,35 @@ test("the started server refuses the Vite dev server's origin, and its log is pr
   expect((await fetch(`http://127.0.0.1:${port}/ws`, { headers })).status).toBe(403);
   expect(statSync(join(state, "server.log")).mode & 0o777).toBe(0o600);
 });
+
+test("a first run says that it installs packages, stop ends the install, and the next run starts it over", async () => {
+  const project = join(root, "project");
+  const bin = join(root, "bin");
+  const [installs, hold] = [join(root, "installs"), join(root, "hold")];
+  mkdirSync(project);
+  mkdirSync(bin);
+  writeFileSync(hold, "");
+  writeFileSync(join(project, "pyproject.toml"), '[project]\nname = "demo"\nversion = "1"\ndependencies = ["pandas"]\n');
+  writeFileSync(join(project, "demo.nb.py"), "# %%\nprint('ran')\n");
+  const uv = `[ "$1" = pip ] || exec '${python}' -m venv --without-pip "$2"\necho >> '${installs}'\nwhile [ -e '${hold}' ]; do sleep 0.05; done`;
+  writeFileSync(join(bin, "uv"), `#!/bin/sh\n${uv}\n`, { mode: 0o755 });
+  const env = { PATH: `${bin}:${process.env.PATH}` };
+  const nbRun = (): Promise<Result> => run([...SOURCE, "run", join(project, "demo.nb.py")], { env });
+
+  const first = nbRun();
+  while (!existsSync(installs)) await Bun.sleep(10);
+  const { pid } = await recorded();
+  await Bun.sleep(1500); // long enough for the notice
+  expect(await nbServer("stop")).toEqual({ code: 0, out: `nb server stopped (pid ${pid}).\n`, err: "" });
+  const { code, out, err } = await first;
+  expect({ code, out }).toEqual({ code: 1, out: "" });
+  expect(err).toStartWith("nb: Opening the notebook. The first time, this installs the project's packages.\n");
+  expect(existsSync(join(project, ".venv"))).toBe(false);
+
+  rmSync(hold);
+  expect(await nbRun()).toMatchObject({ code: 0, out: "ran\n" });
+  expect(readFileSync(installs, "utf8")).toBe("\n\n");
+}, 30_000);
 
 test("an unknown or missing action is an error that lists the actions", async () => {
   for (const action of ["bogus", ""]) {

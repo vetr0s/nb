@@ -2,6 +2,7 @@ import { afterEach, describe, expect, test } from "bun:test";
 import { execFileSync } from "node:child_process";
 import {
   chmodSync,
+  chownSync,
   closeSync,
   constants,
   fstatSync,
@@ -21,7 +22,7 @@ import {
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { NotebookFile } from "../src/session/file.ts";
-import { failFolderSync, onSync } from "./fixtures/on-sync.ts";
+import { failChown, failFolderSync, onSync, onWriteFile } from "./fixtures/on-sync.ts";
 
 const cleanups: (() => void)[] = [];
 afterEach(() => {
@@ -41,6 +42,19 @@ function setup(initial = "# %%\nx = 1\n"): { dir: string; path: string; file: No
   return { dir, path, file, changes };
 }
 
+/** A group of the current user that a new file in a `setup` folder doesn't get, if there is one. */
+function findOtherGroup(): number | undefined {
+  const dir = mkdtempSync(join(tmpdir(), "nb-file-"));
+  try {
+    writeFileSync(join(dir, "new"), "");
+    const byDefault = statSync(join(dir, "new")).gid;
+    return process.getgroups?.().find((gid) => gid !== byDefault);
+  } finally {
+    rmSync(dir, { recursive: true });
+  }
+}
+const otherGroup = findOtherGroup();
+
 /** Long enough for the watcher to fire and settle, for tests that expect no report. */
 const settle = (): Promise<void> => Bun.sleep(300);
 
@@ -58,13 +72,105 @@ describe("NotebookFile", () => {
     expect(readdirSync(dir)).toEqual(["demo.nb.py"]);
   });
 
-  test("save replaces the file by rename and keeps its permissions", async () => {
+  test.each(["600", "640", "644"])("save replaces the file by rename and keeps its permissions (%s)", async (mode) => {
     const { path, file } = setup();
-    chmodSync(path, 0o640);
+    chmodSync(path, mode);
     const before = statSync(path).ino;
     await file.save("new\n");
     expect(statSync(path).ino).not.toBe(before); // a new file, swapped in whole
-    expect(statSync(path).mode & 0o777).toBe(0o640);
+    expect((statSync(path).mode & 0o777).toString(8)).toBe(mode);
+  });
+
+  test.skipIf(otherGroup === undefined)("save keeps the file's group", async () => {
+    const { path, file } = setup();
+    chownSync(path, statSync(path).uid, otherGroup!);
+    chmodSync(path, 0o640);
+    const { uid } = statSync(path);
+    expect(await file.save("new\n")).toBe(true);
+    const saved = statSync(path);
+    expect(readFileSync(path, "utf8")).toBe("new\n");
+    expect([saved.uid, saved.gid, (saved.mode & 0o777).toString(8)]).toEqual([uid, otherGroup!, "640"]);
+  });
+
+  test.skipIf(otherGroup === undefined)("a chgrp made while the temp file is written is kept", async () => {
+    const { dir, path, file } = setup();
+    chmodSync(path, 0o640);
+    const { uid } = statSync(path);
+    cleanups.push(await onWriteFile(dir, () => chownSync(path, uid, otherGroup!)));
+    expect(await file.save("new\n")).toBe(true);
+    expect(readFileSync(path, "utf8")).toBe("new\n");
+    expect(statSync(path).gid).toBe(otherGroup!);
+  });
+
+  test.each([
+    ["640", "600"],
+    ["644", "644"],
+    ["664", "644"],
+    ["604", "604"],
+  ])("if the group can't be kept, the new one gets no more than others (%s to %s)", async (mode, expected) => {
+    const { dir, path, file } = setup();
+    chmodSync(path, mode);
+    cleanups.push(await failChown(dir));
+    expect(await file.save("new\n")).toBe(true);
+    expect(readFileSync(path, "utf8")).toBe("new\n");
+    expect((statSync(path).mode & 0o777).toString(8)).toBe(expected);
+  });
+
+  test("the temp file gets its group before the group gets any permissions", async () => {
+    const { dir, path, file } = setup();
+    chmodSync(path, 0o640);
+    const modes: string[] = [];
+    cleanups.push(await failChown(dir, ({ fd }) => modes.push((fstatSync(fd).mode & 0o777).toString(8))));
+    expect(await file.save("new\n")).toBe(true);
+    expect(modes).toEqual(["600"]);
+  });
+
+  test("the temp file of a private notebook is never open to group or others", async () => {
+    const umask = process.umask(0o022); // a stricter one would hide the problem
+    cleanups.push(() => void process.umask(umask));
+    const { dir, path, file } = setup();
+    chmodSync(path, 0o600);
+    let saved = false;
+    const save = file.save("x".repeat(64 * 1024 * 1024)).finally(() => (saved = true)); // slow enough to watch
+    const modes = new Set<string>();
+    while (!saved) {
+      for (const name of readdirSync(dir).filter((name) => name.endsWith(".tmp"))) {
+        const temp = statSync(join(dir, name), { throwIfNoEntry: false }); // it may just have been renamed
+        if (temp !== undefined) modes.add((temp.mode & 0o777).toString(8));
+      }
+      await Bun.sleep(0);
+    }
+    expect(await save).toBe(true);
+    expect([...modes]).toEqual(["600"]);
+  });
+
+  test("a deleted notebook is written back with the default group and permissions", async () => {
+    const { path, file } = setup();
+    const byDefault = statSync(path);
+    if (otherGroup !== undefined) chownSync(path, byDefault.uid, otherGroup);
+    chmodSync(path, 0o600);
+    await file.read();
+    rmSync(path);
+    expect(await file.save("new\n")).toBe(true);
+    expect(statSync(path).mode).toBe(byDefault.mode);
+    expect(statSync(path).gid).toBe(byDefault.gid);
+  });
+
+  test("a chmod made while the temp file is written is kept", async () => {
+    const { dir, path, file } = setup();
+    chmodSync(path, 0o644);
+    cleanups.push(await onWriteFile(dir, () => chmodSync(path, 0o600)));
+    expect(await file.save("new\n")).toBe(true);
+    expect(readFileSync(path, "utf8")).toBe("new\n");
+    expect((statSync(path).mode & 0o777).toString(8)).toBe("600");
+  });
+
+  test("a notebook deleted while the temp file is written keeps its permissions", async () => {
+    const { dir, path, file } = setup();
+    chmodSync(path, 0o640);
+    cleanups.push(await onWriteFile(dir, () => rmSync(path)));
+    expect(await file.save("new\n")).toBe(true);
+    expect((statSync(path).mode & 0o777).toString(8)).toBe("640");
   });
 
   test("the watcher ignores the server's own saves", async () => {

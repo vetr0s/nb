@@ -28,6 +28,7 @@ interface Setup {
 function setup(text = NOTEBOOK): Setup {
   const ran: string[] = [];
   const kernel: SessionKernel = {
+    ready: true,
     send: (request: KernelRequest) => void (request.type === "execute" && ran.push(request.code)),
     onMessage: () => () => {},
     onExit: () => () => {},

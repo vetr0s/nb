@@ -17,6 +17,8 @@ const kernelRequests: Samples<KernelRequest> = {
 };
 
 const kernelMessages: Samples<KernelMessage> = {
+  ready: [{ type: "ready" }],
+  started: [{ type: "started", exec_id: "e1" }],
   stream: [
     { type: "stream", exec_id: "e1", name: "stdout", text: "hello\n" },
     { type: "stream", exec_id: "e1", name: "stderr", text: "warning: ünïcode ✓\n" },
@@ -73,6 +75,7 @@ const clientOps: Samples<ClientOp> = {
   delete: [{ type: "delete", cellId: "c2" }],
   run: [{ type: "run", cellIds: ["c1", "c2"] }],
   interrupt: [{ type: "interrupt" }],
+  cancel: [{ type: "cancel" }],
   restart: [{ type: "restart" }],
 };
 
@@ -101,7 +104,10 @@ const broadcasts: Samples<ServerBroadcast> = {
   ],
   cellMoved: [{ type: "cellMoved", cellId: "c3", after: null }],
   cellDeleted: [{ type: "cellDeleted", cellId: "c3" }],
-  runStarted: [{ type: "runStarted", cellId: "c1", seq: 7 }],
+  runStarted: [
+    { type: "runStarted", cellId: "c1", seq: 7 },
+    { type: "runStarted", cellId: "c1", seq: 8, yours: true },
+  ],
   output: [
     { type: "output", cellId: "c1", seq: 7, output: { kind: "stream", name: "stdout", text: "hi\n" } },
     { type: "output", cellId: "c1", seq: 7, output: { kind: "result", data: [{ mime: "text/plain", text: "2" }] } },
@@ -124,7 +130,10 @@ const broadcasts: Samples<ServerBroadcast> = {
       },
     },
   ],
-  runFinished: [{ type: "runFinished", cellId: "c1", seq: 7, status: "error", reads: [] }],
+  runFinished: [
+    { type: "runFinished", cellId: "c1", seq: 7, status: "error", reads: [] },
+    { type: "runFinished", cellId: "c1", seq: 8, status: "ok", reads: [], unrecorded: "The cell's run was not fully recorded: disk is full. Fix this, then run the cell again to record it." },
+  ],
   vars: [{ type: "vars", cellId: "c1", vars: [{ name: "x", type: "int", summary: "2" }] }],
   freshness: [
     {
@@ -147,6 +156,7 @@ const broadcasts: Samples<ServerBroadcast> = {
   openFailed: [{ type: "openFailed", message: "/p/a.nb.py could not be read. Check that the file exists, then open it again." }],
   rejected: [
     { type: "rejected", op: { type: "edit", cellId: "gone", source: "" }, message: "That cell was deleted by another client. Reload to see the current notebook." },
+    { type: "rejected", op: { type: "run", cellIds: ["c2"] }, message: "The cell was not run, because the kernel was restarted first. Run the cell again." },
   ],
 };
 

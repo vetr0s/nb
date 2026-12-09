@@ -6,10 +6,16 @@ stdout, so user prints cannot corrupt the protocol. Message types are defined
 in packages/protocol. Interrupt is SIGINT; restart is a respawn.
 
 SIGINT raises KeyboardInterrupt only while user code runs (the cell, its
-value's reprs, figure rendering). Anywhere else, idle included, it is
-ignored, so the kernel's own bookkeeping and the closing `done` can't be cut
-short. A SIGINT that lands while the main thread is writing a message is
-held until the line is written, so the pipe never carries half a message.
+value's reprs, figure rendering), so the kernel's own bookkeeping and the
+closing `done` can't be cut short. One that lands between two such stretches
+of a run is held and raised at the start of the next. While idle, before a
+run's first stretch or after its last, it has no effect on any run. One that
+lands while the main thread is writing a message is held until the line is
+written, so the pipe never carries half a message.
+A SIGINT before the handler is installed ends the process. So the kernel sends
+`ready` after that, and the server sends no code earlier. Each run sends
+`started` once SIGINT can interrupt it, just before its code runs. The server
+holds an interrupt until then, as an earlier SIGINT would be lost.
 
 Streams: each run starts with the kernel's own sys.stdout and sys.stderr. Their
 writes are queued and neighbours of one stream are sent as one `stream`
@@ -29,13 +35,20 @@ a line that is not a valid request (including one without a string `exec_id`
 or `req_id`) gets an `error` with `exec_id: null`. Completion and inspection
 never run user code.
 
+Imports: Python puts the folder of this file first on sys.path. Before the
+first request the kernel replaces it with the starting directory, which is the
+project folder, so cells can import the project's modules. Every standard
+module the kernel needs is loaded by then, so a project file of the same name
+(`queue.py`) can't break it. A cell that imports such a name gets the standard
+module. With PYTHONSAFEPATH set, Python adds no folder and neither does nb.
+
 File reads: while a cell runs, every file it opens for reading through
 `open`, `io.open` (and so pathlib) or a pandas `read_*` function is recorded
 by absolute path, and the list goes out in `done` as `reads`. Only paths that
 exist are kept, so URLs, SQL and inline text passed to pandas are ignored.
 Reads made while a module imports (config, fonts, time zones), files under
-the Python installation (sys.prefix and friends) and /proc, /sys and /dev are
-not data and are left out.
+the Python installation (sys.prefix and friends, and their real paths) and
+/proc, /sys and /dev are not data and are left out.
 pandas is wrapped when a cell imports it; the kernel never imports it.
 
 Variables: after each run (before `done`) a `vars` message lists the globals
@@ -62,6 +75,7 @@ import builtins
 import contextlib
 import functools
 import hashlib
+import importlib
 import inspect
 import io
 import itertools
@@ -78,13 +92,17 @@ import traceback
 import types
 from time import sleep  # by name, so a cell that patches time.sleep can't reach end_flusher
 
-CELL_PREFIX = "<cell-"
+# Sources are named by run, not by cell: cells move, and a function defined in
+# an earlier run must still show the source of that run.
+RUN_PREFIX = "<run-"
 # This file, as its frames name it, so tracebacks can leave them out.
 KERNEL_FILE = inspect.currentframe().f_code.co_filename
 TEXT_INLINE_LIMIT = 256 * 1024
 SUMMARY_LIMIT = 60
 STREAM_DELAY = 0.05  # seconds a write may wait for others to join its message
 STREAM_LIMIT = 64 * 1024  # characters that are sent without waiting
+# Standard modules that Python imports only to format certain errors or to parse non-ASCII names.
+LATE_MODULES = ("_colorize", "difflib", "importlib.resources.readers", "unicodedata")
 
 
 class Channel:
@@ -274,6 +292,8 @@ class BlobStore:
         digest = hashlib.sha256(data).hexdigest()
         target = os.path.join(self.path, digest)
         if not os.path.exists(target):
+            # `.nb` gets its own step: makedirs applies the mode only to the last folder.
+            os.makedirs(os.path.dirname(self.path), mode=0o700, exist_ok=True)
             os.makedirs(self.path, exist_ok=True)
             # Write a temp file and rename it, so a reader never sees half a blob.
             fd, tmp = tempfile.mkstemp(dir=self.path, prefix=".tmp-")
@@ -301,7 +321,9 @@ class ReadTracker:
         self.paths = {}  # an ordered set
         self.importing = 0  # depth of `import` statements in progress
         prefixes = {sys.prefix, sys.base_prefix, sys.exec_prefix, sys.base_exec_prefix}
-        installed = tuple(os.path.join(os.path.abspath(p), "") for p in prefixes if p)
+        # Both forms: Homebrew's prefix is a symlink, and its library files open by their real path.
+        installed = tuple(os.path.join(form(p), "") for p in prefixes if p
+                          for form in (os.path.abspath, os.path.realpath))
         # Kernel interfaces libraries read for CPU counts and the like: never data.
         self.ignored = installed + ("/proc/", "/sys/", "/dev/")
 
@@ -392,27 +414,25 @@ class Kernel:
         sys.modules["__main__"] = main
         self.ns = main.__dict__
         self.exec_id = None
-        self.cells = 0
+        self.runs = 0
         # name -> (id, type, summary) as last reported in `vars`.
         self.reported = {}
         self.reads = ReadTracker(self)
         self.stdout = StreamWriter(self, "stdout")
         self.stderr = StreamWriter(self, "stderr")
         self.interruptible = False  # True only while user code runs
-        self.held_interrupt = False  # a SIGINT that arrived mid-write
+        self.held_interrupt = False  # a SIGINT that arrived mid-write or outside user code
 
     # ── interrupts ───────────────────────────────────────────────────────────
 
     def on_sigint(self, signum, frame):
-        if not self.interruptible:
-            return
-        if self.chan.main_sending:
+        if self.chan.main_sending or not self.interruptible:
             self.held_interrupt = True
             return
         raise KeyboardInterrupt
 
     def raise_held_interrupt(self):
-        """Raise a SIGINT held back during a write, once the write is done."""
+        """Raise a held SIGINT, once no write is in progress and user code runs."""
         if self.chan.main_sending:
             return  # a signal handler's print inside another write, which raises it
         if self.held_interrupt and self.interruptible and threading.current_thread() is threading.main_thread():
@@ -420,11 +440,14 @@ class Kernel:
             raise KeyboardInterrupt
 
     @contextlib.contextmanager
-    def user_code(self):
-        """Mark a stretch of user code as interruptible."""
-        self.held_interrupt = False
-        self.interruptible = True
+    def user_code(self, first=False):
+        """Mark a stretch of user code as interruptible. A SIGINT held since the
+        run's last stretch is raised here. One held before its `first` is dropped."""
         try:
+            self.interruptible = True
+            if first:
+                self.held_interrupt = False  # after the line above, so no SIGINT is held in between
+            self.raise_held_interrupt()
             yield
         finally:
             self.interruptible = False
@@ -432,6 +455,7 @@ class Kernel:
     def serve(self):
         self.reads.install()
         signal.signal(signal.SIGINT, self.on_sigint)
+        self.chan.send({"type": "ready"})
         for line in self.chan.rx:
             if not line.strip():
                 continue
@@ -494,7 +518,9 @@ class Kernel:
         status = "ok"
         try:
             try:
-                with self.user_code():
+                with self.user_code(first=True):
+                    self.chan.send({"type": "started", "exec_id": exec_id})
+                    self.raise_held_interrupt()  # the server may answer before the send is over
                     value = self.run(code)
                 if value is not None:
                     with self.user_code():  # reprs are user code too
@@ -526,10 +552,12 @@ class Kernel:
 
     def run(self, code):
         """Run a cell in the shared namespace. Returns the last expression's value, else None."""
-        self.cells += 1
-        filename = f"{CELL_PREFIX}{self.cells}>"
-        # Register the source so tracebacks can show the failing line.
-        linecache.cache[filename] = (len(code), None, code.splitlines(True), filename)
+        self.runs += 1
+        filename = f"{RUN_PREFIX}{self.runs}>"
+        # Register the source so tracebacks can show the failing line. Split it as linecache
+        # splits a file: str.splitlines also splits at characters that don't end a line in Python.
+        ended = code if code.endswith(("\n", "\r")) else code + "\n"
+        linecache.cache[filename] = (len(code), None, io.StringIO(ended, newline=None).readlines(), filename)
         tree = ast.parse(code, filename, "exec")
         last = None
         if tree.body and isinstance(tree.body[-1], ast.Expr):
@@ -856,7 +884,7 @@ def cell_traceback(exc):
     kernel itself: the runner above the cell, and wrappers such as the
     tracked `open` that sit between user and library frames."""
     tb = exc.__traceback__
-    while tb is not None and not tb.tb_frame.f_code.co_filename.startswith(CELL_PREFIX):
+    while tb is not None and not tb.tb_frame.f_code.co_filename.startswith(RUN_PREFIX):
         tb = tb.tb_next
     if tb is None:  # raised before the cell ran, e.g. a SyntaxError
         return traceback.format_exception_only(type(exc), exc)
@@ -886,6 +914,16 @@ def flush_streams():
             pass
 
 
+def use_project_path():
+    """Let cells import from the starting directory instead of this file's folder."""
+    if getattr(sys.flags, "safe_path", False):  # new in Python 3.11
+        return  # Python added no folder for this file, so there is none to replace
+    for name in LATE_MODULES:
+        with contextlib.suppress(ModuleNotFoundError):  # some Python versions lack _colorize
+            importlib.import_module(name)
+    sys.path[0] = os.getcwd()
+
+
 def main():
     # Figures render off-screen and are sent at the end of each run.
     os.environ["MPLBACKEND"] = "Agg"
@@ -893,6 +931,7 @@ def main():
     with open(os.devnull) as null:
         os.dup2(null.fileno(), 0)
     blob_dir = os.path.abspath(os.environ.get("NB_BLOB_DIR") or os.path.join(".nb", "blobs"))
+    use_project_path()
     Kernel(Channel(), BlobStore(blob_dir)).serve()
 
 

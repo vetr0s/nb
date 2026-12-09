@@ -12,11 +12,30 @@
 //
 // Runs go one at a time, in the order requested; the code is taken when the
 // run is requested. Each run is recorded in SQLite. Interrupt stops the running
-// cell and drops the queue. Restart and a kernel crash also end the running
-// cell (as interrupted / error) so every runStarted gets its runFinished;
-// runs requested during a restart wait for the new kernel (#65). A restart that
-// fails leaves the kernel `dead` and drops them. A run whose start can't be
-// recorded doesn't run: the queue is dropped and the kernel stays `idle`.
+// cell and drops the queue. Cancel does that too, but spares the runs of other
+// clients. The kernel gets a run's code once it is `ready`, so a run interrupted
+// before that ends here and its code never runs. An interrupt between that and
+// the run's `started` is held on the run, and is gone with it. Restart and a
+// kernel crash also end the running cell (as interrupted / error) so every
+// runStarted gets its runFinished; runs requested during a restart wait for the
+// new kernel (#65). A restart that fails leaves the kernel `dead` and drops them.
+// A run whose start can't be recorded doesn't run: the queue is dropped and the
+// kernel stays `idle`. If an output or the end of a run can't be recorded,
+// clients still get it, with one notice per run in the kernel's message and again
+// in `runFinished`, so the end is recorded before that is sent. The queue goes on.
+// `closeStale` later ends a run whose end is missing in SQLite.
+// If `.nb/nb.db` is deleted or replaced, the session refuses runs, and joins that
+// need outputs, until the server restarts. It never opens the new file: run numbers
+// would start over there, and earlier runs could show the outputs of others. A run
+// during which that happens goes on and keeps its status, and its notice says so. The
+// file is also checked at the run's end, as SQLite can go on writing to a deleted one.
+// While the session's `nb.db-wal` or `nb.db-shm` is still where SQLite would look for it,
+// no other notebook of the project can be opened.
+// A session that lost only its `nb.db-wal` or `nb.db-shm` refuses the same runs and joins,
+// as its connection can't get them back. Its writes may still reach `nb.db`, so the notice
+// of a run during which that happens says that it may not have been recorded.
+// Whatever drops a queued run, the client that asked for it is told, so `nb run`
+// never waits for a run that won't come.
 //
 // Idle shutdown: a kernel that has run nothing for the project's idle timeout
 // is `stopped`. Outputs stay, and the next run or restart starts a new kernel.
@@ -26,8 +45,10 @@
 // (so cells keep their ids and outputs), broadcasts a snapshot, re-runs only
 // the changed code cells (edited or added), and marks the code cells below the
 // first change as `order` without running them (core rule 6); a changed cell
-// that can't run (dead or stopped kernel) shows as `stale`. If the file is
-// deleted, the session keeps its document; the next save writes it back.
+// that can't run (dead or stopped kernel) shows as `stale`. So does one changed
+// while only headless clients or none are connected: nobody would see or stop
+// its re-run, and `nb run` would wait for it, then run the cell again. If the file
+// is deleted, the session keeps its document; the next save writes it back.
 //
 // Saving: every client edit is written to the followed file at once, and edits
 // made during a save go into the next one. `disk` holds the cells as the file
@@ -46,7 +67,7 @@
 // broadcast. A joining client gets, after the replay, a `freshness` message
 // listing the non-fresh cells.
 import { createHash } from "node:crypto";
-import type { Database } from "bun:sqlite";
+import { SQLiteError, type Database } from "bun:sqlite";
 import { matchCells, parse, serialize, type Cell, type Eol } from "@nb/format";
 import type {
   CellId,
@@ -62,6 +83,7 @@ import type {
   ServerBroadcast,
   VarsBroadcast,
 } from "@nb/protocol";
+import { followLinks, rememberFile, withoutWaiting } from "../db/db.ts";
 import type { NotebookFile } from "./file.ts";
 import { computeFreshness } from "./freshness.ts";
 import { InputWatcher } from "./inputs.ts";
@@ -70,14 +92,19 @@ import { RunStore } from "./runs.ts";
 
 /** A connected client: the session only ever sends to it. */
 export interface SessionClient {
+  /** It runs the cells itself, so an outside save re-runs none for it. */
+  readonly headless?: boolean;
   send(message: ServerBroadcast): void;
 }
 
 /** What the session needs from a kernel; KernelProcess provides it. */
 export interface SessionKernel {
+  /** The current process sent its `ready`. False again as soon as a new one is spawned. */
+  readonly ready: boolean;
   send(request: KernelRequest): void;
   onMessage(listener: (message: KernelMessage) => void): () => void;
   onExit(listener: (code: number | null, signal: NodeJS.Signals | null, error?: string) => void): () => void;
+  /** Only for a run that sent `started`. */
   interrupt(): void;
   /** Resolves once the new process runs, or to why it could not start and what to do. */
   restart(): Promise<string | undefined>;
@@ -113,19 +140,30 @@ interface QueuedRun {
   readonly cellId: CellId;
   readonly code: string;
   readonly hash: string;
+  /** The client that asked for it. Absent for a re-run after an outside save. */
+  readonly from?: SessionClient;
 }
 
 interface StartedRun extends QueuedRun {
   readonly seq: number;
   readonly execId: string;
   readonly startedAt: number;
+  /** The kernel sent its `started`, so an interrupt reaches it. */
+  interruptible: boolean;
+  /** It was interrupted before that, so the kernel must still be told. */
+  heldInterrupt: boolean;
   /** How many outputs it has in SQLite. */
   outputs: number;
+  /** Why SQLite lacks a part of it, as the clients were told. */
+  unrecorded?: string;
   /** Absent once the kernel that held the variables is gone. */
   vars?: VarsBroadcast;
   /** Absent while it runs. */
   finished?: RunFinishedBroadcast;
 }
+
+const DELETED_FIRST = "The cell was not run, because it was deleted first. Add it back if you need it.";
+const STOP_SERVER = 'Run "nb server stop", then open the notebook again. This stops all kernels, so their variables are lost.';
 
 /**
  * A content hash for a cell: everything that changes what a run does. Kind
@@ -162,6 +200,9 @@ export class Session {
   /** Undo the kernel subscriptions. */
   private readonly unsubscribe: readonly (() => void)[];
   private readonly db: Database;
+  private readonly dbGone: () => boolean;
+  /** `nb.db-wal` and `nb.db-shm`, by how their names end. Empty if the database isn't in WAL mode. */
+  private readonly walFiles: readonly { readonly end: string; readonly gone: () => boolean }[];
   private readonly runs: RunStore;
   private readonly now: () => number;
   private eol: Eol;
@@ -197,6 +238,10 @@ export class Session {
     this.path = options.path;
     this.kernel = options.kernel;
     this.db = options.db;
+    this.dbGone = rememberFile(() => this.db.filename);
+    this.walFiles = ["-wal", "-shm"]
+      .map((end) => ({ end, gone: rememberFile(() => `${followLinks(this.db.filename)}${end}`) }))
+      .filter(({ gone }) => !gone()); // one that was never there can't be lost
     this.runs = new RunStore(options.db);
     this.now = options.now ?? Date.now;
     this.idleTimeoutMinutes = options.idleTimeoutMinutes;
@@ -227,6 +272,44 @@ export class Session {
     this.db.close();
   }
 
+  /** Throw if this session's WAL or the index of it was left next to another `nb.db`: SQLite would use it for that file. */
+  checkLeftovers(): void {
+    if (this.dbGone() && this.walFiles.some(({ gone }) => !gone())) throw new Error(`The notebook was not opened, because ${this.dbGoneAdvice(this.path)}`);
+  }
+
+  /** What happened to `.nb/nb.db` and what helps. */
+  private dbGoneAdvice(notebook = "the notebook"): string {
+    const shown = this.shownDb();
+    return (
+      `.nb/nb.db was deleted or replaced while ${notebook} was open. ${STOP_SERVER} ` +
+      `If another nb.db was put in its place, delete ${shown}-wal and ${shown}-shm after the stop and before you open any notebook of the project, unless they came with the new file. Old ones would overwrite its data.`
+    );
+  }
+
+  /** Why this session can't use its database any more, and what helps. `err` is what a failed read or write threw. */
+  private dbLost(err?: unknown): string | undefined {
+    if (this.dbGone()) return this.dbGoneAdvice();
+    const shown = this.shownDb();
+    const advice = `${STOP_SERVER} Recent runs may be missing from the database.`;
+    const lost = this.walFiles.find(({ gone }) => gone());
+    if (lost !== undefined) return `${shown}${lost.end} was deleted or replaced while the notebook was open. ${advice}`;
+    // Apple's SQLite never uses a file again that was moved or got a hard link, even if that is undone.
+    if (err instanceof SQLiteError && err.code === "SQLITE_IOERR_VNODE") {
+      return `${shown}, ${shown}-wal or ${shown}-shm was moved, deleted or hard-linked while the notebook was open, and undoing that doesn't help. ${advice}`;
+    }
+    return undefined;
+  }
+
+  /** How messages name the database. If `.nb/nb.db` is a link, the files next to it are where it leads. */
+  private shownDb(): string {
+    try {
+      const file = followLinks(this.db.filename);
+      return file === this.db.filename ? ".nb/nb.db" : file;
+    } catch {
+      return ".nb/nb.db"; // nb can't look where it leads, and a message must not fail for that
+    }
+  }
+
   /** The notebook as it should be saved. */
   text(): string {
     return serialize({ cells: this.cells.map((c) => c.cell), eol: this.eol });
@@ -237,6 +320,11 @@ export class Session {
     this.unfollow();
     this.file = file;
     file.watch((text) => this.reload(text));
+  }
+
+  /** Apply an outside change to the file now, instead of when the watcher notices it. */
+  async checkFile(): Promise<void> {
+    await this.file?.check();
   }
 
   unfollow(): void {
@@ -312,7 +400,7 @@ export class Session {
         next.delete(mine.id);
         this.runOf.delete(mine.id);
         this.readsOf.delete(mine.id);
-        this.removeQueued((run) => run.cellId === mine.id);
+        this.dropQueued(DELETED_FIRST, (run) => run.cellId === mine.id);
         continue;
       }
       const cell = parsed.cells[match.newIndex];
@@ -354,13 +442,14 @@ export class Session {
       if (from !== -1) for (const cell of this.cells.slice(from)) cell.orderedAt = this.clock;
     }
     // A queued run of a changed cell holds code that is no longer in the file.
-    this.removeQueued((run) => changed.has(run.cellId));
+    this.dropQueued("The cell was not run, because it changed in the file first. Run the cell again.", (run) => changed.has(run.cellId));
     this.broadcast({ type: "snapshot", path: this.path, cells: this.cells.map(view) });
     for (const message of conflicts) this.broadcast(message);
     void this.save(); // the clients' side of the merge
 
     this.updateFreshness(); // changed cells go stale, cells below go order
-    const rerun = this.cells.filter((c) => changed.has(c.id) && c.cell.kind === "code");
+    const followed = [...this.clients].some((client) => !client.headless);
+    const rerun = this.cells.filter((c) => followed && changed.has(c.id) && c.cell.kind === "code");
     // In a new kernel they would miss the variables of the cells above, and replace good outputs with errors.
     if (rerun.length > 0 && this.kernelState !== "dead" && this.kernelState !== "stopped") {
       for (const { id, cell } of rerun) this.queue.push({ cellId: id, code: cell.source, hash: cellHash(cell) });
@@ -392,11 +481,15 @@ export class Session {
     for (const { id: cellId, cell } of this.cells) {
       const run = this.runOf.get(cellId);
       if (run === undefined || cell.kind !== "code") continue;
+      const lost = this.dbLost();
+      if (lost !== undefined) throw new Error(`The notebook's outputs could not be read, because ${lost}`);
       const { seq, vars, finished } = run;
       messages.push({ type: "runStarted", cellId, seq });
       try {
         for (const output of this.runs.outputs(seq)) messages.push({ type: "output", cellId, seq, output });
       } catch (err) {
+        const lost = this.dbLost(err);
+        if (lost !== undefined) throw new Error(`The notebook's outputs could not be read, because ${lost}`);
         throw new Error(`The notebook's outputs could not be read from .nb/nb.db: ${sentence(err as Error)} Fix this, then open the notebook again.`);
       }
       if (vars !== undefined) messages.push(vars);
@@ -450,7 +543,7 @@ export class Session {
         const wasCode = this.cells[index]?.cell.kind === "code"; // markdown holds no state
         this.cells = this.cells.filter((c) => c.id !== op.cellId);
         if (wasCode) for (const cell of this.cells.slice(index)) cell.orderedAt = this.clock;
-        this.removeQueued((run) => run.cellId === op.cellId);
+        this.dropQueued(DELETED_FIRST, (run) => run.cellId === op.cellId);
         this.runOf.delete(op.cellId);
         this.readsOf.delete(op.cellId);
         this.broadcast({ type: "cellDeleted", cellId: op.cellId });
@@ -460,14 +553,20 @@ export class Session {
         for (const cellId of op.cellIds) {
           const target = this.find(cellId);
           if (target === undefined) continue;
-          this.queue.push({ cellId, code: target.cell.source, hash: cellHash(target.cell) });
+          this.queue.push({ cellId, code: target.cell.source, hash: cellHash(target.cell), from });
         }
         this.pump();
         return;
       }
       case "interrupt": {
-        this.queue.length = 0;
-        if (this.active !== null) this.kernel.interrupt();
+        this.dropQueued("The cell was not run, because the notebook was interrupted first. Run the cell again.");
+        if (this.active !== null) this.interrupt(this.active);
+        return;
+      }
+      case "cancel": {
+        const ends = (run: QueuedRun): boolean => run.from === from || run.from === undefined;
+        this.dropQueued("The cell was not run, because it was cancelled first. Run the cell again if you need it.", ends);
+        if (this.active !== null && ends(this.active)) this.interrupt(this.active);
         return;
       }
       case "restart": {
@@ -492,7 +591,7 @@ export class Session {
         if (op.after === op.cellId) return "A cell can't be moved after itself. Pick another cell, or null for the top.";
         return op.after !== null && this.find(op.after) === undefined ? missing(op.after) : null;
       case "run": {
-        if (this.kernelState === "dead") return "The kernel isn't running. Restart it, then run the cell again.";
+        if (this.kernelState === "dead") return this.kernelMessage ?? "The kernel isn't running. Restart the kernel to run cells again.";
         for (const id of op.cellIds) {
           const target = this.find(id);
           if (target === undefined) return missing(id);
@@ -501,6 +600,7 @@ export class Session {
         return null;
       }
       case "interrupt":
+      case "cancel":
       case "restart":
         return null;
     }
@@ -515,9 +615,14 @@ export class Session {
       if (this.queue.length > 0) void this.restart();
       return;
     }
-    const next = this.queue.shift();
+    const next = this.queue[0];
     if (next === undefined) {
       this.setKernelState("idle");
+      return;
+    }
+    const lost = this.dbLost();
+    if (lost !== undefined) {
+      this.refuseQueue(`The cell was not run, because ${lost}`);
       return;
     }
     const startedAt = this.now();
@@ -525,27 +630,53 @@ export class Session {
     try {
       seq = this.runs.start(this.path, next.hash, startedAt);
     } catch (err) {
-      this.queue.length = 0;
-      this.kernelMessage = `The cell was not run, because its run could not be recorded: ${sentence(err as Error)} Fix this, then run the cell again.`;
-      this.kernelState = "idle";
-      this.resetIdleTimer();
-      this.broadcast(this.kernelBroadcast()); // not setKernelState: an idle kernel has a new message too
+      const why = this.dbLost(err) ?? `its run could not be recorded: ${sentence(err as Error)} Fix this, then run the cell again.`;
+      this.refuseQueue(`The cell was not run, because ${why}`);
       return;
     }
+    this.queue.shift();
     this.clock = seq;
-    this.active = { ...next, seq, execId: `run-${seq}`, startedAt, outputs: 0 };
+    this.active = { ...next, seq, execId: `run-${seq}`, startedAt, interruptible: false, heldInterrupt: false, outputs: 0 };
     this.kernelMessage = undefined; // a restart or crash notice is old news once a run starts
     this.setKernelState("busy");
     this.runOf.set(next.cellId, this.active);
-    this.broadcast({ type: "runStarted", cellId: next.cellId, seq });
+    for (const client of this.clients) {
+      client.send({ type: "runStarted", cellId: next.cellId, seq, ...(client === next.from ? { yours: true } : {}) });
+    }
     this.updateFreshness();
-    this.kernel.send({ type: "execute", exec_id: this.active.execId, code: next.code });
+    if (this.kernel.ready) this.execute(this.active); // else its `ready` does
+  }
+
+  /** Drop the queue because no run can be recorded, and leave the kernel idle. */
+  private refuseQueue(message: string): void {
+    this.kernelMessage = message;
+    this.dropQueued(message);
+    this.kernelState = "idle";
+    this.resetIdleTimer();
+    this.broadcast(this.kernelBroadcast()); // not setKernelState: an idle kernel has a new message too
+  }
+
+  private execute(run: StartedRun): void {
+    this.kernel.send({ type: "execute", exec_id: run.execId, code: run.code });
+  }
+
+  /** Interrupt the active run: here if the kernel doesn't have its code yet, else once its code can take it. */
+  private interrupt(run: StartedRun): void {
+    if (!this.kernel.ready) this.end(run, "interrupted", []);
+    else if (run.interruptible) this.kernel.interrupt();
+    else run.heldInterrupt = true;
   }
 
   private onKernelMessage(message: KernelMessage): void {
     const run = this.active;
-    if (run === null || !("exec_id" in message) || message.exec_id !== run.execId) return;
+    if (run === null) return;
+    if (message.type === "ready") this.execute(run);
+    if (!("exec_id" in message) || message.exec_id !== run.execId) return;
     switch (message.type) {
+      case "started":
+        run.interruptible = true;
+        if (run.heldInterrupt) this.kernel.interrupt();
+        return;
       case "stream":
         this.output(run, { kind: "stream", name: message.name, text: message.text });
         return;
@@ -561,20 +692,63 @@ export class Session {
         this.broadcast(run.vars);
         return;
       case "done":
-        this.finish(run, message.status, message.reads);
+        this.end(run, message.status, message.reads);
         return;
     }
   }
 
+  /** End the active run and start the next one. */
+  private end(run: StartedRun, status: RunStatus, reads: readonly string[]): void {
+    this.finish(run, status, reads);
+    this.pump();
+  }
+
   private output(run: StartedRun, output: Output): void {
-    this.runs.addOutput(run.seq, run.outputs, output);
-    run.outputs += 1;
+    this.record(run, () => {
+      this.runs.addOutput(run.seq, run.outputs, output);
+      run.outputs += 1;
+    });
     this.broadcast({ type: "output", cellId: run.cellId, seq: run.seq, output });
   }
 
+  /** Write part of a run to SQLite. The run goes on if that fails, and the clients are told once. */
+  private record(run: StartedRun, write: () => void): void {
+    try {
+      // Waiting for a locked database blocks every notebook, so after one failed write a run no longer waits.
+      if (run.unrecorded === undefined) write();
+      else withoutWaiting(this.db, write);
+    } catch (err) {
+      if (run.unrecorded !== undefined || this.noteLoss(run, err)) return;
+      const why = sentence(err as Error);
+      if (this.restarting) this.setUnrecorded(run, `The end of the stopped cell's run could not be recorded: ${why} Fix this before you run cells.`);
+      else this.setUnrecorded(run, `The cell's run was not fully recorded: ${why} Fix this, then run the cell again to record it.`);
+    }
+  }
+
+  /** If the database was lost during a run, keep that as why SQLite lacks the run. Returns whether it was. */
+  private noteLoss(run: StartedRun, err?: unknown): boolean {
+    const lost = this.dbLost(err);
+    if (lost === undefined) return false;
+    const recorded = this.dbGone() ? "was not" : "may not have been"; // writes can reach an `nb.db` that is still there
+    this.setUnrecorded(run, `The cell's run ${recorded} recorded, because ${lost}`);
+    return true;
+  }
+
+  /** Keep why SQLite lacks a part of a run. A run's second notice only reaches clients with its end. */
+  private setUnrecorded(run: StartedRun, message: string): void {
+    const first = run.unrecorded === undefined;
+    run.unrecorded = message;
+    if (this.restarting) return; // the message at the end of the restart includes it
+    this.kernelMessage = message;
+    if (first) this.broadcast(this.kernelBroadcast());
+  }
+
+  /** Record the end of a run, then tell the clients. A replay of `finished` leaves `unrecorded` out. */
   private reportFinished(run: StartedRun, status: RunStatus, reads: readonly string[]): void {
+    this.record(run, () => this.runs.finish(run.seq, status, this.now() - run.startedAt));
+    this.noteLoss(run); // SQLite can go on writing to a deleted file
     run.finished = { type: "runFinished", cellId: run.cellId, seq: run.seq, status, reads };
-    this.broadcast(run.finished);
+    this.broadcast(run.unrecorded === undefined ? run.finished : { ...run.finished, unrecorded: run.unrecorded });
   }
 
   private finish(run: StartedRun, status: RunStatus, reads: readonly string[]): void {
@@ -586,40 +760,35 @@ export class Session {
     if (cell?.inputsChangedAt !== undefined && cell.inputsChangedAt < run.seq) delete cell.inputsChangedAt;
     this.inputs.set(new Set([...this.readsOf.values()].flat()));
     this.reportFinished(run, status, reads);
-    this.runs.finish(run.seq, status, this.now() - run.startedAt); // last, as it can throw and the run is over anyway
-    this.pump();
   }
 
   private async restart(): Promise<void> {
     if (this.restarting) return;
     this.restarting = true;
-    if (this.kernelState !== "stopped") this.queue.length = 0; // a stopped kernel's queue is what starts it
+    // A stopped kernel's queue is what starts it.
+    if (this.kernelState !== "stopped") this.dropQueued("The cell was not run, because the kernel was restarted first. Run the cell again.");
     this.dropVars();
     this.setKernelState("starting");
-    let unrecorded = "";
-    try {
-      if (this.active !== null) this.finish(this.active, "interrupted", []); // its done will never come
-    } catch (err) {
-      // The kernel must still be replaced. `closeStale` ends the run in the database later.
-      unrecorded = ` The end of the stopped cell's run could not be recorded: ${sentence(err as Error)} Fix this before you run cells.`;
-    }
+    const run = this.active;
+    if (run !== null) this.finish(run, "interrupted", []); // its done will never come
     const failure = await this.kernel
       .restart()
       .catch((err: Error) => `The kernel restart failed: ${sentence(err)} Fix this, then restart the kernel.`);
     this.restarting = false;
     if (failure !== undefined) {
-      this.queue.length = 0;
-      this.kernelMessage = failure + unrecorded;
+      this.kernelMessage = withUnrecorded(failure, run);
+      this.dropQueued(this.kernelMessage);
       this.setKernelState("dead");
       return;
     }
-    this.kernelMessage = `The kernel was restarted, so variables and imports from earlier runs are gone.${unrecorded}`;
+    this.kernelMessage = withUnrecorded("The kernel was restarted, so variables and imports from earlier runs are gone.", run);
     this.setKernelState("idle"); // tells clients the state was lost
     this.pump(); // runs requested during the restart
   }
 
   private onKernelExit(code: number | null, signal: NodeJS.Signals | null, error?: string): void {
-    this.queue.length = 0;
+    const died = error ?? "The kernel stopped unexpectedly, so in-memory state was lost. Restart the kernel to run cells again.";
+    this.dropQueued(died);
     this.dropVars();
     const run = this.active;
     if (run !== null) {
@@ -629,12 +798,10 @@ export class Session {
         evalue: error ?? `The kernel stopped (${signal ?? `exit code ${code}`}) while this cell ran.`,
         traceback: [],
       });
-      this.runs.finish(run.seq, "error", this.now() - run.startedAt);
       this.active = null;
       this.reportFinished(run, "error", []);
     }
-    this.kernelMessage =
-      error ?? "The kernel stopped unexpectedly, so in-memory state was lost. Restart the kernel to run cells again.";
+    this.kernelMessage = withUnrecorded(died, run);
     this.setKernelState("dead");
   }
 
@@ -715,9 +882,15 @@ export class Session {
     for (const client of this.clients) client.send(message);
   }
 
-  private removeQueued(drop: (run: QueuedRun) => boolean): void {
+  /** Take runs off the queue, all unless `drop` picks some, and tell the clients that asked for them why. */
+  private dropQueued(message: string, drop: (run: QueuedRun) => boolean = () => true): void {
+    const dropped = this.queue.filter(drop);
     const kept = this.queue.filter((run) => !drop(run));
     this.queue.splice(0, this.queue.length, ...kept);
+    for (const [from, runs] of Map.groupBy(dropped, (run) => run.from)) {
+      if (from === undefined || !this.clients.has(from)) continue;
+      from.send({ type: "rejected", op: { type: "run", cellIds: runs.map((run) => run.cellId) }, message });
+    }
   }
 
   private find(id: CellId): DocCell | undefined {
@@ -736,6 +909,11 @@ export class Session {
 
 function sentence(error: Error): string {
   return error.message.replace(/\.?$/, ".");
+}
+
+/** Why the kernel stopped, and what SQLite lacks of the run that this ended. */
+function withUnrecorded(message: string, run: StartedRun | null): string {
+  return run?.unrecorded === undefined ? message : `${message} ${run.unrecorded}`;
 }
 
 function view({ id, cell }: DocCell): CellView {

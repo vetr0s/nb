@@ -2,8 +2,9 @@
 // pins. WAL mode so readers never block the writer. The schema only changes
 // through numbered migrations; the applied version is SQLite's `user_version`.
 import { Database } from "bun:sqlite";
-import { mkdirSync } from "node:fs";
-import { dirname, join } from "node:path";
+import { mkdirSync, readlinkSync, realpathSync, statSync } from "node:fs";
+import { basename, dirname, isAbsolute, join } from "node:path";
+import { isMissing } from "../blobs/store.ts";
 import { MIGRATIONS } from "./migrations/index.ts";
 
 /** One schema step. `version` is its number (1, 2, 3...); `sql` may hold several statements. */
@@ -12,6 +13,8 @@ export interface Migration {
   readonly name: string;
   readonly sql: string;
 }
+
+const BUSY_TIMEOUT = "PRAGMA busy_timeout = 5000";
 
 /** Path of a project's database. */
 export function dbPath(projectDir: string): string {
@@ -23,12 +26,13 @@ export function dbPath(projectDir: string): string {
  * in tests. Throws if the file was written by a newer nb.
  */
 export function openDb(path: string, migrations: readonly Migration[] = MIGRATIONS): Database {
-  if (path !== ":memory:") mkdirSync(dirname(path), { recursive: true });
+  // Outputs of a private notebook are stored here. A folder that exists keeps its mode.
+  if (path !== ":memory:") mkdirSync(dirname(path), { recursive: true, mode: 0o700 });
   const db = new Database(path, { create: true, strict: true });
   try {
     // The busy timeout comes first: switching a new file to WAL takes a lock,
     // and a second process opening it at the same moment must wait, not fail.
-    db.exec("PRAGMA busy_timeout = 5000");
+    db.exec(BUSY_TIMEOUT);
     enableWal(db);
     migrate(db, migrations);
     db.exec("PRAGMA foreign_keys = ON");
@@ -37,6 +41,70 @@ export function openDb(path: string, migrations: readonly Migration[] = MIGRATIO
     throw err;
   }
   return db;
+}
+
+/**
+ * The file that SQLite opens for `path`: where its links lead, even if nothing is there. SQLite keeps
+ * the WAL next to that file, not next to a link. Throws if nb can't look there.
+ */
+export function followLinks(path: string): string {
+  try {
+    const target = readlinkSync(path);
+    const next = isAbsolute(target) ? target : `${dirname(path)}/${target}`;
+    return followLinks(inRealFolder(next));
+  } catch (err) {
+    if (isMissing(err) || (err as NodeJS.ErrnoException).code === "EINVAL") return path; // not a link, or one into a missing folder
+    throw err;
+  }
+}
+
+/** The path of a file with the links and ".." in its folder resolved, if nb may do that. */
+function inRealFolder(file: string): string {
+  try {
+    // `join` and the plain realpathSync drop a folder before "..", even if it is a link to another place.
+    return join(realpathSync.native(dirname(file)), basename(file));
+  } catch (err) {
+    if (isMissing(err)) throw err;
+    return file; // on macOS this needs a folder that nb can list, but SQLite doesn't
+  }
+}
+
+/**
+ * Remember a file that SQLite has just opened. The function returned tells whether it isn't at `locate()` now:
+ * deleted, replaced or never there. SQLite may not notice, as it can go on writing to a deleted file.
+ */
+export function rememberFile(locate: () => string): () => boolean {
+  if (locate() === ":memory:") return () => false;
+  const opened = fileId(locate());
+  return () => {
+    try {
+      const now = fileId(locate());
+      return now === undefined || now !== opened;
+    } catch {
+      return false; // a folder nb can't look into doesn't stop the open connection
+    }
+  };
+}
+
+/** Which file is at a path, by device and inode. Undefined if there is none. */
+function fileId(path: string): string | undefined {
+  try {
+    const { dev, ino } = statSync(path, { bigint: true });
+    return `${dev}:${ino}`;
+  } catch (err) {
+    if (isMissing(err)) return undefined;
+    throw err;
+  }
+}
+
+/** Do `write`, which fails at once if another program has locked the database. */
+export function withoutWaiting(db: Database, write: () => void): void {
+  db.exec("PRAGMA busy_timeout = 0");
+  try {
+    write();
+  } finally {
+    db.exec(BUSY_TIMEOUT);
+  }
 }
 
 /**

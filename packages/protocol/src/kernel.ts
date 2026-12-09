@@ -56,6 +56,20 @@ export type KernelRequest = ExecuteRequest | CompleteRequest | InspectRequest | 
 
 // ── kernel → server ──────────────────────────────────────────────────────────
 
+/**
+ * The first message of every process: it takes requests, and a SIGINT no longer ends it.
+ * The server sends no code before this, so a run interrupted earlier never starts.
+ */
+export interface ReadyMessage {
+  readonly type: "ready";
+}
+
+/** The run's code is about to start, and from now on a SIGINT interrupts it. Between `ready` and this one it is ignored. */
+export interface StartedMessage {
+  readonly type: "started";
+  readonly exec_id: ExecId;
+}
+
 /** Printed text, in order. One message can join many writes, and can end in the middle of a line. */
 export interface StreamMessage {
   readonly type: "stream";
@@ -140,6 +154,8 @@ export interface InspectReply {
 }
 
 export type KernelMessage =
+  | ReadyMessage
+  | StartedMessage
   | StreamMessage
   | DisplayMessage
   | ResultMessage

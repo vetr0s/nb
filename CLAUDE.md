@@ -121,9 +121,11 @@ before adding one. Entries are from 2026-12-06 unless dated.
 
 - **Stack:** Bun + TS server and CLI, Preact web, stdlib Python kernel: small, one
   language for app code. One root `tsconfig.json`. Vite 8 needs no Preact preset.
-- **Environments:** uv, else `python -m venv` + pip. Opening a project only creates a
-  missing `.venv`: it installs no dependencies, and never touches an existing `.venv`.
-  A missing module gets only an offer (`Output.install`): `nb-add` builds the one installer.
+- **Environments:** uv, else `python -m venv` + pip. Opening a project creates a missing
+  `.venv` with its `[project] dependencies`, so a fresh clone runs. If that fails, the `.venv`
+  is removed and the next open retries. Not `uv sync`, which writes a `uv.lock`. An existing
+  `.venv` is never touched: a missing module gets only an offer (`Output.install`) for `nb add`.
+  One that holds `nb-unfinished.txt` is nb's own, cut short by a crash: it is made again.
 - **Format:** `.nb.py` is valid Python with metadata only on the marker line: readable,
   diffable, works in any editor. A marker is `# %%` at column 0 followed by whitespace
   or end of line. `pin`/`name` need a value, `hide`/`skip` take none. A bad marker still
@@ -134,14 +136,55 @@ before adding one. Entries are from 2026-12-06 unless dated.
   clients. Clients anchor positions to cell ids, so concurrent edits don't shift them.
 - Every kernel request gets an answer: `execute` ends with `done`, a failed
   `complete`/`inspect` sends an empty reply, an unreadable line gets a `ProtocolError`
-  with `exec_id: null` (#15).
+  with `exec_id: null` (#15). So does every cell a client asks to run: a `runStarted` marked
+  `yours`, or a `rejected` if it was dropped, so `nb run` can't wait forever.
+- A new kernel process gets no code before its `ready`, as SIGINT would kill it until then
+  (2026-12-07). The session ends a run interrupted earlier, so its code never runs. Once it has the
+  code, the kernel ignores SIGINT until the run's `started`, so the session holds an interrupt until
+  then. One that comes in this short gap races the code: a cell's first statements can still run.
+- Changed cells re-run after an outside save only while a client that isn't `headless` is
+  connected (2026-12-07). With none, nobody sees or can stop the re-run, and `nb run` would
+  wait for it and run the cell twice. On ctrl-c, SIGTERM, SIGHUP or a closed pipe, `nb run` sends
+  `cancel`, not `interrupt`: it ends its own runs and such re-runs, never another client's. Under
+  `nohup` it leaves SIGHUP ignored, which it can only see through `bun:ffi`. The server doesn't
+  end the runs of a client that leaves, as reloading a tab would then kill its long run.
 - **Storage:** SQLite (`.nb/nb.db`) for runs, outputs, lineage, file history and pins;
   blobs are files named by content hash. Tables are STRICT and output data is relational,
   never JSON (#37). Migrations are TS modules, so they bundle into the CLI. Each runs in
   one transaction with its `user_version` bump and ends with `foreign_key_check`.
+  A new `.nb` gets mode 0700, as it holds the outputs of private notebooks (2026-12-07). One
+  that exists keeps its mode, as its owner may have opened it on purpose.
+  If `nb.db` is deleted or replaced, open notebooks refuse runs until the server restarts
+  (2026-12-07). Reopening it in a live session would start run numbers over, so earlier runs could
+  show the outputs of others. A client can still join to edit if there are no outputs to read. The
+  file is checked by device and inode before each run, when a write fails, and at each run's end, as
+  SQLite can go on writing to a deleted file. A run during which it goes ends as usual, with a notice
+  that it was not recorded. If the run already had another notice, this one replaces it at the end only.
+  SQLite would apply a leftover `nb.db-wal` to a file put in its place, so the message says when to
+  delete it and `nb.db-shm`. nb never does: they may belong to a session on the new file, and on
+  macOS they also stay after a normal close. For the same reason, no other notebook of the project
+  opens while an open one's `nb.db` is gone and its `nb.db-wal` or `nb.db-shm`, also known by inode, is
+  still there. Through an old `nb.db-shm`, the index of the WAL, SQLite can miss runs in a new WAL.
+  If both are gone or replaced too, neither can do harm, so the open is allowed.
+  If only `nb.db-wal` or `nb.db-shm` is lost, the session refuses runs in the same way, as its
+  connection can't get the file back. Its writes may still reach `nb.db`, so the notice only says that
+  the run may not have been recorded. Apple's SQLite also gives up a file that was moved away and back
+  or got a hard link, which no inode shows. Its `SQLITE_IOERR_VNODE` does, so that error gets this advice
+  too, and no other.
+  SQLite keeps the WAL of a linked `nb.db` where the link leads. Links are followed anew at each check,
+  as an old WAL can't be applied once `nb.db` leads elsewhere, and the message names the files there.
+  Where nb can't look, nothing counts as lost, as the open connection still works.
 - **Kernel:** forces Agg. Text over 256 KiB goes to a blob, as binary data does. A failed
   restart drops the runs requested during it, as a crash does (#81, #82). A database
-  error never stops a restart, so a cell that filled the disk can still be killed.
+  error never stops a restart, so a cell that filled the disk can still be killed. Nor does it
+  end a run that has started (2026-12-07): clients are told once per run, in the `kernel` message.
+  The `idle` or `dead` that the run ends in repeats it; a later run, restart, stop or crash replaces
+  it. `runFinished.unrecorded` has it too, for `nb run`, which stops reading there. A replay leaves
+  it out, as a joining client gets the `kernel` message.
+  After one failed write, a run's later ones don't wait 5 s for a lock: that blocks all notebooks.
+- Cells import from the project folder. The kernel sets that once its own modules are loaded,
+  not through PYTHONPATH, so a project's `queue.py` can't break it (2026-12-07). Under
+  PYTHONSAFEPATH `sys.path` stays as it is, as that asks Python not to add such a folder.
 - `[tool.nb] idle-timeout-minutes` is read when a notebook opens. Unset, kernels never stop,
   as a stop loses work. Only runs count as use, not edits or open tabs. An outside save
   doesn't wake a stopped kernel: its cells would fail without the variables above them.
@@ -155,6 +198,9 @@ before adding one. Entries are from 2026-12-06 unless dated.
   version stays and the client's goes in a new cell below, so no resolve step is needed
   (#89, #95). If both sides moved cells, the file's order wins. A folder sync that fails
   after the rename only warns, as the text is in the file; mounts without it don't warn.
+  A notebook deleted before a save gets the default group and mode. One deleted during the save
+  keeps its own, so a private one isn't opened to others (2026-12-07). If a save can't keep the
+  group, the new group loses what others don't have too, and setgid. Others' bits stay as they are.
 - Only `.py` files in UTF-8 open, as saving would damage others. The file is also polled
   every second: macOS drops events made just after a watch starts.
 - **Sessions:** one per notebook real path, kept until the server stops. A notebook whose
@@ -175,6 +221,14 @@ before adding one. Entries are from 2026-12-06 unless dated.
   One server per user, `bun run dev` included: a second refuses to run, even on another
   `NB_PORT`. Only `bun run dev` allows Vite's origin. The compiled CLI copies `kernel.py` to the state folder
   (#67) and ignores `.env` and `bunfig.toml`, as the server is shared by all projects.
+- `nb run` uses the live kernel, as a fresh one is `nb check`'s job, and stops at the first
+  cell that fails. If one succeeded but was not fully recorded, it prints a notice on stderr, goes on
+  and exits 0 (2026-12-07): the cell's outputs were printed and the kernel holds its variables.
+  Its own `nb: ` lines start with a newline if a cell left a line open on stdout or stderr, as both
+  can go to one terminal. So stderr alone can show a blank line there.
+  `--cell N` runs only that cell, counting code cells from 1 as the wireframes do.
+  The project is the nearest folder up with a `pyproject.toml` or `.nb/nb.db`, else the
+  notebook's. It writes no pins itself: the session will, for every client (`pins`).
 - **Loop:** it runs on the owner's Mac and merges its own PRs, gated by fresh reviewers
   and CI. The script owns git and GitHub and agents only edit files, so nothing written
   on a public repo can steer or approve a change. Follow-ups live in BACKLOG.md.

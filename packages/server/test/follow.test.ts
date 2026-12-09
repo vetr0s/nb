@@ -17,7 +17,7 @@ afterEach(async () => {
 
 const NOTEBOOK = "# %%\na = 1\n\n# %% [md]\n# Notes\n\n# %%\nb = a + 1\n\n# %%\nprint(b)\n";
 
-function setup(text = NOTEBOOK): { session: Session; client: FakeClient; dir: string } {
+function setup(text = NOTEBOOK): { session: Session; client: FakeClient; leave: () => void; dir: string } {
   const dir = mkdtempSync(join(tmpdir(), "nb-follow-"));
   const kernel = new KernelProcess({ python, cwd: dir, env: { NB_BLOB_DIR: join(dir, "blobs") } });
   cleanups.push(() => rmSync(dir, { recursive: true, force: true }));
@@ -25,9 +25,9 @@ function setup(text = NOTEBOOK): { session: Session; client: FakeClient; dir: st
   const session = new Session({ path: "demo.nb.py", text, kernel, db: openDb(":memory:") });
   cleanups.push(() => session.stopWatching());
   const client = new FakeClient();
-  session.join(client);
+  const leave = session.join(client);
   client.clear();
-  return { session, client, dir };
+  return { session, client, leave, dir };
 }
 
 function snapshotIds(client: FakeClient): string[][] {
@@ -183,6 +183,27 @@ describe("follow mode", () => {
     session.reload("# %%\nx = 2\n\n# %%\nimport os\nos._exit(1)\n");
     expect(started(client)).toEqual([]);
     expect(client.got).toContainEqual({ type: "freshness", cells: [{ cellId: "c1", state: "stale" }, { cellId: "c2", state: "order" }] });
+  });
+
+  test("with no client or only headless ones, a changed cell shows as stale and doesn't run", async () => {
+    const { session, client, leave } = setup();
+    await runFirst(session, client, ["c1"]);
+    leave();
+    session.reload(NOTEBOOK.replace("a = 1", "a = 2"));
+    const headless = new FakeClient();
+    session.join({ headless: true, send: (message) => headless.send(message) });
+    expect(headless.got[1]).toEqual({ type: "kernel", state: "idle" });
+    expect(headless.got.at(-1)).toEqual({ type: "freshness", cells: [{ cellId: "c1", state: "stale" }] });
+    headless.clear();
+    session.reload(NOTEBOOK.replace("a = 1", "a = 3"));
+    expect(headless.types()).toEqual(["snapshot"]);
+
+    session.join(client); // it follows the file again
+    client.clear();
+    const done = client.next(idle);
+    session.reload(NOTEBOOK.replace("a = 1", "a = 4"));
+    await done;
+    expect(started(client)).toEqual(["c1"]);
   });
 
   test("a client joining late gets the freshness of non-fresh cells (#78)", async () => {

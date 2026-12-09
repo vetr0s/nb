@@ -30,24 +30,30 @@ class StdlibOnly(unittest.TestCase):
 class KernelTest(unittest.TestCase):
     """Drives a real kernel process over fd 3, as the server does."""
 
+    command = [sys.executable, str(KERNEL)]
+    cwd = None
+    env = {}
+
     def setUp(self):
         blobs = tempfile.TemporaryDirectory()
         self.addCleanup(blobs.cleanup)
-        self.blob_dir = Path(blobs.name) / "blobs"
+        self.blob_dir = Path(blobs.name) / ".nb" / "blobs"
         ours, theirs = socket.socketpair()
         self.proc = subprocess.Popen(
-            [sys.executable, str(KERNEL)],
+            self.command,
             pass_fds=(3,),
             preexec_fn=lambda: os.dup2(theirs.fileno(), 3),
             stdin=subprocess.PIPE,  # never written to: a read of it blocks, as at a terminal
             stdout=subprocess.PIPE,
-            env={**os.environ, "NB_BLOB_DIR": str(self.blob_dir)},
+            cwd=self.cwd,
+            env={**os.environ, "NB_BLOB_DIR": str(self.blob_dir), **self.env},
         )
         theirs.close()
         ours.settimeout(10)
         self.chan = ours
         self.lines = ours.makefile("r", encoding="utf-8")
         self.addCleanup(self.close)
+        self.assertEqual(self.recv(), {"type": "ready"})
 
     def close(self):
         if self.proc.poll() is None:
@@ -69,9 +75,14 @@ class KernelTest(unittest.TestCase):
         self.assertTrue(line, "kernel closed the channel")
         return json.loads(line)
 
-    def execute(self, code, exec_id="e1"):
-        """Run code and return every message up to and including its `done`."""
+    def begin(self, code, exec_id="e1"):
+        """Request a run and wait for its `started`."""
         self.send({"type": "execute", "exec_id": exec_id, "code": code})
+        self.assertEqual(self.recv(), {"type": "started", "exec_id": exec_id})
+
+    def execute(self, code, exec_id="e1"):
+        """Run code and return every message after its `started`, up to and including its `done`."""
+        self.begin(code, exec_id)
         msgs = []
         while True:
             msg = self.recv()
@@ -131,6 +142,28 @@ class Execute(KernelTest):
         self.assertIn("return 1 / 0", text)  # the cell's source line is shown
         self.assertNotIn("kernel.py", text)  # the kernel's own frames are cut off
         self.assertEqual(msgs[1]["status"], "error")
+
+    def traceback(self, code):
+        return "".join(next(m for m in self.execute(code) if m["type"] == "error")["traceback"])
+
+    def test_tracebacks_count_lines_as_python_does(self):
+        for code in (
+            "s = 'a\N{LINE SEPARATOR}b'\nx = 1\n1 / 0",
+            "x = 1\n\f\n1 / 0",
+            "s = 'a\x0b\x0c\x1c\x1d\x1e\x85\N{PARAGRAPH SEPARATOR}b'\nx = 1\n1 / 0",
+            "x = 1\r\ny = 2\r\n1 / 0\r\n",
+            "x = 1\ry = 2\r1 / 0\r",
+            "x = 1\r\ny = 2\r1 / 0",
+        ):
+            with self.subTest(code=code):
+                self.assertIn(", line 3, in <module>\n    1 / 0\n", self.traceback(code))
+
+    def test_a_missing_final_newline_does_not_change_the_traceback(self):
+        without, with_newline = self.traceback("x = 1\n1 / 0"), self.traceback("x = 1\n1 / 0\n")
+        self.assertIn('"<run-1>", line 2, in <module>\n    1 / 0\n', without)
+        self.assertEqual(without.replace("<run-1>", "<run-2>"), with_newline)
+        if sys.version_info >= (3, 11):  # the first version with markers
+            self.assertIn("\n    1 / 0\n    ~~^~~\n", without)
 
     def test_state_before_the_error_is_kept(self):
         self.execute("z = 1\nraise ValueError('bad')")
@@ -212,7 +245,7 @@ class Streams(KernelTest):
         self.assertLess(max(len(m["text"]) for m in msgs if m["type"] == "stream"), 100_000)
 
     def test_an_interrupt_loses_no_output(self):
-        self.send({"type": "execute", "exec_id": "e1", "code": "i = 0\nwhile True:\n    print(i)\n    i += 1"})
+        self.begin("i = 0\nwhile True:\n    print(i)\n    i += 1")
         msgs = [self.recv()]
         self.proc.send_signal(signal.SIGINT)
         while msgs[-1]["type"] != "done":
@@ -334,16 +367,16 @@ class Streams(KernelTest):
             "end.set()")
         [(name, text)] = self.printed(msgs)
         self.assertEqual(name, "stderr")
-        self.assertTrue(text.startswith("<cell-1>:4: DeprecationWarning"), text)
+        self.assertTrue(text.startswith("<run-1>:4: DeprecationWarning"), text)
 
     def test_output_still_arrives_during_the_run_after_a_fork(self):
-        self.send({"type": "execute", "exec_id": "e1", "code": (
+        self.begin(
             "import os\n"
             "print('before')\n"
             "if os.fork() == 0: os._exit(0)\n"
             "_ = os.wait()\n"
             "print('after')\n"
-            "while True: pass")})
+            "while True: pass")
         text = ""
         while text != "before\nafter\n":
             text += self.recv()["text"]
@@ -363,7 +396,7 @@ class Streams(KernelTest):
 
     def test_a_printing_cell_ends_when_the_server_is_gone(self):
         self.execute("import os\nos.dup2(os.open(os.devnull, os.O_WRONLY), 2)")  # hide the kernel's last traceback
-        self.send({"type": "execute", "exec_id": "e2", "code": "import time\nwhile True:\n    print('tick')\n    time.sleep(0.05)"})
+        self.begin("import time\nwhile True:\n    print('tick')\n    time.sleep(0.05)", "e2")
         self.recv()
         self.lines.close()
         self.chan.close()
@@ -569,6 +602,14 @@ class RichOutput(KernelTest):
         second = self.result(code)[0]["blob"]
         self.assertEqual(first, second)
         self.assertEqual(os.listdir(self.blob_dir), [first])  # no temp files left either
+
+    def test_a_missing_nb_folder_is_created_for_its_owner_only(self):
+        nb = self.blob_dir.parent
+        nb.parent.chmod(0o755)
+        self.assertFalse(nb.exists())
+        self.execute("import os\nos.umask(0o022)")  # a stricter one would hide the problem
+        self.result(f"class P:\n    def _repr_png_(self): return {PNG!r}\nP()")
+        self.assertEqual(oct(nb.stat().st_mode & 0o777), "0o700")
 
     def test_all_reprs_richest_first(self):
         data = self.result(
@@ -886,7 +927,7 @@ class FileReads(KernelTest):
         msgs = self.execute(code, "tb")
         [error] = [m for m in msgs if m["type"] == "error"]
         self.assertEqual(error["ename"], ename)
-        self.assertTrue(any("<cell-" in line for line in error["traceback"]), error["traceback"])
+        self.assertTrue(any("<run-" in line for line in error["traceback"]), error["traceback"])
         self.assertFalse(any("kernel.py" in line for line in error["traceback"]), error["traceback"])
 
     def test_tracebacks_leave_out_the_wrappers(self):
@@ -909,10 +950,93 @@ class FileReads(KernelTest):
         self.assertEqual(self.reads("import pandas as pd\ndf = pd.read_csv('b.csv')"), [self.path("b.csv")])
 
 
+class SymlinkedPrefix(KernelTest):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.dir = Path(tmp.name).resolve()
+        (self.dir / "real").mkdir()
+        self.link = self.dir / "link"
+        self.link.symlink_to("real")
+        # Set by hand: macOS framework builds of Python resolve a symlinked venv at startup.
+        self.command = [sys.executable, "-c", (
+            f"import runpy, sys\nsys.prefix = {str(self.link)!r}\n"
+            f"runpy.run_path({str(KERNEL)!r}, run_name='__main__')")]
+        super().setUp()
+
+    def test_library_files_are_left_out_by_either_path(self):
+        library, data = self.dir / "real" / "library.txt", self.dir / "data.txt"
+        library.touch()
+        data.touch()
+        paths = [str(library), str(self.link / "library.txt"), str(data)]
+        msgs = self.execute(f"for path in {paths}: open(path).close()")
+        self.assertEqual(msgs[-1]["reads"], [str(data)])
+
+
+class ProjectImports(KernelTest):
+    """Kernels that start in a project folder, away from kernel.py."""
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.cwd = Path(tmp.name).resolve()
+        (self.cwd / "helper.py").write_text("answer = 42\ndef fail():\n    raise ValueError(answer)\n")
+
+    def start(self, **env):
+        self.env = env
+        super().setUp()
+
+    def paths(self):
+        """The kernel's sys.path, and the one Python makes for `python -c` in the same folder."""
+        kernel = self.execute("import sys\nsys.path")[0]["data"][0]["text"]
+        python = subprocess.run([sys.executable, "-c", "import sys; print(sys.path)"], cwd=self.cwd,
+                                env={**os.environ, **self.env}, capture_output=True, text=True, check=True).stdout
+        return ast.literal_eval(kernel), ast.literal_eval(python)
+
+    def test_a_cell_imports_a_module_from_the_starting_directory(self):
+        self.start()
+        msgs = self.execute("import os\nos.chdir('/')\nimport helper\nhelper.answer")
+        self.assertEqual(msgs[0].get("data"), [{"mime": "text/plain", "text": "42"}], msgs[0])
+
+    def test_the_starting_directory_replaces_the_kernels_folder(self):
+        self.start()
+        kernel, python = self.paths()
+        self.assertEqual(kernel, [str(self.cwd), *python[1:]])
+        self.assertNotIn(KERNEL.parent.resolve(), [Path(p).resolve() for p in kernel])
+
+    def test_a_safe_path_is_left_alone(self):
+        self.start(PYTHONSAFEPATH="1")
+        kernel, python = self.paths()
+        self.assertEqual(kernel, python)
+
+    def test_files_named_like_standard_modules_never_reach_the_kernel(self):
+        for name in sys.stdlib_module_names:
+            (self.cwd / f"{name}.py").write_text("open(__file__ + '.ran', 'w').close()\nraise RuntimeError(__name__)\n")
+        self.start()
+        self.assertEqual(self.execute("print('hi')")[0].get("text"), "hi\n")
+        # Python loads some modules only to format an error like one of these.
+        for code, ename, shown in (
+            ("import helper\nhelper.fail()", "ValueError", "raise ValueError(answer)"),
+            ("é = '日本'; é.größe + 1", "AttributeError", "é.größe"),
+            ("größe", "NameError", "größe"),
+            ("fro x in y: pass", "SyntaxError", "fro x in y"),
+            ("import missing_module_for_nb", "ModuleNotFoundError", "import missing_module_for_nb"),
+        ):
+            error = self.execute(code)[0]
+            self.assertEqual(error.get("ename"), ename, error)
+            self.assertIn(shown, "".join(error["traceback"]))
+        png = self.execute("class P:\n    def _repr_png_(self): return 'aGk='\nP()")[0]
+        self.assertEqual([d["mime"] for d in png["data"]], ["image/png", "text/plain"])
+        self.send({"type": "inspect", "req_id": "r1", "code": "print", "cursor": 2})
+        self.assertIn("print(", self.recv()["text"])
+        self.shutdown()
+        self.assertEqual([p.name for p in self.cwd.glob("*.ran")], [])
+
+
 class Interrupt(KernelTest):
     def start(self, code, exec_id="run"):
         """Start a run and wait until it prints its first output."""
-        self.send({"type": "execute", "exec_id": exec_id, "code": code})
+        self.begin(code, exec_id)
         msg = self.recv()
         self.assertEqual(msg["type"], "stream", msg)
         return [msg]
@@ -937,6 +1061,36 @@ class Interrupt(KernelTest):
         self.proc.send_signal(signal.SIGINT)
         self.assertEqual(self.finish(msgs)[-1]["status"], "interrupted")
 
+    def test_a_sigint_sent_on_started_always_interrupts_the_run(self):
+        for n in range(20):
+            self.begin("while True: pass", f"e{n}")
+            self.proc.send_signal(signal.SIGINT)
+            self.assertEqual([m.get("status") for m in self.finish([self.recv()])], [None, "interrupted"])
+
+    def test_a_sigint_that_lands_while_started_is_sent_interrupts_the_run(self):
+        self.execute(
+            "import os, signal\n"
+            "def write_then_sigint(fd, data, write=os.write):\n"
+            "    sent = write(fd, data)\n"
+            "    if b'\"started\"' in data: signal.raise_signal(signal.SIGINT)\n"
+            "    return sent\n"
+            "os.write = write_then_sigint")
+        msgs = self.execute("while True: pass", "e2")
+        self.assertEqual((msgs[0]["ename"], msgs[-1]["status"]), ("KeyboardInterrupt", "interrupted"))
+
+    def test_a_sigint_that_lands_while_ready_is_sent_is_ignored(self):
+        self.close()
+        self.command = [sys.executable, "-c", (
+            "import os, runpy, signal\n"
+            "def write_then_sigint(fd, data, write=os.write):\n"
+            "    sent = write(fd, data)\n"
+            "    if b'\"ready\"' in data: signal.raise_signal(signal.SIGINT)\n"
+            "    return sent\n"
+            "os.write = write_then_sigint\n"
+            f"runpy.run_path({str(KERNEL)!r}, run_name='__main__')")]
+        self.setUp()
+        self.assertEqual(self.execute("1 + 1")[-1]["status"], "ok")
+
     def test_sigint_while_idle_is_ignored(self):
         self.execute("x = 1")
         self.proc.send_signal(signal.SIGINT)
@@ -944,6 +1098,54 @@ class Interrupt(KernelTest):
         self.assertIsNone(self.proc.poll(), "the kernel must survive an idle SIGINT")
         msgs = self.execute("x", "after")
         self.assertEqual(msgs[0]["data"], [{"mime": "text/plain", "text": "1"}])
+
+    def sigint_after(self, message, figures):
+        """Run a cell that leaves fake figures open, with one SIGINT right after `message` is written.
+        Returns its messages without `vars`, then the figures drawn and those left open."""
+        self.execute(
+            "import os, signal, sys, time, types\n"
+            "class Figure:\n"
+            "    def __init__(self, number): self.number = number\n"
+            "    def savefig(self, buf, **kwargs):\n"
+            "        drawn.append(self.number)\n"
+            "        time.sleep(0.1)\n"
+            "drawn, opened, armed = [], {}, []\n"
+            "plt = types.ModuleType('matplotlib.pyplot')\n"
+            "plt.get_fignums, plt.figure, plt.close = lambda: list(opened), opened.get, opened.pop\n"
+            "sys.modules['matplotlib.pyplot'] = plt\n"
+            "def write_then_sigint(fd, data, write=os.write):\n"
+            "    sent = write(fd, data)\n"
+            "    if armed and armed[0] in data:\n"
+            "        armed.clear()\n"
+            "        signal.raise_signal(signal.SIGINT)\n"
+            "    return sent\n"
+            "os.write = write_then_sigint")
+        msgs = self.execute(
+            f"opened.update((n, Figure(n)) for n in range(1, {figures + 1}))\n"
+            f"armed.append(b'\"type\": \"{message}\"')\n"
+            "'value'", "e2")
+        after = self.execute("print(armed, drawn, list(opened))", "e3")
+        self.assertEqual(after[-1]["status"], "ok", "a SIGINT must not reach a later run")
+        armed, *state = re.findall(r"\[.*?\]", after[0]["text"])
+        self.assertEqual(armed, "[]", "the SIGINT was never raised")
+        return [m for m in msgs if m["type"] != "vars"], state
+
+    def test_a_sigint_while_the_result_is_sent_stops_the_figure_after_it(self):
+        msgs, state = self.sigint_after("result", figures=1)
+        self.assertEqual([m["type"] for m in msgs], ["result", "error", "done"])
+        self.assertEqual((msgs[1]["ename"], msgs[2]["status"]), ("KeyboardInterrupt", "interrupted"))
+        self.assertEqual(state, ["[]", "[]"])
+
+    def test_a_sigint_while_a_figure_is_sent_stops_the_next_one(self):
+        msgs, state = self.sigint_after("display", figures=2)
+        self.assertEqual([m["type"] for m in msgs], ["result", "display", "error", "done"])
+        self.assertEqual((msgs[2]["ename"], msgs[3]["status"]), ("KeyboardInterrupt", "interrupted"))
+        self.assertEqual(state, ["[1]", "[]"])
+
+    def test_a_sigint_after_the_last_user_code_of_a_run_has_no_effect(self):
+        msgs, _ = self.sigint_after("result", figures=0)
+        self.assertEqual([m["type"] for m in msgs], ["result", "done"])
+        self.assertEqual(msgs[1]["status"], "ok")
 
     def test_sigints_during_heavy_printing_never_tear_a_message(self):
         msgs = self.start("print('go')\nwhile True:\n    print('x' * 200)")

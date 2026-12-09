@@ -33,7 +33,7 @@ export class BlobStore {
     const hash = hashBytes(data);
     const target = this.path(hash);
     if (await exists(target)) return hash;
-    await mkdir(this.dir, { recursive: true });
+    await mkdir(this.dir, { recursive: true, mode: 0o700 }); // the mode of a new `.nb` too
     // Write a temp file, then rename it, so a reader never sees half a blob.
     const temp = join(this.dir, `.tmp-${hash}-${process.pid}-${crypto.randomUUID()}`);
     try {
@@ -81,7 +81,7 @@ async function exists(path: string): Promise<boolean> {
 }
 
 /** ENOTDIR: a parent of the path is a file, so nothing can be stored under it. */
-function isMissing(err: unknown): boolean {
+export function isMissing(err: unknown): boolean {
   const { code } = err as NodeJS.ErrnoException;
   return code === "ENOENT" || code === "ENOTDIR";
 }

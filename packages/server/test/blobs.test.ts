@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import { mkdtempSync, readdirSync, rmSync } from "node:fs";
+import { chmodSync, mkdtempSync, readdirSync, rmSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { BlobStore, blobDir, hashBytes, isBlobHash } from "../src/blobs/store.ts";
 
 const dirs: string[] = [];
@@ -24,6 +24,19 @@ describe("BlobStore", () => {
     const hash = await blobs.put(bytes("abc"));
     expect(hash).toBe("ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad");
     expect(readdirSync(blobs.dir)).toEqual([hash]);
+  });
+
+  test("a missing .nb is created for its owner only", async () => {
+    const blobs = store();
+    const nb = dirname(blobs.dir);
+    chmodSync(dirname(nb), 0o755);
+    const umask = process.umask(0o022); // a stricter one would hide the problem
+    try {
+      await blobs.put(bytes("private"));
+    } finally {
+      process.umask(umask);
+    }
+    expect((statSync(nb).mode & 0o777).toString(8)).toBe("700");
   });
 
   test("writes and reads back the same bytes", async () => {
@@ -91,7 +104,6 @@ describe("BlobStore", () => {
   test("has() reports a failure other than a missing file instead of hiding it", async () => {
     const blobs = store();
     const hash = await blobs.put(bytes("locked"));
-    const { chmodSync } = await import("node:fs");
     chmodSync(blobs.dir, 0o000);
     try {
       if (process.getuid?.() === 0) return; // root ignores permissions

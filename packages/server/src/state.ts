@@ -79,15 +79,18 @@ export function isAlive(pid: number): boolean {
   }
 }
 
-async function answers({ port, token, pid }: ServerInfo): Promise<boolean> {
+/** GET a path from the server. Not with fetch, which would send the token to HTTP_PROXY. */
+export function getFromServer({ port, token }: ServerInfo, path: string, options: { signal?: AbortSignal } = {}): Promise<IncomingMessage> {
+  return new Promise((resolve, reject) => {
+    get(`http://127.0.0.1:${port}${path}`, { ...options, headers: { authorization: `Bearer ${token}` } }, resolve).on("error", reject);
+  });
+}
+
+async function answers(info: ServerInfo): Promise<boolean> {
   try {
-    const options = { headers: { authorization: `Bearer ${token}` }, signal: AbortSignal.timeout(HEALTH_TIMEOUT_MS) };
-    // Not fetch: it would send the token to HTTP_PROXY.
-    const res = await new Promise<IncomingMessage>((resolve, reject) => {
-      get(`http://127.0.0.1:${port}/api/health`, options, resolve).on("error", reject);
-    });
+    const res = await getFromServer(info, "/api/health", { signal: AbortSignal.timeout(HEALTH_TIMEOUT_MS) });
     const body = (await json(res)) as { pid?: unknown } | null;
-    return res.statusCode === 200 && body?.pid === pid;
+    return res.statusCode === 200 && body?.pid === info.pid;
   } catch {
     return false;
   }

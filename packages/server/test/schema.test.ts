@@ -67,7 +67,7 @@ describe("schema v1", () => {
     db.run("INSERT INTO output_data (run, idx, pos, mime, text) VALUES (1, 1, 0, 'text/html', '<b>x</b>')");
     db.run("INSERT INTO output_data (run, idx, pos, mime, blob) VALUES (1, 1, 1, 'image/png', 'abc123')");
     // A traceback is stored as its entries concatenated as they are.
-    const traceback = ["Traceback (most recent call last):\n", '  File "<cell-1>", line 1, in <module>\n    f()\n', "ValueError: bad\n"];
+    const traceback = ["Traceback (most recent call last):\n", '  File "<run-1>", line 1, in <module>\n    f()\n', "ValueError: bad\n"];
     db.run("INSERT INTO outputs (run, idx, kind, ename, evalue, text) VALUES (1, 2, 'error', 'ValueError', 'bad', ?)", [
       traceback.join(""),
     ]);

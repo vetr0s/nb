@@ -13,8 +13,8 @@
 // Once renamed, the text is in the file, so the save counts even if the folder
 // sync then fails. `syncError` holds that failure, for the session to report.
 import { createHash, randomUUID } from "node:crypto";
-import { unwatchFile, watch, watchFile, type FSWatcher } from "node:fs";
-import { open, readFile, realpath, rename, rm, stat } from "node:fs/promises";
+import { unwatchFile, watch, watchFile, type FSWatcher, type Stats } from "node:fs";
+import { open, readFile, realpath, rename, rm, stat, type FileHandle } from "node:fs/promises";
 import { basename, dirname, join } from "node:path";
 
 /** Editors often save in several steps; changes this close together are reported once. */
@@ -82,12 +82,13 @@ export class NotebookFile {
   private async write(text: string): Promise<boolean> {
     const target = await realpath(this.path).catch(ifMissing(this.path)); // keep a symlink
     const temp = join(dirname(target), `.${basename(target)}.nb-${randomUUID()}.tmp`);
+    const old = await stat(target).catch(ifMissing(null));
     try {
-      const handle = await open(temp, "wx");
+      const handle = await open(temp, "wx", old === null ? 0o666 : 0o600); // others may not read a private notebook here
       try {
         await handle.writeFile(text, "utf8");
-        const old = await stat(target).catch(ifMissing(null));
-        if (old !== null) await handle.chmod(old.mode & 0o7777); // keep the file's permissions
+        const now = await stat(target).catch(ifMissing(old)); // it may have changed during the write
+        if (now !== null) await copyAccess(now, handle);
         await handle.sync();
       } finally {
         await handle.close();
@@ -140,7 +141,7 @@ export class NotebookFile {
   }
 
   /** Report an outside change. Asked for during a check or a save, it runs once that ends. */
-  private async check(): Promise<void> {
+  async check(): Promise<void> {
     this.recheck = true;
     if (this.saving === 0) this.checking ??= this.runChecks();
     await this.checking;
@@ -178,6 +179,20 @@ export class NotebookFile {
     this.knownHash = hash;
     onChange(text);
   }
+}
+
+/** Give the temp file the notebook's group, then its permissions: the other order opens it to the wrong group. */
+async function copyAccess(from: Stats, temp: FileHandle): Promise<void> {
+  let mode = from.mode & 0o7777;
+  if ((await temp.stat()).gid !== from.gid) {
+    try {
+      await temp.chown(-1, from.gid); // -1 leaves the owner as it is
+    } catch {
+      // Not ours to set. The group it has instead gets only what others have too, and no setgid.
+      mode &= 0o5707 | ((mode & 0o007) << 3);
+    }
+  }
+  await temp.chmod(mode);
 }
 
 /** Make a rename in the folder durable. Returns why it failed, or null: also when the mount can't sync folders. */

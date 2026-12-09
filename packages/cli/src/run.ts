@@ -1,0 +1,202 @@
+// `nb run <file> [--cell N]`: run a notebook's code cells in its live kernel and
+// print their text outputs. This is one more client of the notebook's session, so
+// the runs are recorded, and open browser tabs show them. If a run could not be fully
+// recorded, a notice on stderr names the cell. The exit code and the cells after it don't change.
+//
+// Cells are requested one at a time. A cell that fails then stops the run, and if
+// this process is killed, the server runs no more than the cell it was asked for.
+//
+// Ctrl-c, SIGTERM and a closed terminal (SIGHUP) interrupt the cell and end the run.
+// While another client's cell runs, they take back the cell asked for, and the other
+// one goes on. A second signal only ends this process. An output that can't be printed
+// ends the run in the same way: the reader of a pipe has quit, or the terminal is gone,
+// and a cell left running would block the next run.
+import { dlopen } from "bun:ffi";
+import { existsSync } from "node:fs";
+import { realpath } from "node:fs/promises";
+import { constants } from "node:os";
+import { dirname, join, relative, resolve } from "node:path";
+import { text } from "node:stream/consumers";
+import type { BlobHash, CellId, CellView, ClientOp, Output, RunStatus, ServerBroadcast } from "@nb/protocol";
+import { getFromServer, type ServerInfo } from "@nb/server/state";
+import { startServer } from "./server.ts";
+
+/** A notebook that takes longer to open is waiting for its project's packages. */
+const SLOW_OPEN_MS = 1000;
+
+/** Which of stdout and stderr were last left without a newline. Both count, as they can share a terminal. */
+const openLines = new Set<NodeJS.WriteStream>();
+
+/** Run the notebook, or only its `cell`-th code cell. Resolves to the exit code. */
+export async function runCommand(file: string, cell: string | undefined): Promise<number> {
+  const notebook = await realpath(resolve(file)).catch((err: Error) => {
+    throw new Error(`${file} could not be opened (${err.message}). Check the path, then try again.`);
+  });
+  const project = projectOf(notebook);
+  const { info } = await startServer();
+  const session = new Connection(info, project, relative(project, notebook));
+  const slow = setTimeout(() => console.error("nb: Opening the notebook. The first time, this installs the project's packages."), SLOW_OPEN_MS);
+  try {
+    const snapshot = await session.next();
+    clearTimeout(slow);
+    if (snapshot.type === "openFailed") throw new Error(snapshot.message);
+    const kernel = await session.next();
+    if (snapshot.type !== "snapshot" || kernel.type !== "kernel") throw new Error('The server speaks another version of nb. Run "nb server stop", then try again.');
+    if (kernel.state === "dead") session.send({ type: "restart" }); // its variables are gone anyway
+    const signals: NodeJS.Signals[] = ["SIGINT", "SIGTERM"];
+    if (!ignoresHangup()) signals.push("SIGHUP");
+    for (const { id, number } of chooseCells(snapshot.cells, cell)) {
+      const status = await runCell(session, id, number, signals);
+      if (status === "ok") continue;
+      console.error(ownLine(`Cell ${number} ${status === "error" ? "failed. Fix it, then run it again" : "was interrupted"}. No cell after it was run.`));
+      return 1;
+    }
+    return 0;
+  } finally {
+    clearTimeout(slow);
+    session.close();
+  }
+}
+
+/** The nearest folder above the notebook that is a project, else the notebook's own folder. */
+function projectOf(notebook: string): string {
+  const own = dirname(notebook);
+  for (let dir = own; ; dir = dirname(dir)) {
+    // nb.db: a folder without a pyproject.toml that was opened as a project before.
+    if (existsSync(join(dir, "pyproject.toml")) || existsSync(join(dir, ".nb", "nb.db"))) return dir;
+    if (dir === dirname(dir)) return own;
+  }
+}
+
+/** The cells to run, numbered from 1 among the code cells. */
+function chooseCells(cells: readonly CellView[], wanted: string | undefined): { id: CellId; number: number }[] {
+  const code = cells.filter((c) => c.kind === "code").map(({ id, attrs }, i) => ({ id, number: i + 1, skip: attrs.some((a) => a.key === "skip") }));
+  if (wanted === undefined) return code.filter((c) => !c.skip);
+  const chosen = code.filter((c) => String(c.number) === wanted);
+  if (chosen.length > 0) return chosen;
+  throw new Error(`There is no cell ${wanted}. The notebook has ${code.length} code cell${code.length === 1 ? "" : "s"}. Give --cell a number from 1, not counting markdown cells.`);
+}
+
+/** Whether nb was started with SIGHUP ignored, as `nohup` does. A listener would undo that, and Bun can't tell. */
+function ignoresHangup(): boolean {
+  const libc = dlopen(process.platform === "darwin" ? "libSystem.B.dylib" : "libc.so.6", {
+    sigaction: { args: ["i32", "ptr", "ptr"], returns: "i32" },
+  });
+  const action = new BigUint64Array(32); // more than a `struct sigaction` needs; its handler comes first
+  libc.symbols.sigaction(constants.signals.SIGHUP, null, action);
+  return action[0] === 1n; // SIG_IGN
+}
+
+/** Run one cell and print its outputs. The first of `signals` interrupts it, and the next ends this process. */
+async function runCell(session: Connection, cellId: CellId, number: number, signals: readonly NodeJS.Signals[]): Promise<RunStatus> {
+  let interrupted = false;
+  const stopListening = (): void => signals.forEach((signal) => process.off(signal, interrupt));
+  const interrupt = (): void => {
+    interrupted = true;
+    session.send({ type: "cancel" });
+    stopListening(); // last, as from here on a signal ends this process
+  };
+  let seq: number | undefined;
+  let printError: unknown;
+  for (const signal of signals) process.on(signal, interrupt);
+  session.send({ type: "run", cellIds: [cellId] });
+  try {
+    for (;;) {
+      const message = await session.next();
+      if (message.type === "rejected") throw new Error(message.message);
+      if (message.type === "runStarted" && message.yours) seq = message.seq;
+      if (message.type === "output" && message.seq === seq && printError === undefined) {
+        try {
+          await print(message.output, session);
+        } catch (err) {
+          printError = err;
+          if (!interrupted) interrupt(); // a second one could cut short the cell's own cleanup
+        }
+      }
+      if (message.type === "runFinished" && message.seq === seq) {
+        // A closed stderr is ignored here, as the exit code tells how the cell ended.
+        if (message.unrecorded !== undefined) await write(process.stderr, `${ownLine(`Cell ${number}: ${message.unrecorded}`)}\n`).catch(() => {});
+        if (printError !== undefined) throw printError;
+        // The cell can have ended just before the interrupt, or have caught it.
+        return interrupted ? "interrupted" : message.status;
+      }
+    }
+  } finally {
+    stopListening();
+  }
+}
+
+async function print(output: Output, session: Connection): Promise<void> {
+  if (output.kind === "stream") {
+    await write(process[output.name], output.text);
+  } else if (output.kind === "error") {
+    const traceback = output.traceback.join("") || `${output.ename}: ${output.evalue}\n`;
+    await write(process.stderr, output.install === undefined ? traceback : `${traceback}${output.install.message}\n`);
+  } else {
+    const plain = output.data.find((d) => d.mime === "text/plain");
+    if (plain !== undefined) await write(process.stdout, `${plain.text ?? (await session.blob(plain.blob))}\n`);
+  }
+}
+
+// Waits until the text is written, as `process.exit` drops what isn't. Not with `Bun.write`: on a full
+// pipe it repeats text, or blocks the event loop until the server drops this client for its silence.
+function write(stream: NodeJS.WriteStream, text: string): Promise<void> {
+  return new Promise((resolve, reject) => {
+    stream.once("error", reject); // a closed pipe; without a listener, it would also crash the process
+    stream.write(text, (err) => {
+      if (err) return reject(err);
+      stream.off("error", reject);
+      if (text.endsWith("\n")) openLines.delete(stream);
+      else openLines.add(stream);
+      resolve();
+    });
+  });
+}
+
+/** A message of nb's own, to print on stderr at once. It starts with a newline if a cell left a line open. */
+export function ownLine(message: string): string {
+  const start = openLines.size > 0 ? "\n" : "";
+  openLines.clear();
+  return `${start}nb: ${message}`;
+}
+
+/** A WebSocket to a notebook's session, read one message at a time. */
+class Connection {
+  private readonly socket: WebSocket;
+  private readonly messages: ReadableStreamDefaultReader<ServerBroadcast>;
+
+  constructor(private readonly info: ServerInfo, private readonly project: string, path: string) {
+    const url = `ws://127.0.0.1:${info.port}/ws?${new URLSearchParams({ project, path, headless: "1" })}`;
+    // The DOM's type has no headers. Bun's WebSocket does.
+    this.socket = new WebSocket(url, { headers: { authorization: `Bearer ${info.token}` } } as unknown as string[]);
+    const messages = new ReadableStream<ServerBroadcast>({
+      start: (queue) => {
+        this.socket.onmessage = (event) => queue.enqueue(JSON.parse(String(event.data)) as ServerBroadcast);
+        this.socket.onclose = () => queue.close();
+      },
+    });
+    this.messages = messages.getReader();
+  }
+
+  async next(): Promise<ServerBroadcast> {
+    const { value } = await this.messages.read();
+    if (value === undefined) throw new Error('The nb server stopped before the run ended. Run "nb server start", then try again.');
+    return value;
+  }
+
+  send(op: ClientOp): void {
+    this.socket.send(JSON.stringify(op));
+  }
+
+  /** A text too long for a message. */
+  async blob(hash: BlobHash): Promise<string> {
+    const res = await getFromServer(this.info, `/api/blobs/${hash}?${new URLSearchParams({ project: this.project })}`);
+    const body = await text(res);
+    if (res.statusCode !== 200) throw new Error(`An output could not be read (${body}). Run the cell again.`);
+    return body;
+  }
+
+  close(): void {
+    this.socket.close();
+  }
+}

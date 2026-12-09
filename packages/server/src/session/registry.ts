@@ -18,6 +18,10 @@ interface OpenNotebook {
 
 export class SessionRegistry {
   private readonly notebooks = new Map<string, OpenNotebook>();
+  /** The sessions that opened their database. `close` keeps them, as a notebook that still starts must check them. */
+  private readonly started: { readonly project: string; readonly session: Session }[] = [];
+  /** Aborts when the registry closes, to end an install that a starting session waits for. */
+  private readonly closing = new AbortController();
 
   /** The session of a notebook, started if there is none. `path` is relative to the project. */
   async open(projectDir: string, path: string): Promise<Session> {
@@ -38,11 +42,15 @@ export class SessionRegistry {
     if (known !== undefined) {
       // Its outputs are in the other project's .nb, where this client wouldn't look.
       if (known.project !== project) {
-        throw new Error(`${notebook} is already open in the project ${known.project}. Open it from there.`);
+        // `nb run` finds the project itself, so only the second advice helps there.
+        const advice = `Open it from there. To open it in the project ${project} instead, run "nb server stop" first. This stops all kernels, so their variables are lost.`;
+        throw new Error(`${notebook} is already open in the project ${known.project}. ${advice}`);
       }
-      return known.session;
+      const session = await known.session;
+      await session.checkFile(); // a run asked for just after a save must run what was saved
+      return session;
     }
-    const session = start(project, notebook);
+    const session = this.start(project, notebook);
     this.notebooks.set(notebook, { project, session });
     session.catch(() => this.notebooks.delete(notebook)); // the next open tries again
     return session;
@@ -50,25 +58,29 @@ export class SessionRegistry {
 
   /** Close every session, those still starting included. */
   async close(): Promise<void> {
+    this.closing.abort();
     const open = [...this.notebooks.values()];
     this.notebooks.clear();
     await Promise.allSettled(open.map(async ({ session }) => (await session).close()));
   }
-}
 
-async function start(project: string, notebook: string): Promise<Session> {
-  const file = new NotebookFile(notebook);
-  const text = await file.read().catch(unreadable(notebook));
-  const idleTimeoutMinutes = await readIdleTimeout(project);
-  const kernel = await startKernel(project);
-  // No await before the session listens to the kernel: a failed spawn is reported only once.
-  try {
-    const session = new Session({ path: relative(project, notebook), text, kernel, db: openDb(dbPath(project)), idleTimeoutMinutes });
-    session.follow(file);
-    return session;
-  } catch (err) {
-    await kernel.shutdown();
-    throw err;
+  private async start(project: string, notebook: string): Promise<Session> {
+    const file = new NotebookFile(notebook);
+    const text = await file.read().catch(unreadable(notebook));
+    const idleTimeoutMinutes = await readIdleTimeout(project);
+    const kernel = await startKernel(project, this.closing.signal);
+    // No await before the session listens to the kernel: a failed spawn is reported only once.
+    try {
+      // Nor one between this check and `openDb`, which would use a leftover `nb.db-wal` or `nb.db-shm`.
+      for (const other of this.started) if (other.project === project) other.session.checkLeftovers();
+      const session = new Session({ path: relative(project, notebook), text, kernel, db: openDb(dbPath(project)), idleTimeoutMinutes });
+      this.started.push({ project, session });
+      session.follow(file);
+      return session;
+    } catch (err) {
+      await kernel.shutdown();
+      throw err;
+    }
   }
 }
 

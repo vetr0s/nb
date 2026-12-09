@@ -17,14 +17,17 @@ export type {
   KernelRequest,
   OutputData,
   PinRequest,
+  ReadyMessage,
   ResultMessage,
   RunStatus,
   ShutdownRequest,
+  StartedMessage,
   StreamMessage,
   VarInfo,
   VarsMessage,
 } from "./kernel.ts";
 export type {
+  CancelOp,
   CellAttr,
   CellDeletedBroadcast,
   CellEditedBroadcast,

@@ -13,6 +13,558 @@ accept the result before it merges. The loop skips items without a slug.
 The loop adds the bugs it finds here, and builds them before anything else. What it
 finds that is not a bug goes to `IDEAS.md`.
 
+- [x] `symlinked-prefix-reads` **Library files are reported as data under a symlinked
+  Python.** `ReadTracker.__init__` in kernel/kernel.py builds its ignored folders from
+  `os.path.abspath` of `sys.prefix` and the other prefixes. With Homebrew's Python 3.15
+  the prefix is a symlink (`/opt/homebrew/opt/...`), and library files open under its
+  real path (`/opt/homebrew/Cellar/...`). They end up in `done.reads`, so the server
+  watches them as input files and a Python upgrade can mark cells stale. Ignore both the
+  path as given and the real path of each prefix. deps: none. Accept: A kernel unittest
+  where a prefix is a symlink to the folder that holds a library file: opening the file
+  by its real path and by the symlinked path both leave `done.reads` empty, and a data
+  file outside is still reported.
+  `test_reads_during_an_import_and_inside_python_are_left_out` passes with a Python
+  whose `sys.prefix` is a symlink.
+- [x] `traceback-cell-names` **Tracebacks name the wrong cell.** `Kernel.run` in
+  kernel/kernel.py names each run's source `<cell-N>`, where N counts the runs of this
+  kernel. `nb run` and `--cell` count code cells. From the second run on, the two
+  differ: the traceback of a 3-cell notebook says `<cell-6>`, then nb says "Cell 3
+  failed". In a longer notebook, `<cell-6>` points at another cell. Name the source
+  `<run-N>` instead, so it can't be read as a cell number. Positions in the notebook
+  change as cells are added and moved, so don't put them in the name. Keep one name per
+  run, so `linecache` still shows the right source for a function defined in an earlier
+  run. Update `CELL_PREFIX`, which `cell_traceback` uses, and the tests that expect
+  `<cell-`. deps: none. Accept: A test runs a notebook with a failing cell twice in one
+  kernel. Neither traceback contains `<cell-`, each still shows the failing source line,
+  and a function defined in an earlier run shows the source of that run after its cell
+  was edited and run again.
+- [x] `run-end-signals` **nb run ended by SIGTERM or SIGHUP leaves its cell running.**
+  `runCell` in packages/cli/src/run.ts sends `cancel` only on SIGINT. Closing the
+  terminal (SIGHUP) or `kill` (SIGTERM) ends the process without it. On the server, a
+  closed socket only removes the client, so the running cell goes on. An endless cell
+  then blocks every later `nb run` of that notebook, whose ctrl-c can't stop it, as it
+  is another client's run. Handle SIGTERM and SIGHUP like ctrl-c: the first one sends
+  `cancel` and ends the run with exit code 1, and a second one ends the process. After a
+  SIGHUP the terminal may be gone, so a failed write must not keep the process alive or
+  skip the `cancel`. Don't make the server end the runs of every client that leaves, as
+  reloading a tab would then kill its long run. deps: none. Accept: For each of SIGTERM
+  and SIGHUP, a test in packages/cli/test/run.test.ts starts `nb run` on an endless
+  cell, sends the signal once the cell has started, and sees the command exit with code
+  1. A following `nb run --cell N` of another cell then finishes with exit code 0 and
+  still has the variables set before the signal.
+- [x] `project-imports` **Cells can't import the project's own modules.**
+  packages/server/src/kernel/process.ts starts `python kernel.py`, so Python puts the
+  folder of kernel.py first on `sys.path` and never the project folder. A cell that
+  imports `helper.py` from the project folder fails with ModuleNotFoundError, and nb
+  then offers to install a package of that name. A cell can also import nb's own files
+  from the kernel folder, which is the state folder for the compiled CLI. In
+  kernel/kernel.py, once the kernel's own imports are done, replace that first entry
+  with the absolute path of the starting directory, which is the project folder. Do it
+  before any cell runs, and not through PYTHONPATH, as a project file named like a
+  standard module, such as `queue.py`, must not break the kernel's own imports. Check
+  for standard modules that the kernel would import only later, after the change. If
+  Python was told not to add the script's folder (`PYTHONSAFEPATH`), don't remove
+  another entry. deps: none. Accept: Kernel unittests, with a starting directory other
+  than the kernel's folder: a cell imports a module from the starting directory, the
+  folder of kernel.py is not on `sys.path`, and a kernel started in a directory that
+  holds a `queue.py` and a `json.py` that raise still runs a cell that prints.
+- [x] `private-temp-file` **Saving a private notebook exposes its text for a moment.**
+  `NotebookFile.write` in packages/server/src/session/file.ts creates the temp file with
+  the default permissions, usually 0644, writes the whole text, and only then copies the
+  notebook's mode with `chmod`. If the folder is open to others, the text of a 0600
+  notebook is readable by other users during every save, and stays so if the server is
+  killed there. Read the notebook's mode before the temp file is created, and create it
+  with permissions no wider than that, e.g. 0600. Set the final mode with `chmod` as
+  now. A notebook that was deleted and is written back still gets the default mode.
+  deps: none. Accept: A test saves a 0600 notebook and shows that the temp file has no
+  permission bits for group or others from its creation until the rename, e.g. by
+  watching the folder during the save of a large text, and that it fails on the old
+  order. Tests also show that a 0600 and a 0644 notebook keep their modes, and that a
+  deleted notebook is written back with the default mode.
+- [x] `record-failure-crash` **A database error during a run crashes the whole server.**
+  In packages/server/src/session/session.ts, `output`, `finish` and `onKernelExit` write
+  to SQLite from the kernel's message and exit listeners, where nothing catches an
+  error. A failed write, e.g. on a full disk, ends the server, so every open notebook
+  loses its kernel and its variables. Catch the error where an output or the end of a
+  run is recorded. Still broadcast the output and `runFinished`, tell the clients once
+  per run that it was not recorded and what to do, and go on with the queue. After a
+  kernel death, still end the active run and report `dead`. Keep the output index right,
+  so later outputs of the run can be stored. A restart already catches a failed `finish`
+  and reports it in its message: keep that report, and that the kernel is still
+  replaced. `closeStale` ends the unrecorded run in the database later. deps: none.
+  Accept: Session tests with triggers that raise "disk is full", one on `INSERT INTO
+  outputs` and one on `UPDATE runs`. With each, a run's outputs and its `runFinished`
+  still reach the clients, along with a message that says it was not recorded and what
+  to do, and the next queued cell runs. With each, a kernel that dies during a run ends
+  that run with `error` and is reported `dead`. No error leaves the kernel's listeners,
+  and the existing restart tests pass.
+- [x] `traceback-source-lines` **Tracebacks show the wrong source line.** `Kernel.run`
+  in kernel/kernel.py registers a cell's source in `linecache.cache` as
+  `code.splitlines(True)`. `str.splitlines` also splits at form feed, U+2028 and other
+  characters that Python does not count as line ends. Every later line then shifts, so
+  the traceback gives the right line number with another line's text. The cell `s =
+  'a<U+2028>b'`, `x = 1`, `1 / 0` reports line 3 but shows `x = 1`. A form feed on its
+  own line does the same. The last line also lacks a newline when the code has none, and
+  Python 3.12 then draws the `~~^~~` markers one column too far right. `session.ts`
+  passes a client's source on unchanged, so the kernel can get such code. Split only at
+  `\n`, `\r\n` and `\r`, and end the last line with a newline, as `linecache` does for
+  files. Change only the lines registered in `linecache`, not the code that is parsed
+  and run. deps: none. Accept: Kernel unittests run cells that end in `1 / 0` after a
+  string holding U+2028 and after a line holding only a form feed. Each traceback shows
+  `1 / 0` as the source of the failing line. Cells with `\r\n` and `\r` line ends show
+  it too. A test sends `x = 1\n1 / 0` with and without a final newline, and the two
+  tracebacks are the same apart from the `<run-N>` name, including the marker columns on
+  Python 3.12.
+- [x] `interrupt-while-starting` **Interrupting a cell while Python starts kills the
+  kernel.** `KernelProcess.interrupt` in packages/server/src/kernel/process.ts sends
+  SIGINT at once, but kernel/kernel.py installs its handler only in `Kernel.serve`,
+  after Python has started and its imports are done. `pump` in
+  packages/server/src/session/session.ts marks a run active and sends `execute` without
+  waiting for that. An `interrupt` or `cancel` in this window, after the first start or
+  any restart, ends the process with SIGINT. The cell never ran, yet its run ends as
+  `error` with "KernelDied: The kernel stopped (SIGINT) while this cell ran.", and the
+  kernel is reported `dead`. Such an interrupt should end the run as `interrupted` and
+  leave the kernel alive and usable. Hold it on the server until the kernel can take it.
+  If that needs a new kernel message, such as one that says it is ready, add it to
+  packages/protocol first. Installing the handler earlier in kernel.py is not enough, as
+  Python's own startup comes before it. The interrupt must not get lost either:
+  `on_sigint` ignores a SIGINT while no user code runs, so one sent after the handler is
+  installed but before the cell's code starts would let an endless cell run on. A held
+  interrupt applies only to the run it was meant for: drop it when that run ends or the
+  kernel restarts. An interrupt of an idle kernel still does nothing, and a restart must
+  still kill a kernel that never becomes ready. deps none. deps: none. Accept: Session
+  tests use a real kernel whose start is delayed, e.g. through a `kernelPath` script
+  that sleeps before it runs kernel.py. For each of `interrupt` and `cancel`, sent right
+  after `runStarted` of an endless cell and before the kernel is ready, the run ends
+  with `interrupted`, no `KernelDied` output is sent, the kernel is never reported
+  `dead`, and a following cell runs with status `ok` in the same process. The same holds
+  right after a restart. A test also covers an interrupt sent after the SIGINT handler
+  is installed but before the cell's code starts, and the endless cell still ends as
+  `interrupted`. These tests fail on the old code where it kills the kernel, and the
+  existing interrupt and restart tests pass.
+- [x] `private-nb-folder` **Other users can read the stored outputs of a private
+  notebook.** `openDb` in packages/server/src/db/db.ts creates `.nb` with `mkdirSync`
+  and no mode, and SQLite creates `nb.db` with the default permissions. With the usual
+  umask of 022 the folder is 0755 and the database is 0644. If the project folder is
+  open to others, they can read the outputs of a 0600 notebook, as text outputs are
+  stored in the database. `BlobStore.put` in packages/server/src/blobs/store.ts and
+  `BlobStore.put` in kernel/kernel.py also create the folder with default permissions
+  when it is missing, e.g. after `.nb` was deleted while a kernel runs. Create `.nb`
+  with mode 0700 in all three places, as the state folder already is. In Python,
+  `os.makedirs` applies its mode only to the last folder, so `.nb` itself needs its own
+  step there. Leave the mode of a `.nb` that already exists alone, as its owner may have
+  opened it on purpose. Log that choice in the Storage entry of CLAUDE.md. deps: none.
+  Accept: Tests with umask 022 and a 0755 project folder that has no `.nb`: after
+  `openDb(dbPath(project))`, after a `put` by the server's `BlobStore`, and after a
+  `put` by the kernel's `BlobStore`, each starting without the folder, `.nb` has mode
+  0700. Each test fails on the old code. Another test shows that an existing `.nb` with
+  mode 0755 keeps its mode and its database still opens.
+- [x] `save-keeps-group` **Saving a notebook gives its group permissions to another
+  group.** `NotebookFile.write` in packages/server/src/session/file.ts replaces the
+  notebook with a new temp file. It copies the permission bits with `chmod` but never
+  the group. The new file gets the default group, which is the folder's group on macOS
+  and usually the user's primary group on Linux. After one save of a 0640 notebook that
+  has another group, the default group can read it and the intended group no longer can.
+  Take the group from the same `stat` that gives the final mode. If the temp file's
+  group differs, set it with `handle.chown` before the `chmod`, so the new group never
+  gets the old group's permissions, and leave the owner as it is. If the group can't be
+  set, the save must still succeed. In that case give the group only the permissions
+  that others also have, so 0640 becomes 0600 and 0644 stays 0644. A notebook that was
+  already deleted before the save still gets the default group and mode. deps: none.
+  Accept: Tests in packages/server/test/file.test.ts. One gives a 0640 notebook a group
+  of the current user that differs from the group of a new file in that folder, saves
+  it, and sees the same group and mode 0640. It fails on the old code, and is skipped
+  only if the user has no such second group. Others make the temp file's group differ
+  from the notebook's and `FileHandle.chown` fail with EPERM, by patching the prototype
+  as packages/server/test/fixtures/on-sync.ts does if needed. The save then returns
+  true, the new text is in the file, a 0640 notebook ends as 0600, and a 0644 one stays
+  0644. The existing permission tests pass.
+- [x] `run-unrecorded-notice` **nb run doesn't say that a run was not recorded.** When a
+  write to SQLite fails during a run, `record` in packages/server/src/session/session.ts
+  tells the clients in a `kernel` message. `runCell` in packages/cli/src/run.ts ignores
+  `kernel` messages, so `nb run` prints the outputs, writes nothing to stderr and exits
+  0, though outputs or the end of the run are missing from `.nb/nb.db`. If only the end
+  of the run fails, the notice is also sent too late: on `done` and in `restart`,
+  `finish` broadcasts `runFinished` before `recordEnd` runs, and `runCell` stops reading
+  at `runFinished`. Add an optional field to `RunFinishedBroadcast` in
+  packages/protocol/src/client.ts that carries the run's `unrecorded` text. Record the
+  end of a run before `runFinished` is sent, as `onKernelExit` already does, so the
+  field also covers a failed end. Keep the `kernel` messages as they are for other
+  clients. In `runCell`, print the text of the command's own run once on stderr,
+  starting with `nb: `, also when the cell failed or was interrupted. An output that
+  could not be printed must still end the command as it does now. Keep the exit code
+  tied to the cell's status: a cell that succeeded still exits 0 and the cells after it
+  still run, as its outputs were printed and the kernel holds its variables. Log that
+  choice in CLAUDE.md. deps: none. Accept: Tests in packages/cli/test/run.test.ts with a
+  trigger that raises "disk is full", one on `INSERT ON outputs` and one on `UPDATE ON
+  runs`. With each, `nb run` on a notebook with one printing cell prints the cell's
+  output on stdout, prints the notice with "disk is full" and what to do exactly once on
+  stderr, and exits 0. With each, a failing cell still prints its traceback and the
+  notice, and exits 1. Without a trigger, stderr stays empty. Session tests show that
+  `runFinished` carries the text with each trigger after a normal end, a restart and a
+  kernel death, and has no such field when the run was recorded. The existing session
+  and replay tests pass.
+- [x] `interrupt-between-outputs` **An interrupt between two outputs of a run is lost.**
+  `Kernel.on_sigint` in kernel/kernel.py returns without a trace when `interruptible` is
+  False, and `Kernel.user_code` clears `held_interrupt` each time it is entered. One run
+  has several stretches of user code: the cell, its value's reprs, and one `savefig` per
+  figure. A SIGINT that lands between them is dropped, for example while the `result`,
+  `error` or `display` message is sent or a figure's blob is written. The server sends
+  SIGINT once per interrupt, so the next slow figure is drawn to the end and the run
+  ends as `ok`. Reproduced with a fake pyplot whose `savefig` sleeps and a SIGINT raised
+  as the `result` or the first `display` is written: every figure was still drawn and
+  `done` said `ok`. Hold a SIGINT that arrives after the run's first stretch of user
+  code has begun, and raise KeyboardInterrupt at the start of that run's next stretch,
+  where `user_code` still resets `interruptible`. The kernel's own sends and bookkeeping
+  must still not be cut short. If no user code is left in the run, the SIGINT has no
+  effect. One that arrives while idle, before the run's first stretch, or after its last
+  must never interrupt a later run. Update the comment at the top of kernel.py, which
+  says such a SIGINT is ignored. deps: none. Accept: Kernel unittests with a fake
+  `matplotlib.pyplot` whose `savefig` records its call and then sleeps, and a wrapped
+  `os.write` that raises SIGINT once, right after it writes a chosen message. With the
+  SIGINT on `result` and one open figure, `savefig` does no work, the result is still
+  sent, a KeyboardInterrupt `error` follows and `done` has status `interrupted`. With
+  the SIGINT on the first `display` and two open figures, the second figure is not
+  drawn, both are closed and `done` has status `interrupted`. Both tests fail on the old
+  code. With the SIGINT on `result` and no figures, the run ends as `ok` and the next
+  run is not interrupted. The existing interrupt tests pass, including those for a
+  SIGINT while idle and while `ready` is sent.
+- [x] `deleted-nb-folder` **A notebook can't be used after its .nb folder is deleted,
+  and the error gives advice that can't work.** `start` in
+  packages/server/src/session/registry.ts opens the database once, and the session keeps
+  that connection until the server stops. If `.nb` is deleted while the notebook is
+  open, the connection still points at the deleted file. Two reviewers reproduced this
+  on macOS with `nb run a.nb.py`, `rm -rf .nb`, `nb run a.nb.py`: the second run exits 1
+  with "The notebook's outputs could not be read from .nb/nb.db: disk I/O error. Fix
+  this, then open the notebook again." That text comes from `Session.replay` in
+  packages/server/src/session/session.ts. Opening the notebook again can't help, as the
+  registry returns the same session with the same connection. `Session.pump` has the
+  same problem: it says to fix the error and run the cell again. On systems where SQLite
+  keeps writing to a deleted file, which is likely on Linux but was not tested, runs
+  would seem to be recorded and then be lost. Remember which file the connection opened,
+  by device and inode. Before `replay` reads outputs and before `pump` records a new
+  run, check that the database path still leads to that file. If it is missing or is
+  another file, refuse with a message that says `.nb/nb.db` was deleted or replaced
+  while the notebook was open, and to run "nb server stop" and then open the notebook
+  again. The message also says that this stops all kernels, so their variables are lost.
+  Don't reopen the database inside a live session: run numbers would start over, and the
+  session's earlier runs could then show the outputs of other runs. A `:memory:`
+  database has no file and skips the check. Keep the present messages for all other
+  database errors. Log the choice in the Storage entry of CLAUDE.md. deps none. deps:
+  none. Accept: Session tests with a database file in a temp project. After a cell has
+  run and `.nb` is deleted, `join` throws the new message, which names `.nb/nb.db` and
+  "nb server stop" and doesn't contain "disk I/O error". A client that was already
+  connected and asks for a run gets a `rejected` with the same cause and advice, and the
+  kernel gets no `execute`. Both also hold when `.nb` was deleted and a new database was
+  made at the same path. A test in packages/cli/test/run.test.ts runs a notebook,
+  deletes `.nb` and runs it again: it exits 1 with the new message on stderr. After the
+  server is stopped and started again, `nb run` exits 0 and the run is in the new
+  `.nb/nb.db`. These tests fail on the old code. The existing tests for "disk is full"
+  and for `:memory:` databases pass.
+- [x] `run-notice-own-line` **nb run glues its own messages to a cell's unfinished
+  line.** `print` in packages/cli/src/run.ts writes a cell's stream text as it is, and
+  nothing remembers whether that text ended in a newline. nb's own stderr lines that
+  follow are then glued to it. `sys.stderr.write('warn')` followed by the not-recorded
+  notice in `runCell` gives `warnnb: Cell 1: The cell's run was not fully recorded…`, so
+  a search for `^nb: ` misses it. `print('50%', end='')` does the same where stdout and
+  stderr go to one place, such as a terminal. The line `nb: Cell N was interrupted…` in
+  `runCommand` has the same fault when a cell catches the interrupt and ends without a
+  newline. So does the `nb: ` error line in packages/cli/src/main.ts when the server
+  stops during a run. Remember for stdout and for stderr whether the last text written
+  ended in a newline. If either did not, write one newline to stderr before nb's own
+  next line, and then treat both as ended. Keep this across cells, as an earlier cell
+  can leave the line open. Cover all three places. Don't change the cell's own text, add
+  nothing to stdout, and add no newline when nb prints no line of its own. A newline or
+  notice that can't be written must not change the exit code, as now. The pipe test 'a
+  notice' in packages/cli/test/run.test.ts prints 65,536 characters without a newline
+  and counts the bytes, so its expected length grows by one. deps run-unrecorded-notice.
+  deps: none. Accept: Tests in packages/cli/test/run.test.ts. With the `UPDATE ON runs`
+  trigger, a cell that runs `sys.stderr.write('warn')` gives exactly `warn\n` and then
+  the notice on stderr, and exits 0. With the same trigger and stdout and stderr in one
+  pipe, `print('50%', end='')` gives `50%\n` and then the notice. A cell that catches
+  KeyboardInterrupt and writes `saved` to stderr without a newline gives `saved\n` and
+  then `nb: Cell 1 was interrupted. No cell after it was run.\n` after SIGINT, and exits
+  1. When the server stops during a run whose cell has written `warn` to stderr without
+  a newline, the `nb: ` error starts on its own line. Without a trigger, `print('50%',
+  end='')` gives exactly `50%` on stdout and nothing on stderr. Text that ends in a
+  newline gets no blank line after it. The other tests in the file pass, with the 'a
+  notice' length raised by one.
+- [x] `open-elsewhere-advice` **nb run can't follow the advice for a notebook that is
+  open in another project.** `SessionRegistry.open` in
+  packages/server/src/session/registry.ts refuses a notebook that is open under another
+  project folder with "… is already open in the project X. Open it from there." `nb run`
+  can't do that. It takes no project, ignores the current folder, and gets the project
+  from `projectOf` in packages/cli/src/run.ts, which picks the nearest folder with a
+  `pyproject.toml` or `.nb/nb.db`. That folder can change while the notebook is open. A
+  reviewer reproduced it in a folder without a `pyproject.toml`: `nb run top.nb.py`, `nb
+  run sub/in.nb.py`, `rm -rf .nb`, `nb run sub/in.nb.py`. The last command exits 1 with
+  this message. From reading the code, adding a `pyproject.toml` to `sub` while the
+  notebook is open has the same effect. Only a server stop closes a session, so every
+  later `nb run` of that notebook fails and the message never says what helps. Keep the
+  refusal, as the notebook's outputs are in the other project's `.nb`. Keep the cause
+  and the advice to open it from there, which a browser can follow. Add that running "nb
+  server stop" first lets the notebook open in the project that was asked for, and name
+  that project. Also say that this stops all kernels, so their variables are lost. Don't
+  change `projectOf` or move live sessions between projects. deps: none. Accept: The
+  test 'a notebook open in one project is refused in another that also contains it' in
+  packages/server/test/registry.test.ts also checks that the `openFailed` message names
+  both project folders and "nb server stop", and says that all kernels stop. A test in
+  packages/cli/test/run.test.ts runs a notebook in a subfolder of a project, adds a
+  `pyproject.toml` to that subfolder and runs the notebook again: it exits 1 with
+  nothing on stdout and the new message on stderr. After `nb server stop`, the same `nb
+  run` exits 0 and prints the cell's output. The message checks fail on the old code.
+- [x] `replaced-db-leftover-wal` **Following nb's advice after nb.db was replaced
+  silently loses the restored data.** When `.nb/nb.db` is replaced while a notebook is
+  open, `DB_GONE` in packages/server/src/session/session.ts says to run "nb server stop"
+  and open the notebook again. If only `nb.db` was replaced, for example by moving a
+  backup over it, the old `nb.db-wal` and `nb.db-shm` are still next to it. SQLite
+  applies that old WAL to the new file at the next open. Reproduced on macOS with
+  `openDb` and `RunStore`: 60 runs were written, then a database with 1 run was renamed
+  over `nb.db`. `closeStale` threw "disk I/O error" and both files stayed. The next
+  `openDb` showed the 60 old runs and not the restored one. Closing the old connection
+  doesn't remove the files either. With both files deleted after the close and before
+  the next open, the restored run was there. Add this to the `DB_GONE` advice: if
+  another nb.db was put in its place, then after "nb server stop" and before opening the
+  notebook, delete `.nb/nb.db-wal` and `.nb/nb.db-shm`, unless they came with the new
+  file. Every message that uses `DB_GONE` gets it. nb must not delete these files
+  itself, as another session may already use the new database, and they may belong to
+  it. Their presence proves nothing either: on macOS they also stay after a normal
+  close. A file overwritten in place keeps its inode and isn't detected, which is out of
+  scope here. Extend the Storage entry of CLAUDE.md with the reason. deps: none. Accept:
+  A test in packages/server/test/replay.test.ts with a database file in a temp project.
+  A session records 60 runs, then a database that holds one run with another cell hash
+  is renamed over `nb.db`, with the old `-wal` and `-shm` left in place. `join` throws a
+  message that names "nb server stop", `nb.db-wal` and `nb.db-shm`, and a client that
+  asks for a run gets a `rejected` with the same advice. Both files still exist at that
+  point, so nb deleted neither. The test then follows the advice: it closes the
+  session's database connection, deletes the two files and calls `openDb`, which shows
+  exactly the one restored run. The message checks fail on the old code. The existing
+  tests for a deleted `.nb` pass with the new text.
+- [x] `db-gone-during-run` **When .nb is deleted during a run, the notice gives advice
+  that can't work.** The session checks `dbGone` only in `Session.replay` and
+  `Session.pump` in packages/server/src/session/session.ts, so not while a cell runs. If
+  `.nb/nb.db` is deleted or replaced during a run, `Session.record` reports the raw
+  SQLite error. Reproduced on macOS with a session whose `.nb` was deleted between
+  `runStarted` and `done`: the `kernel` message and `runFinished.unrecorded` say "The
+  cell's run was not fully recorded: disk I/O error. Fix this, then run the cell again
+  to record it." Running it again can't help, as the session refuses every later run
+  until the server restarts. With a restart instead of `done`, the text is "The end of
+  the stopped cell's run could not be recorded: disk I/O error. Fix this before you run
+  cells.", which has the same fault. Where SQLite goes on writing to a deleted file,
+  which is likely on Linux but was not tested, no write fails and the run is lost
+  without a notice. Check `dbGone` when a write in `record` fails, and also when a run
+  ends, even if every write seemed to succeed. If it is true, set `unrecorded` to a text
+  that says the run was not recorded and gives the `DB_GONE` cause and advice. Do this
+  for a normal end, a restart and a kernel crash. Clients are still told once per run in
+  the `kernel` message, the run still ends with its own status, and `nb run` still exits
+  0 for a cell that succeeded. If a run already has a notice for another database error
+  when the file is found gone at its end, the new text replaces it. Keep the present
+  texts for all other database errors. A `:memory:` database still skips the check.
+  Change "not during one" in the Storage entry of CLAUDE.md, and the comment at the top
+  of session.ts if it no longer fits. deps deleted-nb-folder. deps: none. Accept:
+  Session tests with a database file in a temp project that delete `.nb` after
+  `runStarted`. When the run then ends with `done` and no output, `runFinished` has
+  status `ok`, and its `unrecorded` and the final `idle` message name `.nb/nb.db` and
+  "nb server stop". The same holds when an output arrives between the deletion and
+  `done`, and the notice is then sent once while the kernel is busy. With a restart
+  instead of `done`, `runFinished` has status `interrupted`, and its `unrecorded` and
+  the message at the end of the restart have the same cause and advice. With a kernel
+  crash, so does the `dead` message. None of these texts contains "disk I/O error", "run
+  the cell again to record it" or "Fix this before you run cells". A test in
+  packages/cli/test/run.test.ts runs a single cell that deletes `.nb` with
+  `shutil.rmtree` and prints: `nb run` exits 0, prints the output and gives the new
+  notice on stderr. These tests fail on the old code and pass on macOS and on Linux in
+  CI. The existing tests for "disk is full" pass unchanged.
+- [x] `second-notebook-old-wal` **Opening a second notebook after nb.db was replaced
+  silently loses the restored data.** `start` in packages/server/src/session/registry.ts
+  calls `openDb(dbPath(project))` for each notebook and never asks the project's open
+  sessions whether their database file is still there. Only `Session.replay` and
+  `Session.pump` in packages/server/src/session/session.ts check `dbGone`, and only for
+  their own session. A new session remembers the file it finds, so its own check passes.
+  If notebook A is open and a backup is moved over `.nb/nb.db`, the old `nb.db-wal` is
+  still next to it. Opening notebook B of the same project then makes SQLite apply that
+  old WAL to the restored file. Three reviewers reproduced this on macOS, two of them
+  with the real CLI: `nb run b.nb.py` exits 0 with no warning, and the `DB_GONE` advice
+  appears only at the next `nb run a.nb.py`. Following it is then too late, as the
+  database holds A's old runs and not the restored ones. If only `nb.db` is deleted, `nb
+  run b.nb.py` fails with the bare text "nb: disk I/O error". The advice from
+  `replaced-db-leftover-wal` doesn't help here, as nothing shows it before B is opened.
+  Let a session also remember its `nb.db-wal` by device and inode when it opens the
+  database. The session's connection keeps that file open, so its inode can't be reused
+  meanwhile. Right before `openDb`, with no await in between, check every session of the
+  same project that has already opened its database. Refuse the open if `nb.db` is
+  missing or is another file for that session, and the `nb.db-wal` at the path is still
+  the one it remembers. Don't wait for sessions that are still starting, as two that
+  start together could wait for each other. The message gives the `DB_GONE` cause and
+  advice, worded for a notebook that was not open itself. The kernel started for the
+  refused notebook is shut down, as for other errors there. Keep allowing the open when
+  the whole `.nb` was deleted, or when the new file came with its own `nb.db-wal`, as
+  the old WAL can't be applied then. nb still deletes neither `nb.db-wal` nor
+  `nb.db-shm`. A file overwritten in place keeps its inode and stays out of scope. A
+  `:memory:` database skips the check. Extend the Storage entry of CLAUDE.md with the
+  rule. deps: none. Accept: Tests in packages/server/test/registry.test.ts with two
+  notebooks in one project. Notebook A is opened and records several runs, then a closed
+  database that holds one run with another cell hash is renamed over `.nb/nb.db`, with
+  the old `-wal` and `-shm` left in place. Opening B fails with a message that names
+  `.nb/nb.db`, "nb server stop", `nb.db-wal` and `nb.db-shm`. Both files still exist
+  after that, and the bytes of `nb.db` are unchanged. The test then follows the advice:
+  it closes the registry, deletes the two files and calls `openDb`, which shows exactly
+  the one restored run. When only `nb.db` is deleted, opening B fails with the same
+  cause and advice, the message doesn't contain "disk I/O error", and no new `nb.db` is
+  created. When the whole `.nb` is deleted, B opens and its run is recorded in the new
+  `.nb/nb.db`. When `.nb` is replaced by a folder whose `nb.db` came with its own
+  `nb.db-wal`, B opens and the runs in that WAL are kept. A test in
+  packages/cli/test/run.test.ts runs a.nb.py, renames a backup over `.nb/nb.db` and runs
+  b.nb.py: it exits 1 with nothing on stdout and the message on stderr. The tests for a
+  replaced and for a deleted `nb.db` fail on the old code.
+- [x] `wal-or-shm-deleted` **When only nb.db-wal or nb.db-shm is deleted, nb gives
+  advice that can't work.** `rememberFile` in packages/server/src/db/db.ts remembers
+  only `nb.db` by device and inode. If `.nb/nb.db-wal` or `.nb/nb.db-shm` is deleted or
+  replaced while a notebook is open, `nb.db` is unchanged and `dbGone` stays false.
+  `Session.record`, `Session.replay` and `Session.pump` in
+  packages/server/src/session/session.ts then report the raw SQLite error. A reviewer
+  reproduced this on macOS with `nb run` and a cell that unlinks one of the two files.
+  The notice says "The cell's run was not fully recorded: disk I/O error. Fix this, then
+  run the cell again to record it." The next `nb run` fails with "The notebook's outputs
+  could not be read from .nb/nb.db: disk I/O error. Fix this, then open the notebook
+  again." Neither can help, as the session keeps the same connection until the server
+  stops. Only "nb server stop" helped. With the WAL deleted, a run recorded earlier was
+  also missing after the restart. Where SQLite goes on using a deleted file, which is
+  likely on Linux but was not tested, no write fails and nothing is reported. Build this
+  after `second-notebook-old-wal`, which makes a session remember its `nb.db-wal`, and
+  reuse that. Remember `nb.db-shm` in the same way once `openDb` has returned. Skip a
+  file that doesn't exist at that point, as the database may not be in WAL mode. Only
+  `stat` these files and never open them, as closing one can drop SQLite's locks. Make
+  the check at all places that now call `dbGone`: before `replay` reads outputs, before
+  `pump` records a run, when a write in `record` fails, and when a run ends. If `nb.db`
+  itself is missing or another file, keep the present `DB_GONE` texts. Otherwise the
+  message names the lost file, says it was deleted or replaced while the notebook was
+  open, and says to run "nb server stop" and then open the notebook again. It also says
+  that this stops all kernels, so their variables are lost, and that recent runs may be
+  missing from the database. It leaves out the `DB_GONE` advice about deleting old
+  files, as no other `nb.db` was put in place. For a run that was active, say that it
+  may not have been recorded, as its writes may have reached the database. Don't reopen
+  the database inside a live session, and don't delete or recreate either file. A run
+  still ends with its own status, and `nb run` still exits 0 for a cell that succeeded.
+  A client can still join to edit if there are no outputs to read. A `:memory:` database
+  skips the check, and a folder nb can't look into still doesn't stop runs. Keep the
+  present texts for all other database errors. Recovering runs that were only in a
+  deleted WAL is out of scope, and so is opening a second notebook in this state. Extend
+  the Storage entry of CLAUDE.md and the comment at the top of session.ts. deps: none.
+  Accept: Tests in packages/server/test/replay.test.ts with a database file in a temp
+  project, each run once for `nb.db-wal` and once for `nb.db-shm`. After a cell has run
+  and only that file is deleted, `join` throws a message that names the file and "nb
+  server stop". A connected client that asks for a run gets a `rejected` with the same
+  cause and advice, and the kernel gets no `execute`. When the file is deleted between
+  `runStarted` and `done`, `runFinished` has status `ok`, and its `unrecorded` and the
+  final `idle` message have the same cause and advice. The same holds when an output
+  arrives between the deletion and `done`. With a restart instead of `done`,
+  `runFinished` has status `interrupted` and the same cause and advice. None of these
+  texts contains "disk I/O error" or "Fix this". When the whole `.nb` is deleted, the
+  texts are still the present `DB_GONE` ones. nb has not recreated the deleted file when
+  the messages are sent. A test in packages/cli/test/run.test.ts runs a single cell that
+  unlinks `.nb/nb.db-wal` and prints: `nb run` exits 0, prints the output and gives the
+  new notice on stderr. The next `nb run` exits 1 with the same cause and advice. After
+  the server is stopped and started again, and with the unlink removed from the cell,
+  `nb run` exits 0 without a notice and the run is in `.nb/nb.db`. The message checks
+  fail on the old code, and all tests pass on macOS and on Linux in CI. The existing
+  tests for "disk is full", for `:memory:` databases and for a folder closed to nb pass
+  unchanged.
+- [ ] `second-notebook-old-shm` **Opening a second notebook next to an old nb.db-shm
+  loses restored runs.** `Session.checkLeftoverWal` in
+  packages/server/src/session/session.ts refuses to open another notebook of the project
+  only if `nb.db` is gone or replaced and the session's own `nb.db-wal` is still at its
+  path. It ignores `nb.db-shm`, the index of the WAL. If `nb.db` and `nb.db-wal` were
+  both replaced, or `nb.db` was replaced and the old WAL deleted, but the old
+  `nb.db-shm` is still there, `start` in packages/server/src/session/registry.ts goes on
+  to `openDb`. SQLite then reads the new database through the old index. Reproduced on
+  macOS with `openDb` and `RunStore`, with the first connection still open. The new
+  database had 4 runs in its own WAL. When the first connection had recorded 1 run, the
+  second `openDb` gave no error and showed only 1 of the 4 runs. After it was closed,
+  the other 3 were still missing with the `-shm` deleted, so they were lost for good.
+  When the first connection had recorded 5 runs, `openDb` threw a bare "disk I/O error".
+  It threw the same error when `nb.db` was replaced by a checkpointed database and the
+  old WAL was deleted. With the old `-shm` deleted too, all 4 runs were there in every
+  case. They were also there when no second open was made, the first connection was
+  closed, and the `-shm` was deleted before the next open. So refusing the open and
+  giving the present advice is enough. Let a session also remember its `nb.db-shm` with
+  `rememberFile`, next to the file that `followLinks` finds, as it does for the WAL. If
+  `wal-or-shm-deleted` was built first, reuse what it remembers. Refuse the open if
+  `nb.db` is gone or replaced for that session and either the remembered `nb.db-wal` or
+  the remembered `nb.db-shm` is still at its path. Keep the present message, as it
+  already names both files and says to keep those that came with the new one. Rename
+  `checkLeftoverWal` and correct its comment, as it no longer covers only the WAL. Only
+  `stat` the file and never open it, as closing it can drop SQLite's locks. nb still
+  deletes neither file. Keep allowing the open when neither remembered file is at its
+  path, for example when the whole `.nb` was deleted or replaced. A case where `nb.db`
+  itself is unchanged belongs to `wal-or-shm-deleted` and is out of scope. In the
+  Storage entry of CLAUDE.md, correct the sentences that say the open is refused only
+  while the old `nb.db-wal` is there, and allowed once that WAL is gone or replaced.
+  deps: none. Accept: Tests in the "opening a second notebook" group of
+  packages/server/test/registry.test.ts, which runs for a plain and for a linked
+  `nb.db`. Notebook A is open and has recorded its runs. In the first test, a database
+  with 4 runs in its own WAL is renamed over `nb.db` and `nb.db-wal`, with the old
+  `nb.db-shm` left in place. Opening B fails with exactly the present refusal message,
+  which doesn't contain "disk I/O error". The bytes of `nb.db` and `nb.db-wal` are
+  unchanged and `nb.db-shm` still exists. The test then follows the advice: it closes
+  the registry, deletes only `nb.db-shm` and calls `openDb`, which shows exactly the 4
+  restored runs. In the second test, a closed database with one run is renamed over
+  `nb.db` and the old `nb.db-wal` is deleted, with the old `nb.db-shm` left in place.
+  Opening B fails with the same message, and after the registry is closed and
+  `nb.db-shm` is deleted, `openDb` shows exactly the one restored run. Both tests fail
+  on the old code on macOS and pass on macOS and on Linux in CI. The existing tests
+  where the whole `.nb` is deleted, or is replaced by one with its own `nb.db-wal`,
+  still open B and pass unchanged.
+- [ ] `second-notebook-lost-wal` **Opening a second notebook after only nb.db-wal or
+  nb.db-shm was deleted fails with a bare error or loses runs.**
+  `Session.checkLeftovers` in packages/server/src/session/session.ts throws only if
+  `dbGone()` is true. If `.nb/nb.db-wal` or `.nb/nb.db-shm` is deleted or replaced while
+  notebook A is open and `nb.db` is unchanged, `start` in
+  packages/server/src/session/registry.ts goes on to `openDb` for notebook B. A's
+  connection still uses the lost file, so the two connections no longer share one WAL
+  and one index. Confirmed on macOS with two sessions: for both files the check lets the
+  open go on, and opening B then throws a bare "disk I/O error". With the WAL deleted,
+  the failed open also makes a new `nb.db-wal`. `nb run b.nb.py` prints only "nb: disk
+  I/O error" each time until the server stops. A reviewer also reproduced lost data with
+  Homebrew's SQLite, standing in for Linux. A recorded 20 runs, the WAL was checkpointed
+  and deleted, B opened and recorded 5 runs without a notice, and B closed before A.
+  Afterwards the database held 5 of A's runs and none of B's. Build this after
+  `wal-or-shm-deleted`, which adds `walFiles` and the text in `dbLost`, and reuse both.
+  Also refuse the open if `nb.db` is unchanged for an open session of the same project
+  and any of its `walFiles` is gone. The message starts with "The notebook was not
+  opened, because", names the lost file and the notebook that was open, and then gives
+  the advice that `dbLost` gives for a lost file: run "nb server stop", this stops all
+  kernels, and recent runs may be missing. It leaves out the advice about deleting old
+  files, as no other `nb.db` was put in place. Make this new check only for a session
+  whose database connection is still open. SQLite itself can delete both files when the
+  last connection closes, and the registry keeps closed sessions in `started`, so a
+  notebook that still starts while the server stops must not be told that a file was
+  lost. Keep the present check for a replaced or deleted `nb.db` as it is, also for
+  closed sessions. Keep allowing the open if `nb.db` and both other files are gone or
+  replaced. Keep the check right before `openDb` with no await between them. Only `stat`
+  the files and never open, delete or recreate them. A file that was moved away and back
+  or got a hard link, which no inode shows, is out of scope. So is recovering runs that
+  were only in a deleted WAL. Rename `checkLeftovers` if the name no longer fits,
+  correct its comment and the one in registry.ts, and extend the Storage entry of
+  CLAUDE.md. deps: none. Accept: Tests in the "opening a second notebook" group of
+  packages/server/test/registry.test.ts, which runs for a plain and for a linked
+  `nb.db`, each run once for `nb.db-wal` and once for `nb.db-shm`. After demo.nb.py has
+  recorded its runs and only that file is deleted, opening b.nb.py gives an `openFailed`
+  whose whole message names the lost file, demo.nb.py and "nb server stop", and contains
+  neither "disk I/O error" nor the advice to delete files. The deleted file has not been
+  made again, the bytes of `nb.db` are unchanged, and the kernel started for b.nb.py has
+  ended. The same message comes when the file is replaced by another one instead of
+  deleted, and the replacement's bytes are unchanged. A notebook of another project
+  still opens. A test closes the only open session normally, so its connection is
+  closed, makes sure that `nb.db-wal` and `nb.db-shm` are gone, and shows that a
+  notebook that is still starting is not refused for a lost file. A test in
+  packages/cli/test/run.test.ts runs a.nb.py, deletes `.nb/nb.db-wal` and runs b.nb.py:
+  `nb run` exits 1 with the same cause and advice on stderr. After the server is
+  stopped, `nb run b.nb.py` exits 0 without a notice and its run is in `.nb/nb.db`. The
+  refusal tests fail on the old code, and all tests pass on macOS and on Linux in CI.
+  The existing tests of the group, such as those where `nb.db` is replaced, the whole
+  `.nb` is deleted, or the server stops during the open, pass unchanged.
+
 ## Phase 0: Scaffold
 
 - [x] **Workspace skeleton.** Bun workspace, five packages, kernel, root tsconfig.
@@ -136,7 +688,7 @@ finds that is not a bug goes to `IDEAS.md`.
 
 - [x] `server-cmd` **`nb server start|stop|status`.** Uses `server.json`; `start` is
   idempotent. deps: session-registry. Accept: manual run plus test of status output.
-- [ ] `nb-run` **`nb run <file> [--cell N]`.** Headless run that prints text outputs and
+- [x] `nb-run` **`nb run <file> [--cell N]`.** Headless run that prints text outputs and
   updates the cache and pins. deps: session-registry. Accept: runs `examples/iris`
   and exits 0.
 - [ ] `nb-add` **`nb add <pkg...>`.** Installs into the project env. deps: environments.
@@ -289,8 +841,6 @@ Review notes. The loop handles a note with the item it is tagged with. It sorts 
   own name, so one click could install an unrelated or hostile package. → Offer nothing for
   standard library modules, and word any name outside the alias map as a guess that says to
   check the spelling and the local files first.
-- [nb-run] kernel/env.ts:26 `ensureEnv` creates an empty `.venv`, so `examples/iris` can't
-  import pandas. → Decide when the dependencies in `pyproject.toml` are installed.
 - [nb-export] format/src/export.ts:20 No command calls `exportPy`. → Wire `--to py`, expose
   `keepMarkdown`, and pick its default; the brief suggests keeping markdown (#53).
 - [nb-export] kernel.py:249 Text over 256 KiB arrives as a blob, even text/html. → Resolve
@@ -314,18 +864,23 @@ Review notes. The loop handles a note with the item it is tagged with. It sorts 
 - [nb-add] packages/server/src/kernel/env.ts:55 `uv venv` creates an environment without pip, so a project made with uv can't fall back to `.venv/bin/python -m pip` if uv is later missing. → Install with uv when present; otherwise run `python -m ensurepip` first when pip is absent, and test it.
 - [outputs] packages/server/src/server.ts:75 `/api/blobs/<hash>` always answers `application/octet-stream` with `nosniff`, so an `<img src>` that points at an SVG blob won't render. → Fetch the bytes and build an object URL with the mime type from the output message. Keep the endpoint's content type as it is, and cover a blob-backed SVG in a scene.
 - [ws-client] packages/server/src/session/session.ts:379 `edit` carries the whole source with no base version. If a client sends an edit after the server merged an outside edit to the same cell, but before it received that snapshot, the edit silently replaces the outside text and no `conflict` is sent. → Decide how the client and server detect an edit made against an older version (protocol first), and report it as a conflict, with a test.
-- [standalone] packages/server/src/session/file.ts:81 The temp file is created with default permissions and filled before `chmod` copies the notebook's mode. The text of a 0600 notebook is briefly readable by other users on every save, and stays readable if the server crashes there. The order is older than this change, but saves now run on every edit. → Create the temp file as 0600 or set the mode before writing the text, keep the default mode for a new file, and test it.
-- [standalone] packages/server/src/session/session.ts:504 Outside a restart, a failed SQLite write for an output or a run's end (e.g. a full disk) throws out of the kernel's message or exit listener, where nothing catches it. After a crash, `onKernelExit` then never reports `dead`. → Catch it, tell the clients what to do, keep the kernel state right, and test it.
-- [standalone] packages/server/src/session/session.ts `Session.runOf` starts empty, so a notebook reopened after a server restart shows no outputs, though SQLite has them. → Decide whether to show each cell's latest run with the same hash, how two cells with the same source share runs, and what freshness they get (see `restart-freshness`).
 - [restart-freshness] session.ts `Session.stopIdleKernel` also loses the kernel and leaves its
   outputs `fresh`. → Give an idle stop the same freshness as a restart or crash, with a test.
-- [standalone] CLAUDE.md:1 The file is 184 lines, over its own limit of about 170. → Prune stale or code-visible entries from the decisions log.
-- [standalone] packages/server/src/kernel/process.ts `python kernel.py` puts the folder of `kernel.py` first on `sys.path`, and never the project folder. A cell can't import a module that sits next to the notebook, though a script there could. → Replace that entry with the project folder once the kernel's own imports are done, and test it.
-- [standalone] kernel/kernel.py:264 With Homebrew's Python 3.15, `sys.prefix` is a symlink (`/opt/homebrew/opt/...`) and library files open under its real path (`/opt/homebrew/Cellar/...`), so they are reported in `done.reads`. `test_reads_during_an_import_and_inside_python_are_left_out` fails there. → Ignore the real path of each prefix too.
-- [standalone] kernel/kernel.py:220 Every `flush()` sends at once, and `logging.StreamHandler` flushes after each record. A cell that logs 1000 lines still sends 1000 `stream` messages, each stored as its own SQLite row. → Decide whether rapid flushes should be batched too, since the flusher already sends within 50 ms, weighed against losing the last text if the process dies. Test it with `logging`.
 - [ws-client] packages/server/src/session/session.ts:380 If a cell is turned into markdown on disk while its run is still going, a client that joins then gets no `runStarted` for it. It still receives that run's live `output`, `vars` and `runFinished` messages. → Make the client ignore run messages for a markdown cell or for a `seq` it never saw start, and drop a cell's shown output when a snapshot turns it into markdown, with a test.
 - [nb-add] protocol/src/client.ts `InstallOffer` names a package, but no op accepts it. → Add one
   that uses the same installer as `nb add` and reports progress and failure, with a test.
 - [outputs] protocol/src/client.ts `InstallOffer` isn't shown. → Show its message under the error
   with an install button that sends the op from `nb-add`, with a scene.
 - [nb-add] packages/server/src/session/missing.ts:21 A missing standard library module is offered as a package of the same name. On Python 3.12, `import distutils` fails with `No module named 'distutils'`, so the offer says to install `distutils`, but the module now comes from `setuptools`. → Before the offer can install anything, map `distutils` to `setuptools` and make no offer for other standard library names such as `tkinter`, with a test.
+- [test-cleanup] packages/format/test/export.test.ts:108 The exported-iris test starts Python with pandas and matplotlib twice within Bun's default 5 s limit, and times out on a busy machine. → Give it a longer timeout.
+- [nb-add] packages/server/src/kernel/env.ts:65 A new `.venv` gets the newest versions that `pyproject.toml` allows, even if the project has a `uv.lock`. → Decide whether nb should follow an existing lock file, for both `nb add` and new environments.
+- [test-cleanup] kernel/test_kernel.py:50 The 10 s socket timeout also covers a cell's first `import pandas`. The `FileReads` test that runs `import pandas as pd` and `pd.read_csv('b.csv')` timed out once here on uv 3.12, then passed on the next run. The cause is probably a cold import. → Give the tests that import pandas a longer timeout.
+- [nb-add] packages/server/src/session/missing.ts:19 A module file next to a notebook in a subfolder is still offered as a package. I reproduced it with `notes/near.py` and `notes/near.nb.py`: `nb run` says "The module near isn't in this project's environment. Install the package near". With `PYTHONSAFEPATH=1`, the same offer appears for a `helper.py` in the project folder. Once the offer can install, it could fetch an unrelated PyPI package. → Make no offer when `<name>.py` or a `<name>/` folder exists in the project folder or next to the notebook. Say instead that cells import from the project folder, or that PYTHONSAFEPATH turns that off. Add a test.
+- [file-history] packages/server/src/db/db.ts:26 `.nb` is created 0755 and `nb.db` 0644 under umask 022 (checked by calling `openDb`). Outputs of a 0600 notebook are already stored there. Once `file_history.content` is filled, its full text will be readable by other users too, which undoes this fix. → Create `.nb` as 0700 before storing notebook text, decide what to do with existing `.nb` folders, and test the mode.
+- [mode-line] packages/server/src/session/session.ts:618 The notice says "The cell's run" without naming the cell, and the next queued run clears it. With a really full database, c1 lost an output, c2 was recorded, and the final `idle` had no message. → When showing kernel messages, keep an unrecorded-run notice visible after later runs start and show which cell it is about. If that needs a cell id or a separate message, change the protocol first.
+- [mode-line] packages/server/src/session/session.ts:567 The notice is cleared when the next queued cell starts, and its text doesn't name the cell. I queued c1 and c2 with only c1's output failing: the notice was gone within 1 ms, and the last message was a plain `idle`. A mode line that shows only the latest kernel message would never visibly show it. → Keep the notice visible until it is dismissed or that cell is recorded, and say which cell it is about. Add a scene with a queue where only the first cell fails.
+- [mode-line] packages/protocol/src/client.ts:174 `runFinished.unrecorded` now says which cell's run was not fully recorded, but a replay leaves it out, so a reloaded page loses it once a later run replaces the `kernel` message. → Use this field for the per-cell notice, and decide whether the replay should carry it.
+- [test-cleanup] kernel/kernel.py:446 No test notices if `user_code` stops resetting `interruptible` when it raises a held SIGINT. I moved the raise out of the `try` and all 103 kernel tests still passed. With a SIGINT on `result` and another inside `plt.close`, that broken version left both figures open, while the current code closes them. → Add a kernel test with a fake pyplot whose `close` raises SIGINT after a held one stopped the drawing. Assert that every figure is closed, only one `error` is sent and the next run ends as `ok`.
+- [second-notebook-old-shm] packages/server/src/session/session.ts:276 This item is already built: `checkLeftovers` also refuses the open for an old `nb.db-shm`, both acceptance tests are in registry.test.ts, and CLAUDE.md is updated. → Check it against its acceptance criterion and tick it without further code.
+- [second-notebook-old-shm] packages/server/src/session/session.ts:276 This change already does what that item asks, because the Inbox notes tagged `wal-or-shm-deleted` asked for the same. `checkLeftovers` also refuses while the remembered `nb.db-shm` is there, the method and its comment are renamed, and the Storage entry is corrected. Both acceptance tests are in registry.test.ts for a plain and a linked `nb.db`, and all four cases fail on the old code on macOS. → Tick the item when this merges instead of building it again.
+- [second-notebook-old-shm] packages/server/src/session/session.ts:276 This change already does what that item asks, because the notes tagged for this one required it. `checkLeftovers` also looks at the remembered `nb.db-shm`, the CLAUDE.md sentences are corrected, and both acceptance tests are in registry.test.ts for a plain and a linked `nb.db`. → Check the item against the merged code and tick it instead of building it again.

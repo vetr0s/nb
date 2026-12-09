@@ -429,6 +429,8 @@ test("a message that isn't an operation closes that connection and changes nothi
     '{"type":"delete"}',
     '{"type":"run","cellIds":"c1"}',
     '{"type":"run","cellIds":[1]}',
+    '{"type":"install"}',
+    '{"type":"install","package":["numpy"]}',
   ];
   for (const message of bad) {
     const client = new WsClient("demo.nb.py");

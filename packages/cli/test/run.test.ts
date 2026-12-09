@@ -136,6 +136,17 @@ test("a run stops at the first cell that fails, with its traceback", async () =>
   expect((await nbRun(path)).err).toContain("Install the package nb_no_such_module");
 });
 
+test("a module next to a notebook in a subfolder is explained, not offered as a package", async () => {
+  mkdirSync(join(project, "notes"));
+  writeFileSync(join(project, "notes", "near.py"), "");
+  const path = join(project, "notes", "near.nb.py");
+  writeFileSync(path, "# %%\nimport near\n");
+  const { code, err } = await nbRun(path);
+  expect(code).toBe(1);
+  expect(err).toContain("ModuleNotFoundError: No module named 'near'\nCells import from the project folder, so they don't find notes/near.py.");
+  expect(err).not.toContain("Install");
+});
+
 test("a traceback names runs, not cells, and shows the source as it was in that run", async () => {
   const path = notebook("def f():\n    return 1 / 0", "g = f", "g()  # fails");
   for (const [call, def] of [[3, 1], [6, 4]]) {

@@ -22,7 +22,7 @@ function setup(text = NOTEBOOK, db: Database = openDb(":memory:"), interpreter =
   const kernel = new KernelProcess({ python: interpreter, cwd, kernelPath, env: { NB_BLOB_DIR: join(cwd, "blobs") } });
   cleanups.push(() => rmSync(cwd, { recursive: true, force: true }));
   cleanups.push(() => kernel.shutdown());
-  const session = new Session({ path: "demo.nb.py", text, kernel, db });
+  const session = new Session({ project: cwd, path: "demo.nb.py", text, kernel, db });
   const a = new FakeClient();
   const b = new FakeClient();
   session.join(a);

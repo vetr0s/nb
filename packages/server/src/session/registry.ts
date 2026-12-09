@@ -6,7 +6,7 @@ import { realpath } from "node:fs/promises";
 import { isAbsolute, relative, resolve, sep } from "node:path";
 import { readIdleTimeout } from "../config.ts";
 import { dbPath, openDb } from "../db/db.ts";
-import { startKernel } from "../kernel/env.ts";
+import { installPackages, startKernel } from "../kernel/env.ts";
 import { NotebookFile } from "./file.ts";
 import { Session } from "./session.ts";
 
@@ -20,7 +20,7 @@ export class SessionRegistry {
   private readonly notebooks = new Map<string, OpenNotebook>();
   /** The sessions that opened their database. `close` keeps them, as a notebook that still starts must check them. */
   private readonly started: { readonly project: string; readonly session: Session }[] = [];
-  /** Aborts when the registry closes, to end an install that a starting session waits for. */
+  /** Aborts when the registry closes, to end an install that a starting session or `nb add` waits for. */
   private readonly closing = new AbortController();
 
   /** The session of a notebook, started if there is none. `path` is relative to the project. */
@@ -56,6 +56,12 @@ export class SessionRegistry {
     return session;
   }
 
+  /** Install packages into a project's environment, which needs no open notebook. Resolves to what to tell the user. */
+  async install(projectDir: string, packages: readonly string[], cancel: AbortSignal): Promise<string> {
+    const project = await realpath(projectDir).catch(unreadable(projectDir));
+    return installPackages(project, packages, this.closing.signal, cancel);
+  }
+
   /** Close every session, those still starting included. */
   async close(): Promise<void> {
     this.closing.abort();
@@ -73,7 +79,7 @@ export class SessionRegistry {
     try {
       // Nor one between this check and `openDb`, which would use a leftover `nb.db-wal` or `nb.db-shm`.
       for (const other of this.started) if (other.project === project) other.session.checkLeftovers();
-      const session = new Session({ path: relative(project, notebook), text, kernel, db: openDb(dbPath(project)), idleTimeoutMinutes });
+      const session = new Session({ project, path: relative(project, notebook), text, kernel, db: openDb(dbPath(project)), idleTimeoutMinutes });
       this.started.push({ project, session });
       session.follow(file);
       return session;

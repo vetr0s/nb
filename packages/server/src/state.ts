@@ -7,7 +7,7 @@
 // as running only when its process is alive and /api/health takes its token and
 // answers with its pid.
 import { chmod, mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
-import { get, type IncomingMessage } from "node:http";
+import { request, type IncomingMessage } from "node:http";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { json } from "node:stream/consumers";
@@ -79,16 +79,16 @@ export function isAlive(pid: number): boolean {
   }
 }
 
-/** GET a path from the server. Not with fetch, which would send the token to HTTP_PROXY. */
-export function getFromServer({ port, token }: ServerInfo, path: string, options: { signal?: AbortSignal } = {}): Promise<IncomingMessage> {
+/** Send the server a request without a body. Not with fetch, which would send the token to HTTP_PROXY. */
+export function askServer({ port, token }: ServerInfo, path: string, options: { method?: "POST"; signal?: AbortSignal } = {}): Promise<IncomingMessage> {
   return new Promise((resolve, reject) => {
-    get(`http://127.0.0.1:${port}${path}`, { ...options, headers: { authorization: `Bearer ${token}` } }, resolve).on("error", reject);
+    request(`http://127.0.0.1:${port}${path}`, { ...options, headers: { authorization: `Bearer ${token}` } }, resolve).on("error", reject).end();
   });
 }
 
 async function answers(info: ServerInfo): Promise<boolean> {
   try {
-    const res = await getFromServer(info, "/api/health", { signal: AbortSignal.timeout(HEALTH_TIMEOUT_MS) });
+    const res = await askServer(info, "/api/health", { signal: AbortSignal.timeout(HEALTH_TIMEOUT_MS) });
     const body = (await json(res)) as { pid?: unknown } | null;
     return res.statusCode === 200 && body?.pid === info.pid;
   } catch {

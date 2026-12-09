@@ -1,6 +1,7 @@
 // The `nb` command. Every subcommand talks to the server, starting it if needed;
 // none of them touch kernels, venvs, SQLite or blobs directly.
 import { parseArgs } from "node:util";
+import { addCommand } from "./add.ts";
 import { ownLine, runCommand } from "./run.ts";
 import { serverCommand } from "./server.ts";
 
@@ -33,6 +34,9 @@ async function main(args: string[]): Promise<number> {
     case "run":
       if (target === undefined || rest.length > 0) throw new Error('"nb run" takes one notebook. Run nb run <file> [--cell N].');
       return runCommand(target, values.cell);
+    case "add":
+      if (target === undefined) throw new Error('"nb add" needs at least one package. Run nb add <pkg...>.');
+      return addCommand([target, ...rest]);
     default:
       throw new Error(`unknown command "${command}". Run "nb --help" for the list.\n\n${usage}`);
   }

@@ -22,7 +22,7 @@ function setup(text: string): { session: Session; client: FakeClient; dir: strin
   writeFileSync(join(dir, "data.csv"), "a,b\n1,2\n");
   writeFileSync(join(dir, "other.csv"), "x\n");
   const kernel = new KernelProcess({ python, cwd: dir, env: { NB_BLOB_DIR: join(dir, "blobs") } });
-  const session = new Session({ path: "demo.nb.py", text, kernel, db: openDb(":memory:") });
+  const session = new Session({ project: dir, path: "demo.nb.py", text, kernel, db: openDb(":memory:") });
   cleanups.push(() => rmSync(dir, { recursive: true, force: true }));
   cleanups.push(() => kernel.shutdown());
   cleanups.push(() => session.stopWatching());

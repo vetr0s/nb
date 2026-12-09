@@ -1,7 +1,6 @@
 // Runs and their outputs in the project database (schema v1, migration 0001).
 import type { Database } from "bun:sqlite";
 import type { Output, OutputData, RunStatus } from "@nb/protocol";
-import { errorOutput } from "./missing.ts";
 
 /** A row of `outputs`; the schema's checks say which columns each kind fills. */
 type OutputRow =
@@ -69,7 +68,7 @@ export class RunStore {
         case "stream":
           return { kind: row.kind, name: row.name, text: row.text };
         case "error":
-          return errorOutput({ ename: row.ename, evalue: row.evalue, traceback: row.text === "" ? [] : [row.text] });
+          return { kind: row.kind, ename: row.ename, evalue: row.evalue, traceback: row.text === "" ? [] : [row.text] };
         case "display":
         case "result":
           return { kind: row.kind, data: this.outputData(seq, row.idx) };

@@ -86,6 +86,10 @@ export function createServer({ port, token, allowedOrigins = [], sessions = new 
       if (req.method === "GET" && url.pathname.startsWith(BLOBS)) {
         return blob(url.pathname.slice(BLOBS.length), url.searchParams.get("project") ?? "");
       }
+      if (req.method === "POST" && url.pathname === "/api/packages") {
+        srv.timeout(req, 0); // else Bun drops a request without an answer after 10 s
+        return addPackages(sessions, url.searchParams, req.signal);
+      }
       return new Response("not found", { status: 404 });
     },
     websocket: {
@@ -130,6 +134,20 @@ async function blob(hash: string, project: string): Promise<Response> {
   if (!isBlobHash(hash) || !(await store.has(hash))) return new Response("no such blob", { status: 404 });
   // Never the output's own type: an HTML blob opened directly would run as a page of the app.
   return new Response(Bun.file(store.path(hash)), { headers: { "content-type": "application/octet-stream", "x-content-type-options": "nosniff" } });
+}
+
+/** POST /api/packages?project=<absolute folder>&package=<name>...: install into the project's environment. `cancel` aborts when the client leaves. */
+async function addPackages(sessions: SessionRegistry, query: URLSearchParams, cancel: AbortSignal): Promise<Response> {
+  const project = query.get("project") ?? "";
+  const packages = query.getAll("package");
+  if (!isAbsolute(project) || packages.length === 0) {
+    return new Response("Add ?project= with the absolute path of the project folder, and &package= for each package.", { status: 400 });
+  }
+  try {
+    return new Response(await sessions.install(project, packages, cancel));
+  } catch (err) {
+    return new Response((err as Error).message, { status: 500 });
+  }
 }
 
 /** Answer a page load that carries ?token=: set the cookie and drop the token from the URL. */

@@ -69,7 +69,7 @@ interface Setup {
 function setup(db: Database = openDb(":memory:")): Setup {
   cleanups.push(() => db.close());
   const kernel = new FakeKernel();
-  const session = new Session({ path: "demo.nb.py", text: NOTEBOOK, kernel, db });
+  const session = new Session({ project: tmpdir(), path: "demo.nb.py", text: NOTEBOOK, kernel, db });
   cleanups.push(() => session.stopWatching());
   const client = new FakeClient();
   session.join(client);

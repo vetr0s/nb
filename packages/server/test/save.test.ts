@@ -37,7 +37,7 @@ function setup(text = NOTEBOOK): Setup {
     stop: async () => {},
     shutdown: async () => {},
   };
-  const session = new Session({ path: "demo.nb.py", text, kernel, db: openDb(":memory:") });
+  const session = new Session({ project: tmpdir(), path: "demo.nb.py", text, kernel, db: openDb(":memory:") });
   cleanups.push(() => session.stopWatching());
   const client = new FakeClient();
   session.join(client);

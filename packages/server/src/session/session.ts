@@ -62,6 +62,10 @@
 // (`done.reads`, minus system and cache folders). When one changes, that cell
 // and the code cells below it become stale. Nothing runs.
 //
+// Installs: a client can ask for a package, e.g. the one in an error's offer. All
+// clients hear how it goes, and so does one that joins meanwhile. It goes on when
+// the client that asked leaves, as a run does, and ends with the session.
+//
 // Freshness (see freshness.ts) is recomputed after every change to the
 // document and every run start, and only cells whose state changed are
 // broadcast. A joining client gets, after the replay, a `freshness` message
@@ -74,6 +78,7 @@ import type {
   CellView,
   ClientOp,
   Freshness,
+  InstallBroadcast,
   KernelMessage,
   KernelRequest,
   KernelState,
@@ -84,10 +89,11 @@ import type {
   VarsBroadcast,
 } from "@nb/protocol";
 import { followLinks, rememberFile, withoutWaiting } from "../db/db.ts";
+import { installPackages } from "../kernel/env.ts";
 import type { NotebookFile } from "./file.ts";
 import { computeFreshness } from "./freshness.ts";
 import { InputWatcher } from "./inputs.ts";
-import { errorOutput } from "./missing.ts";
+import { withModuleAdvice } from "./missing.ts";
 import { RunStore } from "./runs.ts";
 
 /** A connected client: the session only ever sends to it. */
@@ -114,6 +120,8 @@ export interface SessionKernel {
 }
 
 export interface SessionOptions {
+  /** The project folder: cells import from it, and packages go into its `.venv`. */
+  readonly project: string;
   /** Notebook path relative to the project; also its key in the database. */
   readonly path: string;
   /** The notebook file's text. */
@@ -195,6 +203,7 @@ function weave(order: readonly CellId[], other: readonly CellId[]): CellId[] {
 }
 
 export class Session {
+  private readonly project: string;
   readonly path: string;
   private readonly kernel: SessionKernel;
   /** Undo the kernel subscriptions. */
@@ -214,7 +223,10 @@ export class Session {
   private saved: Promise<void> = Promise.resolve();
   /** Why the last save failed or might not last, as last broadcast. */
   private saveError: string | null = null;
-  private closing = false;
+  /** Aborts when the session closes, which also ends its installs. */
+  private readonly closing = new AbortController();
+  /** The installs that still run, by package. */
+  private readonly installing = new Map<string, InstallBroadcast>();
   private nextId = 1;
   private readonly clients = new Set<SessionClient>();
   private readonly queue: QueuedRun[] = [];
@@ -235,6 +247,7 @@ export class Session {
   private readonly inputs = new InputWatcher((path) => this.inputChanged(path));
 
   constructor(options: SessionOptions) {
+    this.project = options.project;
     this.path = options.path;
     this.kernel = options.kernel;
     this.db = options.db;
@@ -259,7 +272,7 @@ export class Session {
 
   /** End the session: drop the clients and queued runs, save, and stop the watches and the kernel. */
   async close(): Promise<void> {
-    this.closing = true;
+    this.closing.abort();
     this.resetIdleTimer();
     this.clients.clear();
     this.queue.length = 0;
@@ -472,6 +485,7 @@ export class Session {
     const notFresh = [...this.freshness].map(([cellId, state]) => ({ cellId, state }));
     if (notFresh.length > 0) client.send({ type: "freshness", cells: notFresh }); // #78
     if (this.saveError !== null) client.send({ type: "save", error: this.saveError });
+    for (const message of this.installing.values()) client.send(message);
     return () => this.clients.delete(client);
   }
 
@@ -486,7 +500,7 @@ export class Session {
       const { seq, vars, finished } = run;
       messages.push({ type: "runStarted", cellId, seq });
       try {
-        for (const output of this.runs.outputs(seq)) messages.push({ type: "output", cellId, seq, output });
+        for (const output of this.runs.outputs(seq)) messages.push({ type: "output", cellId, seq, output: withModuleAdvice(output, this.project, this.path) });
       } catch (err) {
         const lost = this.dbLost(err);
         if (lost !== undefined) throw new Error(`The notebook's outputs could not be read, because ${lost}`);
@@ -573,6 +587,10 @@ export class Session {
         void this.restart();
         return;
       }
+      case "install": {
+        void this.install(op.package);
+        return;
+      }
     }
   }
 
@@ -602,15 +620,29 @@ export class Session {
       case "interrupt":
       case "cancel":
       case "restart":
+      case "install":
         return null;
     }
+  }
+
+  private async install(name: string): Promise<void> {
+    if (this.installing.has(name)) return;
+    const started: InstallBroadcast = { type: "install", package: name, state: "installing", message: `Installing ${name} in the project's environment.` };
+    this.installing.set(name, started);
+    this.broadcast(started);
+    const ended = await installPackages(this.project, [name], this.closing.signal).then(
+      (message) => ({ state: "installed", message }) as const,
+      (err: Error) => ({ state: "failed", message: err.message }) as const,
+    );
+    this.installing.delete(name);
+    this.broadcast({ type: "install", package: name, ...ended });
   }
 
   // ── runs ──────────────────────────────────────────────────────────────────
 
   /** Start the next queued run if the kernel is free, and a new kernel first if it was stopped. */
   private pump(): void {
-    if (this.active !== null || this.restarting || this.closing) return;
+    if (this.active !== null || this.restarting || this.closing.signal.aborted) return;
     if (this.kernelState === "stopped") {
       if (this.queue.length > 0) void this.restart();
       return;
@@ -685,7 +717,7 @@ export class Session {
         this.output(run, { kind: message.type, data: message.data });
         return;
       case "error":
-        this.output(run, errorOutput(message));
+        this.output(run, { kind: "error", ename: message.ename, evalue: message.evalue, traceback: message.traceback });
         return;
       case "vars":
         run.vars = { type: "vars", cellId: run.cellId, vars: message.vars };
@@ -708,7 +740,7 @@ export class Session {
       this.runs.addOutput(run.seq, run.outputs, output);
       run.outputs += 1;
     });
-    this.broadcast({ type: "output", cellId: run.cellId, seq: run.seq, output });
+    this.broadcast({ type: "output", cellId: run.cellId, seq: run.seq, output: withModuleAdvice(output, this.project, this.path) });
   }
 
   /** Write part of a run to SQLite. The run goes on if that fails, and the clients are told once. */
@@ -809,7 +841,7 @@ export class Session {
   private resetIdleTimer(): void {
     clearTimeout(this.idleTimer);
     const minutes = this.idleTimeoutMinutes;
-    if (minutes === undefined || this.kernelState !== "idle" || this.closing) return;
+    if (minutes === undefined || this.kernelState !== "idle" || this.closing.signal.aborted) return;
     this.idleTimer = setTimeout(() => this.stopIdleKernel(minutes), minutes * 60_000);
   }
 

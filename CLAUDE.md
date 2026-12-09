@@ -178,7 +178,8 @@ before adding one. Entries are from 2026-12-06 unless dated.
   If both are gone or replaced too, neither can do harm, so the open is allowed.
   If only `nb.db-wal` or `nb.db-shm` is lost, the session refuses runs in the same way, as its
   connection can't get the file back. Its writes may still reach `nb.db`, so the notice only says that
-  the run may not have been recorded. Apple's SQLite also gives up a file that was moved away and back
+  the run may not have been recorded. Until that connection closes, no other notebook of the project
+  opens, as SQLite would make it new files. After a close, SQLite may delete both itself. Apple's SQLite also gives up a file that was moved away and back
   or got a hard link, which no inode shows. Its `SQLITE_IOERR_VNODE` does, so that error gets this advice
   too, and no other.
   SQLite keeps the WAL of a linked `nb.db` where the link leads. Links are followed anew at each check,

@@ -57,9 +57,9 @@ export class SessionRegistry {
   }
 
   /** Install packages into a project's environment, which needs no open notebook. Resolves to what to tell the user. */
-  async install(projectDir: string, packages: readonly string[], cancel: AbortSignal): Promise<string> {
+  async install(projectDir: string, packages: readonly string[], cwd: string, cancel: AbortSignal): Promise<string> {
     const project = await realpath(projectDir).catch(unreadable(projectDir));
-    return installPackages(project, packages, this.closing.signal, cancel);
+    return installPackages(project, packages, this.closing.signal, cancel, cwd);
   }
 
   /** Close every session, those still starting included. */

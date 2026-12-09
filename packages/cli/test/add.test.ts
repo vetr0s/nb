@@ -59,6 +59,15 @@ test("packages go into the .venv of the project that the current folder is in", 
   ]);
 });
 
+test("relative paths start from the current folder, not the project's", async () => {
+  const where = join(root, "where");
+  fakeUv(`pwd > '${where}'`);
+  const deep = join(project, "notes", "deep");
+  expect((await nb(["add", "."], deep).result).code).toBe(0);
+  expect(calls()[1]).toEndWith(" -- .");
+  expect(readFileSync(where, "utf8")).toBe(`${deep}\n`);
+});
+
 test("outside a project, they go into the current folder's .venv", async () => {
   fakeUv("");
   const folder = join(root, "plain");

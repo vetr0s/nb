@@ -133,7 +133,7 @@ test("a run stops at the first cell that fails, with its traceback", async () =>
   expect(err).toContain("nb: Cell 2 failed");
 
   notebook("import nb_no_such_module");
-  expect((await nbRun(path)).err).toContain("Install the package nb_no_such_module");
+  expect((await nbRun(path)).err).toContain(`Install the package nb_no_such_module with "nb add nb_no_such_module" if you know`);
 });
 
 test("a module next to a notebook in a subfolder is explained, not offered as a package", async () => {

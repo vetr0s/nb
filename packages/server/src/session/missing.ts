@@ -54,12 +54,12 @@ function installOffer(module: string): InstallOffer | undefined {
   if (known !== undefined) {
     // setuptools adds distutils through a .pth file, which Python only reads when it starts.
     const then = module === "distutils" ? "restart the kernel and run the cell again" : "run the cell again";
-    return { package: known, message: `${missing} Install the package ${known}, then ${then}.` };
+    return { package: known, message: `${missing} Install the package ${known} with "nb add ${known}", then ${then}.` };
   }
   // Package names start and end with an ASCII letter or digit.
   if (STDLIB.has(module) || !/^[a-z0-9](\w*[a-z0-9])?$/i.test(module)) return undefined;
   const guess = `Check its spelling and your local files first. nb can only guess that a package of the same name has it.`;
-  return { package: module, message: `${missing} ${guess} Install the package ${module} if you know that this is right, then run the cell again.` };
+  return { package: module, message: `${missing} ${guess} Install the package ${module} with "nb add ${module}" if you know that this is right, then run the cell again.` };
 }
 
 /** Why cells don't find a module that is in the project folder or next to the notebook. Undefined if it is in neither. */

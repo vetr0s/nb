@@ -12,7 +12,7 @@ export async function addCommand(packages: readonly string[]): Promise<number> {
   const project = projectOf(process.cwd());
   const { info } = await startServer();
   console.log(`Installing ${packages.join(", ")} in ${join(project, ".venv")}.`);
-  const query = new URLSearchParams([["project", project], ...packages.map((name) => ["package", name])]);
+  const query = new URLSearchParams([["project", project], ["cwd", process.cwd()], ...packages.map((name) => ["package", name])]);
   const res = await askServer(info, `/api/packages?${query}`, { method: "POST" }).catch(() => {
     throw new Error("The nb server stopped before the install ended. Run the command again.");
   });

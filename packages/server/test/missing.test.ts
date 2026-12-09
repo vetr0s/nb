@@ -58,18 +58,18 @@ test("the offer's message names the module and the package, and says what to do"
     traceback: ["tb"],
     install: {
       package: "scikit-learn",
-      message: "The module sklearn isn't in this project's environment. Install the package scikit-learn, then run the cell again.",
+      message: `The module sklearn isn't in this project's environment. Install the package scikit-learn with "nb add scikit-learn", then run the cell again.`,
     },
   });
 });
 
 test("setuptools only provides distutils to a Python that starts after the install, so its offer says to restart", () => {
-  expect(advised("No module named 'distutils'").install?.message).toContain("Install the package setuptools, then restart the kernel and run the cell again.");
+  expect(advised("No module named 'distutils'").install?.message).toContain(`Install the package setuptools with "nb add setuptools", then restart the kernel and run the cell again.`);
 });
 
 test("a package name that nb doesn't know is worded as a guess", () => {
   const { install } = advised("No module named 'pandsa'");
-  expect(install?.message).toMatch(/Check its spelling and your local files first\..* guess .*Install the package pandsa if you know/);
+  expect(install?.message).toMatch(/Check its spelling and your local files first\..* guess .*Install the package pandsa with "nb add pandsa" if you know/);
 });
 
 test.each([

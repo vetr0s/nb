@@ -136,15 +136,19 @@ async function blob(hash: string, project: string): Promise<Response> {
   return new Response(Bun.file(store.path(hash)), { headers: { "content-type": "application/octet-stream", "x-content-type-options": "nosniff" } });
 }
 
-/** POST /api/packages?project=<absolute folder>&package=<name>...: install into the project's environment. `cancel` aborts when the client leaves. */
+/**
+ * POST /api/packages?project=<absolute folder>&cwd=<absolute folder>&package=<name>...: install into the project's
+ * environment. Relative paths in packages start from `cwd`, the client's folder. `cancel` aborts when the client leaves.
+ */
 async function addPackages(sessions: SessionRegistry, query: URLSearchParams, cancel: AbortSignal): Promise<Response> {
   const project = query.get("project") ?? "";
+  const cwd = query.get("cwd") ?? "";
   const packages = query.getAll("package");
-  if (!isAbsolute(project) || packages.length === 0) {
-    return new Response("Add ?project= with the absolute path of the project folder, and &package= for each package.", { status: 400 });
+  if (!isAbsolute(project) || !isAbsolute(cwd) || packages.length === 0) {
+    return new Response("Add ?project= with the absolute path of the project folder, &cwd= with that of your current folder, and &package= for each package.", { status: 400 });
   }
   try {
-    return new Response(await sessions.install(project, packages, cancel));
+    return new Response(await sessions.install(project, packages, cwd, cancel));
   } catch (err) {
     return new Response((err as Error).message, { status: 500 });
   }

@@ -53,11 +53,12 @@ export async function ensureEnv(projectDir: string, stop?: AbortSignal): Promise
 /**
  * Install packages into the project's `.venv`, which is created if there is none. Resolves to what was
  * done and what to do next. `cancel` ends only the install, as a notebook may wait for the creation too.
+ * The installer runs in `from`, so relative paths in `packages` start there.
  */
-export async function installPackages(projectDir: string, packages: readonly string[], stop: AbortSignal, cancel = stop): Promise<string> {
+export async function installPackages(projectDir: string, packages: readonly string[], stop: AbortSignal, cancel = stop, from = projectDir): Promise<string> {
   const cwd = resolve(projectDir);
   const python = await ensureEnv(cwd, stop);
-  const installed = Promise.allSettled([installs.get(python)]).then(() => installInto(python, packages, cwd, AbortSignal.any([stop, cancel])));
+  const installed = Promise.allSettled([installs.get(python)]).then(() => installInto(python, packages, resolve(from), AbortSignal.any([stop, cancel])));
   installs.set(python, installed);
   const names = packages.join(", ");
   await installed.catch((err: Error) => {

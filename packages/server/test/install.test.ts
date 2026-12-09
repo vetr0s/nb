@@ -97,26 +97,28 @@ const post = (query: [string, string][], init: RequestInit = {}): Promise<Respon
 
 test("POST /api/packages installs into a project without a notebook, and answers with the result", async () => {
   writeFileSync(go, "");
-  const good = await post([["project", project], ["package", "numpy"], ["package", "polars>=1"]]);
+  const good = await post([["project", project], ["cwd", project], ["package", "numpy"], ["package", "polars>=1"]]);
   expect({ status: good.status, text: await good.text() }).toEqual({ status: 200, text: expect.stringContaining("Installed numpy, polars>=1 in ") });
   expect(calls()[0]).toEndWith(installed("numpy polars>=1"));
-  const bad = await post([["project", project], ["package", "pandsa"]]);
+  const bad = await post([["project", project], ["cwd", project], ["package", "pandsa"]]);
   expect({ status: bad.status, text: await bad.text() }).toEqual({ status: 500, text: expect.stringContaining("no such package") });
 });
 
 test("an install that says nothing for longer than Bun's 10 s request timeout still gets its answer", async () => {
-  const answer = post([["project", project], ["package", "numpy"]]);
+  const answer = post([["project", project], ["cwd", project], ["package", "numpy"]]);
   await installing();
   await Bun.sleep(15_000); // Bun notices a timeout only every few seconds
   writeFileSync(go, "");
   expect((await answer).status).toBe(200);
 }, 30_000);
 
-test("a request that names no project or package, is a GET or comes from another page installs nothing", async () => {
+test("a request that names no project, folder or package, is a GET or comes from another page installs nothing", async () => {
   writeFileSync(go, "");
-  const query: [string, string][] = [["project", project], ["package", "numpy"]];
-  expect((await post([["project", project]])).status).toBe(400);
-  expect((await post([["project", "project"], ["package", "numpy"]])).status).toBe(400);
+  const query: [string, string][] = [["project", project], ["cwd", project], ["package", "numpy"]];
+  expect((await post([["project", project], ["cwd", project]])).status).toBe(400);
+  expect((await post([["project", "project"], ["cwd", project], ["package", "numpy"]])).status).toBe(400);
+  expect((await post([["project", project], ["package", "numpy"]])).status).toBe(400);
+  expect((await post([["project", project], ["cwd", "notes"], ["package", "numpy"]])).status).toBe(400);
   expect((await post(query, { method: "GET" })).status).toBe(404);
   expect((await post(query, { headers: {} })).status).toBe(401);
   expect((await post(query, { headers: { cookie: "nb_token=secret", origin: "http://127.0.0.1:1" } })).status).toBe(403);
@@ -125,7 +127,7 @@ test("a request that names no project or package, is a GET or comes from another
 
 test.each(["an operation", "a request"])("closing the registry ends an install that %s asked for", async (asked) => {
   if (asked === "a request") {
-    sessions.install(project, ["numpy"], new AbortController().signal).catch(() => {});
+    sessions.install(project, ["numpy"], project, new AbortController().signal).catch(() => {});
   } else {
     const session = await sessions.open(project, "demo.nb.py");
     session.apply(new FakeClient(), { type: "install", package: "numpy" });

@@ -404,6 +404,51 @@ describe.each([
     writeFileSync(join(other, "b.nb.py"), NOTEBOOK);
     expect(await new WsClient("b.nb.py", other).see(() => true)).toMatchObject({ type: "snapshot", path: "b.nb.py" });
   });
+
+  describe.each(["-wal", "-shm"])("only nb.db%s lost", (end) => {
+    let lost: string;
+
+    beforeEach(() => {
+      const shown = linked ? file : ".nb/nb.db";
+      lost =
+        `The notebook was not opened, because ${shown}${end} was deleted or replaced while demo.nb.py was open. ` +
+        'Run "nb server stop", then open the notebook again. This stops all kernels, so their variables are lost. Recent runs may be missing from the database.';
+    });
+
+    test("deleted: it is refused, and the file is not made again", async () => {
+      const db = readFileSync(file);
+      rmSync(`${file}${end}`);
+      expect(await new WsClient("b.nb.py").see(() => true)).toEqual({ type: "openFailed", message: lost });
+      expect(existsSync(`${file}${end}`)).toBe(false);
+      expect(readFileSync(file).equals(db)).toBe(true);
+      while (kernelPids().length < 2) await Bun.sleep(5);
+      expect(kernelPids().map(isAlive)).toEqual([true, false]);
+    });
+
+    test("replaced: it is refused, and the new file is left as it is", async () => {
+      const copy = join(root, "copy");
+      copyFileSync(`${file}${end}`, copy);
+      const replacement = readFileSync(copy);
+      renameSync(copy, `${file}${end}`);
+      expect(await new WsClient("b.nb.py").see(() => true)).toEqual({ type: "openFailed", message: lost });
+      expect(readFileSync(`${file}${end}`).equals(replacement)).toBe(true);
+    });
+
+    test("deleted: a notebook of another project opens", async () => {
+      rmSync(`${file}${end}`);
+      const other = join(root, "other");
+      makeProject(other);
+      writeFileSync(join(other, "b.nb.py"), NOTEBOOK);
+      expect(await new WsClient("b.nb.py", other).see(() => true)).toMatchObject({ type: "snapshot", path: "b.nb.py" });
+    });
+  });
+
+  test("the only open notebook closed normally: one that still starts is not refused for a lost file", async () => {
+    await sessions.close();
+    for (const end of ["-wal", "-shm"]) rmSync(`${file}${end}`, { force: true }); // SQLite on macOS keeps them
+    const session = await sessions.open(project, "b.nb.py");
+    expect(session.path).toBe("b.nb.py");
+  });
 });
 
 test("a kernel that can't start is reported, though it fails while the notebook opens", async () => {

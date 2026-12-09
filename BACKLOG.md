@@ -515,7 +515,7 @@ finds that is not a bug goes to `IDEAS.md`.
   on the old code on macOS and pass on macOS and on Linux in CI. The existing tests
   where the whole `.nb` is deleted, or is replaced by one with its own `nb.db-wal`,
   still open B and pass unchanged.
-- [ ] `second-notebook-lost-wal` **Opening a second notebook after only nb.db-wal or
+- [x] `second-notebook-lost-wal` **Opening a second notebook after only nb.db-wal or
   nb.db-shm was deleted fails with a bare error or loses runs.**
   `Session.checkLeftovers` in packages/server/src/session/session.ts throws only if
   `dbGone()` is true. If `.nb/nb.db-wal` or `.nb/nb.db-shm` is deleted or replaced while
@@ -711,7 +711,7 @@ finds that is not a bug goes to `IDEAS.md`.
 
 Every item here adds or updates its scenes in `packages/web/test/scenes.ts`.
 
-- [ ] `fonts` **Self-hosted fonts.** Inter and JetBrains Mono served from the app, no CDN.
+- [x] `fonts` **Self-hosted fonts.** Inter and JetBrains Mono served from the app, no CDN.
   Take the woff2 files and licenses from the `@fontsource-variable` npm tarballs and
   commit them; don't add the packages. deps: none. Accept: a scene shows both fonts.
 - [ ] `ws-client` (spec) **WS client.** Connects with the token, applies broadcasts to
@@ -871,3 +871,5 @@ Review notes. The loop handles a note with the item it is tagged with. It sorts 
 - [test-cleanup] kernel/kernel.py:446 No test notices if `user_code` stops resetting `interruptible` when it raises a held SIGINT. I moved the raise out of the `try` and all 103 kernel tests still passed. With a SIGINT on `result` and another inside `plt.close`, that broken version left both figures open, while the current code closes them. → Add a kernel test with a fake pyplot whose `close` raises SIGINT after a held one stopped the drawing. Assert that every figure is closed, only one `error` is sent and the next run ends as `ok`.
 - [outputs] packages/protocol/src/client.ts:50 `Output.hint` and the `install` broadcast aren't shown in the web app. → Show the hint under the error, show the install state on the offer's button, and add a scene for each.
 - [outputs] packages/protocol/src/client.ts:165,234 The web client renders neither the new `Output.hint` nor the `install` broadcast (`installing`/`installed`/`failed`). Grep finds no consumer in `packages/web/src`. The existing `[outputs]` note covers only `InstallOffer`. → Show the hint under the error, show install progress and its result next to the offer's button, and add a scene for each state.
+- [audit-web] CLAUDE.md:1 CLAUDE.md is now 262 lines, against its own ~170 limit. → Prune it during the audit as planned.
+- [markdown-cells] packages/web/src/fonts/fonts.css:1 Only the upright faces are bundled. Markdown `*emphasis*` rendered by `marked` as `<em>` will get a slanted Inter that the browser fakes. → When markdown cells render, either add the `wght-italic` files from the same tarballs or style `em` without italics, and show it in a scene.

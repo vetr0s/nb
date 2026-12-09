@@ -579,7 +579,7 @@ finds that is not a bug goes to `IDEAS.md`.
   `progress\r50%\r100%\n`, split across two stream messages, then
   `\u001b[31mred\u001b[0m\n` and `a\r\nb\n`. For both html and md, the report contains
   `100%`, `red`, `a` and `b`, and contains no `50%`, no `\u001b` and no `\r`.
-- [ ] `report-blank-stream` **Reports show an empty block for stream text that leaves
+- [x] `report-blank-stream` **Reports show an empty block for stream text that leaves
   nothing visible.** `show` in `renderReport` (packages/cli/src/export.ts:78) always
   wraps a stream in `format.text` after `asTerminal` and `chomp`, even when the result
   is blank. tqdm with `leave=False` ends with `\r<spaces>\r`, so its whole stream

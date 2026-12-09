@@ -112,6 +112,20 @@ describe("reports", () => {
     expect(await renderReport(below, "md", true, readBlob)).toBe("```\nfirst\nstep 2\n```\n");
   });
 
+  test("stream text that a terminal leaves blank shows no block", async () => {
+    const outputs = new Map([
+      ["c1", [stdout("\r 50%\r 100%\r \r"), stdout("\u001b[0m")]],
+      ["c2", [stdout("ok\n")]],
+    ]);
+    const report: Report = { path: "a.nb.py", cells: cellsOf("# %%\nbar()\n\n# %%\nprint('ok')\n"), outputs };
+    const md = await renderReport(report, "md", true, readBlob);
+    expect(md.match(/```/g)).toHaveLength(2);
+    expect(md).toBe("```\nok\n```\n");
+    const html = await renderReport(report, "html", true, readBlob);
+    expect(html.match(/<pre>/g)).toHaveLength(1);
+    expect(html).toContain("<pre><samp>ok</samp></pre>");
+  });
+
   test("a notebook with nothing to show exports as an empty markdown file", async () => {
     expect(await renderReport({ path: "a.nb.py", cells: cellsOf("# %%\n\n# %% hide\nx\n"), outputs: new Map() }, "md", false, readBlob)).toBe("");
   });

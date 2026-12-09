@@ -22,7 +22,8 @@ interface Setup {
   client: FakeClient;
   /** The code sent to the kernel, which never finishes a run. */
   ran: string[];
-  edit: (cellId: string, source: string) => void;
+  /** An edit made against the snapshot `version`. */
+  edit: (cellId: string, source: string, version?: number) => void;
 }
 
 function setup(text = NOTEBOOK): Setup {
@@ -42,7 +43,7 @@ function setup(text = NOTEBOOK): Setup {
   const client = new FakeClient();
   session.join(client);
   client.clear();
-  return { session, client, ran, edit: (cellId, source) => session.apply(client, { type: "edit", cellId, source }) };
+  return { session, client, ran, edit: (cellId, source, version = 0) => session.apply(client, { type: "edit", cellId, source, version }) };
 }
 
 async function setupFile(text = NOTEBOOK): Promise<Setup & { path: string }> {
@@ -239,5 +240,95 @@ describe("an outside edit before the client's edit was saved (#89, #95)", () => 
     const deadline = performance.now() + 4000;
     while (ran.length === 0 && performance.now() < deadline) await Bun.sleep(5);
     expect(ran).toEqual(["c = 30\n"]);
+  });
+});
+
+describe("an edit made before its client saw an outside edit", () => {
+  const edited = (client: FakeClient): ServerBroadcast[] => client.got.filter((m) => m.type === "cellEdited" || m.type === "cellInserted");
+
+  test("snapshots count outside edits, and a late joiner gets the current version", () => {
+    const { session, client } = setup();
+    const first = new FakeClient();
+    session.join(first);
+    expect(first.got[0]).toMatchObject({ type: "snapshot", version: 0 });
+    session.reload(NOTEBOOK.replace("b = 2", "b = 20"));
+    expect(client.got[0]).toMatchObject({ type: "snapshot", version: 1 });
+    const late = new FakeClient();
+    session.join(late);
+    expect(late.got[0]).toMatchObject({ type: "snapshot", version: 1 });
+  });
+
+  test("an edit against the current version, or after a marker-only outside change, is a plain edit", () => {
+    const current = setup();
+    current.session.reload(NOTEBOOK.replace("b = 2", "b = 200"));
+    current.client.clear();
+    current.edit("c2", "b = 20\n", 1);
+    expect(edited(current.client)).toEqual([{ type: "cellEdited", cellId: "c2", source: "b = 20\n" }]);
+    expect(conflicts(current.client)).toEqual([]);
+    expect(current.session.text()).toBe(NOTEBOOK.replace("b = 2", "b = 20"));
+
+    const marker = setup();
+    marker.session.reload(NOTEBOOK.replace("# %%\na", "# %% hide\na"));
+    marker.client.clear();
+    marker.edit("c1", "a = 10\n", 0);
+    expect(edited(marker.client)).toEqual([{ type: "cellEdited", cellId: "c1", source: "a = 10\n" }]);
+    expect(conflicts(marker.client)).toEqual([]);
+    expect(marker.session.text()).toBe(NOTEBOOK.replace("# %%\na = 1", "# %% hide\na = 10"));
+  });
+
+  test("an edit against an older version of the cell goes into a new cell below, with a conflict", async () => {
+    const { session, client, path, ran, edit } = await setupFile();
+    const merged = client.next((m) => m.type === "snapshot");
+    writeFileSync(path, NOTEBOOK.replace("b = 2", "b = 200"));
+    await merged;
+    ran.length = 0; // the outside change re-runs c2
+    client.clear();
+    edit("c2", "b = 20\n", 0);
+    expect(session.cellIds()).toEqual(["c1", "c2", "c4", "c3"]);
+    expect(client.got.filter((m) => m.type !== "freshness")).toEqual([
+      { type: "cellInserted", after: "c2", cell: { id: "c4", kind: "code", source: "b = 20\n", attrs: [] } },
+      { type: "conflict", cellId: "c4", message: expect.stringContaining("delete the other") },
+    ]);
+    expect(session.text()).toContain("# %%\nb = 200\n");
+    await fileBecomes(path, "# %%\na = 1\n\n# %%\nb = 200\n\n# %%\nb = 20\n\n# %%\nc = 3\n");
+    expect(ran).toEqual([]);
+  });
+
+  test("a second edit against the same older version goes into the same new cell", () => {
+    const { session, client, edit } = setup();
+    session.reload(NOTEBOOK.replace("b = 2", "b = 200"));
+    client.clear();
+    edit("c2", "b = 3", 0);
+    edit("c2", "b = 30", 0);
+    expect(session.text()).toBe("# %%\na = 1\n\n# %%\nb = 200\n\n# %%\nb = 30\n\n# %%\nc = 3\n");
+    expect(client.types().filter((type) => type === "cellInserted")).toEqual(["cellInserted"]);
+    expect(edited(client).at(-1)).toEqual({ type: "cellEdited", cellId: "c4", source: "b = 30" });
+    expect(conflicts(client)).toEqual(["c4"]);
+  });
+
+  test("late edits go into the cell a merge made, and into a new one once the file changes the cell again", () => {
+    const { session, client, edit } = setup();
+    edit("c2", "b = 20\n", 0);
+    session.reload(NOTEBOOK.replace("b = 2", "b = 200"));
+    expect(conflicts(client)).toEqual(["c4"]);
+    client.clear();
+    edit("c2", "b = 21\n", 0);
+    expect(edited(client)).toEqual([{ type: "cellEdited", cellId: "c4", source: "b = 21\n" }]);
+
+    session.reload(NOTEBOOK.replace("b = 2", "b = 2000"));
+    client.clear();
+    edit("c2", "b = 22\n", 1);
+    expect(edited(client)).toEqual([{ type: "cellInserted", after: "c2", cell: { id: "c5", kind: "code", source: "b = 22\n", attrs: [] } }]);
+    expect(session.text()).toBe("# %%\na = 1\n\n# %%\nb = 2000\n\n# %%\nb = 22\n\n# %%\nb = 21\n\n# %%\nc = 3\n");
+  });
+
+  test("an edit against an older version with the file's text is a plain edit", () => {
+    const { session, client, edit } = setup();
+    session.reload(NOTEBOOK.replace("b = 2", "b = 200"));
+    client.clear();
+    edit("c2", "b = 200\n", 0);
+    expect(edited(client)).toEqual([{ type: "cellEdited", cellId: "c2", source: "b = 200\n" }]);
+    expect(conflicts(client)).toEqual([]);
+    expect(session.cellIds()).toEqual(["c1", "c2", "c3"]);
   });
 });

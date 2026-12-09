@@ -1,0 +1,232 @@
+// Applying each broadcast to the store. One case per broadcast type, keyed by
+// `type`, so a new broadcast without a case fails the typecheck.
+import { expect, test } from "bun:test";
+import type { CellView, KernelState, ServerBroadcast } from "@nb/protocol";
+import { applyBroadcast, createStore, type Store } from "../src/store.ts";
+
+const C1: CellView = { id: "c1", kind: "code", source: "x = 1\n", attrs: [] };
+const C2: CellView = { id: "c2", kind: "md", source: "Notes\n", attrs: [] };
+const C3: CellView = { id: "c3", kind: "code", source: "print(x)\n", attrs: [{ key: "hide", value: null }] };
+
+/** A store that got a snapshot of `cells`, then `messages`. */
+function storeWith(messages: readonly ServerBroadcast[] = [], cells: readonly CellView[] = [C1, C2, C3]): Store {
+  const store = createStore();
+  applyAll(store, [{ type: "snapshot", path: "demo.nb.py", version: 0, cells }, ...messages]);
+  return store;
+}
+
+function applyAll(store: Store, messages: readonly ServerBroadcast[]): void {
+  for (const message of messages) applyBroadcast(store, message);
+}
+
+const ids = (store: Store): string[] => store.cells.value.map((cell) => cell.id);
+const started = (cellId: string, seq: number): ServerBroadcast => ({ type: "runStarted", cellId, seq });
+const VARS = [{ name: "x", type: "int", summary: "1" }];
+
+const cases: Record<ServerBroadcast["type"], readonly [string, () => void]> = {
+  snapshot: [
+    "snapshot sets the path, the cells and the version",
+    () => {
+      const store = createStore();
+      applyBroadcast(store, { type: "snapshot", path: "demo.nb.py", version: 2, cells: [C1, C2] });
+      expect(store.path.value).toBe("demo.nb.py");
+      expect(store.cells.value).toEqual([C1, C2]);
+      expect(store.cells.value[0]).toBe(C1);
+      expect(store.version).toBe(2);
+    },
+  ],
+  cellEdited: [
+    "cellEdited replaces one cell's source",
+    () => {
+      const store = storeWith([{ type: "cellEdited", cellId: "c1", source: "x = 2\n" }]);
+      expect(store.cells.value).toEqual([{ ...C1, source: "x = 2\n" }, C2, C3]);
+      expect(store.cells.value[1]).toBe(C2);
+      expect(store.cells.value[2]).toBe(C3);
+    },
+  ],
+  cellInserted: [
+    "cellInserted puts the cell after its anchor, or first for null",
+    () => {
+      const c4: CellView = { id: "c4", kind: "code", source: "", attrs: [] };
+      const store = storeWith([{ type: "cellInserted", after: "c1", cell: c4 }]);
+      expect(ids(store)).toEqual(["c1", "c4", "c2", "c3"]);
+      expect(store.cells.value[1]).toBe(c4);
+      applyBroadcast(store, { type: "cellInserted", after: null, cell: { id: "c5", kind: "md", source: "Title\n", attrs: [] } });
+      expect(ids(store)).toEqual(["c5", "c1", "c4", "c2", "c3"]);
+    },
+  ],
+  cellMoved: [
+    "cellMoved moves the cell after its anchor, or first for null",
+    () => {
+      const store = storeWith([{ type: "cellMoved", cellId: "c3", after: null }]);
+      expect(ids(store)).toEqual(["c3", "c1", "c2"]);
+      applyBroadcast(store, { type: "cellMoved", cellId: "c3", after: "c1" });
+      expect(ids(store)).toEqual(["c1", "c3", "c2"]);
+      expect(store.cells.value[1]).toBe(C3);
+    },
+  ],
+  cellDeleted: [
+    "cellDeleted removes the cell with its run, vars, freshness and conflict",
+    () => {
+      const store = storeWith(
+        ["c1", "c3"].flatMap((cellId): ServerBroadcast[] => [
+          started(cellId, cellId === "c1" ? 1 : 2),
+          { type: "vars", cellId, vars: VARS },
+          { type: "conflict", cellId, message: "Keep one." },
+        ]),
+      );
+      applyBroadcast(store, { type: "freshness", cells: [{ cellId: "c1", state: "stale" }, { cellId: "c3", state: "order" }] });
+      applyBroadcast(store, { type: "cellDeleted", cellId: "c1" });
+      expect(ids(store)).toEqual(["c2", "c3"]);
+      expect([...store.runs.value.keys()]).toEqual(["c3"]);
+      expect([...store.vars.value.keys()]).toEqual(["c3"]);
+      expect([...store.freshness.value.keys()]).toEqual(["c3"]);
+      expect([...store.conflicts.value.keys()]).toEqual(["c3"]);
+    },
+  ],
+  runStarted: [
+    "runStarted starts an empty run that replaces the cell's last one",
+    () => {
+      const store = storeWith([started("c1", 6), { type: "output", cellId: "c1", seq: 6, output: { kind: "stream", name: "stdout", text: "6\n" } }]);
+      applyBroadcast(store, started("c1", 7));
+      expect(store.runs.value.get("c1")).toEqual({ seq: 7, outputs: [] });
+    },
+  ],
+  output: [
+    "output appends to the run with its seq",
+    () => {
+      const first: ServerBroadcast = { type: "output", cellId: "c1", seq: 7, output: { kind: "stream", name: "stdout", text: "a\n" } };
+      const second: ServerBroadcast = { type: "output", cellId: "c1", seq: 7, output: { kind: "result", data: [{ mime: "text/plain", text: "2" }] } };
+      const store = storeWith([started("c1", 7), first, second]);
+      expect(store.runs.value.get("c1")?.outputs).toEqual([first.output, second.output]);
+      expect(store.runs.value.get("c1")?.outputs[1]).toBe(second.output);
+    },
+  ],
+  runFinished: [
+    "runFinished ends the run with its seq and keeps unrecorded",
+    () => {
+      const finished: ServerBroadcast = { type: "runFinished", cellId: "c1", seq: 7, status: "ok", reads: ["data/iris.csv"], unrecorded: "The cell's run was not fully recorded." };
+      const store = storeWith([started("c1", 7), finished]);
+      expect(store.runs.value.get("c1")).toEqual({ seq: 7, outputs: [], finished });
+      expect(store.runs.value.get("c1")?.finished).toBe(finished);
+    },
+  ],
+  vars: [
+    "vars sets a cell's variables",
+    () => {
+      const store = storeWith([started("c1", 7), { type: "vars", cellId: "c1", vars: VARS }]);
+      expect(store.vars.value.get("c1")).toBe(VARS);
+    },
+  ],
+  freshness: [
+    "freshness sets the listed cells and fresh removes one",
+    () => {
+      const store = storeWith([{ type: "freshness", cells: [{ cellId: "c1", state: "stale" }, { cellId: "c3", state: "order" }] }]);
+      expect(Object.fromEntries(store.freshness.value)).toEqual({ c1: "stale", c3: "order" });
+      applyBroadcast(store, { type: "freshness", cells: [{ cellId: "c1", state: "fresh" }] });
+      expect(Object.fromEntries(store.freshness.value)).toEqual({ c3: "order" });
+    },
+  ],
+  kernel: [
+    "kernel keeps its message, and drops all vars unless idle or busy",
+    () => {
+      const states: Record<KernelState, number> = { idle: 1, busy: 1, starting: 0, stopped: 0, dead: 0 };
+      for (const [state, kept] of Object.entries(states) as [KernelState, number][]) {
+        const kernel: ServerBroadcast = { type: "kernel", state, message: "The kernel was restarted." };
+        const store = storeWith([started("c1", 7), { type: "vars", cellId: "c1", vars: VARS }, kernel]);
+        expect({ state, kernel: store.kernel.value, vars: store.vars.value.size }).toEqual({ state, kernel, vars: kept });
+      }
+    },
+  ],
+  conflict: [
+    "conflict sets the cell's message",
+    () => {
+      const store = storeWith([{ type: "conflict", cellId: "c3", message: "Keep one and delete the other." }]);
+      expect(Object.fromEntries(store.conflicts.value)).toEqual({ c3: "Keep one and delete the other." });
+    },
+  ],
+  save: [
+    "save sets and clears the error",
+    () => {
+      const store = storeWith([{ type: "save", error: "The notebook could not be saved." }]);
+      expect(store.saveError.value).toBe("The notebook could not be saved.");
+      applyBroadcast(store, { type: "save", error: null });
+      expect(store.saveError.value).toBeNull();
+    },
+  ],
+  install: [
+    "install keeps the latest broadcast per package",
+    () => {
+      const numpy: ServerBroadcast = { type: "install", package: "numpy", state: "installing", message: "Installing numpy." };
+      const done: ServerBroadcast = { type: "install", package: "pyyaml", state: "installed", message: "Installed pyyaml." };
+      const store = storeWith([{ type: "install", package: "pyyaml", state: "installing", message: "Installing pyyaml." }, numpy, done]);
+      expect(Object.fromEntries(store.installs.value)).toEqual({ pyyaml: done, numpy });
+      expect(store.installs.value.get("pyyaml")).toBe(done);
+    },
+  ],
+  openFailed: [
+    "openFailed sets the closed message",
+    () => {
+      const store = createStore();
+      applyBroadcast(store, { type: "openFailed", message: "/p/a.nb.py could not be read." });
+      expect(store.closed.value).toBe("/p/a.nb.py could not be read.");
+    },
+  ],
+  rejected: [
+    "rejected keeps the latest rejection",
+    () => {
+      const latest: ServerBroadcast = { type: "rejected", op: { type: "run", cellIds: ["c2"] }, message: "Cell c2 is markdown." };
+      const store = storeWith([{ type: "rejected", op: { type: "delete", cellId: "c9" }, message: "Cell c9 no longer exists." }, latest]);
+      expect(store.rejected.value).toBe(latest);
+    },
+  ],
+};
+
+for (const [name, check] of Object.values(cases)) test(name, check);
+
+test("run messages for a markdown or unknown cell change nothing", () => {
+  const store = storeWith();
+  for (const cellId of ["c2", "c9"]) {
+    applyAll(store, [
+      started(cellId, 7),
+      { type: "output", cellId, seq: 7, output: { kind: "stream", name: "stdout", text: "a\n" } },
+      { type: "vars", cellId, vars: VARS },
+      { type: "runFinished", cellId, seq: 7, status: "ok", reads: [] },
+    ]);
+  }
+  expect(store.runs.value.size).toBe(0);
+  expect(store.vars.value.size).toBe(0);
+});
+
+test("output and runFinished for a seq the client never saw start change nothing, nor vars for a cell with no run", () => {
+  const store = storeWith([started("c1", 7)]);
+  const run = store.runs.value.get("c1");
+  applyAll(store, [
+    { type: "output", cellId: "c1", seq: 6, output: { kind: "stream", name: "stdout", text: "a\n" } },
+    { type: "runFinished", cellId: "c1", seq: 6, status: "ok", reads: [] },
+  ]);
+  expect(store.runs.value.get("c1")).toBe(run);
+  expect(run).toEqual({ seq: 7, outputs: [] });
+  applyBroadcast(store, { type: "vars", cellId: "c3", vars: VARS });
+  expect(store.vars.value.size).toBe(0);
+});
+
+test("a snapshot drops the run and vars of a cell it turns into markdown, and everything of a cell it removes", () => {
+  const messages = ["c1", "c3"].flatMap((cellId, i): ServerBroadcast[] => [
+    started(cellId, i + 1),
+    { type: "vars", cellId, vars: VARS },
+    { type: "conflict", cellId, message: "Keep one." },
+  ]);
+  const store = storeWith([...messages, { type: "freshness", cells: [{ cellId: "c1", state: "stale" }, { cellId: "c3", state: "stale" }] }]);
+  applyBroadcast(store, { type: "snapshot", path: "demo.nb.py", version: 1, cells: [{ ...C1, kind: "md" }, C2, C3] });
+  expect([...store.runs.value.keys()]).toEqual(["c3"]);
+  expect([...store.vars.value.keys()]).toEqual(["c3"]);
+  expect([...store.freshness.value.keys()]).toEqual(["c1", "c3"]);
+  expect([...store.conflicts.value.keys()]).toEqual(["c1", "c3"]);
+
+  applyBroadcast(store, { type: "snapshot", path: "demo.nb.py", version: 2, cells: [C2, C3] });
+  expect([...store.runs.value.keys()]).toEqual(["c3"]);
+  expect([...store.vars.value.keys()]).toEqual(["c3"]);
+  expect([...store.freshness.value.keys()]).toEqual(["c3"]);
+  expect([...store.conflicts.value.keys()]).toEqual(["c3"]);
+});

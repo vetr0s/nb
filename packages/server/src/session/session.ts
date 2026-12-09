@@ -59,6 +59,9 @@
 // on one side takes that side's version. A cell changed on both keeps the
 // file's version, the client's goes into a new cell below it, and a `conflict`
 // is broadcast. Nothing of the client's runs because of a merge (#89, #95).
+// Each snapshot of an outside edit has a new `version`, and edits echo the last one
+// their client saw. An edit older than the change the file made to its cell is late:
+// it goes into a new cell below, as in a merge, and so do later ones against it.
 //
 // Input files: after a run, the session watches the files the cell read
 // (`done.reads`, minus system and cache folders). When one changes, that cell
@@ -144,6 +147,10 @@ interface DocCell {
   orderedAt?: number;
   /** When a file its last run read changed. */
   inputsChangedAt?: number;
+  /** The snapshot version in which the file last changed its source. Edits against an older one are late. */
+  fileVersion?: number;
+  /** The cell below it that holds late edits. */
+  lateCopy?: CellId;
 }
 
 interface QueuedRun {
@@ -175,6 +182,7 @@ interface StartedRun extends QueuedRun {
 const DELETED_FIRST = "The cell was not run, because it was deleted first. Add it back if you need it.";
 const STOP_SERVER = 'Run "nb server stop", then open the notebook again. This stops all kernels, so their variables are lost.';
 const LOST_ADVICE = `${STOP_SERVER} Recent runs may be missing from the database.`;
+const EDIT_BELOW = "The cell above changed in the file before an edit made here was saved. This cell holds the edit. Keep one and delete the other.";
 
 /**
  * A content hash for a cell: everything that changes what a run does. Kind
@@ -191,7 +199,7 @@ function dropFinalNewline(source: string): string {
   return source.endsWith("\n") ? source.slice(0, -1) : source;
 }
 
-function sameSource(a: Cell, b: Cell): boolean {
+function sameSource(a: Pick<Cell, "source">, b: Pick<Cell, "source">): boolean {
   return dropFinalNewline(a.source) === dropFinalNewline(b.source);
 }
 
@@ -232,6 +240,8 @@ export class Session {
   /** The installs that still run, by package. */
   private readonly installing = new Map<string, InstallBroadcast>();
   private nextId = 1;
+  /** Snapshots sent for outside edits so far. */
+  private version = 0;
   private readonly clients = new Set<SessionClient>();
   private readonly queue: QueuedRun[] = [];
   private active: StartedRun | null = null;
@@ -403,6 +413,7 @@ export class Session {
 
   /** Apply an external change: reparse, match, merge with unsaved edits, broadcast, re-run what changed. */
   reload(text: string): void {
+    this.version += 1;
     const parsed = parse(text);
     const before = this.disk;
     const matches = matchCells(
@@ -444,17 +455,21 @@ export class Session {
       fileOrder.push(id);
       const keepMine = myEdit !== null && old !== undefined && sameSource(cell, old.cell);
       const merged: DocCell = { ...mine, id, cell: keepMine ? { ...cell, source: myEdit.source } : cell };
+      if (mine !== undefined && !sameSource(merged.cell, mine.cell)) {
+        merged.fileVersion = this.version;
+        delete merged.lateCopy; // it holds edits against the text before
+      }
       if (match.status !== "kept") {
         merged.changedAt = this.clock;
         if (!keepMine) changed.add(id);
       }
       next.set(id, merged);
       if (myEdit !== null && !keepMine && !sameSource(myEdit, cell)) {
-        // No attrs: two cells with one `pin` would write the same file.
-        const copy: DocCell = { id: this.newId(), cell: { kind: myEdit.kind, source: myEdit.source, attrs: [], hasMarker: true }, changedAt: this.clock };
+        const copy = this.newCell(myEdit.kind, myEdit.source);
+        merged.lateCopy = copy.id;
         next.set(copy.id, copy);
         fileOrder.push(copy.id);
-        conflict(copy.id, "The cell above changed in the file before an edit made here was saved. This cell holds the edit. Keep one and delete the other.");
+        conflict(copy.id, EDIT_BELOW);
       }
     }
     // The clients' order stands unless the file was reordered too.
@@ -473,7 +488,7 @@ export class Session {
     }
     // A queued run of a changed cell holds code that is no longer in the file.
     this.dropQueued("The cell was not run, because it changed in the file first. Run the cell again.", (run) => changed.has(run.cellId));
-    this.broadcast({ type: "snapshot", path: this.path, cells: this.cells.map(view) });
+    this.broadcast({ type: "snapshot", path: this.path, cells: this.cells.map(view), version: this.version });
     for (const message of conflicts) this.broadcast(message);
     void this.save(); // the clients' side of the merge
 
@@ -496,7 +511,7 @@ export class Session {
   join(client: SessionClient): () => void {
     const replay = this.replay(); // first, as it can throw
     this.clients.add(client);
-    client.send({ type: "snapshot", path: this.path, cells: this.cells.map(view) });
+    client.send({ type: "snapshot", path: this.path, cells: this.cells.map(view), version: this.version });
     client.send(this.kernelBroadcast());
     for (const message of replay) client.send(message);
     const notFresh = [...this.freshness].map(([cellId, state]) => ({ cellId, state }));
@@ -546,17 +561,24 @@ export class Session {
       case "edit": {
         const target = this.find(op.cellId);
         if (target === undefined) return;
-        target.cell = { ...target.cell, source: op.source };
-        target.changedAt = this.clock;
-        this.broadcast({ type: "cellEdited", cellId: op.cellId, source: op.source });
+        const late = op.version < (target.fileVersion ?? 0) && !sameSource(op, target.cell);
+        const into = late ? this.cells.find((c) => c.id === target.lateCopy) : target;
+        if (into === undefined) {
+          // Made against text the file has since replaced: keep both, as `reload` does.
+          const copy = this.newCell(target.cell.kind, op.source);
+          target.lateCopy = copy.id;
+          this.cells.splice(this.indexAfter(target.id), 0, copy);
+          this.broadcast({ type: "cellInserted", after: target.id, cell: view(copy) });
+          this.broadcast({ type: "conflict", cellId: copy.id, message: EDIT_BELOW });
+          return;
+        }
+        into.cell = { ...into.cell, source: op.source };
+        into.changedAt = this.clock;
+        this.broadcast({ type: "cellEdited", cellId: into.id, source: op.source });
         return;
       }
       case "insert": {
-        const cell: DocCell = {
-          id: this.newId(),
-          cell: { kind: op.kind, source: op.source, attrs: [], hasMarker: true },
-          changedAt: this.clock,
-        };
+        const cell = this.newCell(op.kind, op.source);
         this.cells.splice(this.indexAfter(op.after), 0, cell);
         this.broadcast({ type: "cellInserted", after: op.after, cell: view(cell) });
         return;
@@ -953,6 +975,11 @@ export class Session {
 
   private newId(): CellId {
     return `c${this.nextId++}`;
+  }
+
+  /** A cell made here. No attrs: two cells with one `pin` would write the same file. */
+  private newCell(kind: Cell["kind"], source: string): DocCell {
+    return { id: this.newId(), cell: { kind, source, attrs: [], hasMarker: true }, changedAt: this.clock };
   }
 }
 

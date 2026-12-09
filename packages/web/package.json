@@ -7,9 +7,12 @@
     "build": "vite build"
   },
   "dependencies": {
+    "@nb/protocol": "workspace:*",
+    "@preact/signals": "^2.11.4",
     "preact": "^11.3.0"
   },
   "devDependencies": {
+    "@nb/server": "workspace:*",
     "vite": "^8.4.1"
   }
 }

@@ -57,10 +57,18 @@ export type KernelState = "starting" | "idle" | "busy" | "stopped" | "dead";
 // Positions are anchored to a cell id, not an index, so concurrent edits from
 // another client don't shift them. `after: null` means the top of the notebook.
 
+/**
+ * Replace a cell's source; the last edit between clients wins. `version` is that of the last snapshot the
+ * client applied. An edit older than the snapshot in which the file changed the cell's source leaves the
+ * cell with the file's text: a new cell below it, without marker attributes, gets the edit, and its
+ * `cellInserted` is followed by a `conflict`, as in a merge. Later such edits of the cell go to that cell.
+ * An edit equal to the file's text is a plain one, and a change to the marker alone doesn't count.
+ */
 export interface EditOp {
   readonly type: "edit";
   readonly cellId: CellId;
   readonly source: string;
+  readonly version: number;
 }
 
 export interface InsertOp {
@@ -135,6 +143,8 @@ export interface SnapshotBroadcast {
   readonly type: "snapshot";
   readonly path: string;
   readonly cells: readonly CellView[];
+  /** Counts the snapshots sent for outside changes to the file: 0 at first, 1 more with each, for late joiners too. Edits echo it. */
+  readonly version: number;
 }
 
 export interface CellEditedBroadcast {

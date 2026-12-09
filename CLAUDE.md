@@ -33,10 +33,11 @@ DESIGN.md           design system: Modus tokens, primitives, layout rules
 ## Commands
 
 - Install: `bun install`
-- Dev (server + web): `bun run dev` (server 127.0.0.1:7878, web :5173)
+- Dev (server + web): `bun run dev` (server 127.0.0.1:7878, web :5173; open the link it prints)
 - Tests: `bun test` and `python -m unittest discover kernel`
 - Typecheck: `bun run typecheck`
-- Screenshots: `bun run shots` (every scene in both themes, into `shots/`)
+- Screenshots: `bun run shots` (every scene in both themes, into `shots/`; runs a real server on a
+  copy of `examples/iris` and needs `python3`)
 - Test the loop: `tools/test_loop.sh`
 - Build CLI: `bun run build:cli`
 
@@ -212,6 +213,10 @@ before adding one. Entries are from 2026-12-06 unless dated.
   A notebook deleted before a save gets the default group and mode. One deleted during the save
   keeps its own, so a private one isn't opened to others (2026-12-07). If a save can't keep the
   group, the new group loses what others don't have too, and setgid. Others' bits stay as they are.
+  Snapshots count outside edits in `version`, and edits echo it (2026-12-08). An edit made before the
+  snapshot in which the file changed its cell's text goes into a new cell below, as in a merge. More
+  such edits of that cell go there too, and into the cell a merge made. A change to the marker alone,
+  or one that gives the text the clients already had, doesn't count.
 - Only `.py` files in UTF-8 open, as saving would damage others. The file is also polled
   every second: macOS drops events made just after a watch starts.
 - **Sessions:** one per notebook real path, kept until the server stops. A notebook whose
@@ -225,7 +230,8 @@ before adding one. Entries are from 2026-12-06 unless dated.
   127.0.0.1 port shares the cookie. GETs aren't checked, so they must never change state
   (#108). server.json (0600) is a process handoff, so JSON is allowed there (core rule 4).
   `/api/blobs/<hash>?project=` always answers octet-stream, so an HTML blob can't run as a
-  page of the app (#57).
+  page of the app (#57). In dev, Vite proxies `/ws`, `/api/` and page loads with `?token=`, keeping
+  the Origin, so the page has one origin; `bun run dev` prints that link, for examples/iris (#110).
 - **CLI** (2026-12-07)**:** a server runs only if its pid is alive and `/api/health` takes its
   token and answers with that pid; no other pid is signalled (#109). The check uses `node:http`,
   as Bun's `fetch` sends the token to `HTTP_PROXY`. `status` exits 1 when none runs, for scripts.

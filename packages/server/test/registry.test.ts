@@ -72,7 +72,7 @@ test("an edit made through a link is in the file once the registry is closed, an
   symlinkSync("demo.nb.py", join(project, "link.nb.py"));
   const client = new WsClient("link.nb.py");
   await client.see(snapshot);
-  client.op({ type: "edit", cellId: "c1", source: "x = 2\n" });
+  client.op({ type: "edit", cellId: "c1", source: "x = 2\n", version: 0 });
   await client.see((m) => m.type === "cellEdited");
   await sessions.close();
   expect(readFileSync(join(project, "demo.nb.py"), "utf8")).toBe(NOTEBOOK.replace("x = 1", "x = 2"));
@@ -120,14 +120,14 @@ test("opening a notebook twice over WS reuses the session, and its live run goes
 test("two clients that open a notebook at the same moment share one session", async () => {
   const [a, b] = [new WsClient("demo.nb.py"), new WsClient("demo.nb.py")];
   await Promise.all([a.see(snapshot), b.see(snapshot)]);
-  a.op({ type: "edit", cellId: "c1", source: "x = 2\n" });
+  a.op({ type: "edit", cellId: "c1", source: "x = 2\n", version: 0 });
   expect(await b.see((m) => m.type === "cellEdited")).toEqual({ type: "cellEdited", cellId: "c1", source: "x = 2\n" });
 });
 
 test("operations sent while the notebook is still opening are applied in order", async () => {
   const client = new WsClient("demo.nb.py");
   await client.opened;
-  client.op({ type: "edit", cellId: "c1", source: "x = 7\n" });
+  client.op({ type: "edit", cellId: "c1", source: "x = 7\n", version: 0 });
   client.op({ type: "run", cellIds: ["c1", "c2"] });
   expect(await client.see((m) => m.type === "output")).toMatchObject({ output: { text: "7\n" } });
   expect(client.got[0]?.type).toBe("snapshot");
@@ -469,6 +469,7 @@ test("a message that isn't an operation closes that connection and changes nothi
     "[]",
     '{"type":"bogus"}',
     '{"type":"edit","cellId":"c1"}',
+    '{"type":"edit","cellId":"c1","source":""}',
     '{"type":"insert","after":null,"kind":"raw","source":""}',
     '{"type":"move","cellId":"c1"}',
     '{"type":"delete"}',

@@ -23,6 +23,10 @@ body {
   box-sizing: border-box;
 }
 
+.document [role="alert"] {
+  color: var(--err);
+}
+
 .mode-line {
   padding: var(--space-4) var(--space-12);
   background: var(--bg-mode-line);

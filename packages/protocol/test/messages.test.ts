@@ -66,7 +66,7 @@ const kernelMessages: Samples<KernelMessage> = {
 };
 
 const clientOps: Samples<ClientOp> = {
-  edit: [{ type: "edit", cellId: "c1", source: "x = 2\n" }],
+  edit: [{ type: "edit", cellId: "c1", source: "x = 2\n", version: 0 }],
   insert: [
     { type: "insert", after: null, kind: "md", source: "# Title\n" },
     { type: "insert", after: "c1", kind: "code", source: "" },
@@ -86,6 +86,7 @@ const broadcasts: Samples<ServerBroadcast> = {
       type: "snapshot",
       protocol: 1,
       path: "examples/iris/iris.nb.py",
+      version: 2,
       cells: [
         { id: "c1", kind: "code", source: "import pandas as pd\n", attrs: [] },
         {
@@ -175,7 +176,7 @@ const broadcasts: Samples<ServerBroadcast> = {
   openFailed: [{ type: "openFailed", message: "/p/a.nb.py could not be read. Check that the file exists, then open it again." }],
   joined: [{ type: "joined" }],
   rejected: [
-    { type: "rejected", op: { type: "edit", cellId: "gone", source: "" }, message: "That cell was deleted by another client. Reload to see the current notebook." },
+    { type: "rejected", op: { type: "edit", cellId: "gone", source: "", version: 1 }, message: "That cell was deleted by another client. Reload to see the current notebook." },
     { type: "rejected", op: { type: "run", cellIds: ["c2"] }, message: "The cell was not run, because the kernel was restarted first. Run the cell again." },
   ],
 };

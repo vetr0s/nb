@@ -366,7 +366,7 @@ test.each<[what: string, paused: ServerBroadcast[], resumed: ServerBroadcast[], 
     fetch: (req, srv) => (srv.upgrade(req) ? undefined : Response.json({ ok: true, pid: process.pid })),
     websocket: {
       open(ws) {
-        send(ws, { type: "snapshot", protocol: PROTOCOL_VERSION, path: "demo.nb.py", cells: [{ id: "c1", kind: "code", source: "", attrs: [] }] });
+        send(ws, { type: "snapshot", protocol: PROTOCOL_VERSION, path: "demo.nb.py", cells: [{ id: "c1", kind: "code", source: "", attrs: [] }], version: 0 });
         send(ws, { type: "kernel", state: "idle" });
       },
       message(ws) {

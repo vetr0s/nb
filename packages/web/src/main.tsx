@@ -1,5 +1,7 @@
 import { render } from "preact";
 import { App } from "./app.tsx";
+import { connect } from "./connection.ts";
+import { createStore } from "./store.ts";
 import "./fonts/fonts.css";
 import "./ui/tokens.css";
 import "./app.css";
@@ -11,4 +13,6 @@ const applyTheme = () => {
 applyTheme();
 dark.addEventListener("change", applyTheme);
 
-render(<App />, document.getElementById("app")!);
+const store = createStore();
+connect(store, new URL(location.href));
+render(<App store={store} />, document.getElementById("app")!);

@@ -174,6 +174,18 @@ test("a reload by bun --watch, as in bun run dev, doesn't count as a second serv
   expect((await dev).err).not.toContain("already running");
 }, 15_000);
 
+test("the dev server prints a link to the web app with its token and the iris example", async () => {
+  const dev = run([process.execPath, join(REPO, "packages/server/src/main.ts")], { port: unusedPort() });
+  let found = await findServer(state);
+  while (found.state !== "running") {
+    await Bun.sleep(20);
+    found = await findServer(state);
+  }
+  process.kill(found.info.pid, "SIGTERM");
+  const query = new URLSearchParams({ token: found.info.token, project: join(REPO, "examples/iris"), path: "iris.nb.py" });
+  expect((await dev).out).toContain(`Open http://127.0.0.1:5173/?${query}\n`);
+}, 15_000);
+
 test.each([
   ["refuses", () => new Response("hello", { status: 401 })],
   ["answers with a page", () => new Response("<!doctype html>")],

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Builds the open items in BACKLOG.md one at a time, unattended. See docs/LOOP.md.
+# Builds the open items in BACKLOG.md, two at a time, unattended. See docs/LOOP.md.
 #
 # Each item goes to sde, then checks, then three reviewers at once, then CI, then main. Items marked
 # (spec) go to planner first, and those marked (owner) wait for `accept` before they merge. Every role
@@ -8,14 +8,20 @@
 # An item that fails MAX_FAILS rounds is blocked, and items that need it wait.
 # Labels and comments on the pull request show all this on GitHub. They are never read back.
 #
-# Work happens in a clone next to this checkout, and each reviewer gets a throwaway worktree of it.
-# The backlog is read from main on GitHub, so this checkout is never touched. State lives in .loop/. Stop with ctrl-c and run again to resume.
+# A worker is a background copy of this script that takes one item to the end. Each item has its own
+# git worktree, and each reviewer a throwaway one, all of one clone next to this checkout. Only one
+# worker at a time can merge. The backlog is read from main on GitHub, so this checkout is never touched.
+#
+# What is special about this project is in project.sh. State lives in .loop/. Stop with ctrl-c and run
+# again to resume.
 set -euo pipefail
 
 ROOT=$(cd "$(dirname "$0")/.." && pwd -P)
 CLONE=${LOOP_CLONE:-$ROOT-loop}
 TREES=$CLONE-trees
 STATE=$ROOT/.loop
+WORKERS=${LOOP_WORKERS:-2}
+TICK=${LOOP_TICK:-60}
 RETRY_WAIT=${LOOP_RETRY_WAIT:-1800}
 CI_POLL=${LOOP_CI_POLL:-15}
 CI_POLLS=80
@@ -23,28 +29,20 @@ MAX_FAILS=4
 MAX_RETRIES=24
 SESSION_LIMIT=7200
 NET_WAIT=${LOOP_NET_WAIT:-60}
-# Agents may not change what judges or runs them.
-PROTECTED=(tools scripts .claude .github docs/LOOP.md)
 # Where a pull request stands. Exactly one of these is set.
 LABELS=(loop:needs-review loop:changes-requested loop:approved loop:needs-human)
-# These run outside the sandbox too: git hooks, PATH, and the autoformat hook's prettier.
-# Keep in step with tools/boxed.sh.
-UNWRITABLE=("${PROTECTED[@]}" .git .venv node_modules/.bin/prettier)
-
 # What each of the first three reviewers looks for. Later rounds have one, who checks the fixes.
 LENSES=(break contract use)
 
-export NB_SHOTS_CHROME_ARGS=--no-sandbox # Chrome cannot nest its sandbox in ours
-export GIT_OPTIONAL_LOCKS=0              # agents cannot write to .git
+export GIT_OPTIONAL_LOCKS=0 # agents cannot write to .git
 SYSTEM_PATH=$PATH
+source "$ROOT/tools/project.sh"
 
 # Makes a folder the one that agents and checks work in.
 enter() {
 	TREE=$1
 	SETTINGS=$STATE/settings/$(basename "$TREE").json
-	export PATH="$TREE/.venv/bin:$SYSTEM_PATH"
-	export MPLCONFIGDIR=$TREE/.nb/mpl                                # a font cache outside it is rebuilt on every import
-	export BUN_INSTALL_CACHE_DIR=$TREE/node_modules/.cache/bun-install # the default is outside the sandbox
+	project_env "$TREE"
 }
 
 die() {
@@ -74,11 +72,28 @@ spawn() {
 	JOBS+=("$!")
 }
 
+# Returns once they are gone, so that nothing still holds a lock or writes a file.
 reap() {
 	local job
-	for job in ${JOBS[@]+"${JOBS[@]}"}; do
+	for job in "${JOBS[@]}"; do
 		kill -TERM -- "-$job" 2>/dev/null || true
 	done
+	wait "${JOBS[@]}" 2>/dev/null || true
+}
+
+# hold <lock> <command...> runs it while no other worker holds the same lock.
+hold() {
+	local lock=$STATE/lock.$1 code=0
+	shift
+	until mkdir "$lock" 2>/dev/null; do sleep 1; done
+	"$@" || code=$?
+	rmdir "$lock"
+	return "$code"
+}
+
+# Git fails instead of waiting when two commands update the same refs or the list of worktrees.
+fetch() {
+	hold git in_clone fetch -q --prune origin
 }
 
 # What is published names no folder on this Mac.
@@ -88,7 +103,7 @@ relative() {
 
 # Tells the owner, who gets nothing from GitHub because the loop acts as them.
 notify() {
-	osascript -e 'on run argv' -e 'display notification (item 1 of argv) with title "nb loop" sound name "Glass"' -e 'end run' "$1" >/dev/null 2>&1 || true
+	osascript -e 'on run argv' -e 'display notification (item 1 of argv) with title (item 2 of argv) sound name "Glass"' -e 'end run' "$1" "$(basename "$ROOT") loop" >/dev/null 2>&1 || true
 }
 
 online() {
@@ -128,8 +143,8 @@ hub() {
 
 # --- backlog ---------------------------------------------------------------------------------
 
-# One line per item that has a slug: "open|done <slug> <marks> <slugs it needs>". Marks are the words
-# in parentheses after the slug, such as "spec,owner", or "-".
+# One line per item that has a slug: "open|done <slug> <marks> <section> <slugs it needs>". Marks are the
+# words in parentheses after the slug, such as "spec,owner", or "-". Sections are numbered.
 items() {
 	in_clone show origin/main:BACKLOG.md | awk '
 		function flush() {
@@ -146,44 +161,54 @@ items() {
 				marks = substr(part[3], 3, RLENGTH - 3)
 				gsub(/\) \(/, ",", marks)
 			}
-			print (text ~ /^- \[x\]/ ? "done" : "open"), part[2], marks, needs
+			print (text ~ /^- \[x\]/ ? "done" : "open"), part[2], marks, section + 0, needs
 			text = ""
 		}
 		/^- \[[ x]\] `[a-z0-9-]+`/ { flush(); text = $0; next }
 		/^  / && text != "" { sub(/^ +/, " "); text = text $0; next }
 		{ flush() }
+		/^## / { section++ }
 		END { flush() }'
 }
 
 check_backlog() {
-	local all known state slug kind needs need
+	local all known state slug marks section needs need
 	all=$(items)
 	known=$(awk '{ print $2 }' <<<"$all")
 	[[ -z $(sort <<<"$known" | uniq -d) ]] || die "BACKLOG.md uses a slug twice: $(sort <<<"$known" | uniq -d)"
-	while read -r state slug kind needs; do
+	while read -r state slug marks section needs; do
 		for need in $needs; do
 			grep -qxF -- "$need" <<<"$known" || die "BACKLOG.md: $slug needs '$need', which is not an item"
 		done
 	done <<<"$all"
 }
 
-# Prints "<slug> <marks>" for the item to work on: the one in progress, else the first ready one.
+# next_item <slugs being built> prints "<slug> <marks>" for another one: one that an earlier run left,
+# else the first ready one. A ready one from a section that nobody works in goes first, because items
+# of one section tend to change the same files.
 next_item() {
-	local all open state slug kind needs need ready
+	local busy=" $* " busy_sections=" " all open state slug marks section needs need ready second=
 	all=$(items)
 	open=$(awk '$1 == "open" { print $2 }' <<<"$all")
-	while read -r state slug kind needs; do
+	while read -r state slug marks section needs; do
 		[[ $state == open ]] || continue
-		case $(stage "$slug") in todo | blocked | waiting) ;; *) echo "$slug $kind" && return ;; esac
+		if [[ $busy == *" $slug "* ]]; then
+			busy_sections+="$section "
+			continue
+		fi
+		case $(stage "$slug") in todo | blocked | waiting) ;; *) echo "$slug $marks" && return ;; esac
 	done <<<"$all"
-	while read -r state slug kind needs; do
-		[[ $state == open && $(stage "$slug") == todo ]] || continue
+	while read -r state slug marks section needs; do
+		[[ $state == open && $busy != *" $slug "* && $(stage "$slug") == todo ]] || continue
 		ready=1
 		for need in $needs; do
 			if grep -qxF -- "$need" <<<"$open"; then ready=; fi
 		done
-		[[ -z $ready ]] || { echo "$slug $kind" && return; }
+		[[ -n $ready ]] || continue
+		[[ $busy_sections == *" $section "* ]] || { echo "$slug $marks" && return; }
+		second=${second:-$slug $marks}
 	done <<<"$all"
+	echo "$second"
 }
 
 # One word per item: todo, planned, built, approved, or revise when the owner asked for a change.
@@ -201,23 +226,25 @@ set_stage() {
 # For the folder that `enter` chose. A worktree needs the clone's .git to read history.
 write_settings() {
 	mkdir -p "$STATE/settings"
-	jq -n --arg tree "$TREE" --arg git "$CLONE/.git" --arg siblings "$(dirname "$CLONE")" '$ARGS.positional as $locked | {
+	jq -n --arg tree "$TREE" --arg git "$CLONE/.git" --arg siblings "$(dirname "$CLONE")" \
+		--argjson shared "$(jq -nc '$ARGS.positional' --args "${SHARED[@]/#/$CLONE/}")" \
+		--argjson outside "$(jq -nc '$ARGS.positional' --args "${OUTSIDE[@]}")" \
+		--argjson hosts "$(jq -nc '$ARGS.positional' --args "${HOSTS[@]}")" '$ARGS.positional as $locked | {
 		# Git refuses to run when ~/.gitconfig links into a folder the sandbox blocks.
 		env: { GIT_CONFIG_GLOBAL: "/dev/null" },
 		permissions: {
-			allow: ["Bash(tools/boxed.sh bun run shots)"],
+			allow: ($outside | map("Bash(\(.))")),
 			deny: (["WebFetch", "WebSearch", "Read(~/.ssh/**)", "Read(~/.aws/**)", "Read(~/.config/gh/**)"]
 				+ ($locked | map("Edit(/\($tree)/\(.))", "Edit(/\($tree)/\(.)/**)")))
 		},
 		sandbox: {
 			enabled: true, failIfUnavailable: true, autoAllowBashIfSandboxed: true, allowUnsandboxedCommands: false,
-			# Chrome cannot start in this sandbox. boxed.sh brings its own.
-			excludedCommands: ["tools/boxed.sh bun run shots"],
+			excludedCommands: $outside,
 			filesystem: {
-				denyRead: [$siblings, "~/.ssh", "~/.aws", "~/.config/gh"], allowRead: [$tree, $git],
-				denyWrite: ($locked | map("\($tree)/\(.)") + [$git])
+				denyRead: [$siblings, "~/.ssh", "~/.aws", "~/.config/gh"], allowRead: ([$tree, $git] + $shared),
+				denyWrite: ($locked | map("\($tree)/\(.)") + [$git] + $shared)
 			},
-			network: { allowedDomains: ["registry.npmjs.org"], allowLocalBinding: true, allowMachLookup: ["com.apple.FSEvents"] }
+			network: { allowedDomains: $hosts, allowLocalBinding: true, allowMachLookup: ["com.apple.FSEvents"] }
 		}
 	}' --args "${UNWRITABLE[@]}" >"$SETTINGS"
 }
@@ -280,8 +307,7 @@ sde() {
 Nobody can answer questions during this run. Where the item is ambiguous, take the narrower reading and log it in CLAUDE.md's decisions log.
 Create and change files with Write and Edit, not with shell heredocs, which are often refused here.
 To see whether a test notices a broken line, break a copy outside this folder. A session can end at any moment and leave the break behind.
-Before you finish, 'bun run typecheck', 'bun test' and 'python -m unittest discover kernel' must pass.
-For a change to packages/web, add or update the scenes it affects in packages/web/test/scenes.ts and run 'tools/boxed.sh bun run shots' as a command of its own, with no pipe or redirect. Any other form fails here. Then open the PNGs in shots/ and compare them with docs/wireframes/ and DESIGN.md.
+$SDE_RULES
 Leave git, BACKLOG.md and IDEAS.md alone. The loop commits, merges, ticks the item, and deletes its notes.
 If you found something that belongs outside this item, end your final message with a line 'FOLLOW-UP:' and one line for each: '- [<slug of an open item, or standalone>] <file:line> <problem> → <what to do>'." | relative >"$STATE/$slug.reply" || return 1
 	collect_notes "$slug" <"$STATE/$slug.reply"
@@ -355,6 +381,11 @@ commit_work() {
 		in_tree checkout -q "$base" -- "$file"
 	done
 	in_tree add -A
+	if [[ $(in_tree rev-list --count origin/main..HEAD) == 0 ]]; then
+		# Maybe main already does this. GitHub opens no pull request without a commit, not even to tick it.
+		in_tree commit -qm "$message" --allow-empty
+		return
+	fi
 	in_tree diff --cached --quiet && ! in_tree rev-parse -q --verify MERGE_HEAD >/dev/null && return
 	in_tree commit -qm "$message"
 }
@@ -364,7 +395,7 @@ block() {
 	local slug=$1 why=$2 details=${3:-}
 	echo "$why${details:+, see $details}" >"$STATE/$slug.reason"
 	set_stage "$slug" blocked
-	log "$slug: blocked, $(cat "$STATE/$slug.reason"). The work is on loop/$slug in $CLONE"
+	log "$slug: blocked, $(cat "$STATE/$slug.reason"). The work is in $TREES/$slug"
 	notify "$slug is blocked: $why"
 	comment "$slug" "**The loop gave up on this item: $why.** Items that need it wait. To say what to change, run \`tools/loop.sh revise $slug \"...\"\`. To start over, improve the item in BACKLOG.md and run \`tools/loop.sh retry $slug\`." <"${details:-/dev/null}"
 	mv "$STATE/$slug.comment" "$STATE/$slug.blocked"
@@ -383,12 +414,13 @@ failed_round() {
 }
 
 checks() {
-	local command commands=("bun install --frozen-lockfile" "bun run typecheck" "bun test" "python -m unittest discover kernel")
+	local command commands visible=yes
 	if in_tree grep -nE '^(<<<<<<<|>>>>>>>) '; then
 		echo "These lines are left over from a merge conflict."
 		return 1
 	fi
-	in_tree diff --quiet origin/main...HEAD -- packages/web || commands+=("bun run shots")
+	if in_tree diff --quiet origin/main...HEAD -- "${VISIBLE[@]}"; then visible=no; fi
+	mapfile -t commands < <(project_checks "$visible")
 	for command in "${commands[@]}"; do
 		echo "== $command"
 		# Unquoted on purpose: each one is a command and its arguments.
@@ -397,21 +429,28 @@ checks() {
 	done
 }
 
-# add_tree <folder> <commit> makes a worktree that has everything the current one has.
-add_tree() {
+# fill_tree <from> <to> copies what git ignores but work needs.
+fill_tree() {
 	local path
-	remove_tree "$1"
-	# -f in case the folder was deleted by hand.
-	in_clone worktree add -fq --detach "$1" "$2" || return 1
-	(cd "$TREE" && ls -d .venv .nb/mpl shots node_modules packages/*/node_modules 2>/dev/null || true) | while read -r path; do
-		mkdir -p "$1/$(dirname "$path")"
+	# Unquoted on purpose, because some of these are patterns.
+	# shellcheck disable=SC2068
+	(cd "$1" && ls -d ${COPIED[@]} 2>/dev/null || true) | while read -r path; do
+		mkdir -p "$2/$(dirname "$path")"
 		# -c shares the blocks on disk, so this takes a second and no space.
-		cp -cR "$TREE/$path" "$1/$path"
+		cp -cR "$1/$path" "$2/$path"
 	done
 }
 
+# add_tree <folder> <git worktree arguments>. -f in case the folder was deleted by hand.
+add_tree() {
+	local tree=$1
+	shift
+	remove_tree "$tree" || return 1
+	hold git in_clone worktree add -fq "$@"
+}
+
 remove_tree() {
-	[[ ! -e $1 ]] || in_clone worktree remove --force "$1"
+	[[ ! -e $1 ]] || hold git in_clone worktree remove --force "$1"
 }
 
 # review_as <slug> <lens> <prompt> writes one verdict, from a worktree that is thrown away afterwards.
@@ -428,10 +467,10 @@ review_as() {
 review() {
 	local slug=$1 last=$STATE/$1.verdict lens lenses prompt about job failed=
 	about="The whole change is origin/main...HEAD. If specs/$slug.md exists, it is part of the acceptance criterion, and so are the notes tagged [$slug] under '## Inbox' on origin/main.
+If that is empty, the engineer found the item already done on main. Approve only if you confirm that.
 All checks pass on this commit, so do not repeat them. Run what you need to prove a finding.
-If packages/web changed, shots/ holds fresh screenshots: open every PNG the change affects.
 This folder is a throwaway copy. Change anything in it that helps you find out, with Write and Edit. Nothing here is kept but your reply.
-To take screenshots, run 'tools/boxed.sh bun run shots' as a command of its own, with no pipe or redirect. Any other form fails here."
+$REVIEW_RULES"
 	[[ ! -f $STATE/$slug.wish ]] || about+="
 The owner asked for this change, and it wins over the item and the spec: $(cat "$STATE/$slug.wish")"
 	about+="
@@ -439,10 +478,10 @@ Reply in the verdict format from your instructions."
 
 	lenses=(delta)
 	[[ -f $last ]] || lenses=("${LENSES[@]}")
-	# One at a time, because git locks the list of worktrees.
 	for lens in "${lenses[@]}"; do
 		rm -f "$last.$lens"
-		add_tree "$TREES/$slug.$lens" "$(in_tree rev-parse HEAD)" || return 1
+		add_tree "$TREES/$slug.$lens" --detach "$TREES/$slug.$lens" "$(in_tree rev-parse HEAD)" || return 1
+		fill_tree "$TREE" "$TREES/$slug.$lens"
 	done
 	for lens in "${lenses[@]}"; do
 		prompt="FULL review of the backlog item \`$slug\` in BACKLOG.md. Your assignment is \`$lens\`."
@@ -515,8 +554,8 @@ triage() {
 		return
 	fi
 	result=$(agent "$slug" triage "These notes came out of reviews and fit no open item in BACKLOG.md. Sort every one, by its number. Read the code each one names and change no files.
-- bug: you confirmed in the code that nb does something wrong today: wrong output, a crash, a hang, lost data, or a security hole. It becomes a backlog item that an engineer builds without asking anyone. Give a short kebab-case slug, a title, the text (the cause, where it is, and what should happen), and an acceptance criterion that a test can prove. If several notes are one bug, make one of them the bug and drop the others.
-- idea: anything else worth keeping, such as a feature, a cleanup, a speedup, or a question only the owner can settle.
+- bug: you confirmed in the code that the product does something wrong today that a person would run into in ordinary use: wrong output, a crash, a hang, lost data, or a security hole. It becomes a backlog item that an engineer builds without asking anyone. Give a short kebab-case slug, a title, the text (the cause, where it is, and what should happen), and an acceptance criterion that a test can prove. If several notes are one bug, make one of them the bug and drop the others.
+- idea: anything else worth keeping, such as a feature, a cleanup, a speedup, or a question only the owner can settle. Also a real fault that takes something unusual, such as deleting the product's own files while it runs, a signal at one exact moment, a full disk, or several faults at once. Each bug you file is built before the features, and its review finds rarer ones.
 - drop: no longer true, or already covered by an open item, another note, or IDEAS.md.
 In doubt between bug and idea, choose idea. Give the reason for each in one sentence.
 
@@ -566,7 +605,14 @@ ci_state() {
 }
 
 finish() {
-	rm -f "$STATE/$1".{stage,fails,reason,reply,notes,triage,wish,accepted,approved,ready,message,body,checks,ci,comment,blocked} "$STATE/$1".verdict*
+	rm -f "$STATE/$1".{stage,fails,reason,reply,notes,triage,wish,accepted,approved,ready,message,body,install,checks,ci,comment,blocked} "$STATE/$1".verdict*
+}
+
+# After a merge, nothing of the item is left on this Mac but its logs.
+clean_up() {
+	finish "$1"
+	remove_tree "$TREES/$1"
+	in_clone branch -qD "loop/$1"
 }
 
 # Puts the approved commit on top of main. Returns 2 with `trouble` set when that needs an engineer.
@@ -596,10 +642,10 @@ prepare() {
 # an engineer. Safe to repeat.
 ship() {
 	local slug=$1 sha message number state poll subject
-	in_clone fetch -q origin || return 1
+	fetch || return 1
 	if items | grep -q "^done $slug "; then
 		# The merge went through, but an earlier try never heard back.
-		finish "$slug"
+		clean_up "$slug"
 		log "$slug: already on main"
 		return
 	fi
@@ -607,6 +653,9 @@ ship() {
 	[[ -s $message ]] || { commit_message "$slug" >"$message.new" && mv "$message.new" "$message"; } || return 1
 	subject=$(head -n1 "$message")
 	tail -n +3 "$message" >"$STATE/$slug.body"
+	# Under the merge lock, so that two workers never sort the same note.
+	number=$(pr_of "$slug") || return 1
+	triage "$slug" "$number" || return 1
 	prepare "$slug" || return
 	sha=$(cut -d' ' -f2 "$STATE/$slug.ready")
 
@@ -630,7 +679,7 @@ ship() {
 	hub pr merge "$number" --squash --match-head-commit "$sha" --subject "$subject (#$number)" --body-file "$STATE/$slug.body" >/dev/null ||
 		{ log "$slug: GitHub did not merge #$number"; return 1; }
 	in_clone push -q origin --delete "loop/$slug" || true
-	finish "$slug"
+	clean_up "$slug"
 	log "$slug: merged #$number $subject"
 }
 
@@ -645,32 +694,40 @@ hand_over() {
 	patiently mark "$number" needs-human "$STATE/$slug.comment" || log "$slug: could not be flagged on GitHub"
 }
 
+# Enters the item's worktree. An item that starts gets a new one from main.
+open_tree() {
+	local slug=$1 tree=$TREES/$1
+	if [[ $(stage "$slug") == todo ]]; then
+		add_tree "$tree" -B "loop/$slug" "$tree" origin/main
+	elif [[ ! -e $tree ]]; then
+		add_tree "$tree" "$tree" "loop/$slug"
+	else
+		enter "$tree"
+		write_settings
+		return
+	fi
+	fill_tree "$CLONE" "$tree"
+	enter "$tree"
+	write_settings
+	project_install "$tree" >"$STATE/$slug.install" 2>&1 || die "could not install what $slug needs, see $STATE/$slug.install"
+}
+
 build_item() {
 	local slug=$1 marks=$2 verdict=$STATE/$1.verdict item spec code number round trouble doing="Work on $1"
 	item="the backlog item \`$slug\` in BACKLOG.md, and the notes tagged [$slug] under '## Inbox' there"
 	log "$slug: starting at $(stage "$slug")"
 	touch "$STATE/$slug.notes"
-
-	if [[ $(stage "$slug") == todo || $(in_tree branch --show-current) != "loop/$slug" ]]; then
-		in_tree reset -q --hard
-		in_tree clean -fdq
-		if [[ $(stage "$slug") == todo ]]; then
-			in_tree switch -qC "loop/$slug" origin/main
-		else
-			in_tree switch -q "loop/$slug"
-		fi
-		(cd "$TREE" && bun install --frozen-lockfile --ignore-scripts >/dev/null 2>&1) || die "bun install failed in $TREE"
-	fi
+	open_tree "$slug"
 
 	if [[ $(stage "$slug") == todo ]]; then
 		if [[ $marks == *spec* ]]; then
-			agent "$slug" planner "Write specs/$slug.md for $item. There is no explorer map. docs/brief.md is the product spec. For web work, DESIGN.md and docs/wireframes/ decide the look, and the test plan names the scenes to add to packages/web/test/scenes.ts." >/dev/null || return 1
+			agent "$slug" planner "Write specs/$slug.md for $item. There is no explorer map. $PRODUCT_SPEC is the product spec. $PLANNER_RULES" >/dev/null || return 1
 		fi
 		set_stage "$slug" planned
 	fi
 
 	if [[ $(stage "$slug") == planned ]]; then
-		spec="There is no spec file. The item, its acceptance criterion and docs/brief.md are the spec."
+		spec="There is no spec file. The item, its acceptance criterion and $PRODUCT_SPEC are the spec."
 		[[ $marks == *spec* ]] && spec="Its spec is specs/$slug.md."
 		sde "$slug" "Build $item. $spec There are no tests yet. Write them first and see them fail." || return 1
 		set_stage "$slug" built
@@ -727,9 +784,8 @@ build_item() {
 			fi
 			patiently mark "$number" approved || return 1
 		fi
-		triage "$slug" "$number" || return 1
 		code=0
-		patiently ship "$slug" || code=$?
+		patiently hold merge ship "$slug" || code=$?
 		((code == 2)) || return "$code"
 		set_stage "$slug" built
 		case $trouble in
@@ -770,57 +826,87 @@ setup() {
 	if [[ ! -d $CLONE ]]; then
 		git clone -q "$(git -C "$ROOT" remote get-url origin)" "$CLONE"
 	fi
+	# Work happens in the worktrees, which need every branch to be free.
+	in_clone switch -q --detach
+	mkdir -p "$STATE/settings" "$TREES"
 	enter "$CLONE"
-	if [[ ! -d $MPLCONFIGDIR ]]; then
-		# The kernel tests skip rich output without these.
-		uv venv -q --clear --python 3.12 "$CLONE/.venv"
-		uv pip install -q --python "$CLONE/.venv/bin/python" pandas matplotlib
-		"$CLONE/.venv/bin/python" -c 'import matplotlib.pyplot' 2>/dev/null
-	fi
+	project_setup "$CLONE"
 	for label in loop "${LABELS[@]}"; do
 		hub label create "$label" >/dev/null 2>&1 || true # it exists
 	done
-	write_settings
 }
 
 stopped() {
 	reap
-	rmdir "$STATE/lock"
+	rmdir "$STATE"/lock*
 	(($1 == 0)) && return
 	log "stopped early. Run again to resume"
 	(($1 == 130)) || notify "The loop stopped. See .loop/log"
 }
 
+# A worker. What it returns says whether the loop can go on.
+work() {
+	JOBS=()
+	trap 'exit 130' INT TERM HUP
+	trap reap EXIT
+	build_item "$@"
+}
+
 cmd_run() {
-	local left=${1:--1} item
+	local left=${1:--1} item pid code failed= ticking
+	local -A building=()
 	[[ $left =~ ^-?[0-9]+$ ]] || die "usage: tools/loop.sh run [count]"
+	((BASH_VERSINFO[0] * 100 + BASH_VERSINFO[1] >= 501)) || die "needs bash 5.1 or later, and this is $BASH_VERSION. Run 'brew install bash'"
 	mkdir -p "$STATE"
 	# A directory is an atomic lock. It stays behind only if the machine dies.
 	mkdir "$STATE/lock" 2>/dev/null || die "already running. If it is not, remove $STATE/lock"
 	trap 'exit 130' INT TERM HUP
 	trap 'stopped $?' EXIT
 	rm -f "$STATE/stop"
+	rmdir "$STATE"/lock.* 2>/dev/null || true
 	setup
-	while ((left != 0)) && [[ ! -f $STATE/stop ]]; do
-		patiently in_clone fetch -q --prune origin
-		check_backlog
-		item=$(next_item)
-		[[ -n $item ]] || break
-		# Never call this in a condition. Bash would ignore every failure inside it.
-		# shellcheck disable=SC2086
-		build_item $item
-		left=$((left - 1))
+	while true; do
+		while ((left != 0 && ${#building[@]} < WORKERS)) && [[ -z $failed && ! -f $STATE/stop ]]; do
+			# A mistake in the backlog must not end the work of the other worker.
+			if ! patiently fetch || ! (check_backlog); then
+				failed=1
+				break
+			fi
+			item=$(next_item "${building[@]}")
+			[[ -n $item ]] || break
+			# Never call this in a condition. Bash would ignore every failure inside it.
+			# shellcheck disable=SC2086
+			spawn work $item
+			building[$!]=${item% *}
+			left=$((left - 1))
+		done
+		((${#building[@]} > 0)) || break
+		# A free worker looks again now and then, because the owner can accept or add an item.
+		sleep "$TICK" &
+		ticking=$!
+		code=0
+		wait -n -p pid "$ticking" "${!building[@]}" || code=$?
+		[[ $pid != "$ticking" ]] || continue
+		kill "$ticking" 2>/dev/null || true
+		if ((code != 0)); then
+			failed=1
+			log "${building[$pid]}: its worker gave up, so nothing new starts"
+		fi
+		unset "building[$pid]"
+		JOBS=("${!building[@]}")
 	done
+	[[ -z $failed ]] || exit 1
 	log "finished"
 	[[ -f $STATE/stop ]] || notify "The loop finished. Nothing else is ready"
 	cmd_status
 }
 
 cmd_status() {
-	local state slug kind needs
+	local state slug marks section needs
 	[[ -d $CLONE ]] || die "nothing has run yet"
+	# Without the lock, which ctrl-c would leave behind for the workers to wait on.
 	in_clone fetch -q origin || echo "loop: could not fetch, so this may be out of date" >&2
-	while read -r state slug kind needs; do
+	while read -r state slug marks section needs; do
 		[[ $state == open ]] || continue
 		printf '%-20s %-8s %s\n' "$slug" "$(stage "$slug")" "$(cat "$STATE/$slug.reason" 2>/dev/null || echo "${needs:+needs $needs}")"
 	done <<<"$(items)"
@@ -851,7 +937,7 @@ cmd_revise() {
 cmd_stop() {
 	[[ -d $STATE/lock ]] || die "it is not running"
 	touch "$STATE/stop"
-	echo "It stops once the current item is done. Ctrl-c stops it now, and that is safe too"
+	echo "It stops once the items in progress are done. Ctrl-c stops it now, and that is safe too"
 }
 
 usage="usage: tools/loop.sh run [count] | stop | status | accept <slug> | revise <slug> <what to change> | retry <slug>"

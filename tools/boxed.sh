@@ -16,11 +16,15 @@ if [[ -f .git ]]; then
 	clone=$(sed -n 's|^gitdir: \(.*\)/\.git/worktrees/.*|\1|p' .git)
 fi
 
-# Things that run outside the sandbox: hooks, settings, scripts, and whatever is first on PATH. The
-# autoformat hook runs prettier if a project has it. Keep in step with UNWRITABLE in tools/loop.sh.
+# Things that run outside the sandbox: hooks, settings, scripts, and whatever is first on PATH.
+source tools/project.sh
 locked=
-for path in tools scripts .claude .github docs/LOOP.md .git .venv node_modules/.bin/prettier; do
+for path in "${UNWRITABLE[@]}"; do
 	locked+="(subpath (string-append (param \"HERE\") \"/$path\"))"
+done
+shared=
+for path in "${SHARED[@]}"; do
+	shared+="(subpath (string-append (param \"CLONE\") \"/$path\"))"
 done
 
 # The loop publishes the output of failed checks.
@@ -39,6 +43,7 @@ profile='
 (allow file-write* (subpath "/private/tmp") (subpath "/private/var/folders") (subpath "/dev"))
 (deny file-read-data file-write* (subpath (param "SIBLINGS")))
 (allow file-read-data file-write* (subpath (param "HERE")))
+(allow file-read-data '"$shared"')
 (deny file-write* '"$locked"')
 (deny file-read* file-write*
   (subpath (string-append (param "HOME") "/.ssh"))
@@ -49,4 +54,4 @@ profile='
 '
 # perl's alarm survives exec, and macOS has no timeout command.
 exec perl -e 'alarm shift; exec @ARGV' "${BOXED_LIMIT:-900}" \
-	sandbox-exec -D "HERE=$here" -D "SIBLINGS=$(dirname "$clone")" -D "HOME=$home" -p "$profile" "$@"
+	sandbox-exec -D "HERE=$here" -D "CLONE=$clone" -D "SIBLINGS=$(dirname "$clone")" -D "HOME=$home" -p "$profile" "$@"

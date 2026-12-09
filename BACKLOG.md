@@ -835,6 +835,12 @@ Every item here adds or updates its scenes in `packages/web/test/scenes.ts`.
 Review notes. The loop handles a note with the item it is tagged with. It sorts the
 `[standalone]` ones into Bugs and `IDEAS.md`. Keep this section last.
 
+- [nb-add] server/src/session/missing.ts:21 `import foo_` offers to install `foo_`, which no
+  package can be called. → Require a letter or digit at the end, with a test.
+- [nb-add] server/src/session/missing.ts:23 A typo or a missing local file is offered under its
+  own name, so one click could install an unrelated or hostile package. → Offer nothing for
+  standard library modules, and word any name outside the alias map as a guess that says to
+  check the spelling and the local files first.
 - [nb-export] format/src/export.ts:20 No command calls `exportPy`. → Wire `--to py`, expose
   `keepMarkdown`, and pick its default; the brief suggests keeping markdown (#53).
 - [nb-export] kernel.py:249 Text over 256 KiB arrives as a blob, even text/html. → Resolve

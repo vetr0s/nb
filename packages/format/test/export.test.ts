@@ -110,4 +110,4 @@ test.skipIf(!hasDeps)("the exported iris example runs with python", async () => 
     // stderr is in the compared object only so a failure shows it.
     await withIrisScript(keepMarkdown, (script) => expect(runPython(python, [script])).toMatchObject({ code: 0 }));
   }
-});
+}, 60_000); // macOS can take half a minute to scan a new copy of pandas

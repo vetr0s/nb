@@ -242,6 +242,8 @@ before adding one. Entries are from 2026-12-06 unless dated.
   notebook's. `nb add` looks up from the current folder in the same way, and installs through
   `POST /api/packages` (2026-12-08). It writes no pins itself: the session will, for every client (`pins`).
   Its installer runs in the current folder, as uv and pip read `./x`, `x.whl`, `pkg @ ./x` and `file:x` from there.
+- **Fonts** (2026-12-08)**:** `web/src/fonts` has only the upright `wght` faces, all subsets, as no wireframe
+  uses italics. They take the family names the tokens use, so an installed copy can't stand in.
 - **Loop:** it runs on the owner's Mac and merges its own PRs, gated by fresh reviewers
   and CI. The script owns git and GitHub and agents only edit files, so nothing written
   on a public repo can steer or approve a change. Follow-ups live in BACKLOG.md.

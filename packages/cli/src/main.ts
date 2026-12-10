@@ -3,6 +3,7 @@
 import { parseArgs } from "node:util";
 import { addCommand } from "./add.ts";
 import { exportCommand } from "./export.ts";
+import { newCommand } from "./new.ts";
 import { ownLine, runCommand } from "./run.ts";
 import { serverCommand } from "./server.ts";
 
@@ -39,6 +40,9 @@ async function main(args: string[]): Promise<number> {
   switch (command) {
     case "server":
       return serverCommand(target);
+    case "new":
+      if (rest.length > 0) throw new Error('"nb new" takes one name. Run nb new [name].');
+      return newCommand(target);
     case "run":
       if (target === undefined || rest.length > 0) throw new Error('"nb run" takes one notebook. Run nb run <file> [--cell N].');
       return runCommand(target, values.cell);

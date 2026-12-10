@@ -25,11 +25,13 @@ export async function newCommand(name: string | undefined): Promise<number> {
   const folder = await makeFolder(scratch, name);
   const project = join(scratch, folder);
   const notebook = join(project, `${folder}.nb.py`);
-  const pyproject = `[project]\nname = "${folder}"\nversion = "0.1.0"\ndependencies = ["numpy", "pandas", "matplotlib"]\n`;
+  // Not the folder's name: uv leaves out a dependency named like the project, so `nb new pandas` would lack pandas.
+  const pyproject = `[project]\nname = "scratch-${folder}"\nversion = "0.1.0"\ndependencies = ["numpy", "pandas", "matplotlib"]\n`;
   await writeFile(join(project, "pyproject.toml"), pyproject);
   await writeFile(notebook, serialize({ cells: [{ kind: "code", source: IMPORTS, attrs: [], hasMarker: true }], eol: "\n" }));
   console.log(`Creating ${project} with numpy, pandas and matplotlib.`);
-  const failed = (reason: string): Error => new Error(`${notebook} was created, but its .venv was not. Opening the notebook tries again.\n${reason}`);
+  const failed = (reason: string): Error =>
+    new Error(`${notebook} was created, but its .venv was not. Run "nb run ${notebook}" or open the notebook to try again.\n${reason}`);
   const res = await askServer(info, `/api/env?${new URLSearchParams({ project })}`, { method: "POST" }).catch(() => {
     throw failed("The nb server stopped before the .venv was created.");
   });

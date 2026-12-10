@@ -53,7 +53,7 @@ test("a named project gets numpy, pandas and matplotlib, and a notebook that imp
   const venv = join(project, ".venv");
   expect(await nb(["new", "iris"])).toEqual({ code: 0, out: `Creating ${project} with numpy, pandas and matplotlib.\nCreated ${notebook}.\n`, err: "" });
   expect(Bun.TOML.parse(readFileSync(join(project, "pyproject.toml"), "utf8"))).toEqual({
-    project: { name: "iris", version: "0.1.0", dependencies: ["numpy", "pandas", "matplotlib"] },
+    project: { name: "scratch-iris", version: "0.1.0", dependencies: ["numpy", "pandas", "matplotlib"] },
   });
   expect(calls()).toEqual([`venv ${venv} --allow-existing`, `pip install --python ${join(venv, "bin", "python")} -r pyproject.toml`]);
   const { cells } = parse(readFileSync(notebook, "utf8"));
@@ -63,6 +63,19 @@ test("a named project gets numpy, pandas and matplotlib, and a notebook that imp
   // Only an open notebook starts a kernel and a database.
   expect(readdirSync(project).sort()).toEqual([".venv", "iris.nb.py", "pyproject.toml"]);
 });
+
+test("a project named for one of its packages is not named like it in pyproject.toml, as uv would leave that package out", async () => {
+  fakeUv();
+  expect((await nb(["new", "Pandas"])).code).toBe(0);
+  const { project } = Bun.TOML.parse(readFileSync(join(scratch, "Pandas", "pyproject.toml"), "utf8")) as { project: { name: string; dependencies: string[] } };
+  const normalized = (name: string): string => name.toLowerCase().replace(/[-_.]+/g, "-"); // PEP 503
+  expect(project.dependencies.map(normalized)).not.toContain(normalized(project.name));
+});
+
+test("a .venv that takes longer than Bun's 10 s request timeout still gets its answer", async () => {
+  fakeUv("/bin/sleep 15"); // Bun notices a timeout only every few seconds
+  expect((await nb(["new", "iris"])).code).toBe(0);
+}, 30_000);
 
 test("without a name, the project is named for today, and the next one that day gets a number", async () => {
   fakeUv();
@@ -98,7 +111,8 @@ test("a .venv that can't be created is reported, and the notebook stays for the 
   const project = join(scratch, "iris");
   const { code, err } = await nb(["new", "iris"]);
   expect(code).toBe(1);
-  expect(err).toStartWith(`nb: ${join(project, "iris.nb.py")} was created, but its .venv was not. Opening the notebook tries again.\n${join(project, ".venv")} could not be created.`);
+  const notebook = join(project, "iris.nb.py");
+  expect(err).toStartWith(`nb: ${notebook} was created, but its .venv was not. Run "nb run ${notebook}" or open the notebook to try again.\n${join(project, ".venv")} could not be created.`);
   expect(err).toContain("no network");
   expect(readdirSync(project).sort()).toEqual(["iris.nb.py", "pyproject.toml"]);
 });

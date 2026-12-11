@@ -135,10 +135,13 @@
 }
 
 .minibuffer {
+  flex-shrink: 0;
   background: var(--bg);
 }
 
 .minibuffer-completions {
+  max-height: 50vh;
+  overflow-y: auto;
   padding: var(--space-4) 0;
   border-top: 1px solid var(--border);
 }
@@ -161,11 +164,22 @@
 
 .minibuffer-option-label {
   flex-grow: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
-.minibuffer-option-hint {
+.minibuffer-option-hint,
+.minibuffer-option-keys {
+  flex-shrink: 0;
   color: var(--fg-dim);
   font-size: var(--size-small);
+  white-space: nowrap;
+}
+
+.minibuffer-option-keys {
+  font-family: var(--font-code);
 }
 
 .minibuffer-option[aria-selected="true"] {
@@ -173,7 +187,8 @@
 }
 
 /* --fg-dim on --bg-accent is under 7:1. */
-.minibuffer-option[aria-selected="true"] .minibuffer-option-hint {
+.minibuffer-option[aria-selected="true"] .minibuffer-option-hint,
+.minibuffer-option[aria-selected="true"] .minibuffer-option-keys {
   color: var(--fg);
 }
 
@@ -192,6 +207,12 @@
 
 .minibuffer-input > label {
   color: var(--accent);
+}
+
+.minibuffer-input > label,
+.minibuffer-hint {
+  flex-shrink: 0;
+  white-space: nowrap;
 }
 
 .minibuffer-input > input {

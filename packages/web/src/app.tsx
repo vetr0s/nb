@@ -1,4 +1,5 @@
 import { Fragment } from "preact";
+import { useLayoutEffect } from "preact/hooks";
 import type { Signal } from "@preact/signals";
 import type { ClientOp } from "@nb/protocol";
 import { Editor } from "./editor.tsx";
@@ -19,6 +20,11 @@ interface AppProps {
 export function App({ store, send, read, project, theme }: AppProps) {
   const closed = store.closed.value;
   const busy = store.path.value === null && closed === null; // until a snapshot, or why none will come
+  // Read before Preact reorders the cells. Where the browser lacks moveBefore, moving a cell takes its focus.
+  const focused = document.activeElement;
+  useLayoutEffect(() => {
+    if (focused instanceof HTMLElement && focused.isConnected && document.activeElement === document.body) focused.focus();
+  });
   return (
     <div class="shell">
       <main
@@ -33,7 +39,7 @@ export function App({ store, send, read, project, theme }: AppProps) {
         {store.cells.value.map((cell) =>
           cell.kind === "code" ? (
             <Fragment key={cell.id}>
-              <div class="cell cell-code">
+              <div class="cell cell-code" data-cell={cell.id}>
                 <Editor cell={cell} store={store} send={send} />
               </div>
               <Outputs cellId={cell.id} store={store} send={send} read={read} />
@@ -44,7 +50,7 @@ export function App({ store, send, read, project, theme }: AppProps) {
         )}
         {store.scratch.value.length > 0 && <Scratch entries={store.scratch.value} send={send} />}
       </main>
-      <Status store={store} project={project} theme={theme} />
+      <Status store={store} send={send} project={project} theme={theme} />
     </div>
   );
 }

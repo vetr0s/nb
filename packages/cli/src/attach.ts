@@ -1,6 +1,8 @@
 // `nb attach <file>`: read Python code from stdin and run it in a notebook's live kernel. It is one
 // more client of the notebook's session, and the server keeps the code as scratch entries. A cell
-// marker ends an entry as a blank line does, so that cells can be pasted from a file.
+// marker ends an entry as a blank line does, so that cells can be pasted from a file. Blocks in a file
+// have blank lines too. After one, the entry is held for a moment, in case the next line continues the
+// block. It can't be held for longer, as someone may have typed it and wait for the output.
 //
 // The end of the input (ctrl-d) ends the command, as do SIGTERM and a closed terminal, which interrupt
 // what runs. In a terminal, ctrl-c only interrupts that, or drops the code typed so far. With other
@@ -14,6 +16,9 @@ import { on } from "node:events";
 import { createInterface } from "node:readline";
 import { isMarkerLine } from "@nb/format";
 import { endSignals, openNotebook, ownLine, print, Rejected, runCode } from "./run.ts";
+
+/** How long a block that a blank line may have ended waits for its next line. */
+const HOLD_MS = 100;
 
 /** Run what is typed until the input ends. Resolves to the exit code. */
 export async function attachCommand(file: string): Promise<number> {
@@ -29,6 +34,9 @@ export async function attachCommand(file: string): Promise<number> {
   let stopped = false; // by another signal
   let unread = 0; // how many lines were read but not taken from `lines`
   let dropping = 0; // how many of those to drop
+  let held: Entry | undefined; // the last entry that a blank line may have ended
+  let heldUntil = 0;
+  let wake = (): void => {}; // ends the wait for a line
   let kernelState = kernel.state;
 
   const ask = (): void => {
@@ -78,6 +86,16 @@ export async function attachCommand(file: string): Promise<number> {
     return !stopped;
   };
 
+  /** Resolves once a line is read or the input ends, but at `time` at the latest. */
+  const lineBefore = (time: number): Promise<void> =>
+    new Promise((resolve) => {
+      const timer = setTimeout(resolve, Math.max(0, time - performance.now())); // Bun warns on stderr of a negative delay
+      wake = () => {
+        clearTimeout(timer);
+        resolve();
+      };
+    });
+
   session.keep = (message) => {
     if (message.type === "kernel") {
       const restarted = kernelState === "starting" && message.state === "idle";
@@ -90,19 +108,37 @@ export async function attachCommand(file: string): Promise<number> {
     }
     return running; // else nobody reads them until the next entry, and another client's outputs would pile up
   };
-  input.on("line", () => unread++);
+  input.on("line", () => {
+    unread++;
+    wake();
+  });
+  input.on("close", () => wake());
   for (const signal of signals) if (signal !== "SIGINT") process.once(signal, stop);
   if (inTerminal) process.on("SIGINT", ctrlC);
   try {
     ask();
     for await (const [line] of lines) {
+      const isBlank = line.trim() === "";
+      if (entry === held && !isBlank && !CONTINUES_BLOCK.test(line)) {
+        if (!(await run())) return 1; // before `unread--`, so that a ctrl-c drops this line too
+        ask();
+      }
       unread--;
       if (dropping > 0) {
         dropping--;
         continue;
       }
+      if (!isBlank) held = undefined;
       const ended = entry.add(isMarkerLine(line) && !entry.isOpen ? "" : line);
-      if (ended && !(await run())) return 1;
+      if (ended && isBlank && entry.hasBlock && entry !== held) {
+        held = entry;
+        heldUntil = performance.now() + HOLD_MS;
+      }
+      if (entry === held) {
+        if (unread === 0) await lineBefore(heldUntil);
+        if (unread > 0 || stopped || entry !== held) continue; // ctrl-c drops a held entry
+      }
+      if ((ended || entry === held) && !(await run())) return 1;
       ask();
     }
     if (stopped) return 1;
@@ -117,13 +153,14 @@ export async function attachCommand(file: string): Promise<number> {
 /** A string, up to the line's end if it isn't closed there, or a comment. Group 1 opens a triple-quoted one and 2 closes it. */
 const STRING_OR_COMMENT = /("""|''')(?:\\[^]|(?!\1)[^])*(\1)?|(["'])(?:\\[^]|(?!\3)[^\\\n])*\3?|#.*/g;
 const BLOCK_START = /^(@|(async|class|def|for|if|try|while|with)\b)/;
+const CONTINUES_BLOCK = /^([ \t]|(elif|else|except|finally)\b)/;
 
 /** Python code that is read line by line, up to where Python can run it. */
 export class Entry {
   source = "";
   /** Whether it is more than comments and blank lines. */
   hasCode = false;
-  private hasBlock = false;
+  hasBlock = false;
   private quote = ""; // of the string that is open
   private brackets = 0; // that are open
 
@@ -133,8 +170,8 @@ export class Entry {
   }
 
   /**
-   * Add a line, without its newline. Returns whether it ends the entry. In a block or after comments, only a
-   * blank line does. Wrong code ends like any other, so that Python says what is wrong.
+   * Add a line, without its newline. Returns whether it ends the entry. In a block or after comments, only a blank
+   * line does, but a block may go on after it. Wrong code ends like any other, so that Python says what is wrong.
    */
   add(line: string): boolean {
     const startsOpen = this.isOpen;

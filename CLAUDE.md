@@ -132,6 +132,7 @@ adding one. Entries are from 2026-12-06 unless dated.
 - **Kernel:** forces Agg. Cells import from the project folder, but not through PYTHONPATH: a project's `queue.py`
   would break the kernel (2026-12-07). Unless `idle-timeout-minutes` is set it never stops, as that loses work.
   `inspect` hides defaults whose repr could run user code, not annotations: the item named only defaults (2026-12-10).
+  Each run forgets the warnings shown for cells, not for modules: the item named only cells (2026-12-10).
 - **Freshness:** fresh/stale/order markers replace execution counts. Reads during imports or of system folders don't
   count, as config and fonts aren't data. Each run first checks the input files, as watches report late (2026-12-10).
 - **Saving:** edits are saved at once, and an outside edit is merged by cell. Where both changed a cell, or an edit

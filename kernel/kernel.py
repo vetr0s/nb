@@ -553,6 +553,8 @@ class Kernel:
     def run(self, code):
         """Run a cell in the shared namespace. Returns the last expression's value, else None."""
         self.runs += 1
+        # Python lists the warnings it has shown here, and would not show them again in a later run.
+        self.ns.pop("__warningregistry__", None)
         filename = f"{RUN_PREFIX}{self.runs}>"
         # Register the source so tracebacks can show the failing line. Split it as linecache
         # splits a file: str.splitlines also splits at characters that don't end a line in Python.

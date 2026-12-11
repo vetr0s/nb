@@ -891,7 +891,7 @@ Every item here adds or updates its scenes in `packages/web/test/scenes.ts`.
   theme. deps: ui-primitives, ws-client. Accept: scene matches `v2Notebook`.
 - [x] `minibuffer` (spec) **Minibuffer.** ⌘K palette with every action and its shortcut.
   deps: ui-primitives, document-column. Accept: scene matches `v2Minibuffer`.
-- [ ] `theme-toggle` **Theme toggle.** ⌘⇧T switches theme and remembers it per browser.
+- [x] `theme-toggle` **Theme toggle.** ⌘⇧T switches theme and remembers it per browser.
   deps: minibuffer, mode-line. Accept: a scene toggles it.
 - [ ] `sidebar` (spec) **Sidebar.** Hidden until ⌘B; tabs Files and Packages.
   deps: minibuffer. Accept: a scene for each tab.
@@ -1042,4 +1042,6 @@ Review notes. The loop handles a note with the item it is tagged with. It sorts 
 - [test-cleanup] BACKLOG.md Inbox: the two `[test-cleanup]` notes on `scenes.ts:404` and `scenes.ts:405` ask for the `.cm-focused` wait this change adds at `scenes.ts:409`. → Delete both notes when this merges. Don't do the work again.
 - [test-cleanup] BACKLOG.md:1019 and BACKLOG.md:1022 These two notes ask for the `.cm-focused` wait. This change adds it at `scenes.ts:409`, and the merge kept it. → Delete both notes when this merges. Don't do the work again.
 - [audit-web] BACKLOG.md:1032 The note that `keysOf` reads only `event.key` is settled by `shortcut-non-latin-layout` → delete it.
-- [standalone] tools/loop.sh:628 After merging main, the loop runs the offline checks without installing again, so a package that main added is never downloaded and `bun install --frozen-lockfile` fails with DNSResolveFailed → call `project_install "$TREE"` between the merge and `checks`, at least when `bun.lock` changed, the same way line 712 does for a new worktree.
+- [audit-web] packages/web/src/theme.ts:29 ⌘⇧T is "reopen closed tab" in Chrome, Safari and Firefox, and Chrome reserves it, so in a normal tab the page probably never receives it. I inferred this and did not try it in a real browser. → Try ⌘⇧T in a real Chrome tab, and if the browser takes it, choose another shortcut and update DESIGN.md, the brief and the wireframe to match.
+- [audit-web] packages/web/src/theme.ts:30 Chrome and Safari use ⌘⇧T (Ctrl+Shift+T elsewhere) to reopen a closed tab. Chromium lists that shortcut as reserved, so a real browser window probably never passes it to the page. The `theme-toggle` scene sends its keys through CDP `Input.dispatchKeyEvent`, which skips the browser's own shortcuts, so it cannot catch this. I did not try it in a real window. → Press ⌘⇧T in a normal Chrome and Safari window. If the page never sees it, pick another key and update DESIGN.md, docs/brief.md and v2Minibuffer to match.
+- [standalone] CLAUDE.md:1 the file is 201 lines, over its ~170-line limit → prune stale detail from the decisions log.

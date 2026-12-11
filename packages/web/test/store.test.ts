@@ -2,7 +2,7 @@
 // `type`, so a new broadcast without a case fails the typecheck.
 import { expect, test } from "bun:test";
 import { Signal } from "@preact/signals";
-import { PROTOCOL_VERSION, type CellView, type KernelState, type ScratchEntry, type ServerBroadcast } from "@nb/protocol";
+import { PROTOCOL_VERSION, type CellView, type KernelState, type Output, type ScratchEntry, type ServerBroadcast } from "@nb/protocol";
 import { applyBroadcast, createStore, type Store } from "../src/store.ts";
 
 const C1: CellView = { id: "c1", kind: "code", source: "x = 1\n", attrs: [] };
@@ -216,6 +216,17 @@ const cases: Record<ServerBroadcast["type"], readonly [string, () => void]> = {
 };
 
 for (const [name, check] of Object.values(cases)) test(name, check);
+
+test("neighbouring pieces of printed text are one output", () => {
+  const result: Output = { kind: "result", data: [{ mime: "text/plain", text: "2" }] };
+  const printed = (text: string): Output => ({ kind: "stream", name: "stdout", text });
+  const store = storeWith([started("c1", 7)]);
+  for (const output of [printed("a\n"), printed("b\n"), result, printed("c\n")]) {
+    applyBroadcast(store, { type: "output", cellId: "c1", seq: 7, output });
+  }
+  expect(store.runs.value.get("c1")?.outputs).toEqual([printed("a\nb\n"), result, printed("c\n")]);
+  expect(store.runs.value.get("c1")?.outputs[1]).toBe(result); // a new object would load its data again
+});
 
 test("run messages for a markdown or unknown cell change nothing", () => {
   const store = storeWith();

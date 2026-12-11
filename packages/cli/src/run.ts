@@ -17,7 +17,7 @@ import { realpath } from "node:fs/promises";
 import { constants } from "node:os";
 import { dirname, join, relative, resolve } from "node:path";
 import { buffer } from "node:stream/consumers";
-import { PROTOCOL_VERSION, type BlobHash, type CellId, type CellView, type ClientOp, type KernelBroadcast, type Output, type RunOp, type RunStatus, type ScratchOp, type ServerBroadcast, type SnapshotBroadcast } from "@nb/protocol";
+import { PROTOCOL_VERSION, errorText, type BlobHash, type CellId, type CellView, type ClientOp, type KernelBroadcast, type Output, type RunOp, type RunStatus, type ScratchOp, type ServerBroadcast, type SnapshotBroadcast } from "@nb/protocol";
 import { askServer, type ServerInfo } from "@nb/server/state";
 import { startServer } from "./server.ts";
 
@@ -187,11 +187,6 @@ export async function print(output: Output, session: Connection): Promise<void> 
     const plain = output.data.find((d) => d.mime === "text/plain");
     if (plain !== undefined) await write(process.stdout, `${plain.text ?? (await session.blob(plain.blob)).toString()}\n`);
   }
-}
-
-/** The traceback, or the error's type and message when it has none. */
-export function errorText(error: Extract<Output, { kind: "error" }>): string {
-  return error.traceback.join("") || `${error.ename}: ${error.evalue}\n`;
 }
 
 // Waits until the text is written, as `process.exit` drops what isn't. Not with `Bun.write`: on a full

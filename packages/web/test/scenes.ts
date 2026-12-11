@@ -4,6 +4,7 @@
 // Shortcuts are pressed as the user's system has them: ⌘ is Meta on macOS and Control elsewhere.
 // `primitives` goes on to open test/gallery.html, which needs no server.
 import { Database } from "bun:sqlite";
+import { rmSync } from "node:fs";
 import { join } from "node:path";
 import type { ClientOp, InstallBroadcast } from "@nb/protocol";
 import type { Theme } from "../src/theme.ts";
@@ -208,7 +209,7 @@ async function showModeLine(view: Bun.WebView): Promise<void> {
 
   await expectModeLineAtBottom(view);
   await expectStyle(view, ".mode-line-left > :first-child", { "font-weight": "500" });
-  await expectTexts(view, ".echo-area", ["⌘K commands⇧↵ run"]);
+  await expectTexts(view, ".echo-area", ["⌘K commands⌘B files⇧↵ run"]);
   await expectTexts(view, ".toast", []);
   const theme = await shownTheme(view);
   for (const next of [theme === "vivendi" ? "operandi" : "vivendi", theme] as const) {
@@ -1566,18 +1567,23 @@ async function expectDialogPlace(view: Bun.WebView): Promise<void> {
   })()`, [340, true, true, true]);
 }
 
+const MEANS = "species,petal_length\nsetosa,1.462\nversicolor,4.26\nvirginica,5.552\n";
+
+/** A cell that shows the CSV `text` as a table, with frames.py in the project. */
+function csv(text: string): string {
+  return `from frames import DataFrame\n\nDataFrame(${JSON.stringify(text)})\n`;
+}
+
 /** Pins a figure, runs its cell, and leaves the dialog open beside pins that are up to date and one that isn't. */
 async function showPins(view: Bun.WebView): Promise<void> {
   await resize(view, 1280, 880);
-  const means = "species,petal_length\nsetosa,1.462\nversicolor,4.26\nvirginica,5.552\n";
   await Bun.write(join(projectOf(view), "pictures.py"), PICTURES);
   await Bun.write(join(projectOf(view), "plots.py"), PLOTS);
   await Bun.write(join(projectOf(view), "frames.py"), FRAMES);
-  const csv = (text: string): string => `from frames import DataFrame\n\nDataFrame(${JSON.stringify(text)})\n`;
   const cells = [
     "# %%\nfrom plots import plot\n\nplot()\n",
     `# %% pin="figures/sepal-hist.png"\nplot()\n`,
-    `# %% pin="tables/summary.csv"\n${csv(means)}`,
+    `# %% pin="tables/summary.csv"\n${csv(MEANS)}`,
   ];
   const project = await openNotebook(view, "pins.nb.py", cells.join("\n"));
   const expectPins = (freshness: string, pins: string): Promise<void> =>
@@ -1586,7 +1592,7 @@ async function showPins(view: Bun.WebView): Promise<void> {
   await sendOps(view, { type: "run", cellIds: ["c1", "c2", "c3"] });
   await expectPins("● 3 fresh", "⌖ 2 pins");
   await expectInFile(join(project, "figures/sepal-hist.png"), PNG_START);
-  await expectInFile(join(project, "tables/summary.csv"), means);
+  await expectInFile(join(project, "tables/summary.csv"), MEANS);
   await expectTexts(view, chip(2), []);
   await expectTexts(view, chip(4), ["● figures/sepal-hist.png · synced"]);
   await expectTexts(view, chip(6), ["● tables/summary.csv · synced"]);
@@ -1633,7 +1639,7 @@ async function showPins(view: Bun.WebView): Promise<void> {
   await expectTexts(view, chip(2), ["● figures/petal.svg · synced"]);
   await expectInFile(petal, svgOf(800, 500, ""));
 
-  await sendOps(view, { type: "edit", cellId: "c3", source: csv(`${means}mean,3.758\n`), version: 0 });
+  await sendOps(view, { type: "edit", cellId: "c3", source: csv(`${MEANS}mean,3.758\n`), version: 0 });
   await expectPins("● 1 fresh ◆ 1 stale ◆ 1 order", "⌖ 3 pins · 1 stale");
   await expectTexts(view, chip(6), ["◆ tables/summary.csv · stale"]);
   await expectStyle(view, chip(2), { color: "var(--ok)" });
@@ -2093,7 +2099,7 @@ async function expectMinibuffer(view: Bun.WebView): Promise<void> {
 async function showMinibuffer(view: Bun.WebView): Promise<void> {
   await openPalette(view);
   await expectValue(view, `[...document.querySelector(".echo-area").children].map((child) => child.localName + "." + child.className)`, ["p.echo-hints"]);
-  await expectTexts(view, ".echo-hints > span", ["⌘K commands", "⇧↵ run"]);
+  await expectTexts(view, ".echo-hints > span", ["⌘K commands", "⌘B files", "⇧↵ run"]);
   await expectStyle(view, ".echo-hints", { color: "var(--fg-dim)", "font-size": "var(--size-small)" });
   await expectModeLineAtBottom(view);
 
@@ -2103,10 +2109,10 @@ async function showMinibuffer(view: Bun.WebView): Promise<void> {
   await expectMinibuffer(view);
   await expectTexts(view, ".minibuffer-completions > .minibuffer-acting-on:first-child", ["ACTING ON · cell 2"]);
   const labels = [
-    "Run cell", "Insert code cell below", "Delete cell", "Move cell up", "Move cell down", "Pin output to file…", "Interrupt kernel", "Restart kernel", toggle,
+    "Run cell", "Insert code cell below", "Delete cell", "Move cell up", "Move cell down", "Pin output to file…", "Interrupt kernel", "Restart kernel", "Show sidebar", toggle,
   ];
   await expectTexts(view, OPTION_LABELS, labels);
-  await expectTexts(view, ".minibuffer [role=option] > :last-child", ["⇧↵", ...labels.slice(1, 5), "⌘⇧P", "Interrupt kernel", "loses variables", "⌘⇧T"]);
+  await expectTexts(view, ".minibuffer [role=option] > :last-child", ["⇧↵", ...labels.slice(1, 5), "⌘⇧P", "Interrupt kernel", "loses variables", "⌘B", "⌘⇧T"]);
   const small = { "font-size": "var(--size-small)" };
   await expectStyle(view, ".minibuffer-option-keys", { "font-family": "var(--font-code)", color: "var(--fg)", ...small }); // selected
   await expectStyle(view, "[aria-selected=false] > .minibuffer-option-keys", { color: "var(--fg-dim)", ...small });
@@ -2114,7 +2120,7 @@ async function showMinibuffer(view: Bun.WebView): Promise<void> {
 
   await press(view, "Escape");
   await expectTexts(view, ".minibuffer", []);
-  await expectTexts(view, ".echo-hints > span", ["⌘K commands", "⇧↵ run"]);
+  await expectTexts(view, ".echo-hints > span", ["⌘K commands", "⌘B files", "⇧↵ run"]);
   await expectFocus(view, editorOf("c2"));
   // On a Russian layout the K key types л.
   await pressChord(view, "k", false, "л");
@@ -2149,7 +2155,7 @@ async function showMinibuffer(view: Bun.WebView): Promise<void> {
   await pressChord(view, "k");
   await expectMinibuffer(view);
   await expectTexts(view, ".minibuffer-acting-on", []);
-  await expectTexts(view, OPTION_LABELS, [...NO_CELL, toggle]);
+  await expectTexts(view, OPTION_LABELS, [...NO_CELL, "Show sidebar", toggle]);
   await press(view, "Escape");
   await pressChord(view, "p", true);
   await Bun.sleep(200);
@@ -2376,6 +2382,167 @@ async function toggleTheme(view: Bun.WebView): Promise<void> {
   await findThemeCommand(view, system);
 }
 
+const SIDEBAR = ".sidebar";
+const TABS = ".sidebar-tabs > .button";
+const FILES_TAB = `${TABS}:first-child`;
+const PACKAGES_TAB = `${TABS}:last-child`;
+const PATHS = ".sidebar-files > li > :first-child";
+const STALE_NOTE = "A stale pin's file doesn't hold what its cell makes now. Run the cell to update it.";
+
+/** Hides the sidebar by ⌘B and shows it again, so it asks for a new listing. */
+async function showAgain(view: Bun.WebView): Promise<void> {
+  await pressChord(view, "b");
+  await waitFor(view, `document.querySelector("${SIDEBAR}") === null`, "the sidebar to hide");
+  await pressChord(view, "b");
+  await waitFor(view, `document.querySelector("${SIDEBAR}") !== null`, "the sidebar");
+}
+
+/** Shows Files beside a notebook with three pins, one of them stale, checking ⌘B, the layout and the listing on the way. */
+async function showFilesTab(view: Bun.WebView): Promise<void> {
+  await connected(view);
+  await expectValue(view, `[document.querySelector("${SIDEBAR}"), ${box(".document")}.width === innerWidth]`, [null, true]);
+
+  const project = projectOf(view);
+  const long = `notes/${"long-".repeat(12)}name.md`;
+  const files = [["pictures.py", PICTURES], ["plots.py", PLOTS], ["frames.py", FRAMES], [".gitignore", ".venv\n"], ["__pycache__/old.pyc", ""], ["notes/.cache/x.txt", ""], [long, "# Notes\n"]] as const;
+  for (const [path, text] of files) await Bun.write(join(project, path), text);
+  const cells = [
+    `# %% pin="figures/petal.svg"\nfrom plots import plot\n\nplot()\n`,
+    `# %% pin="figures/sepal-hist.png"\nplot()\n`,
+    `# %% pin="tables/summary.csv"\n${csv(MEANS)}`,
+  ];
+  await openNotebook(view, "analysis.nb.py", cells.join("\n"));
+  await sendOps(view, { type: "run", cellIds: ["c1", "c2", "c3"] });
+  await expectModeLine(view, "nb", "iris/analysis.nb.py", "● 3 fresh", "⌖ 3 pins", "uv · py3.12", "idle");
+  await expectInFile(join(project, "figures/petal.svg"), svgOf(800, 500, ""));
+  await expectInFile(join(project, "figures/sepal-hist.png"), PNG_START);
+  await expectInFile(join(project, "tables/summary.csv"), MEANS);
+
+  await scrollAndClick(view, cellOf("c2"));
+  await pressChord(view, "b");
+  await expectTexts(view, `${TABS}:focus`, ["Files"]);
+  await expectValue(view, `[...document.querySelectorAll("${TABS}")].map((tab) => tab.textContent + " " + tab.getAttribute("aria-pressed"))`, ["Files true", "Packages false"]);
+
+  const children = (selector: string): string => `[...document.querySelector("${selector}").children].map((child) => child.localName + "." + child.className)`;
+  await expectValue(view, children(".shell"), ["div.workspace", "footer.mode-line", "div.echo-area"]);
+  await expectValue(view, children(".workspace"), ["aside.sidebar", "main.document"]);
+  await expectValue(view, `document.querySelector("${SIDEBAR}").getAttribute("aria-label")`, "Files and packages");
+  await expectValue(view, `(({ left, top, width, bottom }) => [left, top, width, bottom === ${box(".mode-line")}.top])(${box(SIDEBAR)})`, [0, 0, 280, true]);
+  await expectValue(view, `(({ left, right }) => [left, right === innerWidth])(${box(".document")})`, [280, true]);
+  await expectValue(view, `(({ left, right }) => Math.abs((left + right) / 2 - (280 + innerWidth) / 2) <= 1)(${box(".cell")})`, true);
+  await expectStyle(view, SIDEBAR, { width: "var(--sidebar-width)", "background-color": "var(--bg-dim)", "border-right": "1px solid var(--border)" });
+  await expectModeLineAtBottom(view);
+
+  const paths = [
+    "analysis.nb.py", "data/iris.csv", "figures/petal.svg", "figures/sepal-hist.png", "frames.py", "iris.nb.py", long, "pictures.py", "plots.py", "pyproject.toml", "tables/summary.csv",
+  ];
+  await expectTexts(view, PATHS, paths);
+  await expectTexts(view, ".sidebar-files > li[aria-current=true]", ["analysis.nb.py"]);
+  await expectTexts(view, ".sidebar-more", []);
+
+  const pins = ["figures/petal.svg ← cell 1", "figures/sepal-hist.png ← cell 2", "tables/summary.csv ← cell 3"];
+  await expectTexts(view, ".sidebar-files .chip", ["● pinned", "● pinned", "● pinned"]);
+  await expectTexts(view, ".sidebar-heading", ["Pins · 3"]);
+  await expectTexts(view, ".sidebar-pins > li", pins);
+  await expectTexts(view, ".sidebar-note", []);
+  await sendOps(view, { type: "edit", cellId: "c3", source: csv(`${MEANS}mean,3.758\n`), version: 0 });
+  await expectTexts(view, ".sidebar-files .chip", ["● pinned", "● pinned", "◆ stale"]);
+  await expectTexts(view, ".sidebar-note", [STALE_NOTE]);
+
+  const fg = { color: "var(--fg)" };
+  for (const text of [PATHS, ".sidebar-heading", ".sidebar-note"]) await expectStyle(view, text, fg);
+  await expectStyle(view, ".sidebar-pins > li", { ...fg, "font-family": "var(--font-code)", "font-size": "var(--size-small)" });
+  await expectStyle(view, ".sidebar-files > [aria-current=true]", { "background-color": "var(--bg)", "font-weight": "500" });
+  await expectStyle(view, ".sidebar-files .chip-stale", { color: "var(--warn)" });
+
+  await pressChord(view, "b", false, "b", 3);
+  await expectTexts(view, SIDEBAR, []);
+  await expectFocus(view, editorOf("c2"));
+
+  await pressChord(view, "k");
+  await view.type("sidebar");
+  await expectTexts(view, ".minibuffer [role=option]", ["Show sidebar⌘B"]);
+  await press(view, "Enter");
+  await waitFor(view, `document.querySelector("${SIDEBAR}") !== null`, "the sidebar");
+  await expectTexts(view, `${TABS}:focus`, ["Files"]);
+  await pressChord(view, "k");
+  await view.type("sidebar");
+  await expectTexts(view, ".minibuffer [role=option]", ["Hide sidebar⌘B"]);
+  await press(view, "Escape");
+
+  const many = join(project, "many");
+  for (let i = 0; i < 1000; i++) await Bun.write(join(many, `${String(i).padStart(4, "0")}.txt`), "");
+  await showAgain(view);
+  await expectValue(view, `document.querySelectorAll(".sidebar-files > li").length`, 1000);
+  await expectTexts(view, ".sidebar-more", ["Only the first 1000 files are listed."]);
+  rmSync(many, { recursive: true });
+  await showAgain(view);
+  await expectValue(view, `document.querySelectorAll(".sidebar-files > li").length`, paths.length);
+  await expectTexts(view, ".sidebar-more", []);
+
+  await resize(view, 1280, 400);
+  await expectValue(view, `(({ scrollHeight, clientHeight }) => scrollHeight > clientHeight)(document.querySelector("${SIDEBAR}"))`, true);
+  await expectNoSidewaysScroll(view, SIDEBAR);
+  await expectNoSidewaysScroll(view, "html");
+  await expectModeLineAtBottom(view);
+  await resize(view, 1280, 800);
+
+  await view.navigate(view.url);
+  await connected(view);
+  await expectTexts(view, SIDEBAR, []);
+  await scrollAndClick(view, cellOf("c2"));
+  await pressChord(view, "b");
+  await expectTexts(view, ".sidebar-files .chip", ["● pinned", "● pinned", "◆ stale"]);
+}
+
+/** Shows Packages: without a notebook, after a reload, with no dependencies and with bad ones. Leaves the example's listed. */
+async function showPackagesTab(view: Bun.WebView): Promise<void> {
+  await connected(view);
+  const iris = view.url;
+  await openFailed(view);
+  await pressChord(view, "k");
+  await expectTexts(view, OPTION_LABELS, ["Show sidebar", SWITCH_FROM[await shownTheme(view)]]);
+  await press(view, "Escape");
+  await pressChord(view, "b");
+  await expectTexts(view, PATHS, ["data/iris.csv", "iris.nb.py", "pyproject.toml"]);
+  await expectTexts(view, ".sidebar-files > [aria-current]", []);
+
+  await view.navigate(iris);
+  await connected(view);
+  await pressChord(view, "b");
+  await view.click(PACKAGES_TAB);
+  await expectTexts(view, `${TABS}[aria-pressed=true]`, ["Packages"]);
+  await expectTexts(view, ".sidebar-packages > li", ["pandas", "matplotlib"]);
+  await expectTexts(view, ".sidebar-note", ["From [project] dependencies in pyproject.toml."]);
+  await expectStyle(view, ".sidebar-packages > li", { "font-family": "var(--font-code)", "font-size": "var(--size-small)" });
+  await expectStyle(view, ".sidebar-note", { color: "var(--fg)" });
+
+  await showAgain(view);
+  await expectTexts(view, `${TABS}[aria-pressed=true]:focus`, ["Packages"]);
+  await expectTexts(view, ".sidebar-packages > li", ["pandas", "matplotlib"]);
+
+  const pyproject = join(projectOf(view), "pyproject.toml");
+  const example = await Bun.file(pyproject).text();
+  await Bun.write(pyproject, '[project]\nname = "iris"\nversion = "0.1.0"\n');
+  await showAgain(view);
+  await expectTexts(view, ".sidebar-note", ["pyproject.toml lists no dependencies. Add the packages this notebook needs to [project] dependencies."]);
+  await expectTexts(view, ".sidebar-packages", []);
+
+  await Bun.write(pyproject, '[project]\nname = "iris"\ndependencies = "pandas"\n');
+  await showAgain(view);
+  const bad = `dependencies in ${pyproject} must be a list of strings. Fix it, then open the notebook again.`;
+  await expectTexts(view, ".sidebar-error[role=alert]", [bad]);
+  await expectStyle(view, ".sidebar-error", { color: "var(--err)", "background-color": "var(--bg)" });
+  await view.click(FILES_TAB);
+  await expectTexts(view, ".sidebar-error[role=alert]", [bad]);
+  await expectTexts(view, ".sidebar-files", []);
+  await view.click(PACKAGES_TAB);
+
+  await Bun.write(pyproject, example);
+  await showAgain(view);
+  await expectTexts(view, ".sidebar-packages > li", ["pandas", "matplotlib"]);
+}
+
 export const SCENES: readonly Scene[] = [
   { name: "document-column", steps: showColumn },
   { name: "long-notebook", steps: showLongNotebook },
@@ -2391,6 +2558,8 @@ export const SCENES: readonly Scene[] = [
   { name: "minibuffer", steps: showMinibuffer },
   { name: "commands", steps: useCommands },
   { name: "theme-toggle", steps: toggleTheme },
+  { name: "sidebar-files", steps: showFilesTab },
+  { name: "sidebar-packages", steps: showPackagesTab },
   { name: "unrecorded", steps: showUnrecorded },
   { name: "scratch", steps: showScratch },
   { name: "outputs-text", steps: showText },

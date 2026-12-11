@@ -1,9 +1,9 @@
 // The page's one WebSocket to the nb server, on the page's own origin: the token
 // rides in the cookie that the first page load set. Every message the server
 // sends goes to the store, in order. A closed socket is never reopened; `closed`
-// says why the page stopped and what to do. Output data too long for a message
-// is fetched from the same server.
-import type { ClientOp, OutputData, ServerBroadcast } from "@nb/protocol";
+// says why the page stopped and what to do. Output data too long for a message,
+// and the project's listing, are fetched from the same server.
+import type { ClientOp, OutputData, ProjectListing, ServerBroadcast } from "@nb/protocol";
 import { applyBroadcast, type Store } from "./store.ts";
 
 const NO_SERVER = "Could not connect to the nb server. Start it if it isn't running, then open the link it prints, which carries the token this page needs.";
@@ -40,4 +40,14 @@ export async function readData(page: URL, data: OutputData): Promise<Blob> {
   } catch (err) {
     throw new Error(`An output could not be read (${(err as Error).message}). Run the cell again.`);
   }
+}
+
+/** The files and dependencies of `page`'s project. Throws the server's reason, or `LOST` if it didn't answer. */
+export async function readProject(page: URL): Promise<ProjectListing> {
+  const query = new URLSearchParams({ project: page.searchParams.get("project") ?? "" });
+  const res = await fetch(new URL(`/api/listing?${query}`, page)).catch(() => {
+    throw new Error(LOST);
+  });
+  if (!res.ok) throw new Error(await res.text());
+  return res.json() as Promise<ProjectListing>;
 }

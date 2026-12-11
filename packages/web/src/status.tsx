@@ -9,6 +9,7 @@ import { useLayoutEffect, useRef, useState } from "preact/hooks";
 import type { Signal } from "@preact/signals";
 import type { CellId, ClientOp } from "@nb/protocol";
 import { actingOn, commands, keysOf, matching, type Command } from "./commands.ts";
+import { sidebarCommand } from "./sidebar.tsx";
 import type { Store } from "./store.ts";
 import { themeCommand, type Theme } from "./theme.ts";
 import { Minibuffer } from "./ui/minibuffer.tsx";
@@ -21,11 +22,12 @@ interface StatusProps {
   /** The project's folder, as the page's URL has it. */
   readonly project: string;
   readonly theme: Signal<Theme>;
+  readonly sidebar: Signal<boolean>;
 }
 
 const MAC = /Mac/.test(navigator.platform);
 
-export function Status({ store, send, project, theme }: StatusProps) {
+export function Status({ store, send, project, theme, sidebar }: StatusProps) {
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState("");
   const [cellId, setCellId] = useState<CellId | null>(null);
@@ -34,8 +36,12 @@ export function Status({ store, send, project, theme }: StatusProps) {
     if (op.type === "run") leaveOutputs(op.cellIds);
     send(op);
   };
-  // The theme is the page's, so it switches without a notebook too.
-  const commandsOf = (id: CellId | null): Command[] => [...commands(store, sendOp, id, pinOf(id)), themeCommand(theme, localStorage)];
+  // The sidebar and the theme are the page's, so they work without a notebook too.
+  const commandsOf = (id: CellId | null): Command[] => [
+    ...commands(store, sendOp, id, pinOf(id)),
+    sidebarCommand(sidebar),
+    themeCommand(theme, localStorage),
+  ];
 
   const close = (): void => {
     setOpen(false);
@@ -92,6 +98,7 @@ export function Status({ store, send, project, theme }: StatusProps) {
       <div class="echo-area">
         <p class="echo-hints">
           <span>⌘K commands</span>
+          <span>⌘B files</span>
           <span>⇧↵ run</span>
         </p>
         {notices(store).map((message) => (

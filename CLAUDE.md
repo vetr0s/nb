@@ -146,7 +146,8 @@ adding one. Entries are from 2026-12-06 unless dated.
   `nb --help` lists only commands that exist (2026-12-10), so the item that builds one adds its line.
 - `nb attach` (2026-12-11) reads plain lines, as its item doesn't ask for history or arrow keys. It works out itself
   whether code is complete, as a busy kernel can't answer. It is `headless`, as it wouldn't show a re-run's output. Ctrl-c
-  and refused code end a script, but in a terminal only drop the lines typed ahead. A Python error ends nothing.
+  and refused code end a script, but in a terminal only drop the lines typed ahead. A Python error ends nothing. The
+  100 ms that a block waits for its next line start at its first empty line, and further blank lines don't renew them.
 - `nb run` uses the live kernel, as a fresh one is `nb check`'s job. A cell that succeeded but was not recorded gets
   a notice and doesn't stop it (2026-12-07). A project is the nearest folder up with a `pyproject.toml` or `.nb/nb.db`.
 - `nb check` fails if a cell has no finished live run (2026-12-10), else exit code 0 could mean that none was compared.

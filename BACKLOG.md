@@ -638,7 +638,7 @@ finds that is not a bug goes to `IDEAS.md`.
   cell runs `warnings.simplefilter('ignore')`, a later run of `helper.f()` sends no
   warning. The existing tests of cells' warnings still pass. The two-run assertions fail
   without the fix.
-- [ ] `attach-blank-lines` **A blank line inside a block cuts code short in nb attach.**
+- [x] `attach-blank-lines` **A blank line inside a block cuts code short in nb attach.**
   `Entry.add` in packages/cli/src/attach.ts ends an entry with a block at the first
   empty line. The loop in `attachCommand` then runs that entry at once, without looking
   at the next line. Code pasted or piped from a file often has blank lines inside a

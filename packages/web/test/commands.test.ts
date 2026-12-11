@@ -18,9 +18,9 @@ function storeWith(...messages: readonly ServerBroadcast[]): Store {
 }
 
 /** The commands for `cellId`, and the ops that they send. */
-function listed(store: Store, cellId: string | null, pin?: () => void): { list: Command[]; sent: ClientOp[] } {
+function listed(store: Store, cellId: string | null, pin?: () => void, compare?: () => void): { list: Command[]; sent: ClientOp[] } {
   const sent: ClientOp[] = [];
-  return { list: commands(store, (op) => sent.push(op), cellId, pin), sent };
+  return { list: commands(store, (op) => sent.push(op), cellId, pin, compare), sent };
 }
 
 const shown = (list: readonly Command[]): (readonly [string, string?, string?])[] => list.map(({ label, keys, hint }) => [label, keys, hint]);
@@ -54,6 +54,23 @@ test("a cell in the middle gets every cell command, in order", () => {
   ]);
   list[5]!.run();
   expect(pinned).toBe(1);
+  let compared = 0;
+  const compare = (): void => void compared++;
+  const both = listed(store, "c3", () => pinned++, compare).list;
+  expect(shown(both.slice(4, 8))).toEqual([
+    ["Move cell down", undefined, undefined],
+    ["Pin output to file…", "⌘⇧P", undefined],
+    ["Compare output versions", "⌘⇧H", undefined],
+    ["Interrupt kernel", undefined, undefined],
+  ]);
+  const unpinned = listed(store, "c3", undefined, compare).list;
+  expect(shown(unpinned.slice(4, 6))).toEqual([
+    ["Move cell down", undefined, undefined],
+    ["Compare output versions", "⌘⇧H", undefined],
+  ]);
+  unpinned[5]!.run();
+  expect(compared).toBe(1);
+  expect(labels(listed(store, null, undefined, compare).list)).toEqual(NO_CELL);
 });
 
 test("the first cell can't move up and the last can't move down", () => {

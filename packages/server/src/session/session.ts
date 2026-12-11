@@ -69,6 +69,12 @@
 // its output history follows it. A client sends an edit per keystroke, so its edits
 // between two runs of a cell share one link. One that can't be stored is tried again after
 // each operation and outside edit. No link starts or ends at a blank cell: all have one hash.
+// The cell that a late edit goes into is linked from the version that its client edited, as a
+// conflict copy of a merge is, and later late edits extend that link.
+//
+// History: each run keeps the code it ran. A `history` op gets its sender the finished runs of
+// the cell's hash and of every hash that the links lead back to, oldest first. A blank cell gets
+// none, as all blank cells share a hash.
 //
 // Pruning: each time a client joins, SQLite keeps only the newest runs of each cell's
 // lineage, and the runs that the cells show.
@@ -184,6 +190,8 @@ interface DocCell {
   inputsChangedAt?: number;
   /** The snapshot version in which the file last changed its source. Edits against an older one are late. */
   fileVersion?: number;
+  /** The cell as it was before that change: what late edits were made to. */
+  beforeFile?: Cell;
   /** The cell below it that holds late edits. */
   lateCopy?: CellId;
   /** What clients have edited since it last ran or the file changed it. */
@@ -555,6 +563,7 @@ export class Session {
       }
       if (mine !== undefined && !sameSource(merged.cell, mine.cell)) {
         merged.fileVersion = this.version;
+        merged.beforeFile = mine.cell;
         delete merged.lateCopy; // it holds edits against the text before
       }
       if (match.status !== "kept") {
@@ -695,6 +704,8 @@ export class Session {
         if (into === undefined) {
           // Made against text the file has since replaced: keep both, as `reload` does.
           const copy = this.newCell(target.cell.kind, op.source);
+          copy.edit = { from: target.beforeFile!, to: copy.cell, at: this.now(), row: null }; // set with `fileVersion`
+          this.unlinked.add(copy.edit);
           target.lateCopy = copy.id;
           this.cells.splice(this.indexAfter(target.id), 0, copy);
           this.broadcast({ type: "cellInserted", after: target.id, cell: view(copy) });
@@ -787,6 +798,22 @@ export class Session {
         this.removeScratch(entry.id);
         return;
       }
+      case "history": {
+        const target = this.find(op.cellId);
+        if (target === undefined) return;
+        this.storeLinks(); // so that the latest edits lead back
+        try {
+          const runs = isBlank(target.cell) ? [] : this.runs.history(this.path, cellHash(target.cell));
+          from.send({ type: "history", cellId: op.cellId, versions: runs.map((run) => ({ ...run, outputs: this.runs.outputs(run.seq) })) });
+        } catch (err) {
+          const lost = this.dbLost(err);
+          const message = lost === undefined
+            ? `The output history could not be read from .nb/nb.db: ${sentence(err as Error)} Fix this, then open it again.`
+            : `The output history could not be read, because ${lost}`;
+          from.send({ type: "rejected", op, message });
+        }
+        return;
+      }
     }
   }
 
@@ -825,6 +852,13 @@ export class Session {
       }
       case "scratch":
         return dead;
+      case "history": {
+        const cell = this.find(op.cellId)?.cell;
+        if (cell === undefined) return missing(op.cellId);
+        if (cell.kind !== "code") return `Cell ${op.cellId} is markdown, which has no outputs. Compare the versions of code cells only.`;
+        const lost = this.dbLost();
+        return lost === undefined ? null : `The output history could not be read, because ${lost}`;
+      }
       case "promote": {
         const entry = this.scratch.find((e) => e.id === op.entryId);
         if (entry === undefined) return "This scratch entry is gone. It was probably promoted in another window. Look for it among the cells.";
@@ -876,7 +910,7 @@ export class Session {
     const startedAt = this.now();
     let seq: number;
     try {
-      seq = this.runs.start(this.path, next.hash, startedAt);
+      seq = this.runs.start(this.path, next.hash, startedAt, next.code);
     } catch (err) {
       const why = this.dbLost(err) ?? `its run could not be recorded: ${sentence(err as Error)} Fix this, then run it again.`;
       this.refuseQueue(`The code was not run, because ${why}`);

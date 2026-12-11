@@ -1,7 +1,7 @@
 // Runs, their outputs and pinned files, and the links between the versions of a cell, in the project database (schema
-// v1, migration 0001).
+// v1, migration 0001, and the code of each run, migration 0002).
 import type { Database } from "bun:sqlite";
-import type { Output, OutputData, RunStatus } from "@nb/protocol";
+import type { Output, OutputData, RunStatus, Version } from "@nb/protocol";
 
 /** A row of `outputs`; the schema's checks say which columns each kind fills. */
 type OutputRow =
@@ -29,13 +29,27 @@ export interface PinTry {
 export class RunStore {
   constructor(private readonly db: Database) {}
 
-  /** Record a run that is starting and return its sequence number. */
-  start(notebook: string, cellHash: string, startedAt: number): number {
+  /** Record a run of `source` that is starting and return its sequence number. */
+  start(notebook: string, cellHash: string, startedAt: number, source: string | null = null): number {
     const result = this.db.run(
-      "INSERT INTO runs (notebook, cell_hash, started_at, status) VALUES (?, ?, ?, 'running')",
-      [notebook, cellHash, startedAt],
+      "INSERT INTO runs (notebook, cell_hash, started_at, status, source) VALUES (?, ?, ?, 'running', ?)",
+      [notebook, cellHash, startedAt, source],
     );
     return Number(result.lastInsertRowid);
+  }
+
+  /** The finished runs of a hash and of every hash that `lineage` leads back to from it, oldest first. */
+  history(notebook: string, hash: string): Omit<Version, "outputs">[] {
+    // UNION, as an undo leaves loops in the links, such as A→A or A→B→A.
+    return this.db
+      .query<Omit<Version, "outputs">, [string, string]>(
+        `WITH RECURSIVE version (hash) AS (
+           SELECT ?1 UNION SELECT old_hash FROM lineage JOIN version ON new_hash = hash WHERE notebook = ?2
+         )
+         SELECT seq, started_at AS at, source FROM runs
+         WHERE notebook = ?2 AND cell_hash IN version AND status != 'running' ORDER BY seq`,
+      )
+      .all(hash, notebook);
   }
 
   /** Store the `idx`-th output of a run. */

@@ -1,6 +1,6 @@
 // What a code cell's latest run shows below the cell: printed text, values, images, tables,
-// HTML and errors. HTML can hold scripts, so it runs only in a sandboxed iframe.
-// Their looks are in app.css.
+// HTML and errors. HTML can hold scripts, so it runs only in a sandboxed iframe. The history
+// view draws the outputs of earlier runs with `OutputList` too. Their looks are in app.css.
 import { useSignalEffect } from "@preact/signals";
 import type { ComponentChildren, VNode } from "preact";
 import { useEffect, useLayoutEffect, useRef, useState } from "preact/hooks";
@@ -18,34 +18,52 @@ interface OutputsProps {
   readonly store: Store;
   readonly send: (op: ClientOp) => void;
   readonly read: Read;
+  /** Opens the cell's history. */
+  readonly compare: () => void;
 }
 
-export function Outputs({ cellId, store, send, read }: OutputsProps) {
+export function Outputs({ cellId, store, send, read, compare }: OutputsProps) {
   const [run, setRun] = useState<Run>();
   // This effect waits for the next frame, so a run that prints a lot isn't drawn again for each message.
   useSignalEffect(() => setRun(store.runs.value.get(cellId)));
   const outputs = shownOutputs(run?.outputs ?? []);
   if (run === undefined || outputs.length === 0) return null;
-  const lastImage = outputs.findLastIndex(isImage); // the only one that a pin writes
   return (
     <div class="outputs" data-cell={cellId}>
-      {outputs.map((output, i) => (
-        <div key={`${run.seq} ${i}`} class="output">
-          {output.kind === "stream" ? (
-            <Printed text={output.text} />
-          ) : output.kind === "error" ? (
-            <Failure error={output} store={store} send={send} />
-          ) : (
-            <Value
-              data={output.data}
-              read={read}
-              pin={isImage(output) && i !== lastImage ? null : { cellId, store, send, formats: pinFormats(output) }}
-            />
-          )}
-        </div>
-      ))}
+      <OutputList key={run.seq} outputs={outputs} store={store} send={send} read={read} cell={{ id: cellId, compare }} />
     </div>
   );
+}
+
+interface OutputListProps {
+  /** As `shownOutputs` gives them. */
+  readonly outputs: readonly Output[];
+  readonly store: Store;
+  readonly send: (op: ClientOp) => void;
+  readonly read: Read;
+  /** The cell whose latest run they are, which their toolbars pin and compare. Null in the history view. */
+  readonly cell: { readonly id: CellId; readonly compare: () => void } | null;
+}
+
+/** The outputs of one run. */
+export function OutputList({ outputs, store, send, read, cell }: OutputListProps) {
+  const lastImage = outputs.findLastIndex(isImage); // the only one that a pin writes
+  return outputs.map((output, i) => (
+    <div key={i} class="output">
+      {output.kind === "stream" ? (
+        <Printed text={output.text} />
+      ) : output.kind === "error" ? (
+        <Failure error={output} store={store} send={send} />
+      ) : (
+        <Value
+          data={output.data}
+          read={read}
+          pin={cell === null || (isImage(output) && i !== lastImage) ? null : { cellId: cell.id, store, send, formats: pinFormats(output) }}
+          compare={cell?.compare}
+        />
+      )}
+    </div>
+  ));
 }
 
 /** A run's outputs, without those that show nothing. */
@@ -110,13 +128,15 @@ interface ValueProps {
   readonly read: Read;
   /** Null for an image that a later one keeps from being pinned. */
   readonly pin: PinProps | null;
+  /** Opens the history of its cell. */
+  readonly compare: (() => void) | undefined;
 }
 
-/** What shows a value. `pin` can change after its data is here. */
-type Shown = (pin: PinProps | null) => VNode;
+/** What shows a value. `pin` and `compare` can change after its data is here. */
+type Shown = (pin: PinProps | null, compare: (() => void) | undefined) => VNode;
 
 /** A value or a figure. It shows once its data is here. */
-function Value({ data, read, pin }: ValueProps) {
+function Value({ data, read, pin, compare }: ValueProps) {
   const [shown, setShown] = useState<Shown | null>(null);
   useEffect(() => {
     let gone = false;
@@ -129,7 +149,7 @@ function Value({ data, read, pin }: ValueProps) {
       gone = true;
     };
   }, [data, read]);
-  return shown?.(pin) ?? null;
+  return shown?.(pin, compare) ?? null;
 }
 
 /** A CSV longer than a message is drawn from this much of it. */
@@ -148,7 +168,7 @@ async function draw(data: readonly OutputData[], read: Read): Promise<Shown> {
     const table = tableOf(csv, cut);
     const wide = table.header.length === 0; // even its header is longer than the limit
     if (wide || NO_COLUMNS.test(csv)) return draw(data.filter((d) => d !== best), read);
-    return (pin) => <Frame table={table} cut={cut} read={() => read(best)} pin={pin} />;
+    return (pin, compare) => <Frame table={table} cut={cut} read={() => read(best)} pin={pin} compare={compare} />;
   }
   if (best.mime === "text/html") {
     const html = await blob.text();
@@ -157,7 +177,7 @@ async function draw(data: readonly OutputData[], read: Read): Promise<Shown> {
   const plain = data.find((d) => d.mime === "text/plain");
   const alt = plain === undefined ? "Figure" : await (await read(plain)).text();
   const src = await dataUrl(blob);
-  return (pin) => <Picture src={src} alt={alt} data={data} read={read} pin={pin} />;
+  return (pin, compare) => <Picture src={src} alt={alt} data={data} read={read} pin={pin} compare={compare} />;
 }
 
 /** HTML, in a page of its own that can't reach this one. */
@@ -288,14 +308,14 @@ interface PictureProps extends ValueProps {
   readonly alt: string;
 }
 
-function Picture({ src, alt, data, read, pin }: PictureProps) {
+function Picture({ src, alt, data, read, pin, compare }: PictureProps) {
   const png = data.find((d) => d.mime === "image/png");
   const svg = data.find((d) => d.mime === "image/svg+xml");
   const best = (png ?? svg)!; // to copy, as other apps take a PNG
   return (
     <>
       <img class="output-image" src={src} alt={alt} />
-      <Toolbar pin={pin}>
+      <Toolbar pin={pin} compare={compare}>
         <Tool label="copy" done="copied" run={() => copy(read(best), png?.mime ?? "text/plain")} />
         {png !== undefined && <Tool label="png" run={() => save(read(png), "figure.png")} />}
         {svg !== undefined && <Tool label="svg" run={() => save(read(svg), "figure.svg")} />}
@@ -311,10 +331,11 @@ interface FrameProps {
   /** Reads all of it. */
   readonly read: () => Promise<Blob>;
   readonly pin: PinProps | null;
+  readonly compare: (() => void) | undefined;
 }
 
 /** A DataFrame. A long one shows only its first rows. */
-function Frame({ table: { header, rows }, cut, read, pin }: FrameProps) {
+function Frame({ table: { header, rows }, cut, read, pin, compare }: FrameProps) {
   const all = !cut && rows.length <= 60;
   const markdown = async (): Promise<Blob> => new Blob([markdownOf(tableOf(await (await read()).text(), false))]);
   return (
@@ -346,7 +367,7 @@ function Frame({ table: { header, rows }, cut, read, pin }: FrameProps) {
           </tbody>
         </table>
       </div>
-      <Toolbar pin={pin}>
+      <Toolbar pin={pin} compare={compare}>
         <Tool label="copy csv" done="copied" run={() => copy(read(), "text/plain")} />
         <Tool label="copy md" done="copied" run={() => copy(markdown(), "text/plain")} />
         <Tool label="save" run={() => save(read(), "table.csv")} />
@@ -357,12 +378,18 @@ function Frame({ table: { header, rows }, cut, read, pin }: FrameProps) {
 
 interface ToolbarProps {
   readonly pin: PinProps | null;
+  readonly compare: (() => void) | undefined;
   readonly children: ComponentChildren;
 }
 
-function Toolbar({ pin, children }: ToolbarProps) {
+function Toolbar({ pin, compare, children }: ToolbarProps) {
   return (
-    <div class="output-toolbar">
+    <div class={compare === undefined ? "output-toolbar" : "output-toolbar output-toolbar-compare"}>
+      {compare !== undefined && (
+        <Button variant="quiet" onClick={compare}>
+          compare
+        </Button>
+      )}
       {pin !== null && <PinChip {...pin} />}
       {children}
       {pin !== null && <PinButton {...pin} />}

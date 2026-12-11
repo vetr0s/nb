@@ -28,6 +28,8 @@
   --column-width: 760px;
   --sidebar-width: 280px;
   --dialog-width: 340px;
+  --history-width: 1120px;
+  --history-pane-height: 260px;
 }
 
 :root[data-theme="operandi"] {

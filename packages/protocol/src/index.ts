@@ -44,6 +44,8 @@ export type {
   EditOp,
   Freshness,
   FreshnessBroadcast,
+  HistoryBroadcast,
+  HistoryOp,
   InsertOp,
   InstallBroadcast,
   InstallOffer,
@@ -74,6 +76,7 @@ export type {
   ServerBroadcast,
   SnapshotBroadcast,
   VarsBroadcast,
+  Version,
 } from "./client.ts";
 export { PROTOCOL_VERSION } from "./client.ts";
 export { asTerminal, chomp, errorText, joinStreams } from "./output.ts";

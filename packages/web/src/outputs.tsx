@@ -166,17 +166,17 @@ function Html({ html }: { readonly html: string }) {
 function pageStart(): string {
   const tokens = getComputedStyle(document.documentElement);
   const [size, lineHeight, font] = ["--size-prose", "--line-height", "--font-ui"].map((name) => tokens.getPropertyValue(name));
-  // Without the `base`, a link to a part of the page would load the app into the frame.
+  // Without a `base`, the page would get the app's, which names the project's folder. This one leads nowhere.
   return `<!doctype html>
-<base href="about:srcdoc">
+<base href="http://nb.invalid/">
 <meta name="color-scheme" content="light dark">
 <style>body { margin: 0; font: ${size}/${lineHeight} ${font}; outline: none }</style>
 <script>{
   // Taken now, as the output's own scripts can give these names to something else.
   const app = parent, later = setTimeout, styleOf = getComputedStyle;
-  const frameHeight = Object.getOwnPropertyDescriptor(window, "innerHeight").get;
-  const page = document.documentElement;
-  let told = -1, last, seen = {};
+  const [frameWidth, frameHeight] = ["innerWidth", "innerHeight"].map((name) => Object.getOwnPropertyDescriptor(window, name).get);
+  const page = document.documentElement, base = document.querySelector("base"), address = base.href;
+  let told = -1, last = {}, due;
   const tell = () => {
     if (document.readyState === "loading") return; // too early to tell
     if (page.offsetWidth === 0) return later(tell, 50); // not laid out yet
@@ -187,27 +187,44 @@ function pageStart(): string {
     if (tall || scrollWidth > clientWidth) body.tabIndex = 0;
     else body.removeAttribute("tabindex");
 
-    const frame = frameHeight();
+    const frame = frameHeight(), width = frameWidth(); // scrollbars don't change these
     // With what sticks out of the page, and the sideways scrollbar.
     const height = Math.max(tall ? scrollHeight : page.offsetHeight, body.scrollHeight) + frame - clientHeight;
     // All it shows is out of the flow, such as a map that fills the frame, so the frame stays as tall as it is.
     if (height === 0 && [...body.querySelectorAll("*")].some((element) => /absolute|fixed/.test(styleOf(element).position))) return;
     // Content can be as tall as a part of its frame. Both would shrink to nothing if each followed the other.
-    const followsFrame = frame !== seen.frame && clientWidth === seen.clientWidth;
-    if (height > told || (height < last && !followsFrame)) app.postMessage(told = height, "*");
-    last = height;
-    seen = { frame, clientWidth };
+    const followsFrame = frame !== last.frame && width === last.width;
+    if (height > told || (height < last.height && !followsFrame)) {
+      told = height;
+      // A page that is as tall as its frame, and grew just as much, will never fit into it.
+      if (page.offsetHeight !== clientHeight || height - last.height !== frame - last.frame) app.postMessage(height, "*");
+    }
+    last = { height, frame, width };
   };
   const sizes = new ResizeObserver(tell);
-  addEventListener("DOMContentLoaded", () => {
+  const watch = () => {
+    due = undefined;
     // A page as tall as its frame doesn't grow with its content.
     for (const element of [page, ...document.body.children]) sizes.observe(element);
+    tell();
+  };
+  addEventListener("DOMContentLoaded", () => {
+    watch();
+    new MutationObserver(() => due ??= later(watch, 16)).observe(page, { childList: true, subtree: true });
   });
+  // At once, so that what the page itself changes in the same frame doesn't look like the resize's doing.
+  addEventListener("resize", tell);
   // Out of view, Chrome observes no sizes, and knows the right one only after these events.
   for (const event of ["load", "resize"]) addEventListener(event, () => later(tell));
   for (const event of ["focusin", "focusout"]) {
     addEventListener(event, () => app.postMessage(event === "focusin" && document.body.matches(":focus-visible"), "*"));
   }
+  // A link to a part of the page works only with its real address as the base, and \`//\` addresses only without.
+  addEventListener("click", (event) => {
+    if (!event.composedPath()[0].closest?.('a[href^="#"]')) return;
+    base.href = "about:srcdoc";
+    later(() => base.href = address);
+  }, true);
 }</script>`;
 }
 

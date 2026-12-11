@@ -934,9 +934,13 @@ async function showTables(view: Bun.WebView): Promise<void> {
   await view.evaluate(SCROLL_TO_START);
 }
 
-// Keeps the lists that the scripts of HTML outputs send to the page.
+// Keeps the lists that the scripts of HTML outputs send to the page, and counts the heights.
 const KEEP_TOLD = `window.told = [];
-addEventListener("message", ({ data }) => Array.isArray(data) && window.told.push(data));`;
+window.heightsTold = 0;
+addEventListener("message", ({ data }) => {
+  if (Array.isArray(data)) window.told.push(data);
+  if (typeof data === "number") window.heightsTold++;
+});`;
 
 /** HTML with a script that tries to get at the token, or to use it, and tells the page what came of each try. */
 function nosyHtml(view: Bun.WebView): string {
@@ -965,6 +969,9 @@ parent.postMessage(["tries", ...found], "*");
 
 // Tells the page the output's address when it scrolls.
 const TELL_SCROLL = `<script>addEventListener("scroll", () => parent.postMessage(["scrolled", location.href], "*"))</script>`;
+
+// It takes up room, as it does with a mouse on a Mac.
+const WIDE_SCROLLBAR = `<style>::-webkit-scrollbar { width: 20px }</style>`;
 
 // What the other HTML outputs hold. The first one tells the page about its look, over and over.
 const HTML = [
@@ -1001,16 +1008,29 @@ setInterval(() => {
   `<style>p { margin: 0; }</style>`,
   // It gives the names of what the script at its start uses to something else.
   `<script>var innerHeight = 360; const parent = null, setTimeout = null;</script><div style="height: 400px"></div>`,
-  // It wraps only beside a scrollbar, so it's 300px tall, but 600px when the frame is too small for that.
-  `<style>::-webkit-scrollbar { width: 20px }</style>
-<div style="display: flex; flex-wrap: wrap">${`<div style="width: 380px; height: 60px"></div>`.repeat(10)}</div>`,
+  // Once their frames fit them, their scrollbars go and they seem shorter: one no longer wraps, and what is out of the
+  // flow in the others no longer sticks out of the frame.
+  `${WIDE_SCROLLBAR}<div style="display: flex; flex-wrap: wrap">${`<div style="width: 380px; height: 60px"></div>`.repeat(10)}</div>`,
+  `${WIDE_SCROLLBAR}<p>Title</p><div style="position: absolute; top: 0; height: 300px">Beside it</div>`,
+  `${WIDE_SCROLLBAR}<div style="height: 200px">A chart</div><div style="position: absolute; top: 160px; height: 92px">Its tooltip</div>`,
+  // Always 20px taller than its frame.
+  `<style>html, body { height: 100%; } body { padding: 10px; }</style><p>Short</p>`,
+  // A page as tall as its frame, whose content a script draws late.
+  `<style>html, body { height: 100%; }</style><div id="root" style="display: contents"></div>
+<script>addEventListener("load", () => setTimeout(() => (root.innerHTML = '<div style="height: 400px"></div>'), 300))</script>`,
 ];
-const HTML_HEIGHTS = [96, 200, 80, 640, 640, 75, 240, 300, 150, 0, 400, 300];
+const HTML_HEIGHTS = [96, 200, 80, 640, 640, 75, 240, 300, 150, 0, 400, 600, 300, 252, 170, 400];
 
 /** Shows HTML outputs, and throws if one of them can get at the app. */
 async function showHtml(view: Bun.WebView): Promise<void> {
   await view.cdp("Page.addScriptToEvaluateOnNewDocument", { source: KEEP_TOLD });
-  const pages = [nosyHtml(view), ...HTML];
+  using library = Bun.serve({
+    hostname: "127.0.0.1",
+    port: 0,
+    fetch: () => new Response(`chart.textContent = "Drawn"; parent.postMessage(["drawn", document.baseURI], "*")`),
+  });
+  // The last one loads a library as older snippets do.
+  const pages = [nosyHtml(view), ...HTML, `<div id="chart"></div><script src="//127.0.0.1:${library.port}/lib.js"></script>`];
   await Bun.write(join(projectOf(view), "page.py"), `class Page:
     def __init__(self, n):
         self.n = n
@@ -1040,10 +1060,12 @@ async function showHtml(view: Bun.WebView): Promise<void> {
 
   // From the fourth one on, they start out below the window.
   await expectValue(view, `${box(nth(8))}.top >= innerHeight`, true);
-  const heights = [174, ...HTML_HEIGHTS];
-  await expectValue(view, frames("frame.clientHeight"), heights, 10_000);
+  await expectValue(view, frames("frame.clientHeight"), [174, ...HTML_HEIGHTS, 24], 10_000);
+  const heightsTold = await view.evaluate("window.heightsTold");
   await Bun.sleep(500);
-  await expectValue(view, frames("frame.clientHeight"), heights, 0); // and they stay so
+  await expectValue(view, "window.heightsTold", heightsTold, 0); // and they stay so
+  // It loaded the library, and can't tell where the project is.
+  await expectValue(view, `window.told.find(([what]) => what === "drawn")`, ["drawn", "http://nb.invalid/"]);
   await expectGap(view, nth(1), `${nth(2)} iframe`, 12);
   await expectValue(view, frames("frame.getBoundingClientRect().width"), pages.map(() => 760));
   const looks = { operandi: ["look", "rgb(0, 0, 0)", "15px", false], vivendi: ["look", "rgb(255, 255, 255)", "15px", true] };

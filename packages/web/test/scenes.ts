@@ -1365,17 +1365,17 @@ async function showPinStates(view: Bun.WebView): Promise<void> {
   await resize(view, 1280, 480); // so low that the dialog has to move up when its line wraps
   await fill(view, SIZE_FIELD, "640 × 480");
   const markerOf = (path: string): string => `# %% pin="${path}" pin-size="640x480"`;
-  for (const path of ["figures/cell-3.svg", `figures/${"long".repeat(20)}.svg`, "figures/cell-3.svg"]) {
+  for (const path of ["figures/cell-4.svg", `figures/${"long".repeat(20)}.svg`, "figures/cell-4.svg"]) {
     await fill(view, PATH_FIELD, path);
     await expectTexts(view, ".dialog-command", [`writes: ${markerOf(path)}`]);
     await expectValue(view, `(({ scrollWidth, clientWidth }) => scrollWidth - clientWidth)(document.querySelector(".dialog-command"))`, 0);
     await expectDialogPlace(view);
   }
   await resize(view, 1280);
-  const marker = markerOf("figures/cell-3.svg");
+  const marker = markerOf("figures/cell-4.svg");
   await press(view, "Enter");
   await expectInFile(file, `\n${marker}\nplot(2)\n`);
-  await expectTexts(view, `${nth(two)} .chip`, ["◆ figures/cell-3.svg · stale"]);
+  await expectTexts(view, `${nth(two)} .chip`, ["◆ figures/cell-4.svg · stale"]);
 
   const saved = await Bun.file(file).text();
   await scrollAndClick(view, pinButton(two));
@@ -1405,6 +1405,7 @@ async function showPinStates(view: Bun.WebView): Promise<void> {
   await expectInFile(join(project, "c.svg"), "<svg");
 
   await scrollAndClick(view, pinButton(pinned));
+  await expectValue(view, `document.querySelector("${PATH_FIELD}").value`, "figures/cell-5.svg"); // as the cell above has cell-4
   await view.click(`${DIALOG} input[type=checkbox]`);
   await expectTexts(view, `${PIN_OR_UNPIN}:disabled`, ["Unpin"]); // nothing is pinned any more
   await resize(view, 420);

@@ -665,7 +665,7 @@ finds that is not a bug goes to `IDEAS.md`.
   one entry. A block, a blank line and a cell marker followed by an indented line stay
   two entries. With the input left open, a `for` block and a blank line run without any
   further input. The first two fail without the fix, and the existing tests still pass.
-- [ ] `pin-default-path-taken` **The pin dialog's default path can be another cell's
+- [x] `pin-default-path-taken` **The pin dialog's default path can be another cell's
   pin.** `firstPath` in packages/web/src/pin.tsx names the file only after the cell's
   current position among the code cells, such as `figures/cell-2.svg`. It doesn't look
   at what other cells are pinned to, and `pinProblem` on the server doesn't either. Pin
@@ -1024,8 +1024,3 @@ Review notes. The loop handles a note with the item it is tagged with. It sorts 
 - [minibuffer] packages/web/src/outputs.tsx:147 Keys pressed while an HTML output has the focus go to its frame, so the app's shortcuts won't work after a click in a chart (from reading the code, not tried). → Check ⌘K after a click in an HTML output. Forwarded keys must not let a script in the output run the app's actions.
 - [audit-web] packages/web/src/outputs.tsx:147 A normal link to another site should open inside the frame, in place of the output, and many sites refuse to be framed. Opening tabs is left out on purpose, but losing the output isn't mentioned (from reading the code, not tried). → Decide what a click on an outside link does.
 - [minibuffer] packages/web/src/outputs.tsx:147 Keys pressed while an HTML output has focus go to its own page. Tab does land on the frame (seen in a scene), so ⌘K pressed there won't reach the app. I inferred the ⌘K part, as the minibuffer doesn't exist yet. → Pass the app's shortcuts on from the frame's start script and accept them only from that frame, or log that they don't work there.
-- [standalone] packages/web/test/scenes.ts:405 the `.cm-editor.cm-focused` check failed once in `document-column-operandi` and passed on the rerun, likely a focus race → wait for the editor's focus before checking its style.
-- [standalone] CLAUDE.md:1 the file is 185 lines, over its ~170 limit. Main was already at 186 → prune stale decision-log detail.
-- [standalone] packages/web/test/scenes.ts:405 The `.cm-editor.cm-focused` check in `document-column-operandi` failed once, then passed on a rerun. This is the engineer's report, and I did not reproduce it. It is likely a focus race. → Wait until the editor has focus before checking its style.
-- [standalone] CLAUDE.md:1 The file is 188 lines on HEAD, over its ~170 limit. Main was already at 186. This branch adds 2 lines to the Outputs entry. → Prune old detail from the decision log.
-- [standalone] packages/web/src/outputs.tsx:63 A value that has both HTML and an image (`_repr_html_` plus `_repr_png_`) now shows as HTML. HTML gets no `pin…` button, so that value can't be pinned from the UI. The kernel's `write_pin` would still write its PNG or SVG through `reprs`. Matplotlib figures are not affected. → Decide whether such a value should get `pin…` with its image formats. If not, note in specs/pins.md AC 14 that it gets none.

@@ -806,7 +806,7 @@ export class Session {
     this.kernelMessage = undefined; // a restart or crash notice is old news once a run starts
     if (told && this.kernelState === "busy") this.broadcast(this.kernelBroadcast()); // so is that of the queue's previous run
     else this.setKernelState("busy");
-    this.runOf.set(next.cellId, this.active);
+    if (this.find(next.cellId) !== undefined) this.runOf.set(next.cellId, this.active); // nothing would remove a scratch entry's
     for (const client of this.clients) {
       client.send({ type: "runStarted", cellId: next.cellId, seq, ...(client === next.from ? { yours: true } : {}) });
     }
@@ -923,10 +923,10 @@ export class Session {
 
   private finish(run: StartedRun, status: RunStatus, reads: readonly string[]): void {
     this.active = null;
-    this.readsOf.set(run.cellId, reads);
+    const cell = this.find(run.cellId);
+    if (cell !== undefined) this.readsOf.set(run.cellId, reads); // nothing would remove a scratch entry's
     // An input change stamped before this run started is answered by it; one
     // stamped during the run (stamp >= seq) still makes it stale.
-    const cell = this.find(run.cellId);
     if (cell?.inputsChangedAt !== undefined && cell.inputsChangedAt < run.seq) delete cell.inputsChangedAt;
     this.inputs.set(new Set([...this.readsOf.values()].flat()));
     this.reportFinished(run, status, reads);

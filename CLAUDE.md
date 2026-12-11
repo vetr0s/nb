@@ -189,6 +189,11 @@ before adding one. Entries are from 2026-12-06 unless dated.
   SQLite keeps the WAL of a linked `nb.db` where the link leads. Links are followed anew at each check,
   as an old WAL can't be applied once `nb.db` leads elsewhere, and the message names the files there.
   Where nb can't look, nothing counts as lost, as the open connection still works.
+  `lineage` gets one link for a client's edits of a cell between two runs, not one per `edit` (2026-12-10):
+  typing sends one per keystroke, and each text it passes through could be another cell's, whose history it would join.
+  Blank cells share a hash, so no link starts or ends at one. A cell that runs while blank, or that the file empties or
+  fills, starts a new history. Edits never wait for a link or fail: one that can't be stored is logged and tried again later.
+  Once a file of the database is lost, edits store no links, as a write could then destroy it.
 - **Kernel:** forces Agg. Text over 256 KiB goes to a blob, as binary data does. A failed
   restart drops the runs requested during it, as a crash does (#81, #82). A database
   error never stops a restart, so a cell that filled the disk can still be killed. Nor does it

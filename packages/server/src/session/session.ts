@@ -80,8 +80,9 @@
 // the client that asked leaves, as a run does, and ends with the session.
 //
 // Scratch: code that a client runs without putting it in a cell is kept in a list of
-// entries. Its run goes through the queue as a cell's does, with the entry's id. Promoting
-// an entry turns it into the last cell, with an id of its own, and runs nothing.
+// entries. Its run goes through the queue as a cell's does, with the entry's id. If the run
+// is dropped from there, the entry goes too. Promoting an entry turns it into the last cell,
+// with an id of its own, and runs nothing.
 //
 // Freshness (see freshness.ts) is recomputed after every change to the
 // document and every run start, and only cells whose state changed are
@@ -89,7 +90,7 @@
 // listing the non-fresh cells.
 import { createHash } from "node:crypto";
 import { SQLiteError, type Database } from "bun:sqlite";
-import { matchCells, parse, serialize, type Cell, type Eol } from "@nb/format";
+import { isMarkerLine, matchCells, parse, serialize, type Cell, type Eol } from "@nb/format";
 import type {
   CellId,
   CellView,
@@ -679,13 +680,13 @@ export class Session {
         return;
       }
       case "interrupt": {
-        this.dropQueued("The cell was not run, because the notebook was interrupted first. Run the cell again.");
+        this.dropQueued("The code was not run, because the notebook was interrupted first. Run it again.");
         if (this.active !== null) this.interrupt(this.active);
         return;
       }
       case "cancel": {
         const ends = (run: QueuedRun): boolean => run.from === from || run.from === undefined;
-        this.dropQueued("The cell was not run, because it was cancelled first. Run the cell again if you need it.", ends);
+        this.dropQueued("The code was not run, because it was cancelled first. Run it again if you need it.", ends);
         if (this.active !== null && ends(this.active)) this.interrupt(this.active);
         return;
       }
@@ -700,8 +701,9 @@ export class Session {
       case "scratch": {
         const { source } = op;
         const id = this.newId();
-        this.scratch = [...this.scratch, { id, source, at: this.now() }];
-        this.broadcast({ type: "scratch", entries: this.scratch });
+        const entry: ScratchEntry = { id, source, at: this.now() };
+        this.scratch = [...this.scratch, entry];
+        this.broadcast({ type: "scratch", entries: [entry] }); // not the whole list, as a script can add thousands
         this.queue.push({ cellId: id, code: source, hash: cellHash({ kind: "code", source, attrs: [] }), from });
         this.pump();
         return;
@@ -712,9 +714,8 @@ export class Session {
         const after = this.cells.at(-1)?.id ?? null;
         const cell = this.newCell("code", entry.source);
         this.cells.push(cell);
-        this.scratch = this.scratch.filter((e) => e !== entry);
         this.broadcast({ type: "cellInserted", after, cell: view(cell) }); // first, as the page focuses it once the entry is gone
-        this.broadcast({ type: "scratch", entries: this.scratch });
+        this.removeScratch(entry.id);
         return;
       }
     }
@@ -746,9 +747,13 @@ export class Session {
       }
       case "scratch":
         return dead;
-      case "promote":
-        if (this.scratch.some((e) => e.id === op.entryId)) return null;
-        return "This scratch entry is gone. It was probably promoted in another window. Look for it among the cells.";
+      case "promote": {
+        const entry = this.scratch.find((e) => e.id === op.entryId);
+        if (entry === undefined) return "This scratch entry is gone. It was probably promoted in another window. Look for it among the cells.";
+        const marker = entry.source.split("\n").find(isMarkerLine); // in a cell, it would make every save fail
+        if (marker === undefined) return null;
+        return `This entry has a line that would start another cell in the file: "${marker}". Run its code again without that line, then promote that entry.`;
+      }
       case "interrupt":
       case "cancel":
       case "restart":
@@ -786,7 +791,7 @@ export class Session {
     }
     const lost = this.dbLost();
     if (lost !== undefined) {
-      this.refuseQueue(`The cell was not run, because ${lost}`);
+      this.refuseQueue(`The code was not run, because ${lost}`);
       return;
     }
     this.inputs.check();
@@ -795,8 +800,8 @@ export class Session {
     try {
       seq = this.runs.start(this.path, next.hash, startedAt);
     } catch (err) {
-      const why = this.dbLost(err) ?? `its run could not be recorded: ${sentence(err as Error)} Fix this, then run the cell again.`;
-      this.refuseQueue(`The cell was not run, because ${why}`);
+      const why = this.dbLost(err) ?? `its run could not be recorded: ${sentence(err as Error)} Fix this, then run it again.`;
+      this.refuseQueue(`The code was not run, because ${why}`);
       return;
     }
     this.queue.shift();
@@ -936,7 +941,7 @@ export class Session {
     if (this.restarting) return;
     this.restarting = true;
     // A stopped kernel's queue is what starts it.
-    if (this.kernelState !== "stopped") this.dropQueued("The cell was not run, because the kernel was restarted first. Run the cell again.");
+    if (this.kernelState !== "stopped") this.dropQueued("The code was not run, because the kernel was restarted first. Run it again.");
     this.dropVars();
     this.setKernelState("starting");
     const run = this.active;
@@ -1087,10 +1092,18 @@ export class Session {
     const dropped = this.queue.filter(drop);
     const kept = this.queue.filter((run) => !drop(run));
     this.queue.splice(0, this.queue.length, ...kept);
+    for (const { cellId } of dropped) this.removeScratch(cellId);
     for (const [from, runs] of Map.groupBy(dropped, (run) => run.from)) {
       if (from === undefined || !this.clients.has(from)) continue;
       from.send({ type: "rejected", op: { type: "run", cellIds: runs.map((run) => run.cellId) }, message });
     }
+  }
+
+  /** Take an entry off the Scratch list. Nothing happens if `id` is a cell's. */
+  private removeScratch(id: CellId): void {
+    if (!this.scratch.some((e) => e.id === id)) return;
+    this.scratch = this.scratch.filter((e) => e.id !== id);
+    this.broadcast({ type: "scratchRemoved", entryId: id });
   }
 
   private find(id: CellId): DocCell | undefined {

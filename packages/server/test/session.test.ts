@@ -340,7 +340,7 @@ describe("Session with two clients", () => {
     session.apply(a, { type: "restart" });
     session.apply(a, { type: "run", cellIds: ["c1", "c3"] }); // wait for the new kernel
     await refused;
-    const message = "The cell was not run, because its run could not be recorded: disk is full. Fix this, then run the cell again.";
+    const message = "The code was not run, because its run could not be recorded: disk is full. Fix this, then run it again.";
     expect(a.got).toEqual([
       { type: "kernel", state: "starting" },
       { type: "kernel", state: "idle", message: "The kernel was restarted, so variables and imports from earlier runs are gone." },
@@ -614,6 +614,37 @@ json.loads = load_slowly`;
         { type: "joined" },
       ]);
       expect(late.got.filter((m) => "cellId" in m && ["c4", "c5"].includes(m.cellId))).toEqual([]);
+    });
+
+    test("a new entry is sent without those before it", () => {
+      const { session, a, b } = setup();
+      for (const source of ["y = 1\n", "y + 1\n"]) session.apply(a, { type: "scratch", source });
+      for (const client of [a, b]) {
+        const sent = client.got.flatMap((m) => (m.type === "scratch" ? [m.entries.map((entry) => entry.source)] : []));
+        expect(sent).toEqual([["y = 1\n"], ["y + 1\n"]]);
+      }
+    });
+
+    test.each<[why: string, op: ClientOp, message: string]>([
+      ["an interrupt", { type: "interrupt" }, "The code was not run, because the notebook was interrupted first. Run it again."],
+      ["a cancel", { type: "cancel" }, "The code was not run, because it was cancelled first. Run it again if you need it."],
+      ["a restart", { type: "restart" }, "The code was not run, because the kernel was restarted first. Run it again."],
+    ])("that %s drops from the queue leaves no entry, and its sender is told without talk of a cell", async (_why, op, message) => {
+      const { session, a, b } = setup();
+      const going = a.next((m) => m.type === "output");
+      session.apply(a, { type: "scratch", source: "print('go')\nwhile True: pass\n" });
+      session.apply(a, { type: "scratch", source: "x = 2\n" });
+      await going;
+      const idle = a.next(kernelIs("idle"));
+      session.apply(a, op);
+      expect(a.got).toContainEqual({ type: "rejected", op: { type: "run", cellIds: ["c5"] }, message });
+      expect(b.types()).not.toContain("rejected");
+      const removed = (client: FakeClient): string[] => client.got.flatMap((m) => (m.type === "scratchRemoved" ? [m.entryId] : []));
+      expect([removed(a), removed(b)]).toEqual([["c5"], ["c5"]]);
+      await idle;
+      const late = new FakeClient();
+      session.join(late);
+      expect(late.got).toContainEqual({ type: "scratch", entries: [expect.objectContaining({ id: "c4" })] }); // it ran
     });
 
     test("a dead kernel refuses scratch code", async () => {

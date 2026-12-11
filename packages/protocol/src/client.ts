@@ -146,14 +146,14 @@ export interface InstallOp {
 
 /**
  * Run code that is in no cell, and keep it as a `ScratchEntry`. If the run is dropped from the queue,
- * the sender gets a `rejected` `run` of the entry's id, as for a cell.
+ * the entry goes too, and the sender gets a `rejected` `run` of the entry's id, as for a cell.
  */
 export interface ScratchOp {
   readonly type: "scratch";
   readonly source: string;
 }
 
-/** Make a scratch entry the notebook's last cell. It isn't run. */
+/** Make a scratch entry the notebook's last cell. It isn't run. Refused if a line of it would start another cell. */
 export interface PromoteOp {
   readonly type: "promote";
   readonly entryId: CellId;
@@ -306,10 +306,16 @@ export interface InstallBroadcast {
   readonly message: string;
 }
 
-/** All scratch entries, oldest first. Sent whenever one is added or promoted. */
+/** Scratch entries to add after those the client has, oldest first: all of them for one that joins, else a new one. */
 export interface ScratchBroadcast {
   readonly type: "scratch";
   readonly entries: readonly ScratchEntry[];
+}
+
+/** A scratch entry was promoted, or its run was dropped from the queue. */
+export interface ScratchRemovedBroadcast {
+  readonly type: "scratchRemoved";
+  readonly entryId: CellId;
 }
 
 /** Sent instead of a snapshot when the notebook can't be opened; the connection then closes. */
@@ -349,6 +355,7 @@ export type ServerBroadcast =
   | SaveBroadcast
   | InstallBroadcast
   | ScratchBroadcast
+  | ScratchRemovedBroadcast
   | OpenFailedBroadcast
   | JoinedBroadcast
   | RejectedBroadcast;

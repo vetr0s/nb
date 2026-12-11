@@ -164,7 +164,10 @@ export function applyBroadcast(store: Store, message: ServerBroadcast): void {
       store.installs.value = new Map(store.installs.value).set(message.package, message);
       return;
     case "scratch":
-      store.scratch.value = message.entries;
+      store.scratch.value = [...store.scratch.value, ...message.entries];
+      return;
+    case "scratchRemoved":
+      store.scratch.value = store.scratch.value.filter((entry) => entry.id !== message.entryId);
       return;
     case "openFailed":
       store.closed.value = message.message;

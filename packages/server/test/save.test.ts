@@ -175,7 +175,7 @@ describe("promoting scratch code", () => {
     for (const { got } of [client, other]) {
       expect(got).toEqual([
         { type: "cellInserted", after: "c3", cell: { id: "c6", kind: "code", source: "d = 4\n", attrs: [] } },
-        { type: "scratch", entries: [{ id: "c5", source: "e = 5\n", at: expect.any(Number) }] },
+        { type: "scratchRemoved", entryId: "c4" },
       ]);
     }
     expect(ran).toEqual(["d = 4\n"]); // as scratch code
@@ -196,8 +196,24 @@ describe("promoting scratch code", () => {
     session.apply(client, { type: "promote", entryId: "c1" });
     expect(client.got).toEqual([
       { type: "cellInserted", after: null, cell: { id: "c2", kind: "code", source: "d = 4\n", attrs: [] } },
-      { type: "scratch", entries: [] },
+      { type: "scratchRemoved", entryId: "c1" },
     ]);
+  });
+
+  test("an entry with a cell marker in it is not promoted, as no save would work after that", async () => {
+    const { session, client, path, edit } = await setupFile();
+    const source = "d = 4\n# %% c\nc = 3\n";
+    session.apply(client, { type: "scratch", source });
+    client.clear();
+    const promote: ClientOp = { type: "promote", entryId: "c4" };
+    session.apply(client, promote);
+    const message = 'This entry has a line that would start another cell in the file: "# %% c". Run its code again without that line, then promote that entry.';
+    expect(client.got).toEqual([{ type: "rejected", op: promote, message }]);
+    const late = new FakeClient();
+    session.join(late);
+    expect(late.got).toContainEqual({ type: "scratch", entries: [{ id: "c4", source, at: expect.any(Number) }] });
+    edit("c1", "a = 10\n");
+    await fileBecomes(path, NOTEBOOK.replace("a = 1", "a = 10"));
   });
 });
 

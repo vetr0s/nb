@@ -330,7 +330,7 @@ describe("a .nb folder that changes while the notebook is open", () => {
     client.clear();
     kernel.sent.length = 0;
     session.apply(client, { type: "run", cellIds: ["c1", "c2"] });
-    const message = `The cell was not run, because ${GONE}`;
+    const message = `The code was not run, because ${GONE}`;
     expect(client.got).toEqual([
       { type: "rejected", op: { type: "run", cellIds: ["c1", "c2"] }, message },
       { type: "kernel", state: "idle", message },
@@ -415,7 +415,7 @@ describe("a .nb folder that changes while the notebook is open", () => {
     expect(() => session.join(new FakeClient())).toThrow(new Error(`The notebook's outputs could not be read, because ${GONE}`));
     client.clear();
     session.apply(client, { type: "run", cellIds: ["c1"] });
-    expect(client.got).toContainEqual({ type: "rejected", op: { type: "run", cellIds: ["c1"] }, message: `The cell was not run, because ${GONE}` });
+    expect(client.got).toContainEqual({ type: "rejected", op: { type: "run", cellIds: ["c1"] }, message: `The code was not run, because ${GONE}` });
     const leftover = [`${path}-wal`, `${path}-shm`];
     expect(leftover.map((file) => existsSync(file))).toEqual([true, true]); // nb can't know whose they are
 
@@ -441,7 +441,7 @@ describe("a .nb folder that changes while the notebook is open", () => {
     const gone = GONE.replace(".nb/nb.db-wal and .nb/nb.db-shm", `${real}-wal and ${real}-shm`);
     expect(() => session.join(new FakeClient())).toThrow(new Error(`The notebook's outputs could not be read, because ${gone}`));
     session.apply(client, { type: "run", cellIds: ["c1"] });
-    expect(client.got).toContainEqual({ type: "rejected", op: { type: "run", cellIds: ["c1"] }, message: `The cell was not run, because ${gone}` });
+    expect(client.got).toContainEqual({ type: "rejected", op: { type: "run", cellIds: ["c1"] }, message: `The code was not run, because ${gone}` });
   });
 
   test("deleted before any run: there are no outputs to read, so a client can still join to edit", () => {
@@ -513,7 +513,7 @@ describe("a .nb folder that changes while the notebook is open", () => {
       client.clear();
       kernel.sent.length = 0;
       session.apply(client, { type: "run", cellIds: ["c1", "c2"] });
-      const message = `The cell was not run, because ${FILE_LOST}`;
+      const message = `The code was not run, because ${FILE_LOST}`;
       expect(client.got).toEqual([
         { type: "rejected", op: { type: "run", cellIds: ["c1", "c2"] }, message },
         { type: "kernel", state: "idle", message },
@@ -615,7 +615,7 @@ describe("a .nb folder that changes while the notebook is open", () => {
       client.clear();
       kernel.sent.length = 0;
       session.apply(client, { type: "run", cellIds: ["c1"] });
-      const message = `The cell was not run, because ${MOVED}`;
+      const message = `The code was not run, because ${MOVED}`;
       expect(client.got).toEqual([
         { type: "rejected", op: { type: "run", cellIds: ["c1"] }, message },
         { type: "kernel", state: "idle", message },

@@ -65,6 +65,7 @@ export type {
   ScratchBroadcast,
   ScratchEntry,
   ScratchOp,
+  ScratchRemovedBroadcast,
   ServerBroadcast,
   SnapshotBroadcast,
   VarsBroadcast,

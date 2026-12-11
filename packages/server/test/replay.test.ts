@@ -1,6 +1,6 @@
 // What a client that joins late is sent about earlier runs: outputs come from SQLite,
 // and variables only from the kernel that still holds them (#83, #93).
-import { Database } from "bun:sqlite";
+import { Database, type SQLiteError } from "bun:sqlite";
 import { afterEach, describe, expect, test } from "bun:test";
 import { chmodSync, existsSync, linkSync, mkdirSync, mkdtempSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -587,6 +587,18 @@ describe("a .nb folder that changes while the notebook is open", () => {
     renameSync(`${file}.away`, file);
   }
 
+  /** Wait until Apple's SQLite gives up its file. It learns of a change a moment later, and works until then. */
+  async function givenUp(db: Database): Promise<void> {
+    const error = (): string | undefined => {
+      try {
+        db.query("SELECT * FROM sqlite_schema").all();
+      } catch (err) {
+        return (err as SQLiteError).code;
+      }
+    };
+    while (error() !== "SQLITE_IOERR_VNODE") await Bun.sleep(1);
+  }
+
   // Only Apple's SQLite gives up a file that was moved or hard-linked. Elsewhere the connection goes on, so nothing is lost.
   describe.skipIf(process.platform !== "darwin").each<[what: string, disturb: (file: string) => void]>([
     ["moved away and back", moveAndReturn],
@@ -594,10 +606,11 @@ describe("a .nb folder that changes while the notebook is open", () => {
   ])("nb.db %s", (_what, disturb) => {
     const MOVED = `.nb/nb.db, .nb/nb.db-wal or .nb/nb.db-shm was moved, deleted or hard-linked while the notebook was open, and undoing that doesn't help. ${ADVICE}`;
 
-    test("no client can join or run a cell, and each is told what helps", () => {
-      const { session, client, kernel, run, nb } = setupProject();
+    test("no client can join or run a cell, and each is told what helps", async () => {
+      const { session, client, kernel, db, run, nb } = setupProject();
       run("c1", 1, "one");
       disturb(join(nb, "nb.db"));
+      await givenUp(db);
       expect(() => session.join(new FakeClient())).toThrow(new Error(`The notebook's outputs could not be read, because ${MOVED}`));
       client.clear();
       kernel.sent.length = 0;
@@ -610,10 +623,11 @@ describe("a .nb folder that changes while the notebook is open", () => {
       expect(kernel.sent).toEqual([]);
     });
 
-    test("a run during which that happens keeps its status, and clients are told once what helps", () => {
-      const { session, client, kernel, nb } = setupProject();
+    test("a run during which that happens keeps its status, and clients are told once what helps", async () => {
+      const { session, client, kernel, db, nb } = setupProject();
       session.apply(client, { type: "run", cellIds: ["c1"] });
       disturb(join(nb, "nb.db"));
+      await givenUp(db);
       client.clear();
       print(kernel);
       done(kernel);
@@ -626,12 +640,13 @@ describe("a .nb folder that changes while the notebook is open", () => {
     });
   });
 
-  test.skipIf(process.platform !== "darwin")("moved away and back where nb.db links to, in a folder then closed to nb: the cause is still told", () => {
+  test.skipIf(process.platform !== "darwin")("moved away and back where nb.db links to, in a folder then closed to nb: the cause is still told", async () => {
     const { project, file } = linkedProject();
-    const { session, run } = setup(openDb(dbPath(project)));
+    const { session, db, run } = setup(openDb(dbPath(project)));
     run("c1", 1, "one");
     moveAndReturn(file);
     setMode(join(project, "vault/sub"), 0);
+    await givenUp(db);
     expect(() => session.join(new FakeClient())).toThrow("because .nb/nb.db, .nb/nb.db-wal or .nb/nb.db-shm was moved, deleted or hard-linked");
   });
 });

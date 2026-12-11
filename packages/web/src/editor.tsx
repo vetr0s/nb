@@ -1,4 +1,4 @@
-// A code cell: a CodeMirror editor that sends each change the user makes, and shows the changes that others make.
+// A cell's CodeMirror editor. It sends each change the user makes, and shows the changes that others make.
 // Its looks are in app.css.
 import { defaultKeymap, history, historyKeymap } from "@codemirror/commands";
 import { pythonLanguage } from "@codemirror/lang-python";
@@ -11,7 +11,7 @@ import type { CellView, ClientOp } from "@nb/protocol";
 import { difference, sourceOf, takes, textOf, type Sync } from "./edits.ts";
 import type { Store } from "./store.ts";
 
-interface CodeCellProps {
+export interface EditorProps {
   readonly cell: CellView;
   readonly store: Store;
   readonly send: (op: ClientOp) => void;
@@ -30,6 +30,9 @@ const colors = HighlightStyle.define([
 const EXTENSIONS: Extension = [
   history(),
   keymap.of([...defaultKeymap, ...historyKeymap]),
+];
+
+const CODE: Extension = [
   python,
   indentUnit.of("    "),
   syntaxHighlighting(colors),
@@ -38,9 +41,11 @@ const EXTENSIONS: Extension = [
   EditorView.cursorScrollMargin.of({ x: 14, y: 5 }),
 ];
 
+const MARKDOWN: Extension = [EditorView.lineWrapping, EditorView.contentAttributes.of({ "aria-label": "Markdown source" })];
+
 const readOnly = new Compartment();
 
-export function CodeCell({ cell, store, send }: CodeCellProps) {
+export function Editor({ cell, store, send }: EditorProps) {
   const parent = useRef<HTMLDivElement>(null);
   const editor = useRef<{ readonly view: EditorView; readonly sync: Sync }>(null);
   const closed = store.closed.value !== null;
@@ -54,7 +59,7 @@ export function CodeCell({ cell, store, send }: CodeCellProps) {
       sync.sent.push(source);
       send({ type: "edit", cellId: cell.id, source, version: store.version.value });
     });
-    const extensions = [EXTENSIONS, readOnly.of([]), sendEdits];
+    const extensions = [EXTENSIONS, cell.kind === "code" ? CODE : MARKDOWN, readOnly.of([]), sendEdits];
     const view = new EditorView({ parent: parent.current!, doc: textOf(cell.source), extensions });
     editor.current = { view, sync };
     return () => view.destroy();
@@ -73,15 +78,5 @@ export function CodeCell({ cell, store, send }: CodeCellProps) {
     editor.current!.view.dispatch({ effects: readOnly.reconfigure(EditorState.readOnly.of(closed)) });
   }, [closed]);
 
-  return (
-    <div
-      class="cell cell-code"
-      data-cell={cell.id}
-      ref={parent}
-      // Chrome shows only the caret of an editor that Tab reaches. Done on focus, this would move text under a click.
-      onKeyUp={({ key, currentTarget }) => {
-        if (key === "Tab") currentTarget.scrollIntoView({ block: "nearest" });
-      }}
-    />
-  );
+  return <div ref={parent} />;
 }

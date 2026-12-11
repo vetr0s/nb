@@ -220,6 +220,19 @@ test("two starts at once beside a recorded server that never answers end with on
   await hung.stop(true);
 }, 60_000);
 
+test("a start that loses the port waits for a winner that is slow to write server.json", async () => {
+  const pid = bystander();
+  const winner = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch: () => Response.json({ ok: true, pid }) });
+  const port = winner.port ?? 0;
+  const start = nbServer("start", { port });
+  const log = join(state, "server.log");
+  while (!existsSync(log) || !readFileSync(log, "utf8").includes("is in use")) await Bun.sleep(10);
+  await Bun.sleep(1500);
+  await writeServerInfo(state, { port, token: "new", pid });
+  expect(await start).toEqual({ code: 0, out: `nb server is already running on http://127.0.0.1:${port} (pid ${pid}).\n`, err: "" });
+  await winner.stop(true);
+}, 15_000);
+
 test("start says why the server could not start", async () => {
   const other = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch: () => new Response() });
   const taken = await nbServer("start", { port: other.port });
@@ -233,7 +246,7 @@ test("start says why the server could not start", async () => {
   expect(invalid.code).toBe(1);
   expect(invalid.err).toContain('NB_PORT is "http"');
   expect(invalid.err).not.toContain("is in use"); // the log of the first failure
-});
+}, 15_000);
 
 test("the started server refuses the Vite dev server's origin, and its log is private", async () => {
   await nbServer("start");

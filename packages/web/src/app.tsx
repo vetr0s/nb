@@ -2,8 +2,9 @@ import { Fragment } from "preact";
 import { useLayoutEffect } from "preact/hooks";
 import type { Signal } from "@preact/signals";
 import type { ClientOp } from "@nb/protocol";
-import { CodeCell } from "./code-cell.tsx";
+import { Editor } from "./editor.tsx";
 import { Outputs, type Read } from "./outputs.tsx";
+import { ProseCell } from "./prose-cell.tsx";
 import { Scratch } from "./scratch.tsx";
 import { Status, type Theme } from "./status.tsx";
 import type { Store } from "./store.ts";
@@ -26,18 +27,25 @@ export function App({ store, send, read, project, theme }: AppProps) {
   });
   return (
     <div class="shell">
-      <main class="document" aria-busy={busy ? "true" : "false"}>
+      <main
+        class="document"
+        aria-busy={busy ? "true" : "false"}
+        // Chrome shows only the caret of an editor that Tab reaches. Done on focus, this would move text under a click.
+        onKeyUp={({ key, target }) => {
+          if (key === "Tab") (target as Element).closest(".cell")?.scrollIntoView({ block: "nearest" });
+        }}
+      >
         {closed !== null && <p role="alert">{closed}</p>}
         {store.cells.value.map((cell) =>
           cell.kind === "code" ? (
             <Fragment key={cell.id}>
-              <CodeCell cell={cell} store={store} send={send} />
+              <div class="cell cell-code" data-cell={cell.id}>
+                <Editor cell={cell} store={store} send={send} />
+              </div>
               <Outputs cellId={cell.id} store={store} send={send} read={read} />
             </Fragment>
           ) : (
-            <div key={cell.id} class="cell cell-prose">
-              {cell.source}
-            </div>
+            <ProseCell key={cell.id} cell={cell} store={store} send={send} />
           ),
         )}
         {store.scratch.value.length > 0 && <Scratch entries={store.scratch.value} send={send} />}

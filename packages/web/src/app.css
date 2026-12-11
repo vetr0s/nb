@@ -26,10 +26,3 @@ body {
 .document [role="alert"] {
   color: var(--err);
 }
-
-.mode-line {
-  padding: var(--space-4) var(--space-12);
-  background: var(--bg-mode-line);
-  color: var(--fg-mode-line);
-  font: var(--size-small) / var(--line-height) var(--font-code);
-}

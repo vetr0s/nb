@@ -176,7 +176,7 @@ function pageStart(): string {
   const app = parent, later = setTimeout, styleOf = getComputedStyle;
   const [frameWidth, frameHeight] = ["innerWidth", "innerHeight"].map((name) => Object.getOwnPropertyDescriptor(window, name).get);
   const page = document.documentElement, base = document.querySelector("base"), address = base.href;
-  let told = -1, last = {}, due;
+  let told = -1, last = {}, settled = {}, resized, due;
   const tell = () => {
     if (document.readyState === "loading") return; // too early to tell
     if (page.offsetWidth === 0) return later(tell, 50); // not laid out yet
@@ -193,13 +193,15 @@ function pageStart(): string {
     // All it shows is out of the flow, such as a map that fills the frame, so the frame stays as tall as it is.
     if (height === 0 && [...body.querySelectorAll("*")].some((element) => /absolute|fixed/.test(styleOf(element).position))) return;
     // Content can be as tall as a part of its frame. Both would shrink to nothing if each followed the other.
-    const followsFrame = frame !== last.frame && width === last.width;
+    const followsFrame = frame !== settled.frame && width === settled.width;
     if (height > told || (height < last.height && !followsFrame)) {
       told = height;
       // A page that is as tall as its frame, and grew just as much, will never fit into it.
       if (page.offsetHeight !== clientHeight || height - last.height !== frame - last.frame) app.postMessage(height, "*");
     }
     last = { height, frame, width };
+    // Until the page's own handlers of a resize have run, what it changes can be the resize's doing.
+    if (frame === resized || width !== settled.width) settled = last;
   };
   const sizes = new ResizeObserver(tell);
   const watch = () => {
@@ -212,8 +214,11 @@ function pageStart(): string {
     watch();
     new MutationObserver(() => due ??= later(watch, 16)).observe(page, { childList: true, subtree: true });
   });
-  // At once, so that what the page itself changes in the same frame doesn't look like the resize's doing.
-  addEventListener("resize", tell);
+  // At once, so that a row the page adds in the same frame doesn't look like the resize's doing.
+  addEventListener("resize", () => {
+    tell();
+    resized = frameHeight();
+  });
   // Out of view, Chrome observes no sizes, and knows the right one only after these events.
   for (const event of ["load", "resize"]) addEventListener(event, () => later(tell));
   for (const event of ["focusin", "focusout"]) {

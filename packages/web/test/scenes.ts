@@ -1018,8 +1018,12 @@ setInterval(() => {
   // A page as tall as its frame, whose content a script draws late.
   `<style>html, body { height: 100%; }</style><div id="root" style="display: contents"></div>
 <script>addEventListener("load", () => setTimeout(() => (root.innerHTML = '<div style="height: 400px"></div>'), 300))</script>`,
+  // Charts that get shorter each time their frame does.
+  `<svg id="chart" style="display: block"></svg>
+<script>const fit = () => chart.setAttribute("height", Math.max(0, innerHeight - 40)); fit(); addEventListener("resize", fit);</script>`,
+  `<div id="chart"></div><script>window.onresize = () => (chart.style.height = innerHeight * 0.8 + "px"); onresize();</script>`,
 ];
-const HTML_HEIGHTS = [96, 200, 80, 640, 640, 75, 240, 300, 150, 0, 400, 600, 300, 252, 170, 400];
+const HTML_HEIGHTS = [96, 200, 80, 640, 640, 75, 240, 300, 150, 0, 400, 600, 300, 252, 170, 400, 110, 120];
 
 /** Shows HTML outputs, and throws if one of them can get at the app. */
 async function showHtml(view: Bun.WebView): Promise<void> {

@@ -91,6 +91,10 @@ export function createServer({ port, token, allowedOrigins = [], sessions = new 
         srv.timeout(req, 0); // else Bun drops a request without an answer after 10 s
         return addPackages(sessions, url.searchParams, req.signal);
       }
+      if (req.method === "POST" && url.pathname === "/api/env") {
+        srv.timeout(req, 0);
+        return prepareEnv(sessions, url.searchParams.get("project") ?? "");
+      }
       return new Response("not found", { status: 404 });
     },
     websocket: {
@@ -150,6 +154,17 @@ async function addPackages(sessions: SessionRegistry, query: URLSearchParams, ca
   }
   try {
     return new Response(await sessions.install(project, packages, cwd, cancel));
+  } catch (err) {
+    return new Response((err as Error).message, { status: 500 });
+  }
+}
+
+/** POST /api/env?project=<absolute folder>: create the project's .venv if it has none. Goes on if the client leaves. */
+async function prepareEnv(sessions: SessionRegistry, project: string): Promise<Response> {
+  if (!isAbsolute(project)) return new Response("Add ?project= with the absolute path of the project folder.", { status: 400 });
+  try {
+    await sessions.prepare(project);
+    return new Response();
   } catch (err) {
     return new Response((err as Error).message, { status: 500 });
   }

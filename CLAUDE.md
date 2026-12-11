@@ -189,6 +189,11 @@ before adding one. Entries are from 2026-12-06 unless dated.
   SQLite keeps the WAL of a linked `nb.db` where the link leads. Links are followed anew at each check,
   as an old WAL can't be applied once `nb.db` leads elsewhere, and the message names the files there.
   Where nb can't look, nothing counts as lost, as the open connection still works.
+  `lineage` gets one link for a client's edits of a cell between two runs, not one per `edit` (2026-12-10):
+  typing sends one per keystroke, and each text it passes through could be another cell's, whose history it would join.
+  Blank cells share a hash, so no link starts or ends at one. A cell that runs while blank, or that the file empties or
+  fills, starts a new history. Edits never wait for a link or fail: one that can't be stored is logged and tried again later.
+  Once a file of the database is lost, edits store no links, as a write could then destroy it.
 - **Kernel:** forces Agg. Text over 256 KiB goes to a blob, as binary data does. A failed
   restart drops the runs requested during it, as a crash does (#81, #82). A database
   error never stops a restart, so a cell that filled the disk can still be killed. Nor does it
@@ -253,6 +258,12 @@ before adding one. Entries are from 2026-12-06 unless dated.
   notebook's. `nb add` looks up from the current folder in the same way, and installs through
   `POST /api/packages` (2026-12-08). It writes no pins itself: the session will, for every client (`pins`).
   Its installer runs in the current folder, as uv and pip read `./x`, `x.whl`, `pkg @ ./x` and `file:x` from there.
+- `nb new [name]` makes `~/nb-scratch/<name>/` with a `pyproject.toml` that lists numpy, pandas and matplotlib,
+  and `<name>.nb.py` with one cell that imports them (2026-12-09). Without a name it takes today's date, then `-2`
+  and on. A taken name is refused, as the folder may be someone's work. Names follow PEP 508, so they are valid
+  project names and stay in `~/nb-scratch`. The project is named `scratch-<name>`, as uv leaves out a dependency
+  named like the project, so `nb new pandas` would lack pandas. The server creates the `.venv` through
+  `POST /api/env`, which opens no notebook, so no kernel is left running. It doesn't open the web UI, which is `nb-open`'s job.
 - `nb export` writes to stdout (2026-12-08). `--to py` is `exportPy` of the file and needs no server. It keeps
   markdown as comments unless `--no-markdown`, as the brief leans that way (#53). html and md join the session,
   so they show what a joining tab does: each code cell's latest output in this server, stale or still running,

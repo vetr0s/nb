@@ -1,4 +1,4 @@
-// Runs and their outputs in the project database (schema v1, migration 0001).
+// Runs, their outputs and the links between the versions of a cell, in the project database (schema v1, migration 0001).
 import type { Database } from "bun:sqlite";
 import type { Output, OutputData, RunStatus } from "@nb/protocol";
 
@@ -85,6 +85,15 @@ export class RunStore {
 
   finish(seq: number, status: RunStatus, durationMs: number): void {
     this.db.run("UPDATE runs SET status = ?, duration_ms = ? WHERE seq = ?", [status, durationMs, seq]);
+  }
+
+  /** Record that a cell was edited from one hash to another, in the row `id` or else a new one. Returns the row. */
+  link(id: number | null, notebook: string, oldHash: string, newHash: string, at: number): number {
+    const result = this.db.run(
+      "INSERT OR REPLACE INTO lineage (id, notebook, old_hash, new_hash, at) VALUES (?, ?, ?, ?, ?)",
+      [id, notebook, oldHash, newHash, at],
+    );
+    return Number(result.lastInsertRowid);
   }
 
   /**

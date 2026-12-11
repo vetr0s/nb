@@ -8,7 +8,7 @@ import { isAbsolute, relative, resolve, sep } from "node:path";
 import { readIdleTimeout } from "../config.ts";
 import { dbPath, openDb } from "../db/db.ts";
 import { knownProjects, openIndex, recordProject } from "../db/projects.ts";
-import { installPackages, startKernel } from "../kernel/env.ts";
+import { ensureEnv, installPackages, startKernel } from "../kernel/env.ts";
 import { NotebookFile } from "./file.ts";
 import { Session } from "./session.ts";
 
@@ -68,6 +68,12 @@ export class SessionRegistry {
   async install(projectDir: string, packages: readonly string[], cwd: string, cancel: AbortSignal): Promise<string> {
     const project = await realpath(projectDir).catch(unreadable(projectDir));
     return installPackages(project, packages, this.closing.signal, cancel, cwd);
+  }
+
+  /** Create a project's environment if it has none, as opening one of its notebooks would. */
+  async prepare(projectDir: string): Promise<void> {
+    const project = await realpath(projectDir).catch(unreadable(projectDir));
+    await ensureEnv(project, this.closing.signal);
   }
 
   /** The folders of the known projects, the one opened last first. */

@@ -207,7 +207,7 @@ describe("pruning", () => {
 describe("a session", () => {
   const NOTEBOOK = "# %%\nx = 1\n\n# %%\nx = 1\n";
 
-  function setup(db: Database, keepVersions?: number, text = NOTEBOOK): { session: Session; client: FakeClient; run: (cellId: string, times: number) => void } {
+  function setup(db: Database, keepVersions?: number, text = NOTEBOOK, now = Date.now): { session: Session; client: FakeClient; run: (cellId: string, times: number) => void } {
     let say: Parameters<SessionKernel["onMessage"]>[0] = () => {};
     const kernel: SessionKernel = {
       ready: true,
@@ -224,7 +224,7 @@ describe("a session", () => {
       stop: async () => {},
       shutdown: async () => {},
     };
-    const session = new Session({ project: tmpdir(), path: "a.nb.py", text, kernel, db, keepVersions });
+    const session = new Session({ project: tmpdir(), path: "a.nb.py", text, kernel, db, keepVersions, now });
     const client = new FakeClient();
     session.join(client);
     cleanups.push(() => db.close());
@@ -254,6 +254,25 @@ describe("a session", () => {
     run("c2", 4);
     setup(db, 3, session.text());
     expect(seqs(db)).toEqual([3, 4, 5, 7, 8, 9]);
+  });
+
+  test.each([0, 1])("prunes the runs of a cell that the file or a client changes %i ms before each", (delay) => {
+    const db = openDb(":memory:");
+    let time = 0;
+    const { session, client, run } = setup(db, 2, "# %%\nx = 0\n", () => (time += delay));
+    for (let i = 1; i <= 4; i++) {
+      time += 1;
+      session.reload(`# %%\nx = ${i}\n`); // re-runs it
+    }
+    session.join(new FakeClient());
+    expect(seqs(db)).toEqual([3, 4]);
+    for (let i = 5; i <= 8; i++) {
+      time += 1;
+      session.apply(client, { type: "edit", cellId: "c1", source: `x = ${i}\n`, version: 4 });
+      run("c1", 1);
+    }
+    session.join(new FakeClient());
+    expect(seqs(db)).toEqual([7, 8]);
   });
 
   test("keeps every run if it isn't told how many to keep", () => {

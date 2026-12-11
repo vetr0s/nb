@@ -184,6 +184,8 @@ interface DocCell {
 interface Edit {
   readonly from: Cell;
   to: Cell;
+  /** When the last of them was made. It may be stored only after the cell has run again. */
+  at: number;
   /** Its row in `lineage`. */
   row: number | null;
 }
@@ -525,7 +527,7 @@ export class Session {
       if (match.status !== "kept") {
         merged.changedAt = this.clock;
         const was = mine ?? old;
-        if (was !== undefined) this.unlinked.add({ from: was.cell, to: merged.cell, row: null });
+        if (was !== undefined) this.unlinked.add({ from: was.cell, to: merged.cell, at: this.now(), row: null });
         delete merged.edit;
         if (!keepMine) changed.add(id);
       }
@@ -667,8 +669,9 @@ export class Session {
         }
         const was = into.cell;
         into.cell = { ...was, source: op.source };
-        into.edit ??= { from: was, to: into.cell, row: null };
+        into.edit ??= { from: was, to: into.cell, at: 0, row: null };
         into.edit.to = into.cell;
+        into.edit.at = this.now();
         this.unlinked.add(into.edit);
         into.changedAt = this.clock;
         this.broadcast({ type: "cellEdited", cellId: into.id, source: op.source });
@@ -1066,7 +1069,7 @@ export class Session {
     // An edit that is undone, or has emptied the cell, moves its row back to its start.
     const newHash = isBlank(edit.to) ? oldHash : cellHash(edit.to);
     if (edit.row === null && newHash === oldHash) return;
-    edit.row = this.runs.link(edit.row, this.path, oldHash, newHash, this.now());
+    edit.row = this.runs.link(edit.row, this.path, oldHash, newHash, edit.at);
   }
 
   /** Recompute freshness and broadcast the cells whose state changed. */

@@ -87,7 +87,7 @@ export class RunStore {
     this.db.run("UPDATE runs SET status = ?, duration_ms = ? WHERE seq = ?", [status, durationMs, seq]);
   }
 
-  /** Record that a cell was edited from one hash to another, in the row `id` or else a new one. Returns the row. */
+  /** Record that a cell was edited from one hash to another at that time, in the row `id` or else a new one. Returns the row. */
   link(id: number | null, notebook: string, oldHash: string, newHash: string, at: number): number {
     const result = this.db.run(
       "INSERT OR REPLACE INTO lineage (id, notebook, old_hash, new_hash, at) VALUES (?, ?, ?, ?, ?)",
@@ -118,7 +118,8 @@ export class RunStore {
     const old: number[] = [];
     let link = links.next().value;
     for (const { seq, hash, at } of runs) {
-      for (; link !== undefined && link.at >= at; link = links.next().value) {
+      // An edit at the same time as a run came first, as the run that an edit leads to can start at once.
+      for (; link !== undefined && link.at > at; link = links.next().value) {
         newer.set(link.from, Math.min(newer.get(link.from) ?? Infinity, newer.get(link.to) ?? 0));
       }
       const count = newer.get(hash) ?? 0; // 0 for a deleted cell or scratch code

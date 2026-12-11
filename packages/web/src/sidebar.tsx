@@ -42,6 +42,13 @@ export function pinsOf(store: Store): { path: string; cell: number; stale: boole
     });
 }
 
+/** Each pinned path, and whether it is stale: a file that two cells pin is stale if either pin is. */
+export function pinnedPaths(pins: readonly { path: string; stale: boolean }[]): Map<string, boolean> {
+  const paths = new Map<string, boolean>();
+  for (const { path, stale } of pins) paths.set(path, stale || paths.get(path) === true);
+  return paths;
+}
+
 /** Nothing while hidden, so ⌘B draws no cell again. The tab outlives a hide, until the page reloads. */
 export function Sidebar({ open, store, list }: SidebarProps) {
   const [tab, setTab] = useState<Tab>("files");
@@ -96,15 +103,16 @@ function Panel({ tab, onTab, store, list }: PanelProps) {
 
 function Files({ listing, store }: { readonly listing: ProjectListing; readonly store: Store }) {
   const pins = pinsOf(store);
+  const pinned = pinnedPaths(pins);
   return (
     <>
       <ul class="sidebar-files">
         {listing.files.map((path) => {
-          const pinned = pins.filter((pin) => pin.path === path);
+          const stale = pinned.get(path);
           return (
             <li aria-current={path === store.path.value ? "true" : undefined}>
               <span>{path}</span>
-              {pinned.length === 0 ? null : pinned.some(({ stale }) => stale) ? <Chip status="stale">stale</Chip> : <Chip status="synced">pinned</Chip>}
+              {stale === undefined ? null : stale ? <Chip status="stale">stale</Chip> : <Chip status="synced">pinned</Chip>}
             </li>
           );
         })}

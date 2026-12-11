@@ -3,7 +3,7 @@ import { signal } from "@preact/signals";
 import { expect, test } from "bun:test";
 import { makeAttr } from "@nb/format";
 import { PROTOCOL_VERSION, type CellView } from "@nb/protocol";
-import { pinsOf, sidebarCommand } from "../src/sidebar.tsx";
+import { pinnedPaths, pinsOf, sidebarCommand } from "../src/sidebar.tsx";
 import { applyBroadcast, createStore } from "../src/store.ts";
 
 /** A cell with `pin` on its marker. Null is a bare `pin`, which makeAttr refuses and a file can still have. */
@@ -40,4 +40,15 @@ test("pins are the pinned code cells, numbered among code cells", () => {
   ]);
   applyBroadcast(store, { type: "cellAttrs", cellId: "c1", attrs: [] });
   expect(pinsOf(store)).toEqual([{ path: "b.csv", cell: 3, stale: true }]);
+});
+
+test("a file that two cells pin is stale if either pin is", () => {
+  const store = createStore();
+  const cells = [cell("c1", "code", "a.svg"), cell("c2", "code", "a.svg"), cell("c3", "code", "b.csv")];
+  applyBroadcast(store, { type: "snapshot", protocol: PROTOCOL_VERSION, path: "a.nb.py", version: 0, cells });
+  expect(pinnedPaths(pinsOf(store))).toEqual(new Map([["a.svg", false], ["b.csv", false]]));
+  applyBroadcast(store, { type: "pins", cells: [{ cellId: "c1", state: "stale" }, { cellId: "c2", state: "synced" }, { cellId: "c3", state: "synced" }] });
+  expect(pinnedPaths(pinsOf(store))).toEqual(new Map([["a.svg", true], ["b.csv", false]]));
+  applyBroadcast(store, { type: "pins", cells: [{ cellId: "c1", state: "synced" }, { cellId: "c2", state: "stale" }, { cellId: "c3", state: "synced" }] });
+  expect(pinnedPaths(pinsOf(store))).toEqual(new Map([["a.svg", true], ["b.csv", false]]));
 });

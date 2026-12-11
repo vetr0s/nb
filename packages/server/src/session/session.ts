@@ -203,6 +203,9 @@ const STOP_SERVER = 'Run "nb server stop", then open the notebook again. This st
 const LOST_ADVICE = `${STOP_SERVER} Recent runs may be missing from the database.`;
 const EDIT_BELOW = "The cell above changed in the file before an edit made here was saved. This cell holds the edit. Keep one and delete the other.";
 
+/** Each cell's `cellHash`. It can't go out of date, as a change to a cell makes a new `Cell`. */
+const hashes = new WeakMap<object, string>();
+
 /**
  * A content hash for a cell: everything that changes what a run does. Kind
  * and source, and the `pin` target, since a run writes the pinned file (#50).
@@ -210,8 +213,13 @@ const EDIT_BELOW = "The cell above changed in the file before an edit made here 
  * newline, which saving adds to a source without one.
  */
 export function cellHash(cell: Pick<Cell, "kind" | "source" | "attrs">): string {
-  const pin = cell.attrs.find((a) => a.key === "pin")?.value ?? "";
-  return createHash("sha256").update(`${cell.kind}\n${pin}\n${dropFinalNewline(cell.source)}`).digest("hex");
+  let hash = hashes.get(cell);
+  if (hash === undefined) {
+    const pin = cell.attrs.find((a) => a.key === "pin")?.value ?? "";
+    hash = createHash("sha256").update(`${cell.kind}\n${pin}\n${dropFinalNewline(cell.source)}`).digest("hex");
+    hashes.set(cell, hash);
+  }
+  return hash;
 }
 
 function dropFinalNewline(source: string): string {

@@ -506,6 +506,7 @@ body {
   overflow: auto;
   padding: var(--space-12);
   border: 1px solid var(--border);
+  overflow-wrap: break-word; /* as `.document > *` wraps outputs in the notebook */
 }
 
 .history-none {

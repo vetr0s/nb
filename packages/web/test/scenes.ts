@@ -2464,7 +2464,8 @@ async function showHistory(view: Bun.WebView): Promise<void> {
 async function showHistoryStates(view: Bun.WebView): Promise<void> {
   const sources = ["x = 1", `print("once")`, "y = 2", "print(1)"];
   const project = await openNotebook(view, "versions.nb.py", notebookOf(...sources));
-  await sendOps(view, { type: "run", cellIds: ["c2", "c3", "c4"] }, { type: "edit", cellId: "c4", source: "print(2)\n", version: 0 }, { type: "run", cellIds: ["c4"] });
+  const long = `print(2, "x" * 200)`; // a line wider than a pane
+  await sendOps(view, { type: "run", cellIds: ["c2", "c3", "c4"] }, { type: "edit", cellId: "c4", source: `${long}\n`, version: 0 }, { type: "run", cellIds: ["c4"] });
   await expectModeLine(view, "nb", "iris/versions.nb.py", "● 3 fresh", "uv · py3.12", "idle");
   const open = async (id: string): Promise<void> => {
     await view.evaluate(`document.querySelector(${JSON.stringify(editorOf(id))}).focus()`);
@@ -2506,12 +2507,16 @@ async function showHistoryStates(view: Bun.WebView): Promise<void> {
   await expectTexts(view, ".history-diff > *", ["v1 was run before nb kept the code it ran."]);
   await expectTexts(view, `${RESTORE}:disabled`, ["Restore v1 code"]);
   await press(view, "ArrowRight");
-  await expectTexts(view, ".history-diff-line", ["  print(2)"]);
+  await expectTexts(view, ".history-diff-line", [`  ${long}`]);
   await expectTexts(view, `${RESTORE}:disabled`, ["Restore v2 code"]);
   await press(view, "ArrowLeft");
 
+  const wide = `[...document.querySelectorAll(".history-pane, .history-pane *")].filter((part) => part.scrollWidth > part.clientWidth).length`;
+  await expectTexts(view, ".history-pane .output-text", ["1", `2 ${"x".repeat(200)}`]);
+  await expectValue(view, wide, 0);
   await resize(view, 420);
   await expectNoSidewaysScroll(view, HISTORY);
+  await expectValue(view, wide, 0);
   await resize(view, 1280);
 }
 

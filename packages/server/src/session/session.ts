@@ -699,7 +699,7 @@ export class Session {
       case "edit": {
         const target = this.find(op.cellId);
         if (target === undefined) return;
-        const late = op.version < (target.fileVersion ?? 0) && !sameSource(op, target.cell);
+        const late = target.fileVersion !== undefined && op.version < target.fileVersion && !sameSource(op, target.cell);
         const into = late ? this.cells.find((c) => c.id === target.lateCopy) : target;
         if (into === undefined) {
           // Made against text the file has since replaced: keep both, as `reload` does.

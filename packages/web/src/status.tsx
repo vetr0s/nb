@@ -65,18 +65,25 @@ function Busy() {
   );
 }
 
-/** The messages for the echo area: the kernel's, then those about cells. */
+/** The messages for the echo area, each once: the kernel's, a failed save's, a refused operation's, then those about cells. */
 export function notices(store: Store): string[] {
   const { state, message } = store.kernel.value ?? {};
   const ofRunning = state === "busy" ? message : undefined;
   const cells = new Map<string, number[]>(); // the numbers of the code cells that each text is about
-  const code = store.cells.value.filter((cell) => cell.kind === "code");
-  for (const [i, { id }] of code.entries()) {
+  let number = 0;
+  for (const { id, kind } of store.cells.value) {
+    if (kind === "code") number++;
     const run = store.runs.value.get(id);
-    if (run === undefined) continue;
-    const text = run.finished === undefined ? ofRunning : run.finished.unrecorded;
-    if (text !== undefined) cells.set(text, [...(cells.get(text) ?? []), i + 1]);
+    const ofRun = run !== undefined && run.finished === undefined ? ofRunning : run?.finished?.unrecorded;
+    for (const text of [ofRun, store.conflicts.value.get(id)]) {
+      if (text === undefined) continue;
+      const numbers = cells.get(text) ?? [];
+      cells.set(text, kind === "code" ? [...numbers, number] : numbers);
+    }
   }
-  const ofCells = [...cells].map(([text, numbers]) => `${numbers.length > 1 ? "cells" : "cell"} ${numbers.join(", ")} · ${text}`);
-  return message === undefined || cells.has(message) ? ofCells : [message, ...ofCells];
+  const ofCells = [...cells].map(([text, numbers]) =>
+    numbers.length === 0 ? text : `${numbers.length > 1 ? "cells" : "cell"} ${numbers.join(", ")} · ${text}`,
+  );
+  const others = [message, store.saveError.value, store.rejected.value?.message].flatMap((text) => text ?? []);
+  return [...new Set(others.filter((text) => !cells.has(text))), ...ofCells];
 }

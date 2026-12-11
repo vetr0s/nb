@@ -1,8 +1,9 @@
-// `connect` against a stand-in for the nb server: the socket it opens, and what the page says when it closes.
+// `connect` and `send` against a stand-in for the nb server: the socket the page opens, what it sends, and what
+// it says when the socket closes.
 import { afterEach, expect, test } from "bun:test";
 import type { Server, ServerWebSocket } from "bun";
-import { PROTOCOL_VERSION, type ServerBroadcast } from "@nb/protocol";
-import { connect } from "../src/connection.ts";
+import { PROTOCOL_VERSION, type ClientOp, type ServerBroadcast } from "@nb/protocol";
+import { connect, send as sendOp } from "../src/connection.ts";
 import { createStore, type Store } from "../src/store.ts";
 
 const NO_SERVER = "Could not connect to the nb server. Start it if it isn't running, then open the link it prints, which carries the token this page needs.";
@@ -17,11 +18,14 @@ interface Fake {
   readonly page: URL;
   /** The path and query of each request, upgrades included. */
   readonly requests: string[];
+  /** What the sockets sent. */
+  readonly messages: string[];
 }
 
 /** A server that runs `open` on each socket, or refuses every upgrade as the nb server does without the token. */
 function fakeServer(open: (ws: ServerWebSocket<undefined>) => void, refuse = false): Fake {
   const requests: string[] = [];
+  const messages: string[] = [];
   const server = Bun.serve<undefined>({
     hostname: "127.0.0.1",
     port: 0,
@@ -31,10 +35,10 @@ function fakeServer(open: (ws: ServerWebSocket<undefined>) => void, refuse = fal
       if (refuse) return new Response("missing or wrong token", { status: 401 });
       return srv.upgrade(req, { data: undefined }) ? undefined : new Response("expected a WebSocket upgrade", { status: 400 });
     },
-    websocket: { open, message() {} },
+    websocket: { open, message: (_ws, message) => void messages.push(String(message)) },
   });
   servers.push(server);
-  return { page: new URL(`http://127.0.0.1:${server.port}/?project=/p&path=a.nb.py&headless=1&x=1`), requests };
+  return { page: new URL(`http://127.0.0.1:${server.port}/?project=/p&path=a.nb.py&headless=1&x=1`), requests, messages };
 }
 
 const send = (ws: ServerWebSocket<undefined>, message: ServerBroadcast): void => void ws.send(JSON.stringify(message));
@@ -67,6 +71,18 @@ test("applies each message in order", async () => {
   expect(store.cells.value).toEqual([{ id: "c1", kind: "code", source: "x = 1\n", attrs: [] }]);
   expect(store.kernel.value).toEqual(kernel);
   expect(store.closed.value).toBeNull();
+});
+
+test("send sends an operation and forgets the last refusal", async () => {
+  const op: ClientOp = { type: "edit", cellId: "c1", source: "x = 1\n", version: 0 };
+  const { page, messages } = fakeServer((ws) => send(ws, { type: "rejected", op, message: "Cell c1 no longer exists." }));
+  const store = createStore();
+  const ws = connect(store, page);
+  while (store.rejected.value === null) await Bun.sleep(5);
+  sendOp(store, ws, op);
+  expect(store.rejected.value).toBeNull();
+  while (messages.length === 0) await Bun.sleep(5);
+  expect(messages.map((message) => JSON.parse(message))).toEqual([op]);
 });
 
 test("a socket refused before any snapshot says to start the server and open its link", async () => {

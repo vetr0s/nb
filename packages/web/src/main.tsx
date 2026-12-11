@@ -1,7 +1,7 @@
 import { effect, signal } from "@preact/signals";
 import { render } from "preact";
 import { App } from "./app.tsx";
-import { connect } from "./connection.ts";
+import { connect, send } from "./connection.ts";
 import type { Theme } from "./status.tsx";
 import { createStore } from "./store.ts";
 import "./fonts/fonts.css";
@@ -21,5 +21,8 @@ dark.addEventListener("change", () => {
 
 const page = new URL(location.href);
 const store = createStore();
-connect(store, page);
-render(<App store={store} project={page.searchParams.get("project") ?? ""} theme={theme} />, document.getElementById("app")!);
+const ws = connect(store, page);
+render(
+  <App store={store} send={(op) => send(store, ws, op)} project={page.searchParams.get("project") ?? ""} theme={theme} />,
+  document.getElementById("app")!,
+);

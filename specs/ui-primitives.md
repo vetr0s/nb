@@ -33,9 +33,9 @@ Chip: `chip.tsx`
 
 Menu: `menu.tsx`
 
-7. `<Menu label items footer onClose>` renders `div.menu`. It holds a `[role=menu]` with `aria-label` set to `label` and one `button[role=menuitem].menu-item` per item, in order. After the `[role=menu]` comes `p.menu-footer`, which its `aria-describedby` names. The footer is `--fg-dim` at `--size-small`. `.menu` has background `--bg`, a 1px `--border` border, radius `--radius-float`, shadow `--shadow-float` and `position: absolute`.
+7. `<Menu label items footer onClose>` renders `div.menu`. It holds a `[role=menu]` with `aria-label` set to `label` and one `button[role=menuitem].menu-item` per item, in order. After the `[role=menu]` comes `p.menu-footer`, which its `aria-describedby` names. The footer is `--fg-dim` at `--size-small`. `.menu` has background `--bg`, a 1px `--border` border, radius `--radius-float`, shadow `--shadow-float`, `position: absolute` and `z-index: 1`, so it lies over positioned elements that come later in the page.
 8. On mount the first item has focus. ArrowDown focuses the next item and wraps from last to first. ArrowUp focuses the previous item and wraps from first to last. A focused or hovered item has background `--bg-accent`.
-9. Escape calls `onClose`. Clicking an item, or Enter on it, calls its `onSelect`. When the menu unmounts, focus returns to the element that had it before the menu opened.
+9. Escape calls `onClose`. Clicking an item, or Enter on it, calls its `onSelect`. A click anywhere in the menu leaves focus where it was. When the menu unmounts, focus returns to the element that had it before the menu opened.
 
 Minibuffer: `minibuffer.tsx`
 
@@ -45,7 +45,7 @@ Minibuffer: `minibuffer.tsx`
     - `div.minibuffer-input`. It holds a `label` reading `⌘K ›` in `--accent`, then `input[role=combobox]` in `--font-code`, then `span.minibuffer-hint` reading `<n> matches · ↑↓ · ↵ run · esc`. For one option it reads `1 match · ↑↓ · ↵ run · esc`.
 
     The input has `aria-expanded="true"`, `aria-controls` set to the listbox id, and `aria-activedescendant` set to the selected option's id. The selected option has `aria-selected="true"` and background `--bg-accent`. The others have `aria-selected="false"`. Option hints are `--fg-dim` at `--size-small`. The selected option's hint is `--fg`, as `--fg-dim` on `--bg-accent` is under 7:1 in both themes.
-11. On mount the input has focus and the first option is selected. ArrowDown selects the next option and wraps from last to first. ArrowUp selects the previous option and wraps from first to last. Enter calls the selected option's `onRun`. Clicking an option calls its `onRun`, and focus stays in the input.
+11. On mount the input has focus and the first option is selected. ArrowDown selects the next option and wraps from last to first. ArrowUp selects the previous option and wraps from first to last. Enter calls the selected option's `onRun`. Clicking an option calls its `onRun`. A click anywhere in the minibuffer leaves focus in the input.
 12. Typing calls `onInput` with the input's new text and selects the first option again. With no options, the hint reads `0 matches · ↑↓ · ↵ run · esc`, the input has no `aria-activedescendant`, and the arrows and Enter do nothing. Escape calls `onClose`. When the minibuffer unmounts, focus returns to the element that had it before.
 
 ModeLine: `mode-line.tsx`
@@ -55,7 +55,7 @@ ModeLine: `mode-line.tsx`
 
 Dialog: `dialog.tsx`
 
-15. `<Dialog title command actions onClose>children</Dialog>` renders `dialog.dialog` and opens it as a modal on mount, with focus inside. It holds an `h2` with the title, which `aria-labelledby` names. Then come the children, then `pre.dialog-command` with the command in `--font-code` on `--bg-dim`, then `div.dialog-actions` with the actions. The dialog has background `--bg`, a 1px `--fg` border, radius `--radius-float` and shadow `--shadow-float`. Its `::backdrop` is transparent.
+15. `<Dialog title command actions onClose>children</Dialog>` renders `dialog.dialog` and opens it as a modal on mount, with focus inside. It holds an `h2` with the title, which `aria-labelledby` names. Then come the children, then `pre.dialog-command` with the command in `--font-code` on `--bg-dim`, which keeps its height in a dialog taller than the window, then `div.dialog-actions` with the actions. The dialog has background `--bg`, a 1px `--fg` border, radius `--radius-float` and shadow `--shadow-float`. Its `::backdrop` is transparent.
 16. Escape calls `onClose`. When the dialog unmounts, by Escape or by one of its actions, focus returns to the element that had it before the dialog opened.
 
 Toast: `toast.tsx`
@@ -64,7 +64,7 @@ Toast: `toast.tsx`
 
 Scene
 
-18. `bun run shots` writes `primitives-operandi.png` and `primitives-vivendi.png`. Each shows all eight primitives, with the menu and the dialog open and neither covering another primitive. The run exits 0, so neither theme has a console error, page error or sideways scroll.
+18. `bun run shots` writes `primitives-operandi.png` and `primitives-vivendi.png`. Each shows all eight primitives, with the menu and the dialog open. Neither covers another primitive, except that the menu lies over the `petal_width ▾` button. The run exits 0, so neither theme has a console error, page error or sideways scroll.
 
 ## Files to touch
 `packages/web/src/ui/button.tsx`: new. `Button` takes `variant: "solid" | "outline" | "quiet"` and Preact's button attributes minus `class`, `className`, `style` and `type`. `IconButton` is a quiet `Button` with a required `label: string` that becomes `aria-label`.
@@ -75,7 +75,7 @@ Scene
 
 `packages/web/src/ui/menu.tsx`: new. `Menu` and `interface MenuItem { label: string; onSelect: () => void }`. `footer: string` is required, as DESIGN.md says it explains side effects. One `onKeyDown` on the `[role=menu]` handles the arrows and Escape. The arrows call `preventDefault`, so the page doesn't scroll. Ids come from `useId`.
 
-`packages/web/src/ui/minibuffer.tsx`: new. `Minibuffer` and `interface MinibufferOption { label: string; hint?: string; onRun: () => void }`. The text is controlled by `value` and `onInput`, and filtering is the caller's job. The selected index is local state. Input resets it to 0, and it is clamped to the options at render. Options call `preventDefault` on `mousedown`, so a click keeps focus in the input. Keys during IME composition (`event.isComposing`) are left alone.
+`packages/web/src/ui/minibuffer.tsx`: new. `Minibuffer` and `interface MinibufferOption { label: string; hint?: string; onRun: () => void }`. The text is controlled by `value` and `onInput`, and filtering is the caller's job. The selected index is local state. Input resets it to 0, and it is clamped to the options at render. `mousedown` outside the input is cancelled, so a click keeps focus there. Keys during IME composition (`event.isComposing`) are left alone.
 
 `packages/web/src/ui/mode-line.tsx`: new. `ModeLine` with `left: readonly ComponentChildren[]` and an optional `right` of the same type.
 
@@ -104,6 +104,7 @@ Solid and outline buttons inherit the font. Menu items and the minibuffer input 
 - Chips, one per status, each reading its status: `stale`, `order`, `synced`, `running`.
 - `<Toast>{message}</Toast>`.
 - A quiet button `petal_length ▾` with `aria-haspopup="menu"` and `aria-expanded` set from `menuOpen`, in a `position: relative` wrapper with the menu. The menu is labelled `Column actions`, with items `Plot histogram`, `Plot against column…` and `Sort · Filter…`, and footer `Each action inserts a code cell below`. Selecting an item sets `message` to `selected · <label>` and closes the menu. `onClose` sets `closed the menu` and closes it.
+- A quiet button `petal_width ▾` in another `position: relative` wrapper. It does nothing: the menu opens over it.
 - Fixed to the bottom of the window when `minibufferOpen`: the Minibuffer, acting on `cell 2 · column petal_length`. Its options are `Plot histogram of petal_length` and `Plot petal_length against…`, both with hint `inserts code`, `Pin output to file…` with `⌘⇧P`, `Compare output versions` with `⌘⇧H`, `Theme: switch to Modus Vivendi` with `⌘⇧T`, and `Follow external editor` with `on`. They are filtered by case-insensitive substring of `query`. `onRun` sets `ran · <label>`. `onClose` sets `closed the minibuffer`, clears `query` and closes it. Its child is a ModeLine with left `nb`, `iris.nb.py`, `● 3 fresh ◆ 1 stale` and right `uv · py3.12`, `idle`, and `☀ operandi` or `☾ vivendi`.
 - When `dialogOpen`: a Dialog titled `Pin output to a file`, with body `<p>Writes cell 2's figure to the project after every run.</p>` and command `writes: # %% pin="figures/petal.svg"`. Its actions are outline `Cancel` and solid `Pin`, which both close it. `onClose` sets `closed the dialog` and closes it.
 

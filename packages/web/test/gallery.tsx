@@ -73,6 +73,10 @@ function Gallery() {
             />
           )}
         </div>
+        {/* The menu above opens over this one. */}
+        <div class="gallery-menu">
+          <Button variant="quiet">petal_width ▾</Button>
+        </div>
       </div>
       {minibufferOpen && (
         <div class="gallery-bottom">

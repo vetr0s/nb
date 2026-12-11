@@ -41,7 +41,12 @@ export function Minibuffer({ value, onInput, options, onClose, actingOn, childre
   }
 
   return (
-    <div class="minibuffer">
+    <div
+      class="minibuffer"
+      onMouseDown={(event) => {
+        if (event.target !== input.current) event.preventDefault(); // keeps focus in the input
+      }}
+    >
       <div class="minibuffer-completions">
         {actingOn !== undefined && <p class="minibuffer-acting-on">ACTING ON · {actingOn}</p>}
         <div role="listbox" id={`${id}-list`} aria-label="Commands">
@@ -51,7 +56,6 @@ export function Minibuffer({ value, onInput, options, onClose, actingOn, childre
               id={`${id}-${index}`}
               class="minibuffer-option"
               aria-selected={index === selected}
-              onMouseDown={(event) => event.preventDefault()} // keeps focus in the input
               onClick={option.onRun}
             >
               <span class="minibuffer-option-label">{option.label}</span>

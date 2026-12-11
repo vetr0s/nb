@@ -32,7 +32,10 @@ export function Menu({ label, items, footer, onClose }: MenuProps) {
   }
 
   return (
-    <div class="menu">
+    <div
+      class="menu"
+      onMouseDown={(event) => event.preventDefault()} // keeps focus on an item
+    >
       <div role="menu" aria-label={label} aria-describedby={footerId} onKeyDown={onKeyDown}>
         {items.map((item, at) => (
           <button ref={at === 0 ? first : null} type="button" role="menuitem" class="menu-item" onClick={item.onSelect}>

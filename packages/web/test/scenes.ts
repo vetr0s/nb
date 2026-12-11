@@ -237,8 +237,9 @@ async function useMinibuffer(view: Bun.WebView): Promise<void> {
   await press(view, "Enter");
   await expectTexts(view, ".toast", [`ran · ${histogram}`]);
   // Not cancelled, Enter would also click the button that gets focus when a command closes the minibuffer.
-  const enter = `new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true })`;
-  await expectValue(view, `document.querySelector("${COMBOBOX}").dispatchEvent(${enter})`, false);
+  const enter = (init = ""): string =>
+    `document.querySelector("${COMBOBOX}").dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true, ${init} }))`;
+  await expectValue(view, enter(), false);
   await view.click("[role=option]:nth-child(3)");
   await expectTexts(view, ".toast", [`ran · ${pin}`]);
   await expectTexts(view, `${COMBOBOX}:focus`, [""]);
@@ -254,11 +255,21 @@ async function useMinibuffer(view: Bun.WebView): Promise<void> {
   await expectTexts(view, hint, ["0 matches · ↑↓ · ↵ run · esc"]);
   await expectTexts(view, `${COMBOBOX}:not([aria-activedescendant])`, [""]);
   await press(view, "ArrowDown", "ArrowUp", "Enter");
+  await expectTexts(view, `${COMBOBOX}:not([aria-activedescendant])`, [""]);
   await expectTexts(view, ".toast", [`ran · ${pin}`]);
   await press(view, "Backspace");
   await expectTexts(view, hint, ["1 match · ↑↓ · ↵ run · esc"]);
   await expectTexts(view, SELECTED, [histogram]);
+  // This Enter ends an IME composition, so it isn't cancelled and runs nothing.
+  await expectValue(view, enter("isComposing: true"), true);
+  await expectTexts(view, ".toast", [`ran · ${pin}`]);
 
+  // A click in the input places the caret. One anywhere else leaves focus, and so the keys, where it was.
+  await view.evaluate(`document.querySelector("${COMBOBOX}").setSelectionRange(0, 0)`);
+  await view.click(COMBOBOX);
+  await expectValue(view, `document.querySelector("${COMBOBOX}").selectionStart`, "plot hist".length);
+  await view.click(".minibuffer-hint");
+  await expectTexts(view, `${COMBOBOX}:focus`, [""]);
   await press(view, "Escape");
   await expectTexts(view, ".toast", ["closed the minibuffer"]);
   await expectTexts(view, ".minibuffer", []);
@@ -300,6 +311,13 @@ async function useMenu(view: Bun.WebView): Promise<void> {
   await press(view, "ArrowDown");
   await expectTexts(view, focused, ["Plot histogram"]);
 
+  // The menu lies over the next trigger, which is positioned and comes later in the page.
+  await expectValue(view, `(() => {
+    const { x, y, width, height } = document.querySelector(".gallery-menu:last-child").getBoundingClientRect();
+    return document.elementFromPoint(x + width / 2, y + height / 2).closest(".menu") !== null;
+  })()`, true);
+  await view.click(".menu-footer");
+  await expectTexts(view, focused, ["Plot histogram"]);
   await press(view, "Escape");
   await expectTexts(view, ".toast", ["closed the menu"]);
   await expectTexts(view, ".menu", []);
@@ -330,6 +348,8 @@ async function useDialog(view: Bun.WebView): Promise<void> {
     "background-color": "var(--bg)", border: "1px solid var(--fg)", "border-radius": "var(--radius-float)", "box-shadow": "var(--shadow-float)",
   });
   await expectStyle(view, ".dialog-command", { "font-family": "var(--font-code)", "background-color": "var(--bg-dim)" });
+  // It scrolls sideways, so a dialog taller than the window could squeeze it to nothing.
+  await expectStyle(view, ".dialog-command", { "flex-shrink": "0" });
   await expectValue(view, `getComputedStyle(${dialog}, "::backdrop").backgroundColor`, "rgba(0, 0, 0, 0)");
 
   await press(view, "Escape");

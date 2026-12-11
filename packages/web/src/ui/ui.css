@@ -58,6 +58,7 @@
 
 .menu {
   position: absolute;
+  z-index: 1; /* above positioned elements that come later */
   top: 100%;
   left: 0;
   width: max-content;
@@ -216,6 +217,7 @@
 }
 
 .dialog-command {
+  flex-shrink: 0;
   padding: var(--space-8) var(--space-12);
   overflow-x: auto;
   border-radius: var(--radius-control);

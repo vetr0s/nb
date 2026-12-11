@@ -1,0 +1,82 @@
+// The bottom of the page: the mode line, and below it the echo area, which holds one
+// message per line. What they say comes from plain functions of the store.
+import type { ComponentChildren } from "preact";
+import type { Signal } from "@preact/signals";
+import type { Store } from "./store.ts";
+import { ModeLine } from "./ui/mode-line.tsx";
+import { Toast } from "./ui/toast.tsx";
+
+export type Theme = "operandi" | "vivendi";
+
+interface StatusProps {
+  readonly store: Store;
+  /** The project's folder, as the page's URL has it. */
+  readonly project: string;
+  readonly theme: Signal<Theme>;
+}
+
+export function Status({ store, project, theme }: StatusProps) {
+  const messages = notices(store);
+  return (
+    <>
+      <ModeLine left={leftSegments(store, project)} right={rightSegments(store, theme.value)} />
+      {messages.length > 0 && (
+        <div class="echo-area">
+          {messages.map((message) => (
+            <Toast key={message}>{message}</Toast>
+          ))}
+        </div>
+      )}
+    </>
+  );
+}
+
+/** nb, the notebook's path, and how many code cells that have run are in each state of freshness. */
+export function leftSegments(store: Store, project: string): ComponentChildren[] {
+  const path = store.path.value;
+  if (path === null) return ["nb"];
+  const folder = project.replace(/\/+$/, "").split("/").at(-1);
+  const states = [...store.runs.value.keys()].map((id) => store.freshness.value.get(id) ?? "fresh");
+  const counts = [["●", "fresh"], ["◆", "stale"], ["◆", "order"]].flatMap(([marker, state]) => {
+    const count = states.filter((s) => s === state).length;
+    return count === 0 ? [] : [`${marker} ${count} ${state}`];
+  });
+  return ["nb", `${folder}/${path}`, ...(counts.length === 0 ? [] : [counts.join(" ")])];
+}
+
+/** Whether an outside editor is followed, the environment, the kernel's state and the theme. */
+export function rightSegments(store: Store, theme: Theme): ComponentChildren[] {
+  const segments: ComponentChildren[] = [];
+  if (store.version.value > 0) segments.push(<>⌁<span class="following"> following editor</span></>);
+  const env = store.env.value;
+  if (env !== null) segments.push(`${env.tool} · py${env.python}`);
+  const kernel = store.kernel.value;
+  // Without a connection, the state is unknown.
+  if (kernel !== null && store.closed.value === null) segments.push(kernel.state === "busy" ? <Busy /> : kernel.state);
+  segments.push(theme === "vivendi" ? "☾ vivendi" : "☀ operandi");
+  return segments;
+}
+
+function Busy() {
+  return (
+    <>
+      <span class="spinner" aria-hidden="true" /> busy
+    </>
+  );
+}
+
+/** The messages for the echo area: the kernel's, then those about cells. */
+export function notices(store: Store): string[] {
+  const { state, message } = store.kernel.value ?? {};
+  const ofRunning = state === "busy" ? message : undefined;
+  const cells = new Map<string, number[]>(); // the numbers of the code cells that each text is about
+  const code = store.cells.value.filter((cell) => cell.kind === "code");
+  for (const [i, { id }] of code.entries()) {
+    const run = store.runs.value.get(id);
+    if (run === undefined) continue;
+    const text = run.finished === undefined ? ofRunning : run.finished.unrecorded;
+    if (text !== undefined) cells.set(text, [...(cells.get(text) ?? []), i + 1]);
+  }
+  const ofCells = [...cells].map(([text, numbers]) => `${numbers.length > 1 ? "cells" : "cell"} ${numbers.join(", ")} · ${text}`);
+  return message === undefined || cells.has(message) ? ofCells : [message, ...ofCells];
+}

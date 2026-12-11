@@ -14,6 +14,7 @@ import type {
   InstallBroadcast,
   KernelBroadcast,
   Output,
+  PythonEnv,
   RejectedBroadcast,
   RunFinishedBroadcast,
   ServerBroadcast,
@@ -36,6 +37,7 @@ export interface Store {
   readonly vars: Signal<ReadonlyMap<CellId, readonly VarInfo[]>>;
   /** Cells that aren't fresh. */
   readonly freshness: Signal<ReadonlyMap<CellId, "stale" | "order">>;
+  /** Its `message` lacks what a finished run's `unrecorded` says too, unless it is about the run in progress. */
   readonly kernel: Signal<KernelBroadcast | null>;
   readonly conflicts: Signal<ReadonlyMap<CellId, string>>;
   readonly saveError: Signal<string | null>;
@@ -46,7 +48,9 @@ export interface Store {
   /** Why the page has no notebook, or none any more. */
   readonly closed: Signal<string | null>;
   /** That of the last snapshot. Edits send it. */
-  version: number;
+  readonly version: Signal<number>;
+  /** Null until the first snapshot, or if the server can't tell. */
+  readonly env: Signal<PythonEnv | null>;
 }
 
 export function createStore(): Store {
@@ -62,7 +66,8 @@ export function createStore(): Store {
     installs: signal(new Map()),
     rejected: signal(null),
     closed: signal(null),
-    version: 0,
+    version: signal(0),
+    env: signal(null),
   };
 }
 
@@ -78,8 +83,9 @@ export function applyBroadcast(store: Store, message: ServerBroadcast): void {
         store.vars.value = only(store.vars.value, code);
         store.freshness.value = only(store.freshness.value, ids);
         store.conflicts.value = only(store.conflicts.value, ids);
+        store.version.value = message.version;
+        store.env.value = message.env ?? null;
       });
-      store.version = message.version;
       return;
     }
     case "cellEdited":
@@ -118,7 +124,10 @@ export function applyBroadcast(store: Store, message: ServerBroadcast): void {
     case "runFinished": {
       const run = store.runs.value.get(message.cellId);
       if (run?.seq !== message.seq) return;
-      store.runs.value = new Map(store.runs.value).set(message.cellId, { ...run, finished: message });
+      batch(() => {
+        store.runs.value = new Map(store.runs.value).set(message.cellId, { ...run, finished: message });
+        if (store.kernel.value !== null) store.kernel.value = withoutNotice(store.kernel.value, store.runs.value);
+      });
       return;
     }
     case "vars":
@@ -136,7 +145,7 @@ export function applyBroadcast(store: Store, message: ServerBroadcast): void {
     }
     case "kernel":
       batch(() => {
-        store.kernel.value = message;
+        store.kernel.value = withoutNotice(message, store.runs.value);
         // Any other state means the process that held them is gone.
         if (message.state !== "idle" && message.state !== "busy") store.vars.value = new Map();
       });
@@ -161,6 +170,20 @@ export function applyBroadcast(store: Store, message: ServerBroadcast): void {
     default:
       message satisfies never; // a new broadcast without a case fails the typecheck
   }
+}
+
+/**
+ * `kernel` without the end of its message that a run's `unrecorded` repeats, which goes with that run:
+ * the server sends no new message when the run's cell is deleted. While busy, the message is about the
+ * run in progress, even if an earlier run has the same text.
+ */
+function withoutNotice(kernel: KernelBroadcast, runs: ReadonlyMap<CellId, Run>): KernelBroadcast {
+  if (kernel.state === "busy") return kernel;
+  const { message, ...rest } = kernel;
+  const notice = [...runs.values()].flatMap((run) => run.finished?.unrecorded ?? []).find((text) => message?.endsWith(text));
+  if (message === undefined || notice === undefined) return kernel;
+  const left = message.slice(0, -notice.length).trimEnd();
+  return left === "" ? rest : { ...rest, message: left };
 }
 
 /** `map` without the entries whose key `keep` lacks. */

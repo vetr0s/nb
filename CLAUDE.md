@@ -154,6 +154,9 @@ adding one. Entries are from 2026-12-06 unless dated.
   Raw HTML is left out of md, as renderers strip it. `hide` drops a cell's code and keeps its outputs, as in the brief.
 - `nb ls` lists each project a notebook was opened in, even a deleted one (2026-12-08): the item asked for no more.
 - **Fonts** (2026-12-08)**:** only the upright `wght` faces, as no wireframe uses italics.
+- **Mode line** (2026-12-10)**:** `env` comes from `.venv/pyvenv.cfg`. Departures from `v2Notebook`: `idle` has no time,
+  as no message carries a run's duration, and `following editor` names no program, as the server can't tell which wrote
+  the file. `terms` waits for `nb attach`, and the hints for the minibuffer.
 - **Loop:** it runs on the owner's Mac and merges its own PRs, gated by fresh reviewers and CI. The script owns git
   and GitHub and agents only edit files, so nothing written on a public repo can steer or approve a change.
 

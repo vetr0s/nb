@@ -3,7 +3,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, readlinkSync, realpat
 import { tmpdir } from "node:os";
 import { join, relative } from "node:path";
 import type { KernelMessage } from "@nb/protocol";
-import { ensureEnv, installPackages, startKernel } from "../src/kernel/env.ts";
+import { describeEnv, ensureEnv, installPackages, startKernel } from "../src/kernel/env.ts";
 import type { KernelProcess } from "../src/kernel/process.ts";
 import { createServer } from "../src/server.ts";
 
@@ -293,6 +293,21 @@ test("a .venv link to a missing folder is reported, never deleted", async () => 
 
 test("with neither uv nor Python, the error says what to install", async () => {
   await expect(ensureEnv(project)).rejects.toThrow("Install uv");
+});
+
+test("describeEnv tells what made the .venv, and its Python", () => {
+  const venv = join(project, ".venv");
+  expect(describeEnv(project)).toBeUndefined();
+  const [made, version] = [["-m", "venv", "--without-pip", venv], ["-c", "import sys; print('%d.%d' % sys.version_info[:2], end='')"]].map((args) =>
+    Bun.spawnSync([python ?? "", ...args]),
+  );
+  expect(made?.exitCode).toBe(0);
+  expect(describeEnv(project)).toEqual({ tool: "venv", python: version?.stdout.toString() ?? "" });
+  const config = (text: string): void => writeFileSync(join(venv, "pyvenv.cfg"), text);
+  config("home = /opt/python/bin\nimplementation = CPython\nuv = 0.13.10\nversion_info = 3.12.16\ninclude-system-site-packages = false\nprompt = demo\n");
+  expect(describeEnv(project)).toEqual({ tool: "uv", python: "3.12" });
+  config("home = /opt/uv = 1/version = 2.7/bin\ninclude-system-site-packages = false\n");
+  expect(describeEnv(project)).toBeUndefined();
 });
 
 const sha256 = (data: Uint8Array): string => new Bun.CryptoHasher("sha256").update(data).digest("hex");

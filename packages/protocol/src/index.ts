@@ -53,6 +53,7 @@ export type {
   OpenFailedBroadcast,
   Output,
   OutputBroadcast,
+  PythonEnv,
   RejectedBroadcast,
   RunFinishedBroadcast,
   RunOp,

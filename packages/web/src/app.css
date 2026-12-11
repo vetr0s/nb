@@ -50,7 +50,8 @@ body {
   margin-block: 0;
 }
 
-.cell + .cell {
+.cell + .cell,
+.outputs + .cell {
   margin-top: var(--space-28);
 }
 
@@ -89,6 +90,90 @@ body {
 
 .cell-prose {
   white-space: pre-wrap;
+}
+
+.outputs,
+.output + .output {
+  margin-top: var(--space-12);
+}
+
+.output > * {
+  margin: 0;
+}
+
+.output > * + * {
+  margin-top: var(--space-8);
+}
+
+.output-text,
+.output-more,
+.output-table {
+  font: var(--size-code) / var(--line-height) var(--font-code);
+}
+
+.output-text,
+.output-advice {
+  white-space: pre-wrap;
+}
+
+.output-more {
+  color: var(--fg-dim);
+}
+
+.output-error {
+  color: var(--err);
+}
+
+.output-image {
+  display: block;
+  box-sizing: border-box;
+  max-width: 100%;
+  border: 1px solid var(--border);
+}
+
+.output-table {
+  overflow-x: auto;
+}
+
+.output-table:focus-visible {
+  outline: 1.5px solid var(--accent);
+  outline-offset: 1.5px;
+}
+
+.output-table > table {
+  border-collapse: collapse;
+}
+
+.output-table th,
+.output-table td {
+  padding: 0;
+  text-align: left;
+  white-space: nowrap;
+}
+
+.output-table th + th,
+.output-table td + td {
+  padding-left: var(--space-20);
+}
+
+.output-table th {
+  padding-bottom: var(--space-4);
+  border-bottom: 1px solid var(--border);
+  font-weight: 500;
+}
+
+.output-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: var(--space-8);
+}
+
+/* Why a button failed, below all the buttons. */
+.output-toolbar > .output-error {
+  order: 1;
+  width: 100%;
+  margin: 0;
 }
 
 .scratch {

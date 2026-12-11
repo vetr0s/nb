@@ -12,7 +12,7 @@ over feature count.
 ## Layout
 
 ```
-packages/protocol   shared message types: the contract between all parts
+packages/protocol   shared message types: the contract between all parts. Also the rules for showing outputs as text
 packages/format     .nb.py parse/serialize + cell matching (pure, heavily tested)
 packages/server     Bun HTTP + WS server: sessions, kernels, SQLite, blobs, pins
 packages/cli        `nb` command (bun build --compile)
@@ -144,10 +144,8 @@ adding one. Entries are from 2026-12-06 unless dated.
   of the app (#57). In dev, Vite proxies to the server and keeps the Origin, so the page has one origin (#110).
 - **CLI:** one server per user, `bun run dev` included. It ignores `.env` and `bunfig.toml`, as all projects share it.
   `nb --help` lists only commands that exist (2026-12-10), so the item that builds one adds its line.
-- `nb attach` (2026-12-11) reads plain lines, as its item doesn't ask for history or arrow keys. It works out itself
-  whether code is complete, as a busy kernel can't answer. It is `headless`, as it wouldn't show a re-run's output. Ctrl-c
-  and refused code end a script, but in a terminal only drop the lines typed ahead. A Python error ends nothing. The
-  100 ms that a block waits for its next line start at its first empty line, and further blank lines don't renew them.
+- `nb attach` (2026-12-11) is `headless`, as it shows no re-runs. It tells itself if code is complete: a busy kernel can't.
+  The 100 ms that a block waits for its next line start at its first empty line, and further blank lines don't renew them.
 - `nb run` uses the live kernel, as a fresh one is `nb check`'s job. A cell that succeeded but was not recorded gets
   a notice and doesn't stop it (2026-12-07). A project is the nearest folder up with a `pyproject.toml` or `.nb/nb.db`.
 - `nb check` fails if a cell has no finished live run (2026-12-10), else exit code 0 could mean that none was compared.
@@ -160,9 +158,11 @@ adding one. Entries are from 2026-12-06 unless dated.
   late echo would undo typing. Tab moves between cells, so nobody gets stuck. Completion is out, as no wireframe has it.
 - **Mode line** (2026-12-10)**:** `env` comes from `.venv/pyvenv.cfg`. Unlike in `v2Notebook`, `idle` has no time and
   `following editor` no program, as no message has them. `terms` waits for its own item, and the hints for the minibuffer.
-- **Scratch** (2026-12-11)**:** entries live in the session's memory, as the variables they made do. Code that was dropped
-  from the queue leaves none, as it never ran. A promoted cell hasn't run, as only changed cells run by themselves. "One
-  key" is Enter on `promote ↑`, until there is a minibuffer.
+- **Outputs** (2026-12-11)**:** a table is drawn from the CSV, as HTML may only run in the sandboxed iframe. Images are
+  `data:` URLs, as an SVG's object URL opened in a tab of its own would run its scripts as the app. Printed text shows its
+  last 1,000 lines, drawn at most once per frame, as a run can send thousands of messages.
+- **Scratch** (2026-12-11)**:** entries live in the session's memory, as the variables they made do. A promoted cell hasn't
+  run, as only changed cells run by themselves. "One key" is Enter on `promote ↑`, until there is a minibuffer.
 - **Loop:** it runs on the owner's Mac and merges its own PRs, gated by fresh reviewers and CI. The script owns git
   and GitHub and agents only edit files, so nothing written on a public repo can steer or approve a change.
 

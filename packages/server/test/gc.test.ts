@@ -4,14 +4,15 @@ import { afterEach, beforeEach, describe, expect, spyOn, test } from "bun:test";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, realpathSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { parse } from "@nb/format";
 import type { ServerBroadcast } from "@nb/protocol";
-import { blobDir } from "../src/blobs/store.ts";
+import { BlobStore, blobDir } from "../src/blobs/store.ts";
 import { dbPath, openDb } from "../src/db/db.ts";
 import { openIndex, recordProject } from "../src/db/projects.ts";
 import { createServer } from "../src/server.ts";
 import { SessionRegistry } from "../src/session/registry.ts";
 import { RunStore } from "../src/session/runs.ts";
-import { Session, type SessionKernel } from "../src/session/session.ts";
+import { cellHash, Session, type SessionKernel } from "../src/session/session.ts";
 import { FakeClient } from "./fixtures/fake-client.ts";
 
 const python = Bun.which(process.env.NB_TEST_PYTHON ?? "python3");
@@ -27,16 +28,18 @@ const seqs = (db: Database): unknown[] => db.query<{ seq: number }, []>("SELECT 
 describe("pruning", () => {
   let db: Database;
   let store: RunStore;
+  let now: number;
   beforeEach(() => {
     db = openDb(":memory:");
     cleanups.push(() => db.close());
     store = new RunStore(db);
+    now = 0;
   });
 
   /** Runs of these cell hashes get the numbers 1, 2, 3... */
-  const run = (...hashes: string[]): void => hashes.forEach((hash) => store.start("a.nb.py", hash, 0));
-  const edit = (from: string, to: string): unknown => store.link(null, "a.nb.py", from, to, 0);
-  const prune = (keep: number, shown: number[] = []): number => store.prune("a.nb.py", keep, new Set(shown));
+  const run = (...hashes: string[]): void => hashes.forEach((hash) => store.start("a.nb.py", hash, now));
+  const edit = (from: string, to: string): unknown => store.link(null, "a.nb.py", from, to, now);
+  const prune = (keep: number, cells: string[] = [], shown: number[] = []): number => store.prune("a.nb.py", keep, cells, new Set(shown));
 
   test("keeps the last runs of each lineage, across the edits of its cell", () => {
     run("a", "a", "b", "other", "c");
@@ -90,8 +93,45 @@ describe("pruning", () => {
 
   test("spares the runs it is told that clients show", () => {
     run("a", "a", "a", "a");
-    prune(1, [2]);
+    prune(1, [], [2]);
     expect(seqs(db)).toEqual([2, 4]);
+  });
+
+  test("keeps the versions of a cell and of its edited copy, whichever runs more", () => {
+    run("copied", "copied");
+    edit("copied", "x");
+    run("x", "x", "x");
+    expect(prune(2, ["x", "copied"])).toBe(1);
+    expect(seqs(db)).toEqual([1, 2, 4, 5]);
+
+    now = 1;
+    run("copied", "copied", "copied");
+    prune(2, ["copied", "x"]);
+    expect(seqs(db)).toEqual([4, 5, 7, 8]);
+
+    prune(2, ["x"]); // the first cell is deleted
+    edit("copied", "y"); // or edited too
+    prune(2, ["x", "y"]);
+    expect(seqs(db)).toEqual([4, 5, 7, 8]);
+
+    now = 2;
+    run("y", "y");
+    edit("y", "copied"); // or changed back
+    prune(2, ["x", "copied"]);
+    expect(seqs(db)).toEqual([4, 5, 9, 10]);
+  });
+
+  test("finds all that a cell was edited from, however often it was changed back", () => {
+    run("a");
+    let last = "a";
+    for (const next of ["b", "c", "a", "d", "e", "b", "f"]) {
+      now += 1;
+      edit(last, next);
+      run(next);
+      last = next;
+    }
+    prune(2, ["f"]);
+    expect(seqs(db)).toEqual([7, 8]);
   });
 
   test("stays fast with years of edits", () => {
@@ -105,12 +145,24 @@ describe("pruning", () => {
     expect(prune(20)).toBe(20_000 - 20);
     expect(performance.now() - start).toBeLessThan(2000);
   });
+
+  test("stays fast with years of deleted cells", () => {
+    db.transaction(() => {
+      for (let i = 0; i < 20_000; i++) {
+        edit(`from ${i}`, `to ${i}`);
+        run(`to ${i}`);
+      }
+    })();
+    const start = performance.now();
+    expect(prune(20)).toBe(0);
+    expect(performance.now() - start).toBeLessThan(2000);
+  });
 });
 
 describe("a session", () => {
   const NOTEBOOK = "# %%\nx = 1\n\n# %%\nx = 1\n";
 
-  function setup(db: Database, keepVersions?: number): { session: Session; client: FakeClient; run: (cellId: string, times: number) => void } {
+  function setup(db: Database, keepVersions?: number, text = NOTEBOOK): { session: Session; client: FakeClient; run: (cellId: string, times: number) => void } {
     let say: Parameters<SessionKernel["onMessage"]>[0] = () => {};
     const kernel: SessionKernel = {
       ready: true,
@@ -127,7 +179,7 @@ describe("a session", () => {
       stop: async () => {},
       shutdown: async () => {},
     };
-    const session = new Session({ project: tmpdir(), path: "a.nb.py", text: NOTEBOOK, kernel, db, keepVersions });
+    const session = new Session({ project: tmpdir(), path: "a.nb.py", text, kernel, db, keepVersions });
     const client = new FakeClient();
     session.join(client);
     cleanups.push(() => db.close());
@@ -146,6 +198,17 @@ describe("a session", () => {
     session.join(late);
     expect(seqs(db)).toEqual([1, 4, 5]);
     expect(late.got.flatMap((m) => (m.type === "runStarted" ? [[m.cellId, m.seq]] : []))).toEqual([["c1", 1], ["c2", 5]]);
+  });
+
+  test("keeps the versions of a cell that wasn't edited after it was copied, once the notebook is opened again", () => {
+    const db = openDb(":memory:");
+    const { session, client, run } = setup(db, 3);
+    run("c1", 4);
+    run("c2", 1);
+    session.apply(client, { type: "edit", cellId: "c2", source: "x = 2\n", version: 0 });
+    run("c2", 4);
+    setup(db, 3, session.text());
+    expect(seqs(db)).toEqual([3, 4, 5, 7, 8, 9]);
   });
 
   test("keeps every run if it isn't told how many to keep", () => {
@@ -246,6 +309,11 @@ describe("POST /api/gc", () => {
 
   const removed = (what: string): { status: number; text: string } => ({ status: 200, text: `Removed ${what} from ${join(project, ".nb")}.` });
 
+  const failed = (why: string): { status: number; text: string } => ({
+    status: 500,
+    text: `${join(project, ".nb")} could not be cleaned up (${why}). Fix this, then run "nb gc" again.`,
+  });
+
   test("removes old runs, the blobs only they used and what a crashed writer left", async () => {
     writeFileSync(join(project, "pyproject.toml"), "[tool.nb]\nkeep-versions = 1\n");
     withDb((db) => {
@@ -270,6 +338,71 @@ describe("POST /api/gc", () => {
     });
     expect(await gc()).toEqual(removed("1 old run and 0 unused files"));
     expect(withDb(seqs)).toEqual(Array.from({ length: 20 }, (_, i) => i + 2));
+  });
+
+  test("keeps the versions of each cell of a notebook that isn't open, until its file is gone", async () => {
+    writeFileSync(join(project, "pyproject.toml"), "[tool.nb]\nkeep-versions = 1\n");
+    const path = join(project, "a.nb.py");
+    const notebook = "# %%\nx = 1\n\n# %%\nx = 2\n";
+    const [original = "", copy = ""] = parse(notebook).cells.map((cell) => cellHash(cell));
+    withDb((db) => {
+      const store = new RunStore(db);
+      for (const hash of [original, original, copy]) store.start("a.nb.py", hash, 0);
+      store.link(null, "a.nb.py", original, copy, 0);
+    });
+    writeFileSync(path, notebook);
+    expect(await gc()).toEqual(removed("1 old run and 0 unused files"));
+    expect(withDb(seqs)).toEqual([2, 3]);
+
+    writeFileSync(path, new Uint8Array([0xff]));
+    expect(await gc()).toEqual(failed(`${path}: the file is not UTF-8 text`));
+    rmSync(path);
+    expect(await gc()).toEqual(removed("1 old run and 0 unused files"));
+    expect(withDb(seqs)).toEqual([3]);
+  });
+
+  test("says what to do while another program has locked the database", async () => {
+    withDb((db) => {
+      for (let i = 0; i < 21; i++) new RunStore(db).start("a.nb.py", "h", 0);
+    });
+    const other = new Database(dbPath(project));
+    cleanups.push(() => other.close());
+    other.run("BEGIN IMMEDIATE");
+    expect(await gc()).toEqual(failed("database is locked"));
+    other.run("ROLLBACK");
+    expect(await gc()).toEqual(removed("1 old run and 0 unused files"));
+  }, 20_000); // SQLite waits 5 s for the lock
+
+  test("says what to do when a file can't be removed", async () => {
+    withDb(() => {});
+    oldFile(UNUSED);
+    chmodSync(blobDir(project), 0o500);
+    const answer = await gc().finally(() => chmodSync(blobDir(project), 0o755));
+    expect(answer).toEqual(failed(`EACCES: permission denied, rm '${join(blobDir(project), UNUSED)}'`));
+  });
+
+  test("spares a blob that a kernel shows again while it removes others", () => {
+    for (const name of [USED, UNUSED]) oldFile(name);
+    const asked: string[] = [];
+    const used = new Set<string>();
+    used.has = (name) => {
+      asked.push(name);
+      return false;
+    };
+    const time = Date.now();
+    const now = spyOn(Date, "now").mockImplementation(() => {
+      // While the second file is checked, the kernel shows the first one again, as `BlobStore.put` does.
+      if (now.mock.calls.length === 2) {
+        const path = join(blobDir(project), asked[0] ?? "");
+        if (existsSync(path)) utimesSync(path, new Date(time), new Date(time));
+        else writeFileSync(path, "");
+      }
+      return time;
+    });
+    cleanups.push(() => now.mockRestore());
+    new BlobStore(blobDir(project)).collect(used);
+    expect(now).toHaveBeenCalledTimes(2);
+    expect(files()).toEqual([asked[0] ?? ""]);
   });
 
   test("leaves a file that a kernel may still be writing, or whose output the server has yet to record", async () => {
@@ -309,6 +442,17 @@ describe("POST /api/gc", () => {
     expect(withDb(seqs)).toEqual([1, 2, 4, 5]);
     session.join(new FakeClient());
     expect(withDb(seqs)).toEqual([1, 2, 5]);
+
+    // Its cells count even if its file is gone.
+    rmSync(join(project, "a.nb.py"));
+    const [first = ""] = session.cellHashes();
+    withDb((db) => {
+      const store = new RunStore(db);
+      for (const hash of [first, "edited copy"]) store.start("a.nb.py", hash, 0);
+      store.link(null, "a.nb.py", first, "edited copy", 0);
+    });
+    expect(await gc()).toEqual(removed("0 old runs and 1 unused file")); // the output of run 4
+    expect(withDb(seqs)).toEqual([1, 2, 5, 6, 7]);
 
     // A lost database no longer says which blobs are in use.
     rmSync(`${dbPath(project)}-wal`);

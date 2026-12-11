@@ -13,6 +13,19 @@ type DataRow =
   | { readonly mime: string; readonly text: string; readonly blob: null }
   | { readonly mime: string; readonly text: null; readonly blob: string };
 
+/** A version of a cell and all that it was edited from, each with the time of the edit that ended it. */
+function editedFrom(last: string, linksTo: ReadonlyMap<string, readonly { readonly from: string; readonly at: number }[]>): Map<string, number> {
+  const versions = new Map([[last, Infinity]]);
+  for (const [hash, until] of versions) {
+    for (const { from, at } of linksTo.get(hash) ?? []) {
+      if (at > until || at <= (versions.get(from) ?? -1)) continue;
+      versions.delete(from); // so that the loop visits it, again if need be
+      versions.set(from, at);
+    }
+  }
+  return versions;
+}
+
 export class RunStore {
   constructor(private readonly db: Database) {}
 
@@ -97,26 +110,35 @@ export class RunStore {
   }
 
   /**
-   * Delete a notebook's runs, except the newest `keep` of each lineage and those in `shown`. Returns how many.
-   * A lineage is a version of a cell with all that it was edited from. The links stay, as sessions rewrite theirs.
+   * Delete a notebook's runs, except the newest `keep` of each lineage and those in `shown`. Returns how many. A lineage
+   * is a version of a cell with all that it was edited from. One ends at each of `cells`, the hashes in the notebook now.
    */
-  prune(notebook: string, keep: number, shown: ReadonlySet<number>): number {
-    const runs = this.db.query<{ seq: number; hash: string }, [string]>("SELECT seq, cell_hash AS hash FROM runs WHERE notebook = ?").all(notebook);
+  prune(notebook: string, keep: number, cells: readonly string[], shown: ReadonlySet<number>): number {
+    const runs = this.db
+      .query<{ seq: number; hash: string; at: number }, [string]>("SELECT seq, cell_hash AS hash, started_at AS at FROM runs WHERE notebook = ?")
+      .all(notebook);
+    // These stay, as sessions rewrite theirs.
     const links = this.db
-      .query<{ from: string; to: string }, [string]>('SELECT old_hash AS "from", new_hash AS "to" FROM lineage WHERE notebook = ? ORDER BY id DESC')
+      .query<{ from: string; to: string; at: number }, [string]>('SELECT old_hash AS "from", new_hash AS "to", at FROM lineage WHERE notebook = ? ORDER BY id DESC')
       .all(notebook);
     const runsOf = Map.groupBy(runs, ({ hash }) => hash);
     const linksTo = Map.groupBy(links, ({ to }) => to);
-    const kept = new Set(shown);
+    const current = new Set(cells);
     const seen = new Set<string>();
+    const lineages: (typeof runs)[] = [];
     // The newest link first: what it leads to is the last version of its cell.
-    for (const last of [...links.map(({ to }) => to), ...runsOf.keys()]) {
-      if (seen.has(last)) continue;
-      const versions = new Set([last]);
-      for (const hash of versions) for (const { from } of linksTo.get(hash) ?? []) versions.add(from); // the loop visits these too
-      for (const hash of versions) seen.add(hash);
-      const seqs = [...versions].flatMap((hash) => runsOf.get(hash) ?? []).map(({ seq }) => seq);
-      for (const seq of seqs.sort((a, b) => b - a).slice(0, keep)) kept.add(seq);
+    for (const last of new Set([...current, ...links.map(({ to }) => to)])) {
+      if (seen.has(last) && !current.has(last)) continue;
+      const versions = editedFrom(last, linksTo);
+      for (const hash of versions.keys()) seen.add(hash);
+      // After the edit that ended a version, its runs are those of a copy.
+      lineages.push([...versions].flatMap(([hash, until]) => (runsOf.get(hash) ?? []).filter(({ at }) => at <= until)));
+    }
+    const linked = new Set(lineages.flat());
+    const unlinked = Map.groupBy(runs.filter((run) => !linked.has(run)), ({ hash }) => hash); // e.g. of scratch code
+    const kept = new Set(shown);
+    for (const lineage of [...lineages, ...unlinked.values()]) {
+      for (const { seq } of lineage.sort((a, b) => b.seq - a.seq).slice(0, keep)) kept.add(seq);
     }
     const old = runs.filter(({ seq }) => !kept.has(seq));
     if (old.length === 0) return 0; // without taking the write lock

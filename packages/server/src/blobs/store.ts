@@ -49,15 +49,17 @@ export class BlobStore {
   /** Delete the blobs that aren't in `used`, and temporary files of kernels that crashed. Returns how many files. */
   collect(used: ReadonlySet<BlobHash>): number {
     if (!existsSync(this.dir)) return 0;
-    const unused = readdirSync(this.dir)
-      .filter((name) => name.startsWith(".tmp-") || (isBlobHash(name) && !used.has(name)))
-      .map((name) => join(this.dir, name))
-      .filter((path) => {
-        const file = lstatSync(path, { throwIfNoEntry: false }); // a kernel may have just renamed it
-        return file !== undefined && file.mtimeMs < Date.now() - COLLECT_AFTER_MS;
-      });
-    for (const path of unused) rmSync(path);
-    return unused.length;
+    let removed = 0;
+    for (const name of readdirSync(this.dir)) {
+      if (!name.startsWith(".tmp-") && (!isBlobHash(name) || used.has(name))) continue;
+      const path = join(this.dir, name);
+      // Checked last: a kernel touches a blob that it shows again, and renames its temporary files.
+      const file = lstatSync(path, { throwIfNoEntry: false });
+      if (file === undefined || file.mtimeMs >= Date.now() - COLLECT_AFTER_MS) continue;
+      rmSync(path);
+      removed += 1;
+    }
+    return removed;
   }
 }
 

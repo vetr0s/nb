@@ -574,6 +574,10 @@ export class Session {
     return this.cells.map((c) => c.id);
   }
 
+  cellHashes(): string[] {
+    return this.cells.map(({ cell }) => cellHash(cell));
+  }
+
   /** Connect a client: it gets the current state at once. Returns a function that disconnects it. */
   join(client: SessionClient): () => void {
     const replay = this.replay(); // first, as it can throw
@@ -603,7 +607,7 @@ export class Session {
     const keep = this.keepVersions;
     if (keep === undefined || this.dbLost() !== undefined) return;
     try {
-      withoutWaiting(this.db, () => void this.runs.prune(this.path, keep, new Set(this.shownRuns())));
+      withoutWaiting(this.db, () => void this.runs.prune(this.path, keep, this.cellHashes(), new Set(this.shownRuns())));
     } catch (err) {
       console.error(`${this.path}: old runs were not removed: ${sentence(err as Error)}`);
     }

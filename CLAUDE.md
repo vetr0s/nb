@@ -126,8 +126,9 @@ adding one. Entries are from 2026-12-06 unless dated.
   new `.nb` gets mode 0700, as outputs may be private. `lineage` gets one link for a client's edits of a cell
   between two runs (2026-12-10): the text of each keystroke could be another cell's.
 - **Pruning** (2026-12-11)**:** a version is a run, as in `v2History`. `lineage` is never pruned: a session rewrites its
-  rows by id, and a freed id could be reused. Opening a notebook prunes only its runs. Blobs go only on `nb gc`, as the
-  owner of a lost `nb.db` may still restore it, and not for 10 minutes, as the server may not have recorded them yet.
+  rows by id, and a freed id could be reused. A copied cell shares its hash with the original, so each cell's text ends a
+  lineage, and an earlier text's runs count only up to the edit. Opening a notebook prunes only its runs. Blobs go only on
+  `nb gc`, as the owner of a lost `nb.db` may still restore it, and not for 10 minutes, as they may not be recorded yet.
 - A session that loses `nb.db` or its WAL refuses runs until the server restarts (2026-12-07): a new file would
   start run numbers over. nb never deletes a leftover WAL, as it may belong to a session on the new file.
 - A database error never stops a restart or a started run (2026-12-07), so a cell that filled the disk can be killed.

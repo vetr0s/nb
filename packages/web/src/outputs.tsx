@@ -135,32 +135,79 @@ async function draw(data: readonly OutputData[], read: Read): Promise<VNode> {
 function Html({ html }: { readonly html: string }) {
   const frame = useRef<HTMLIFrameElement>(null);
   const [height, setHeight] = useState<number>();
+  const [focused, setFocused] = useState(false);
   // A layout effect, so it listens before the frame's page can start.
   useLayoutEffect(() => {
     const hear = ({ source, data }: MessageEvent<unknown>): void => {
-      if (source === frame.current?.contentWindow && typeof data === "number") setHeight(data);
+      if (source !== frame.current?.contentWindow) return;
+      if (typeof data === "number") setHeight(data);
+      if (typeof data === "boolean") setFocused(data);
     };
     addEventListener("message", hear);
     return () => removeEventListener("message", hear);
   }, []);
   // Never `allow-same-origin`: scripts in the HTML could then use the app, and the token's cookie with it.
-  return <iframe ref={frame} class="output-html" sandbox="allow-scripts" srcdoc={pageStart() + html} height={height} title="HTML output" />;
+  return (
+    <iframe
+      ref={frame}
+      class={focused ? "output-html output-html-focused" : "output-html"}
+      sandbox="allow-scripts"
+      srcdoc={pageStart() + html}
+      height={height}
+      title="HTML output"
+    />
+  );
 }
 
-/** What each HTML output's page starts with: the app's look, and a script that tells the app its height. */
+/**
+ * What each HTML output's page starts with: the app's look, and a script that tells the app the page's
+ * height, as a number, and whether the keyboard's focus is on the page itself, as a boolean.
+ */
 function pageStart(): string {
   const tokens = getComputedStyle(document.documentElement);
   const [size, lineHeight, font] = ["--size-prose", "--line-height", "--font-ui"].map((name) => tokens.getPropertyValue(name));
+  // Without the `base`, a link to a part of the page would load the app into the frame.
   return `<!doctype html>
+<base href="about:srcdoc">
 <meta name="color-scheme" content="light dark">
-<style>body { margin: 0; font: ${size}/${lineHeight} ${font} }</style>
+<style>body { margin: 0; font: ${size}/${lineHeight} ${font}; outline: none }</style>
 <script>{
+  // Taken now, as the output's own scripts can give these names to something else.
+  const app = parent, later = setTimeout, styleOf = getComputedStyle;
+  const frameHeight = Object.getOwnPropertyDescriptor(window, "innerHeight").get;
   const page = document.documentElement;
-  // With the sideways scrollbar, if there is one.
-  const tell = () => parent.postMessage(page.offsetHeight + innerHeight - page.clientHeight, "*");
-  new ResizeObserver(tell).observe(page);
+  let told = -1, last, seen = {};
+  const tell = () => {
+    if (document.readyState === "loading") return; // too early to tell
+    if (page.offsetWidth === 0) return later(tell, 50); // not laid out yet
+    const { body } = document;
+    const { scrollWidth, scrollHeight, clientWidth, clientHeight } = page;
+    const tall = scrollHeight > clientHeight;
+    // Tab stops at a page that scrolls, so that keys can scroll it.
+    if (tall || scrollWidth > clientWidth) body.tabIndex = 0;
+    else body.removeAttribute("tabindex");
+
+    const frame = frameHeight();
+    // With what sticks out of the page, and the sideways scrollbar.
+    const height = Math.max(tall ? scrollHeight : page.offsetHeight, body.scrollHeight) + frame - clientHeight;
+    // All it shows is out of the flow, such as a map that fills the frame, so the frame stays as tall as it is.
+    if (height === 0 && [...body.querySelectorAll("*")].some((element) => /absolute|fixed/.test(styleOf(element).position))) return;
+    // Content can be as tall as a part of its frame. Both would shrink to nothing if each followed the other.
+    const followsFrame = frame !== seen.frame && clientWidth === seen.clientWidth;
+    if (height > told || (height < last && !followsFrame)) app.postMessage(told = height, "*");
+    last = height;
+    seen = { frame, clientWidth };
+  };
+  const sizes = new ResizeObserver(tell);
+  addEventListener("DOMContentLoaded", () => {
+    // A page as tall as its frame doesn't grow with its content.
+    for (const element of [page, ...document.body.children]) sizes.observe(element);
+  });
   // Out of view, Chrome observes no sizes, and knows the right one only after these events.
-  for (const event of ["load", "resize"]) addEventListener(event, () => setTimeout(tell));
+  for (const event of ["load", "resize"]) addEventListener(event, () => later(tell));
+  for (const event of ["focusin", "focusout"]) {
+    addEventListener(event, () => app.postMessage(event === "focusin" && document.body.matches(":focus-visible"), "*"));
+  }
 }</script>`;
 }
 

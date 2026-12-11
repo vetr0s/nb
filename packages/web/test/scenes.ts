@@ -963,6 +963,9 @@ parent.postMessage(["tries", ...found], "*");
 </script>`;
 }
 
+// Tells the page the output's address when it scrolls.
+const TELL_SCROLL = `<script>addEventListener("scroll", () => parent.postMessage(["scrolled", location.href], "*"))</script>`;
+
 // What the other HTML outputs hold. The first one tells the page about its look, over and over.
 const HTML = [
   `<style>table { border-collapse: collapse; } th, td { padding: 0 12px 0 0; } .high { background: #ffe97f; color: #000000; }</style>
@@ -978,13 +981,31 @@ setInterval(() => {
   parent.postMessage(["look", color, fontSize, matchMedia("(prefers-color-scheme: dark)").matches], "*");
 }, 100);
 </script>`,
-  `<svg id="grown" width="760" height="60" style="display: block; background: #0031a9"></svg>
-<script>setTimeout(() => grown.setAttribute("height", 120), 300)</script>`,
+  // A page as tall as its frame, which grows with what it holds.
+  `<style>html, body { height: 100%; }</style><svg id="grown" width="760" height="60" style="display: block; background: #0031a9"></svg>
+<script>setTimeout(() => grown.setAttribute("height", 200), 300)</script>`,
   // Too long for a message, and wider than the column. Its scrollbar takes up room, as it does with a mouse on a Mac.
   `<!--${"x".repeat(300_000)}--><style>::-webkit-scrollbar { height: 20px }</style><div style="width: 2000px; height: 60px"></div>`,
   // Always taller than its frame.
-  `<div style="height: 100vh"></div><p>The end</p>`,
+  `<div style="height: 100vh"></div><p>The end</p>${TELL_SCROLL}`,
+  // A link within a long page. The frame's middle is in it.
+  `<a href="#end" style="display: block; height: 2000px">To the end</a><p id="end">The end</p>${TELL_SCROLL}`,
+  // Half as tall as its frame.
+  `<div style="height: 50vh"></div>`,
+  // A page that is at least as tall as its frame, as those of Bokeh and Leaflet are.
+  `<!doctype html><html><head><style>html, body { height: 100%; }</style></head><body>${"A line<br>".repeat(10)}</body></html>`,
+  // Pages that are 0px tall, as all they hold is out of the flow: one that sticks out of its frame, and one that fills it.
+  `<div style="position: absolute; height: 300px">Tall</div>`,
+  `<div style="position: absolute; inset: 0">Full</div>`,
+  // One that really is 0px tall.
+  `<style>p { margin: 0; }</style>`,
+  // It gives the names of what the script at its start uses to something else.
+  `<script>var innerHeight = 360; const parent = null, setTimeout = null;</script><div style="height: 400px"></div>`,
+  // It wraps only beside a scrollbar, so it's 300px tall, but 600px when the frame is too small for that.
+  `<style>::-webkit-scrollbar { width: 20px }</style>
+<div style="display: flex; flex-wrap: wrap">${`<div style="width: 380px; height: 60px"></div>`.repeat(10)}</div>`,
 ];
+const HTML_HEIGHTS = [96, 200, 80, 640, 640, 75, 240, 300, 150, 0, 400, 300];
 
 /** Shows HTML outputs, and throws if one of them can get at the app. */
 async function showHtml(view: Bun.WebView): Promise<void> {
@@ -1017,9 +1038,12 @@ async function showHtml(view: Bun.WebView): Promise<void> {
   await expectValue(view, tries, [failed, ["tries", "", "nb", view.url, "200", "open"]]);
   await view.evaluate(`document.querySelector("#unsafe").remove()`);
 
-  // The last two start out below the window.
+  // From the fourth one on, they start out below the window.
   await expectValue(view, `${box(nth(8))}.top >= innerHeight`, true);
-  await expectValue(view, frames("frame.clientHeight"), [174, 96, 120, 80, 640], 10_000);
+  const heights = [174, ...HTML_HEIGHTS];
+  await expectValue(view, frames("frame.clientHeight"), heights, 10_000);
+  await Bun.sleep(500);
+  await expectValue(view, frames("frame.clientHeight"), heights, 0); // and they stay so
   await expectGap(view, nth(1), `${nth(2)} iframe`, 12);
   await expectValue(view, frames("frame.getBoundingClientRect().width"), pages.map(() => 760));
   const looks = { operandi: ["look", "rgb(0, 0, 0)", "15px", false], vivendi: ["look", "rgb(255, 255, 255)", "15px", true] };
@@ -1028,9 +1052,34 @@ async function showHtml(view: Bun.WebView): Promise<void> {
     await emulate(view, next);
     await expectValue(view, `window.told.findLast(([what]) => what === "look")`, looks[next]);
   }
+
+  const scrolls = `window.told.findLast(([what]) => what === "scrolled")`;
+  await view.evaluate(`document.querySelector("${nth(12)} iframe").scrollIntoView({ block: "center" })`);
+  await Bun.sleep(300); // a click lands on what Chrome drew last, so before this it can miss the frame
+  await view.click(`${nth(12)} iframe`);
+  await expectValue(view, scrolls, ["scrolled", "about:srcdoc#end"]);
+
+  const focused = `[...document.querySelector(".document").children].findIndex((child) => child.contains(document.activeElement)) + 1`;
+  // Tab stops only at an output that scrolls: not at the third one, but at the fourth, which is too wide, and the fifth.
+  await view.evaluate(`document.querySelector("${nth(5)} .cm-content").focus()`);
+  for (const stop of [7, 8, 9, 10]) {
+    await press(view, "Tab");
+    await expectValue(view, focused, stop);
+  }
+  // Around the frame, so it isn't over the text.
+  await expectStyle(view, `${nth(10)} iframe`, { outline: "1.5px solid var(--accent)", "outline-offset": "1.5px" });
+  await expectStyle(view, `${nth(8)} iframe`, { "outline-style": "none" });
+  await press(view, "End");
+  await expectValue(view, scrolls, ["scrolled", "about:srcdoc"]);
+  await press(view, "Tab");
+  await expectValue(view, focused, 11);
+  await expectStyle(view, `${nth(10)} iframe`, { "outline-style": "none" });
+
   await resize(view, 420);
   await expectNoSidewaysScroll(view, ".document");
   await resize(view, 1280);
+  await view.evaluate(SCROLL_TO_START);
+  await Bun.sleep(300); // until Chrome draws the frames, as it doesn't while they are out of view
 }
 
 // Answers each request for a blob as the server does when it is gone. A real refusal would be a console error.

@@ -143,7 +143,8 @@ body {
   overflow-x: auto;
 }
 
-.output-table:focus-visible {
+.output-table:focus-visible,
+.output-html-focused {
   outline: 1.5px solid var(--accent);
   outline-offset: 1.5px;
 }

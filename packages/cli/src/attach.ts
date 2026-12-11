@@ -89,7 +89,7 @@ export async function attachCommand(file: string): Promise<number> {
   /** Resolves once a line is read or the input ends, but at `time` at the latest. */
   const lineBefore = (time: number): Promise<void> =>
     new Promise((resolve) => {
-      const timer = setTimeout(resolve, time - performance.now());
+      const timer = setTimeout(resolve, Math.max(0, time - performance.now())); // Bun warns on stderr of a negative delay
       wake = () => {
         clearTimeout(timer);
         resolve();

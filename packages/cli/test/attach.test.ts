@@ -222,6 +222,17 @@ test("a block that may go on runs soon without any further input, and after more
   expect(await repl.end()).toMatchObject({ code: 0, err: "" });
 });
 
+test("a blank line read once the wait for the rest of a block should be over runs the block without a warning", async () => {
+  const repl = attach(notebook("x = 1"), SLOW_TIMERS);
+  repl.type("1\n");
+  await until(() => repl.out === "1\n");
+  repl.type("if True:\n    print(2)\n\n");
+  await Bun.sleep(300); // long enough to read them
+  repl.type("\n");
+  await until(() => repl.out === "1\n2\n");
+  expect(await repl.end()).toEqual({ code: 0, out: "1\n2\n", err: "" });
+});
+
 test("a block that may go on runs when the input ends, but not after SIGTERM", async () => {
   const path = notebook("x = 1");
   const block = "if True:\n    print('ran')\n\n";

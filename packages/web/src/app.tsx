@@ -6,8 +6,9 @@ import { Editor } from "./editor.tsx";
 import { Outputs, type Read } from "./outputs.tsx";
 import { ProseCell } from "./prose-cell.tsx";
 import { Scratch } from "./scratch.tsx";
-import { Status, type Theme } from "./status.tsx";
+import { Status } from "./status.tsx";
 import type { Store } from "./store.ts";
+import type { Theme } from "./theme.ts";
 
 interface AppProps {
   readonly store: Store;

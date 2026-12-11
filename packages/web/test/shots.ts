@@ -12,7 +12,7 @@ import { SessionRegistry } from "@nb/server/registry";
 import { createServer as createNbServer } from "@nb/server/server";
 import { createServer } from "vite";
 import { nbProxy } from "../vite.config.ts";
-import type { Theme } from "../src/status.tsx";
+import type { Theme } from "../src/theme.ts";
 import { emulate, SCENES, type Scene } from "./scenes.ts";
 
 const SIZE = { width: 1280, height: 800 };
@@ -53,6 +53,8 @@ async function shoot(origin: string, scene: Scene, theme: Theme): Promise<void> 
   // The window size includes browser chrome, so set the page size itself.
   await view.cdp("Emulation.setDeviceMetricsOverride", { ...SIZE, deviceScaleFactor: 1, mobile: false });
   await emulate(view, theme);
+  // Shots share the browser's storage, and a theme that one chose would win over `emulate` in the next.
+  await view.cdp("Storage.clearDataForOrigin", { origin, storageTypes: "local_storage" });
   await view.navigate(url);
   await scene.steps?.(view);
   // Fonts load when layout first needs them, which can be after the load event.

@@ -1,22 +1,17 @@
-import { effect, signal } from "@preact/signals";
+import { effect } from "@preact/signals";
 import { render } from "preact";
 import { App } from "./app.tsx";
 import { connect, readData, send } from "./connection.ts";
-import type { Theme } from "./status.tsx";
 import { createStore } from "./store.ts";
+import { pageTheme } from "./theme.ts";
 import "./fonts/fonts.css";
 import "./ui/tokens.css";
 import "./ui/ui.css";
 import "./app.css";
 
-const dark = matchMedia("(prefers-color-scheme: dark)");
-const preferred = (): Theme => (dark.matches ? "vivendi" : "operandi");
-const theme = signal(preferred());
+const theme = pageTheme(localStorage, matchMedia("(prefers-color-scheme: dark)"));
 effect(() => {
   document.documentElement.dataset.theme = theme.value;
-});
-dark.addEventListener("change", () => {
-  theme.value = preferred();
 });
 
 const page = new URL(location.href);

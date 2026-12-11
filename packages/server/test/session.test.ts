@@ -1,5 +1,6 @@
-import { afterEach, describe, expect, test } from "bun:test";
+import { afterEach, describe, expect, spyOn, test } from "bun:test";
 import { Database } from "bun:sqlite";
+import { Hash } from "node:crypto";
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -65,6 +66,16 @@ describe("Session with two clients", () => {
     expect(a.got).toEqual(edits);
     expect(b.got).toEqual(edits);
     expect(session.text()).toBe("# %%\nx = 3\n\n# %% [md]\n# Notes\n\n# %%\nprint(x)\n");
+  });
+
+  test("a keystroke hashes only the cell it changes (#100)", () => {
+    const { session, a } = setup();
+    session.apply(a, { type: "edit", cellId: "c1", source: "x = 2\n", version: 0 }); // the first op hashes every cell
+    const update = spyOn(Hash.prototype, "update");
+    cleanups.push(() => update.mockRestore());
+    session.apply(a, { type: "edit", cellId: "c1", source: "x = 3\n", version: 0 });
+    session.apply(a, { type: "move", cellId: "c3", after: null });
+    expect(update.mock.calls.map(([text]) => text)).toEqual(["code\n\nx = 3"]);
   });
 
   test("insert, move and delete change the document for everyone", () => {

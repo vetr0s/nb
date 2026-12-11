@@ -753,7 +753,7 @@ Every item here adds or updates its scenes in `packages/web/test/scenes.ts`.
   are UTF-16 code units and convert in the kernel (#30). Clamp `start`/`end` in empty
   replies to the code (#32). Format inspect defaults without running user reprs (#34).
   deps: none. Accept: a test for each, one with an astral character before the cursor.
-- [ ] `cell-hash-cache` **Cache cell hashes.** `updateFreshness` re-hashes every cell on
+- [x] `cell-hash-cache` **Cache cell hashes.** `updateFreshness` re-hashes every cell on
   every op, so on each keystroke. Keep the hash on the cell and update it on change.
   deps: none. Accept: test (#100).
 - [ ] `code-editing` (spec) **Code editing.** CodeMirror 6 with Modus syntax colors (add

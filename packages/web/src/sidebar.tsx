@@ -6,7 +6,7 @@
 import type { Signal } from "@preact/signals";
 import { useEffect, useRef, useState } from "preact/hooks";
 import { getAttr } from "@nb/format";
-import { FILE_LIMIT, type ProjectListing } from "@nb/protocol";
+import { FILE_LIMIT, type PinState, type ProjectListing } from "@nb/protocol";
 import type { Command } from "./commands.ts";
 import type { Store } from "./store.ts";
 import { Button } from "./ui/button.tsx";
@@ -32,20 +32,20 @@ export function sidebarCommand(open: Signal<boolean>): Command {
   };
 }
 
-/** The code cells whose `pin` has a value, in order, numbered among code cells from 1. */
-export function pinsOf(store: Store): { path: string; cell: number; stale: boolean }[] {
+/** The code cells whose `pin` has a value, in order, numbered among code cells from 1. See `PinsBroadcast` for a pin with no state. */
+export function pinsOf(store: Store): { path: string; cell: number; state: PinState | undefined }[] {
   return store.cells.value
     .filter(({ kind }) => kind === "code")
     .flatMap((cell, i) => {
       const path = getAttr(cell, "pin")?.value ?? null;
-      return path === null ? [] : [{ path, cell: i + 1, stale: store.pins.value.get(cell.id) === "stale" }];
+      return path === null ? [] : [{ path, cell: i + 1, state: store.pins.value.get(cell.id) }];
     });
 }
 
-/** Each pinned path, and whether it is stale: a file that two cells pin is stale if either pin is. */
-export function pinnedPaths(pins: readonly { path: string; stale: boolean }[]): Map<string, boolean> {
-  const paths = new Map<string, boolean>();
-  for (const { path, stale } of pins) paths.set(path, stale || paths.get(path) === true);
+/** Each pinned path whose pins have a state: stale if any of them is, else synced. The others are left out. */
+export function pinnedPaths(pins: readonly { path: string; state: PinState | undefined }[]): Map<string, PinState> {
+  const paths = new Map<string, PinState>();
+  for (const { path, state } of pins) if (state !== undefined && paths.get(path) !== "stale") paths.set(path, state);
   return paths;
 }
 
@@ -101,18 +101,18 @@ function Panel({ tab, onTab, store, list }: PanelProps) {
   );
 }
 
-function Files({ listing, store }: { readonly listing: ProjectListing; readonly store: Store }) {
+export function Files({ listing, store }: { readonly listing: ProjectListing; readonly store: Store }) {
   const pins = pinsOf(store);
   const pinned = pinnedPaths(pins);
   return (
     <>
       <ul class="sidebar-files">
         {listing.files.map((path) => {
-          const stale = pinned.get(path);
+          const state = pinned.get(path);
           return (
             <li aria-current={path === store.path.value ? "true" : undefined}>
               <span>{path}</span>
-              {stale === undefined ? null : stale ? <Chip status="stale">stale</Chip> : <Chip status="synced">pinned</Chip>}
+              {state === undefined ? null : <Chip status={state}>{state === "stale" ? "stale" : "pinned"}</Chip>}
             </li>
           );
         })}
@@ -128,7 +128,7 @@ function Files({ listing, store }: { readonly listing: ProjectListing; readonly 
               </li>
             ))}
           </ul>
-          {pins.some(({ stale }) => stale) && (
+          {pins.some(({ state }) => state === "stale") && (
             <p class="sidebar-note">A stale pin's file doesn't hold what its cell makes now. Run the cell to update it.</p>
           )}
         </>

@@ -2397,7 +2397,7 @@ async function showAgain(view: Bun.WebView): Promise<void> {
   await waitFor(view, `document.querySelector("${SIDEBAR}") !== null`, "the sidebar");
 }
 
-/** Shows Files beside a notebook with three pins, one of them stale, checking ⌘B, the layout and the listing on the way. */
+/** Shows Files beside a notebook with four pins, one stale and one never run, checking ⌘B, the layout and the listing on the way. */
 async function showFilesTab(view: Bun.WebView): Promise<void> {
   await connected(view);
   await expectValue(view, `[document.querySelector("${SIDEBAR}"), ${box(".document")}.width === innerWidth]`, [null, true]);
@@ -2410,10 +2410,11 @@ async function showFilesTab(view: Bun.WebView): Promise<void> {
     `# %% pin="figures/petal.svg"\nfrom plots import plot\n\nplot()\n`,
     `# %% pin="figures/sepal-hist.png"\nplot()\n`,
     `# %% pin="tables/summary.csv"\n${csv(MEANS)}`,
+    `# %% pin="data/iris.csv"\nimport pandas as pd\n\npd.read_csv("data/iris.csv")\n`,
   ];
   await openNotebook(view, "analysis.nb.py", cells.join("\n"));
   await sendOps(view, { type: "run", cellIds: ["c1", "c2", "c3"] });
-  await expectModeLine(view, "nb", "iris/analysis.nb.py", "● 3 fresh", "⌖ 3 pins", "uv · py3.12", "idle");
+  await expectModeLine(view, "nb", "iris/analysis.nb.py", "● 3 fresh", "⌖ 4 pins", "uv · py3.12", "idle");
   await expectInFile(join(project, "figures/petal.svg"), svgOf(800, 500, ""));
   await expectInFile(join(project, "figures/sepal-hist.png"), PNG_START);
   await expectInFile(join(project, "tables/summary.csv"), MEANS);
@@ -2440,9 +2441,10 @@ async function showFilesTab(view: Bun.WebView): Promise<void> {
   await expectTexts(view, ".sidebar-files > li[aria-current=true]", ["analysis.nb.py"]);
   await expectTexts(view, ".sidebar-more", []);
 
-  const pins = ["figures/petal.svg ← cell 1", "figures/sepal-hist.png ← cell 2", "tables/summary.csv ← cell 3"];
+  const pins = ["figures/petal.svg ← cell 1", "figures/sepal-hist.png ← cell 2", "tables/summary.csv ← cell 3", "data/iris.csv ← cell 4"];
   await expectTexts(view, ".sidebar-files .chip", ["● pinned", "● pinned", "● pinned"]);
-  await expectTexts(view, ".sidebar-heading", ["Pins · 3"]);
+  await expectTexts(view, `.sidebar-files > li:nth-child(${paths.indexOf("data/iris.csv") + 1})`, ["data/iris.csv"]);
+  await expectTexts(view, ".sidebar-heading", ["Pins · 4"]);
   await expectTexts(view, ".sidebar-pins > li", pins);
   await expectTexts(view, ".sidebar-note", []);
   await sendOps(view, { type: "edit", cellId: "c3", source: csv(`${MEANS}mean,3.758\n`), version: 0 });

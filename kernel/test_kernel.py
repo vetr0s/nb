@@ -90,6 +90,13 @@ class KernelTest(unittest.TestCase):
             if msg["type"] == "done":
                 return msgs
 
+    def printed(self, msgs):
+        """The run's output as (name, text), with neighbours of one stream joined,
+        so a flush that happens to fall between two writes changes nothing."""
+        streams = [(m["name"], m["text"]) for m in msgs if m["type"] == "stream"]
+        return [(name, "".join(text for _, text in group))
+                for name, group in itertools.groupby(streams, key=lambda s: s[0])]
+
     def shutdown(self):
         self.send({"type": "shutdown"})
         self.assertEqual(self.proc.wait(timeout=5), 0)
@@ -205,13 +212,6 @@ class Execute(KernelTest):
 
 
 class Streams(KernelTest):
-    def printed(self, msgs):
-        """The run's output as (name, text), with neighbours of one stream joined,
-        so a flush that happens to fall between two writes changes nothing."""
-        streams = [(m["name"], m["text"]) for m in msgs if m["type"] == "stream"]
-        return [(name, "".join(text for _, text in group))
-                for name, group in itertools.groupby(streams, key=lambda s: s[0])]
-
     def test_many_writes_become_few_messages(self):
         msgs = self.execute("for i in range(5000): print(i)")
         self.assertEqual(self.printed(msgs), [("stdout", "".join(f"{i}\n" for i in range(5000)))])
@@ -426,6 +426,21 @@ class Streams(KernelTest):
             with self.subTest(run=run):
                 self.assertEqual(self.printed(self.execute(code)), [
                     ("stderr", f"<run-{run}>:2: UserWarning: old\n  warnings.warn('old')\n")])
+
+    def test_every_run_shows_a_warning_on_a_line_of_the_kernel(self):
+        # A stand-in for pyplot whose only figure blames its caller, the kernel, for a warning.
+        cell = (
+            "import sys, types, warnings\n"
+            "class Figure:\n"
+            "    def savefig(self, *args, **kwargs): warnings.warn('drawn', stacklevel=2)\n"
+            "fake = types.ModuleType('matplotlib.pyplot')\n"
+            "fake.get_fignums, fake.figure, fake.close = lambda: [1], lambda number: Figure(), lambda number: None\n"
+            "sys.modules['matplotlib.pyplot'] = fake")
+        for run in (1, 2):
+            with self.subTest(run=run):
+                shown = [(name, len(re.findall(r"kernel\.py:\d+: UserWarning: drawn\n", text)))
+                         for name, text in self.printed(self.execute(cell))]
+                self.assertEqual(shown, [("stderr", 1)])
 
     def test_a_warning_repeated_in_one_run_shows_once(self):
         msgs = self.execute("import warnings\nfor _ in range(3): warnings.warn('old')")
@@ -1047,7 +1062,13 @@ class ProjectImports(KernelTest):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         self.cwd = Path(tmp.name).resolve()
-        (self.cwd / "helper.py").write_text("answer = 42\ndef fail():\n    raise ValueError(answer)\n")
+        (self.cwd / "helper.py").write_text(
+            "import warnings\n"
+            "answer = 42\n"
+            "def fail():\n"
+            "    raise ValueError(answer)\n"
+            "def f():\n"
+            "    warnings.warn('own line')\n")
 
     def start(self, **env):
         self.env = env
@@ -1064,6 +1085,19 @@ class ProjectImports(KernelTest):
         self.start()
         msgs = self.execute("import os\nos.chdir('/')\nimport helper\nhelper.answer")
         self.assertEqual(msgs[0].get("data"), [{"mime": "text/plain", "text": "42"}], msgs[0])
+
+    def test_every_run_shows_the_warnings_of_a_module_once(self):
+        self.start()
+        for cell in ("helper.f()", "helper.f()", "for _ in range(3): helper.f()"):
+            with self.subTest(cell=cell):
+                shown = [(name, text.count("UserWarning: own line"))
+                         for name, text in self.printed(self.execute(f"import helper\n{cell}"))]
+                self.assertEqual(shown, [("stderr", 1)])
+
+    def test_the_filters_a_cell_sets_hold_for_the_warnings_of_a_module(self):
+        self.start()
+        self.execute("import warnings\nwarnings.simplefilter('ignore')")
+        self.assertEqual(self.printed(self.execute("import helper\nhelper.f()")), [])
 
     def test_the_starting_directory_replaces_the_kernels_folder(self):
         self.start()

@@ -722,7 +722,7 @@ finds that is not a bug goes to `IDEAS.md`.
   Accept: test with uv mocked out.
 - [x] `nb-export` **`nb export <file> --to html|py|md [--hide-code]`.** deps: none.
   Accept: snapshot tests for each format.
-- [ ] `nb-ls` **`nb ls`.** Lists known projects from `~/.local/state/nb/index.db`.
+- [x] `nb-ls` **`nb ls`.** Lists known projects from `~/.local/state/nb/index.db`.
   deps: server-cmd. Accept: test.
 - [x] `nb-new` **`nb new [name]`.** Scratch project in `~/nb-scratch/` with numpy, pandas,
   matplotlib. deps: environments. Accept: test with uv mocked out.
@@ -922,3 +922,8 @@ Review notes. The loop handles a note with the item it is tagged with. It sorts 
 - [minibuffer] packages/web/src/ui/ui.css:127 `v2Minibuffer` shows shortcuts such as ⌘⇧P in JetBrains Mono and word hints such as "inserts code" in Inter. `MinibufferOption.hint` is one string, always drawn in Inter. → Tell shortcuts from word hints and set shortcuts in `--font-code`.
 - [minibuffer] packages/web/src/ui/ui.css:141 In a 360px wide window the `⌘K ›` label wraps onto two lines, as does the hint beside it. → Keep the label on one line and let the input or the hint give way.
 - [minibuffer] packages/web/src/ui/ui.css:61 `.menu` now has `z-index: 1` and `.minibuffer` has none, so a menu left open near the bottom of the window would paint over a minibuffer opened with ⌘K. I read this from the CSS and did not reproduce it. → Close an open menu when the minibuffer opens, or stack the minibuffer above it.
+- [nb-gc] packages/server/src/db/projects.ts:36 `nb ls` keeps listing project folders that have been deleted or moved. → Have `nb gc` remove entries from `index.db` whose folder no longer exists, with a test.
+- [audit-core] CLAUDE.md is 282 lines against the "~170 lines" rule, and this change adds 4. → Prune it in the audit as that item already plans. Shorten the new `nb ls` entry to a line or two.
+- [standalone] tools/project.sh:36 `project_install` runs only when a worktree is created, so a later merge of main that adds a dependency breaks the offline `bun install --frozen-lockfile` check (line 42) → run `project_install` again after the loop merges main into a branch, before the checks.
+- [standalone] tools/loop.sh:946 `caffeinate -is` can't keep a Mac awake on battery with the lid closed, so tests that run across a sleep time out at random → before running the checks, make loop.sh refuse to start on battery power or with the lid closed (`pmset -g batt`, `ioreg -k AppleClamshellState`). Or rerun the checks when `pmset -g log` shows a sleep while they ran. The owner can also run `sudo pmset -b disablesleep 1` while the loop runs.
+- [standalone] packages/server/src/serve.ts:38 If another program locks `index.db` for more than 5 s, the open fails with SQLITE_BUSY and the log advises updating nb or moving the file away, which is wrong for a lock (from reading the code, not reproduced) → Word the busy case on its own: say another program has the file open, and to restart the server once it closes.

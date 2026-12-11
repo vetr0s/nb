@@ -8,13 +8,15 @@
 // changed by an outside save are re-run only while a client without it is connected.
 // `&readonly=1` is for a client that only reads, as `nb export` does. If the notebook isn't
 // open, it gets the file's cells, a `stopped` kernel and `joined`, and the connection closes.
+// `&fresh=1` is for `nb check`: the client gets a session of its own, of the file as it is now,
+// with a new kernel. It records no runs and saves no edits, and it ends with the connection.
 import type { DoneMessage, ErrorMessage, OutputData, RunStatus, VarInfo } from "./kernel.ts";
 
 /**
  * Raise it when a client message changes in a way that the other side of an older nb would misread
- * or wait for. A server that predates it sends none. 1: `joined`.
+ * or wait for. A server that predates it sends none. 1: `joined`. 2: `&fresh=1`.
  */
-export const PROTOCOL_VERSION = 1;
+export const PROTOCOL_VERSION = 2;
 
 /** Server-assigned id of a cell. Lives in memory only, never in the file. */
 export type CellId = string;

@@ -1,7 +1,8 @@
 // The open notebooks. Each file has one session, keyed by its real path, so
 // another spelling or a link finds the same one: a second session would close
 // the first one's live runs and start a second kernel. A session stays open
-// when its last client leaves, since kernels outlive browser tabs.
+// when its last client leaves, since kernels outlive browser tabs. Only `nb check`
+// gets a second one (`openFresh`), which has its database in memory.
 import type { Database } from "bun:sqlite";
 import { realpath } from "node:fs/promises";
 import { isAbsolute, relative, resolve, sep } from "node:path";
@@ -23,6 +24,8 @@ export class SessionRegistry {
   private readonly notebooks = new Map<string, OpenNotebook>();
   /** The sessions that opened their database. `close` keeps them, as a notebook that still starts must check them. */
   private readonly started: { readonly project: string; readonly session: Session }[] = [];
+  /** The sessions from `openFresh` that haven't ended. */
+  private readonly fresh = new Set<Promise<Session>>();
   /** Aborts when the registry closes, to end an install that a starting session or `nb add` waits for. */
   private readonly closing = new AbortController();
 
@@ -51,6 +54,17 @@ export class SessionRegistry {
     const session = await starting;
     this.record(project);
     return session;
+  }
+
+  /** Start a session of a notebook for one client, which must `close` it. It records no runs and saves no edits. */
+  async openFresh(projectDir: string, path: string): Promise<{ session: Session; close: () => Promise<void> }> {
+    const { project, notebook } = await locate(projectDir, path);
+    const starting = this.start(project, notebook, true);
+    this.fresh.add(starting);
+    const forget = (): void => void this.fresh.delete(starting);
+    starting.catch(forget);
+    const session = await starting;
+    return { session, close: () => session.close().finally(forget) };
   }
 
   /** What a client that only reads is sent of a notebook that isn't open, so that no kernel starts. Null if it is open. */
@@ -88,12 +102,12 @@ export class SessionRegistry {
   /** Close every session, those still starting included. */
   async close(): Promise<void> {
     this.closing.abort();
-    const open = [...this.notebooks.values()];
+    const open = [...[...this.notebooks.values()].map(({ session }) => session), ...this.fresh];
     this.notebooks.clear();
-    await Promise.allSettled(open.map(async ({ session }) => (await session).close()));
+    await Promise.allSettled(open.map(async (session) => (await session).close()));
   }
 
-  private async start(project: string, notebook: string): Promise<Session> {
+  private async start(project: string, notebook: string, fresh = false): Promise<Session> {
     const file = new NotebookFile(notebook);
     const text = await file.read().catch(unreadable(notebook));
     const idleTimeoutMinutes = await readIdleTimeout(project);
@@ -102,8 +116,10 @@ export class SessionRegistry {
     try {
       // Nor one between this check and `openDb`, which would use a leftover `nb.db-wal` or `nb.db-shm`,
       // or make new ones where an open session lost its own.
-      for (const other of this.started) if (other.project === project) other.session.checkOtherOpen();
-      const session = new Session({ project, path: relative(project, notebook), text, kernel, db: openDb(dbPath(project)), idleTimeoutMinutes });
+      if (!fresh) for (const other of this.started) if (other.project === project) other.session.checkOtherOpen();
+      const db = openDb(fresh ? ":memory:" : dbPath(project));
+      const session = new Session({ project, path: relative(project, notebook), text, kernel, db, idleTimeoutMinutes });
+      if (fresh) return session;
       this.started.push({ project, session });
       session.follow(file);
       return session;

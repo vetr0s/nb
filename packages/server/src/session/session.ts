@@ -268,6 +268,8 @@ export class Session {
   private saveError: string | null = null;
   /** Aborts when the session closes, which also ends its installs. */
   private readonly closing = new AbortController();
+  /** Set once the session closes. */
+  private closed: Promise<void> | undefined;
   /** The installs that still run, by package. */
   private readonly installing = new Map<string, InstallBroadcast>();
   private nextId = 1;
@@ -317,8 +319,13 @@ export class Session {
     this.resetIdleTimer();
   }
 
-  /** End the session: drop the clients and queued runs, save, and stop the watches and the kernel. */
-  async close(): Promise<void> {
+  /** End the session: drop the clients and queued runs, save, and stop the watches and the kernel. Later calls wait for the first. */
+  close(): Promise<void> {
+    this.closed ??= this.shutDown();
+    return this.closed;
+  }
+
+  private async shutDown(): Promise<void> {
     this.closing.abort();
     this.resetIdleTimer();
     this.clients.clear();

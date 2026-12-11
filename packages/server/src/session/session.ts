@@ -64,6 +64,10 @@
 // their client saw. An edit older than the change the file made to its cell is late:
 // it goes into a new cell below, as in a merge, and so do later ones against it.
 //
+// Lineage: SQLite gets a link between the hashes of a cell before and after an edit, so
+// its output history follows it. A client sends an edit per keystroke, so its edits
+// between two runs of a cell share one link.
+//
 // Input files: after a run, the session watches the files the cell read
 // (`done.reads`, minus system and cache folders). When one changes, that cell
 // and the code cells below it become stale. Nothing runs.
@@ -153,6 +157,8 @@ interface DocCell {
   fileVersion?: number;
   /** The cell below it that holds late edits. */
   lateCopy?: CellId;
+  /** What clients have edited since it last ran or the file changed it, and the row in `lineage` for that. */
+  editedFrom?: { readonly cell: Cell; link: number | null };
 }
 
 interface QueuedRun {
@@ -463,6 +469,9 @@ export class Session {
       }
       if (match.status !== "kept") {
         merged.changedAt = this.clock;
+        const was = mine ?? old;
+        if (was !== undefined) this.link(was.cell, merged.cell);
+        delete merged.editedFrom;
         if (!keepMine) changed.add(id);
       }
       next.set(id, merged);
@@ -575,7 +584,9 @@ export class Session {
           this.broadcast({ type: "conflict", cellId: copy.id, message: EDIT_BELOW });
           return;
         }
+        into.editedFrom ??= { cell: into.cell, link: null };
         into.cell = { ...into.cell, source: op.source };
+        into.editedFrom.link = this.link(into.editedFrom.cell, into.cell, into.editedFrom.link);
         into.changedAt = this.clock;
         this.broadcast({ type: "cellEdited", cellId: into.id, source: op.source });
         return;
@@ -610,6 +621,7 @@ export class Session {
           const target = this.find(cellId);
           if (target === undefined) continue;
           this.queue.push({ cellId, code: target.cell.source, hash: cellHash(target.cell), from });
+          delete target.editedFrom;
         }
         this.pump();
         return;
@@ -912,6 +924,22 @@ export class Session {
   }
 
   // ── helpers ───────────────────────────────────────────────────────────────
+
+  /** Link two versions of an edited cell, so its output history follows it. An edit that goes on moves its row, `id`. */
+  private link(from: Cell, to: Cell, id: number | null = null): number | null {
+    const oldHash = cellHash(from);
+    const newHash = cellHash(to);
+    // An undone edit moves its row back to its start. Blank cells all have one hash, so they would share a history.
+    if ((oldHash === newHash && id === null) || from.source.trim() === "") return id;
+    let row = id;
+    try {
+      // Waiting for a locked database blocks every notebook, and this runs on each keystroke.
+      withoutWaiting(this.db, () => (row = this.runs.link(id, this.path, oldHash, newHash, this.now())));
+    } catch (err) {
+      console.error(`${this.path}: an edited cell was not linked to its earlier outputs: ${sentence(err as Error)}`);
+    }
+    return row;
+  }
 
   /** Recompute freshness and broadcast the cells whose state changed. */
   private updateFreshness(): void {

@@ -1,4 +1,5 @@
 import type { Store } from "./store.ts";
+import { ModeLine } from "./ui/mode-line.tsx";
 
 export function App({ store }: { readonly store: Store }) {
   const closed = store.closed.value;
@@ -8,7 +9,7 @@ export function App({ store }: { readonly store: Store }) {
       <main class="document" aria-busy={busy ? "true" : "false"}>
         {closed !== null && <p role="alert">{closed}</p>}
       </main>
-      <footer class="mode-line">nb</footer>
+      <ModeLine left={["nb"]} />
     </div>
   );
 }

@@ -4,6 +4,7 @@ import { connect } from "./connection.ts";
 import { createStore } from "./store.ts";
 import "./fonts/fonts.css";
 import "./ui/tokens.css";
+import "./ui/ui.css";
 import "./app.css";
 
 const dark = matchMedia("(prefers-color-scheme: dark)");

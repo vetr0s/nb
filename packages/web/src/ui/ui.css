@@ -1,0 +1,239 @@
+/* The looks of the primitives. Only tokens here: ui.test.tsx fails on a color or a length of its own. */
+.button {
+  padding: var(--space-4) var(--space-12);
+  border: 1px solid transparent;
+  border-radius: var(--radius-control);
+  background: transparent;
+  color: var(--fg);
+  font: inherit;
+}
+
+.button:focus-visible {
+  outline: 1.5px solid var(--accent);
+  outline-offset: 1.5px;
+}
+
+.button-solid {
+  border-color: var(--fg);
+  background: var(--fg);
+  color: var(--bg);
+}
+
+.button-outline {
+  border-color: var(--border);
+}
+
+.button-quiet {
+  padding: var(--space-4);
+  border: 0;
+  color: var(--fg-dim);
+  font-size: var(--size-small);
+}
+
+.chip {
+  padding: 0 var(--space-8);
+  border-radius: var(--radius-chip);
+  font-size: var(--size-small);
+}
+
+.chip-stale {
+  background: var(--bg-warn);
+  color: var(--warn);
+}
+
+.chip-order {
+  background: var(--bg-keyword);
+  color: var(--keyword);
+}
+
+.chip-synced {
+  background: var(--bg-ok);
+  color: var(--ok);
+}
+
+/* No background: --accent on --bg-accent is 5.3:1 in Vivendi. */
+.chip-running {
+  color: var(--accent);
+}
+
+.menu {
+  position: absolute;
+  z-index: 1; /* above positioned elements that come later */
+  top: 100%;
+  left: 0;
+  width: max-content;
+  padding: var(--space-4);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-float);
+  background: var(--bg);
+  box-shadow: var(--shadow-float);
+}
+
+.menu-item {
+  display: block;
+  width: 100%;
+  padding: var(--space-4) var(--space-8);
+  border: 0;
+  border-radius: var(--radius-control);
+  background: transparent;
+  color: var(--fg);
+  font: inherit;
+  font-size: var(--size-code);
+  text-align: left;
+}
+
+.menu-item:focus,
+.menu-item:hover {
+  outline: none;
+  background: var(--bg-accent);
+}
+
+.menu-footer {
+  margin: var(--space-4) 0 0;
+  padding: var(--space-4) var(--space-8);
+  border-top: 1px solid var(--border);
+  color: var(--fg-dim);
+  font-size: var(--size-small);
+}
+
+.minibuffer {
+  background: var(--bg);
+}
+
+.minibuffer-completions {
+  padding: var(--space-4) 0;
+  border-top: 1px solid var(--border);
+}
+
+.minibuffer-acting-on {
+  margin: 0;
+  padding: var(--space-4) var(--space-16);
+  color: var(--fg-dim);
+  font-size: var(--size-small);
+  font-weight: 600;
+}
+
+.minibuffer-option {
+  display: flex;
+  align-items: baseline;
+  gap: var(--space-16);
+  padding: var(--space-4) var(--space-16);
+  font-size: var(--size-code);
+}
+
+.minibuffer-option-label {
+  flex-grow: 1;
+}
+
+.minibuffer-option-hint {
+  color: var(--fg-dim);
+  font-size: var(--size-small);
+}
+
+.minibuffer-option[aria-selected="true"] {
+  background: var(--bg-accent);
+}
+
+/* --fg-dim on --bg-accent is under 7:1. */
+.minibuffer-option[aria-selected="true"] .minibuffer-option-hint {
+  color: var(--fg);
+}
+
+.minibuffer-input {
+  display: flex;
+  align-items: baseline;
+  gap: var(--space-8);
+  padding: var(--space-8) var(--space-12);
+  font-size: var(--size-code);
+}
+
+.minibuffer-input > label,
+.minibuffer-input > input {
+  font-family: var(--font-code);
+}
+
+.minibuffer-input > label {
+  color: var(--accent);
+}
+
+.minibuffer-input > input {
+  flex-grow: 1;
+  min-width: 0;
+  padding: 0;
+  border: 0;
+  outline: none;
+  background: transparent;
+  color: var(--fg);
+  font-size: inherit;
+}
+
+.minibuffer-hint {
+  color: var(--fg-dim);
+  font-size: var(--size-small);
+}
+
+.mode-line {
+  display: flex;
+  flex-shrink: 0;
+  gap: var(--space-16);
+  padding: var(--space-4) var(--space-12);
+  overflow: hidden;
+  background: var(--bg-mode-line);
+  color: var(--fg-mode-line);
+  font: var(--size-small) / var(--line-height) var(--font-code);
+  white-space: nowrap;
+}
+
+.mode-line-spacer {
+  flex-grow: 1;
+}
+
+.dialog {
+  padding: var(--space-16);
+  border: 1px solid var(--fg);
+  border-radius: var(--radius-float);
+  background: var(--bg);
+  color: var(--fg);
+  box-shadow: var(--shadow-float);
+}
+
+.dialog[open] {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-12);
+}
+
+.dialog::backdrop {
+  background: transparent;
+}
+
+.dialog > * {
+  margin: 0;
+}
+
+.dialog > h2 {
+  font-size: var(--size-prose);
+  font-weight: 600;
+}
+
+.dialog-command {
+  flex-shrink: 0;
+  padding: var(--space-8) var(--space-12);
+  overflow-x: auto;
+  border-radius: var(--radius-control);
+  background: var(--bg-dim);
+  font-family: var(--font-code);
+  font-size: var(--size-small);
+}
+
+.dialog-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: var(--space-8);
+}
+
+.toast {
+  margin: 0;
+  color: var(--fg);
+  font-size: var(--size-small);
+}

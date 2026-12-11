@@ -1,4 +1,5 @@
-// Runs, their outputs and the links between the versions of a cell, in the project database (schema v1, migration 0001).
+// Runs, their outputs and pinned files, and the links between the versions of a cell, in the project database (schema
+// v1, migration 0001).
 import type { Database } from "bun:sqlite";
 import type { Output, OutputData, RunStatus } from "@nb/protocol";
 
@@ -12,6 +13,18 @@ type OutputRow =
 type DataRow =
   | { readonly mime: string; readonly text: string; readonly blob: null }
   | { readonly mime: string; readonly text: null; readonly blob: string };
+
+/** How the last write of a pinned file went. `message` says why it failed. */
+export type PinWrite =
+  | { readonly status: "pending" | "written"; readonly message?: undefined }
+  | { readonly status: "failed"; readonly message: string };
+
+/** Which cell was the last to try to write a pinned file, and whether it worked. */
+export interface PinTry {
+  readonly notebook: string;
+  readonly hash: string;
+  readonly written: boolean;
+}
 
 export class RunStore {
   constructor(private readonly db: Database) {}
@@ -85,6 +98,24 @@ export class RunStore {
 
   finish(seq: number, status: RunStatus, durationMs: number): void {
     this.db.run("UPDATE runs SET status = ?, duration_ms = ? WHERE seq = ?", [status, durationMs, seq]);
+  }
+
+  /** Record how the write of a pinned file goes. Until it is `written` again, when it last was stays. */
+  recordPin(path: string, notebook: string, cellHash: string, { status, message }: PinWrite, at: number): void {
+    this.db.run(
+      `INSERT INTO pins (path, notebook, cell_hash, last_written, status, message) VALUES (?, ?, ?, ?, ?, ?)
+       ON CONFLICT (path) DO UPDATE SET notebook = excluded.notebook, cell_hash = excluded.cell_hash,
+         last_written = coalesce(excluded.last_written, last_written), status = excluded.status, message = excluded.message`,
+      [path, notebook, cellHash, status === "written" ? at : null, status, message ?? null],
+    );
+  }
+
+  /** The last try to write each pinned file of the project, by its path. */
+  pins(): Map<string, PinTry> {
+    const rows = this.db
+      .query<{ path: string; notebook: string; hash: string; status: string }, []>("SELECT path, notebook, cell_hash AS hash, status FROM pins")
+      .all();
+    return new Map(rows.map(({ path, notebook, hash, status }) => [path, { notebook, hash, written: status === "written" }]));
   }
 
   /** Record that a cell was edited from one hash to another at that time, in the row `id` or else a new one. Returns the row. */

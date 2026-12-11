@@ -17,8 +17,8 @@ const attrs: MarkerAttr[] = [
 const pinned: Cell = { kind: "code", source: "df.plot()\n", attrs, hasMarker: true };
 const leading: Cell = { kind: "code", source: "import os\n", attrs: [], hasMarker: false };
 
-test("known keys are the spec's four", () => {
-  expect([...KNOWN_KEYS]).toEqual(["pin", "name", "hide", "skip"]);
+test("known keys are the spec's five", () => {
+  expect([...KNOWN_KEYS]).toEqual(["pin", "pin-size", "name", "hide", "skip"]);
   expect(isKnownKey("pin")).toBe(true);
   expect(isKnownKey("owner")).toBe(false);
 });

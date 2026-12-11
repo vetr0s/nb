@@ -8,9 +8,11 @@ import signal
 import socket
 import hashlib
 import importlib.util
+import struct
 import subprocess
 import sys
 import tempfile
+import textwrap
 import time
 import unittest
 from pathlib import Path
@@ -75,14 +77,14 @@ class KernelTest(unittest.TestCase):
         self.assertTrue(line, "kernel closed the channel")
         return json.loads(line)
 
-    def begin(self, code, exec_id="e1"):
+    def begin(self, code, exec_id="e1", **request):
         """Request a run and wait for its `started`."""
-        self.send({"type": "execute", "exec_id": exec_id, "code": code})
+        self.send({"type": "execute", "exec_id": exec_id, "code": code, **request})
         self.assertEqual(self.recv(), {"type": "started", "exec_id": exec_id})
 
-    def execute(self, code, exec_id="e1"):
+    def execute(self, code, exec_id="e1", **request):
         """Run code and return every message after its `started`, up to and including its `done`."""
-        self.begin(code, exec_id)
+        self.begin(code, exec_id, **request)
         msgs = []
         while True:
             msg = self.recv()
@@ -807,6 +809,237 @@ class Figures(KernelTest):
         again = self.execute("print(plt.get_fignums())", exec_id="e2")
         self.assertEqual("".join(m["text"] for m in again if m["type"] == "stream"), "[]\n")
         self.assertEqual(again[-1]["status"], "ok")
+
+
+# A stand-in for pyplot. A cell opens a figure with `opened[1] = Figure("one")`, whose file then holds `one svg`.
+PYPLOT = """
+import sys, types
+
+class Figure:
+    dpi = 100
+    bbox_inches = "whole"
+
+    def __init__(self, name):
+        self.name, self.size = name, (6.4, 4.8)
+
+    def get_size_inches(self):
+        return self.size
+
+    def set_size_inches(self, width, height):
+        self.size = (width, height)
+
+    def savefig(self, buf, **kwargs):
+        saved.append((self.size, kwargs))
+        buf.write(f"{self.name} {kwargs['format']}".encode())
+
+class Failing(Figure):
+    def savefig(self, buf, **kwargs):
+        if kwargs["format"] != "png":
+            raise self.name
+        super().savefig(buf, **kwargs)
+
+saved, opened = [], {}
+plt = types.ModuleType("matplotlib.pyplot")
+plt.get_fignums, plt.figure, plt.close = lambda: list(opened), opened.get, opened.pop
+sys.modules["matplotlib.pyplot"] = plt
+"""
+
+
+class Pins(KernelTest):
+    """Kernels that start in a project folder of their own."""
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.cwd = Path(tmp.name).resolve()
+        super().setUp()
+
+    def pinned(self, code, path, size=None):
+        """Run a cell that is pinned to `path` and return its messages."""
+        pin = {"path": path, "scale": 2}
+        if size is not None:
+            pin["size"] = {"width": size[0], "height": size[1]}
+        return self.execute(code, pin=pin)
+
+    def done(self, code, path, size=None):
+        """The status of such a run, and why it wrote no file."""
+        done = self.pinned(code, path, size)[-1]
+        return done["status"], done.get("pin_error")
+
+    def read(self, path):
+        return (self.cwd / path).read_bytes()
+
+    def value(self, code):
+        return ast.literal_eval(self.execute(code)[0]["data"][-1]["text"])
+
+    def test_a_pin_writes_the_last_figure(self):
+        self.execute(PYPLOT)
+        msgs = self.pinned("opened.update({1: Figure('one'), 2: Figure('two')})", "new/folder/a.svg")
+        self.assertEqual(self.read("new/folder/a.svg"), b"two svg")
+        self.assertEqual([m["type"] for m in msgs if m["type"] != "vars"], ["display", "display", "done"])
+        self.assertEqual(msgs[-1], {"type": "done", "exec_id": "e1", "status": "ok", "reads": []})
+        self.assertEqual(self.value("saved[2:]"),
+                         [((6.4, 4.8), {"format": "svg", "dpi": 200, "bbox_inches": "tight"})])
+        self.assertEqual(self.value("list(opened)"), [])
+        self.pinned("opened[1] = Figure('again')", "new/folder/a.svg")
+        self.assertEqual(self.read("new/folder/a.svg"), b"again svg")
+        for path in ("B.SVG", "b.png", "b.pdf"):
+            self.assertEqual(self.done("opened[1] = Figure('b')", path), ("ok", None))
+            self.assertEqual(self.read(path), f"b {path[2:].lower()}".encode())
+
+    def test_a_figure_comes_before_the_value(self):
+        self.execute(PYPLOT + "class S:\n    def _repr_svg_(self): return '<svg/>'\n")
+        self.pinned("opened[1] = Figure('one')\nS()", "a.svg")
+        self.assertEqual(self.read("a.svg"), b"one svg")
+
+    def test_a_pin_writes_a_value(self):
+        self.pinned("class S:\n    def _repr_svg_(self): return '<svg>ü</svg>'\nS()", "a.svg")
+        self.assertEqual(self.read("a.svg"), "<svg>ü</svg>".encode())
+        self.pinned(f"class P:\n    def _repr_png_(self): return {PNG!r}\nP()", "a.png")
+        self.assertEqual(self.read("a.png"), PNG)
+        csv = "a,b\n" + "1,2\n" * 100_000
+        self.assertGreater(len(csv), 256 * 1024)
+        msgs = self.pinned(
+            "class DataFrame:\n"
+            "    __module__ = 'pandas.core.frame'\n"
+            "    def to_csv(self): return 'a,b\\n' + '1,2\\n' * 100_000\n"
+            "DataFrame()", "a.csv")
+        self.assertEqual(self.read("a.csv"), csv.encode())
+        self.assertEqual(msgs[-1]["reads"], [])
+
+    def test_a_pin_with_a_size_gives_the_figure_its_own_back(self):
+        self.execute(PYPLOT)
+        self.pinned("fig = opened[1] = Figure('one')", "a.svg", (800, 500))
+        [page, (size, kwargs)] = self.value("saved")
+        self.assertEqual(page, ((6.4, 4.8), {"format": "png", "bbox_inches": "tight"}))
+        self.assertEqual([round(inches, 6) for inches in size], [8, 5])
+        self.assertEqual(kwargs, {"format": "svg", "dpi": 200, "bbox_inches": "whole"})
+        self.assertEqual(self.value("fig.size"), (6.4, 4.8))
+        self.assertEqual(self.done("fig = opened[1] = Failing(ValueError())", "a.svg", (800, 500))[0], "ok")
+        self.assertEqual(self.value("fig.size"), (6.4, 4.8))
+
+    def test_a_run_that_fails_leaves_the_pin_alone(self):
+        self.execute(PYPLOT)
+        (self.cwd / "a.svg").write_bytes(b"old")
+        for code, status in (
+            ("opened[1] = Figure('new')\n1 / 0", "error"),
+            ("opened[1] = Figure('new')\nraise KeyboardInterrupt", "interrupted"),
+            ("opened[1] = Failing(KeyboardInterrupt())", "interrupted"),
+            ("1 / 0", "error"),
+        ):
+            with self.subTest(code=code):
+                self.assertEqual(self.done(code, "a.svg"), (status, None))
+                self.assertEqual(self.read("a.svg"), b"old")
+
+    def test_a_pin_is_replaced_in_one_step(self):
+        self.execute(PYPLOT + "import os\nos.umask(0o022)\nos.chdir('/')\n")
+        target, link = self.cwd / "target.svg", self.cwd / "link.svg"
+        target.write_bytes(b"old")
+        target.chmod(0o600)
+        link.symlink_to("target.svg")
+        with open(target, "rb") as reader:
+            self.assertEqual(self.done("opened[1] = Figure('new')", "link.svg"), ("ok", None))
+            self.assertEqual(reader.read(), b"old")
+        self.assertTrue(link.is_symlink())
+        self.assertEqual(target.read_bytes(), b"new svg")
+        self.assertEqual(oct(target.stat().st_mode & 0o777), "0o644")
+        self.assertEqual(sorted(os.listdir(self.cwd)), ["link.svg", "target.svg"])
+
+    def test_a_pin_that_cannot_be_written_says_why(self):
+        self.execute(PYPLOT)
+        (self.cwd / "old.svg").write_bytes(b"old")
+        (self.cwd / "folder.svg").mkdir()
+        fix = "Fix this, then run the cell again."
+        no_figure = "was not written, because the cell shows no figure. Show one, or change its pin."
+        no_table = "was not written, because the cell doesn't end in a DataFrame. End it in one, or change its pin."
+        for code, path, error in (
+            ("1", "old.svg", f"old.svg {no_figure}"),
+            ("", "figures/a.png", f"figures/a.png {no_figure}"),
+            ("class S:\n    def _repr_svg_(self): return '<svg/>'\nS()", "a.pdf", f"a.pdf {no_figure}"),
+            ("opened[1] = Figure('one')", "tables/a.CSV", f"tables/a.CSV {no_table}"),
+            ("opened[1] = Failing(ValueError('no font'))", "old.svg",
+             f"old.svg was not written (ValueError: no font). {fix}"),
+            ("opened[1] = Figure('one')", "folder.svg",
+             f"folder.svg was not written (IsADirectoryError: Is a directory). {fix}"),
+        ):
+            with self.subTest(path=path, code=code):
+                msgs = self.pinned(code, path)
+                self.assertEqual((msgs[-1]["status"], msgs[-1].get("pin_error")), ("ok", error))
+                self.assertEqual(self.printed(msgs), [])
+        # Python words this one differently from version to version.
+        status, error = self.done("opened[1] = Figure('one')", "nul\0.svg")
+        self.assertEqual((status, error.partition(":")[0]), ("ok", "nul\0.svg was not written (ValueError"))
+        self.assertEqual(self.read("old.svg"), b"old")
+        self.assertEqual(sorted(os.listdir(self.cwd)), ["folder.svg", "old.svg"])
+
+    def test_what_a_figure_prints_is_not_sent_again_when_it_is_pinned(self):
+        self.execute(PYPLOT + textwrap.dedent("""
+            import logging, warnings
+            logging.basicConfig()  # it keeps the sys.stderr of now
+
+            class Loud(Figure):
+                def savefig(self, buf, **kwargs):
+                    print('drawn', flush=True)
+                    warnings.warn('no glyph', stacklevel=2)
+                    logging.warning('no font')
+                    if kwargs['format'] == 'svg' and self.name == 'bad':
+                        raise ValueError('no svg')
+                    super().savefig(buf, **kwargs)
+        """))
+        for name, error in (("good", None), ("bad", "a.svg was not written (ValueError: no svg). "
+                                                    "Fix this, then run the cell again.")):
+            code = f"opened[1] = Loud({name!r})"
+            for size in (None, (800, 500)):
+                with self.subTest(name=name, size=size):
+                    page = self.printed(self.execute(code))
+                    for text in ("drawn", "no glyph\n", "no font"):
+                        self.assertEqual("".join(sent for _, sent in page).count(text), 1, page)
+                    msgs = self.pinned(code, "a.svg", size)
+                    self.assertEqual(msgs[-1].get("pin_error"), error)
+                    self.assertEqual(self.printed(msgs), page)
+
+    def test_what_another_thread_prints_while_a_pin_is_drawn_is_sent(self):
+        self.execute(PYPLOT + textwrap.dedent("""
+            import threading
+
+            class Slow(Figure):
+                def savefig(self, buf, **kwargs):
+                    if kwargs['format'] == 'svg':
+                        thread = threading.Thread(target=print, args=('thread',))
+                        thread.start()
+                        thread.join()
+                    super().savefig(buf, **kwargs)
+        """))
+        self.assertEqual(self.printed(self.pinned("opened[1] = Slow('one')", "a.svg")), [("stdout", "thread\n")])
+
+    @unittest.skipUnless(importlib.util.find_spec("matplotlib"), "matplotlib is not installed")
+    def test_real_figures(self):
+        self.execute("import matplotlib.pyplot as plt\nplt.rcParams['savefig.bbox'] = 'tight'")
+        plot = "fig = plt.figure(figsize=(3, 2))\n_ = plt.plot([1, 2])"
+        for width, height in ((800, 500), (57, 29), (1, 333)):
+            self.assertEqual(self.done(plot, "a.png", (width, height)), ("ok", None))
+            self.assertEqual(struct.unpack(">II", self.read("a.png")[16:24]), (2 * width, 2 * height))
+            self.assertEqual(self.value("fig.get_size_inches().tolist()"), [3.0, 2.0])
+        [display] = [m for m in self.pinned(plot, "a.png") if m["type"] == "display"]
+        page = (self.blob_dir / display["data"][0]["blob"]).read_bytes()
+        for pinned, shown in zip(struct.unpack(">II", self.read("a.png")[16:24]), struct.unpack(">II", page[16:24])):
+            self.assertAlmostEqual(pinned, 2 * shown, delta=4)
+        self.assertEqual(self.done(plot, "a.svg", (800, 500)), ("ok", None))
+        self.assertIn(b'width="576pt" height="360pt"', self.read("a.svg")[:500])
+        self.assertEqual(self.done(plot, "a.pdf"), ("ok", None))
+        self.assertTrue(self.read("a.pdf").startswith(b"%PDF"))
+
+    @unittest.skipUnless(importlib.util.find_spec("matplotlib"), "matplotlib is not installed")
+    def test_what_a_real_figure_warns_is_not_sent_again_when_it_is_pinned(self):
+        self.execute("import matplotlib.pyplot as plt")
+        code = "plt.rcParams['font.family'] = ['Nope Font', 'DejaVu Sans']\n_ = plt.title('漢')"
+        page = self.printed(self.execute(code))
+        for text in ("Nope Font", "missing from"):
+            self.assertIn(text, page[0][1])
+        for path in ("a.svg", "a.png", "a.pdf"):
+            with self.subTest(path=path):
+                self.assertEqual(self.printed(self.pinned(code, path)), page)
+                self.assertGreater(len(self.read(path)), 0)
 
 
 class Vars(KernelTest):

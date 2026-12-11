@@ -58,6 +58,31 @@ test("freshness counts the code cells that have run, and leaves out zeros", () =
   expect(freshness(storeWith({ type: "freshness", cells: [{ cellId: "c1", state: "order" }] }))).toBeUndefined();
 });
 
+test("pins are counted, with the stale ones", () => {
+  const pin = [{ key: "pin", value: "a.svg", raw: "pin=a.svg" }];
+  const pinned = (...ids: string[]): CellView[] => CELLS.map((c) => (ids.includes(c.id) ? { ...c, attrs: pin } : c));
+  const segments = (store: Store): unknown => leftSegments(store, PROJECT).slice(2);
+  const store = storeWith(snapshot(0, undefined, pinned("c1", "c2"))); // a pin on markdown doesn't count
+  expect(segments(store)).toEqual(["⌖ 1 pin"]); // though no cell has run
+  apply(store, { type: "pins", cells: [{ cellId: "c1", state: "stale" }] }, started("c1", 1));
+  expect(segments(store)).toEqual(["● 1 fresh", "⌖ 1 pin · 1 stale"]);
+  apply(store, snapshot(0, undefined, pinned("c1", "c3", "c4")));
+  expect(segments(store)).toEqual(["● 1 fresh", "⌖ 3 pins · 1 stale"]);
+  apply(store, { type: "pins", cells: [{ cellId: "c1", state: "synced" }] });
+  expect(segments(store)).toEqual(["● 1 fresh", "⌖ 3 pins"]);
+});
+
+test("a pin that wasn't written names its cell", () => {
+  const why = "nb can't pin to a.txt. Pin to a .svg, .png, .pdf or .csv file.";
+  const unwritten: ServerBroadcast = { type: "runFinished", cellId: "c3", seq: 1, status: "ok", reads: [], unrecorded: FULL, pinError: why };
+  const store = storeWith(kernel("busy"), started("c3", 1), unwritten, kernel("idle"));
+  expect(notices(store)).toEqual([`cell 2 · ${FULL}`, `cell 2 · ${why}`]);
+  apply(store, kernel("busy"), started("c1", 2), finished("c1", 2), kernel("idle"));
+  expect(notices(store)).toHaveLength(2);
+  apply(store, started("c3", 3));
+  expect(notices(store)).toEqual([]);
+});
+
 /** A segment's text, without that of components in it. */
 function text(segment: ComponentChildren): string {
   if (Array.isArray(segment)) return segment.map(text).join("");

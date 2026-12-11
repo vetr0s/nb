@@ -31,7 +31,7 @@ export function Status({ store, project, theme }: StatusProps) {
   );
 }
 
-/** nb, the notebook's path, and how many code cells that have run are in each state of freshness. */
+/** nb, the notebook's path, how many code cells that have run are in each state of freshness, and how many are pinned. */
 export function leftSegments(store: Store, project: string): ComponentChildren[] {
   const path = store.path.value;
   if (path === null) return ["nb"];
@@ -41,7 +41,10 @@ export function leftSegments(store: Store, project: string): ComponentChildren[]
     const count = states.filter((s) => s === state).length;
     return count === 0 ? [] : [`${marker} ${count} ${state}`];
   });
-  return ["nb", `${folder}/${path}`, ...(counts.length === 0 ? [] : [counts.join(" ")])];
+  const pinned = store.cells.value.filter(({ kind, attrs }) => kind === "code" && attrs.some(({ key }) => key === "pin"));
+  const stale = pinned.filter(({ id }) => store.pins.value.get(id) === "stale").length;
+  const pins = `⌖ ${pinned.length} ${pinned.length === 1 ? "pin" : "pins"}${stale === 0 ? "" : ` · ${stale} stale`}`;
+  return ["nb", `${folder}/${path}`, ...(counts.length === 0 ? [] : [counts.join(" ")]), ...(pinned.length === 0 ? [] : [pins])];
 }
 
 /** Whether an outside editor is followed, the environment, the kernel's state and the theme. */
@@ -75,7 +78,7 @@ export function notices(store: Store): string[] {
     if (kind === "code") number++;
     const run = store.runs.value.get(id);
     const ofRun = run !== undefined && run.finished === undefined ? ofRunning : run?.finished?.unrecorded;
-    for (const text of [ofRun, store.conflicts.value.get(id)]) {
+    for (const text of [ofRun, run?.finished?.pinError, store.conflicts.value.get(id)]) {
       if (text === undefined) continue;
       const numbers = cells.get(text) ?? [];
       cells.set(text, kind === "code" ? [...numbers, number] : numbers);

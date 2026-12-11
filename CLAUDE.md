@@ -127,9 +127,8 @@ adding one. Entries are from 2026-12-06 unless dated.
   between two runs (2026-12-10): the text of each keystroke could be another cell's.
 - **Pruning** (2026-12-11)**:** a version is a run, as in `v2History`. `lineage` is never pruned: a session rewrites its
   rows by id, and a freed id could be reused. A run has no cell id and equal cells share a hash, so it goes only once each
-  cell that may have made it has N newer ones. One that returns to an earlier text thus keeps more than N. Opening a
-  notebook prunes only its runs. Blobs go only on `nb gc`, as the owner of a lost `nb.db` may still restore it, and not
-  for 10 minutes, as they may not be recorded yet.
+  cell that may have made it has N newer ones. Opening a notebook prunes only its runs. Blobs go only on `nb gc`, as the
+  owner of a lost `nb.db` may restore it, and not for 10 minutes, as they may not be recorded yet.
 - A session that loses `nb.db` or its WAL refuses runs until the server restarts (2026-12-07): a new file would
   start run numbers over. nb never deletes a leftover WAL, as it may belong to a session on the new file.
 - A database error never stops a restart or a started run (2026-12-07), so a cell that filled the disk can be killed.
@@ -150,7 +149,6 @@ adding one. Entries are from 2026-12-06 unless dated.
 - **CLI:** one server per user, `bun run dev` included. It ignores `.env` and `bunfig.toml`, as all projects share it.
   `nb --help` lists only commands that exist (2026-12-10), so the item that builds one adds its line.
 - `nb attach` (2026-12-11) is `headless`, as it shows no re-runs. It tells itself if code is complete: a busy kernel can't.
-  The 100 ms that a block waits for its next line start at its first empty line, and further blank lines don't renew them.
 - `nb run` uses the live kernel, as a fresh one is `nb check`'s job. A cell that succeeded but was not recorded gets
   a notice and doesn't stop it (2026-12-07). A project is the nearest folder up with a `pyproject.toml` or `.nb/nb.db`.
 - `nb check` fails if a cell has no finished live run (2026-12-10), else exit code 0 could mean that none was compared.
@@ -165,8 +163,11 @@ adding one. Entries are from 2026-12-06 unless dated.
 - **Mode line** (2026-12-10)**:** `env` comes from `.venv/pyvenv.cfg`. Unlike in `v2Notebook`, `idle` has no time and
   `following editor` no program, as no message has them. `terms` waits for its own item, and the hints for the minibuffer.
 - **Outputs** (2026-12-11)**:** a table is drawn from the CSV, as HTML may only run in the sandboxed iframe. Images are
-  `data:` URLs, as an SVG's object URL opened in a tab of its own would run its scripts as the app. Printed text shows its
-  last 1,000 lines, drawn at most once per frame, as a run can send thousands of messages.
+  `data:` URLs, as an SVG's object URL opened in a tab of its own would run its scripts as the app.
+- **Pins** (2026-12-11)**:** the kernel writes the file, as only it has the figure. `pin-size` is in the figure's own pixels.
+  Pinning runs nothing, as a run can take hours. Unchecking `Update on every run` unpins, as a pin is nothing else. A pin
+  that nb can't write to, such as `a.txt`, counts as stale only once its cell is, as nb never tried to write it. The pins
+  of a renamed notebook are stale until they run, as the cells of a copy have the same hashes.
 - **Scratch** (2026-12-11)**:** entries live in the session's memory, as the variables they made do. A promoted cell hasn't
   run, as only changed cells run by themselves. "One key" is Enter on `promote ↑`, until there is a minibuffer.
 - **Loop:** it runs on the owner's Mac and merges its own PRs, gated by fresh reviewers and CI. The script owns git

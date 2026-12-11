@@ -57,7 +57,8 @@ function needsMarker(cell: Cell, index: number): boolean {
   return cell.kind === "md" || cell.attrs.length > 0 || cell.invalidMarker !== undefined;
 }
 
-function markerLine(cell: Cell): string {
+/** The marker line of a cell, without its line ending. */
+export function markerLine(cell: Pick<Cell, "kind" | "attrs" | "invalidMarker" | "mdTag">): string {
   if (cell.invalidMarker !== undefined) return cell.invalidMarker;
   const head = cell.kind === "md" ? `# %% ${cell.mdTag ?? "[md]"}` : "# %%";
   return [head, ...cell.attrs.map(formatAttr)].join(" ");

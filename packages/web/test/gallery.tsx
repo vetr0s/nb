@@ -4,6 +4,7 @@ import { useState } from "preact/hooks";
 import { Button, IconButton } from "../src/ui/button.tsx";
 import { Chip } from "../src/ui/chip.tsx";
 import { Dialog } from "../src/ui/dialog.tsx";
+import { Field } from "../src/ui/field.tsx";
 import { Menu } from "../src/ui/menu.tsx";
 import { Minibuffer } from "../src/ui/minibuffer.tsx";
 import { ModeLine } from "../src/ui/mode-line.tsx";
@@ -28,6 +29,7 @@ const COMMANDS = [
 
 function Gallery() {
   const [message, setMessage] = useState("re-ran 1 cell · 0.6s");
+  const [path, setPath] = useState("figures/petal.svg");
   const [query, setQuery] = useState("");
   const [menuOpen, setMenuOpen] = useState(false);
   const [minibufferOpen, setMinibufferOpen] = useState(true);
@@ -59,6 +61,15 @@ function Gallery() {
           <Chip status="synced">synced</Chip>
           <Chip status="running">running</Chip>
         </div>
+        <div class="gallery-row">
+          <Button variant="outline" aria-pressed={true}>
+            svg
+          </Button>
+          <Button variant="outline" aria-pressed={false}>
+            png
+          </Button>
+        </div>
+        <Field label="Path in project" value={path} onInput={setPath} onEnter={() => setMessage(`entered · ${path}`)} />
         <Toast>{message}</Toast>
         <div class="gallery-menu">
           <Button variant="quiet" aria-haspopup="menu" aria-expanded={menuOpen} onClick={() => setMenuOpen(true)}>

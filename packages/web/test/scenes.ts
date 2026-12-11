@@ -394,7 +394,7 @@ async function showColumn(view: Bun.WebView): Promise<void> {
   await expectFont(view, ".cell-prose", "Inter");
   await expectFont(view, ".mode-line-left > :first-child", "JetBrains Mono"); // the font lacks ☀ and ☾
   await expectModeLineAtBottom(view);
-  await expectModeLine(view, "nb", "iris/iris.nb.py", "uv · py3.12", "idle");
+  await expectModeLine(view, "nb", "iris/iris.nb.py", "⌖ 1 pin", "uv · py3.12", "idle"); // of a cell that hasn't run
 
   await view.click(".cell-code:nth-child(3)");
   await expectCode(view, ".cell-code:focus-within", IRIS_CODE.slice(1, 2));
@@ -803,7 +803,7 @@ async function showImages(view: Bun.WebView): Promise<void> {
   await expectValue(view, images("Math.round(image.getBoundingClientRect().width)"), [482, 482, 760, 302]); // with its frame
   await expectStyle(view, ".output-image", { border: "1px solid var(--border)" });
 
-  await expectToolbars(view, ["copy", "png"], ["copy", "png", "svg"], ["copy", "png"], ["copy", "svg"]);
+  await expectToolbars(view, ["copy", "png", "pin…"], ["copy", "png", "svg", "pin…"], ["copy", "png", "pin…"], ["copy", "svg", "pin…"]);
   await expectStyle(view, ".output-toolbar .button", { color: "var(--fg-dim)", "font-size": "var(--size-small)", opacity: "1" });
   await expectValue(view, `${box(".output-toolbar .button:last-child")}.right === ${box(".cell")}.right`, true);
   await expectValue(view, `${box(".output-toolbar .button")}.top >= ${box(".output-image")}.bottom`, true);
@@ -823,6 +823,16 @@ async function showImages(view: Bun.WebView): Promise<void> {
   await expectKept(view, ...kept, ["clipboard", "text/plain", small]);
   await expectTexts(view, button(4, 1), ["copied"]);
   await expectTexts(view, button(4, 1), ["copy"]);
+
+  // They can only be pinned as what they are, at their own size.
+  const formats: readonly (readonly string[])[] = [["png"], ["svg", "png"], ["png"], ["svg"]];
+  for (const [i, can] of formats.entries()) {
+    await scrollAndClick(view, pinButton(2 * i + 2));
+    await expectValue(view, `document.querySelector(${JSON.stringify(PATH_FIELD)}).value`, `figures/cell-${i + 1}.${can[0]}`);
+    await expectTexts(view, `${DIALOG} [aria-pressed]`, can.length > 1 ? can : []);
+    await expectTexts(view, SIZE_FIELD, []);
+    await press(view, "Escape");
+  }
   await view.evaluate(SCROLL_TO_START);
 }
 
@@ -902,7 +912,7 @@ async function showTables(view: Bun.WebView): Promise<void> {
   await expectTexts(view, "#injected", []);
   await expectTexts(view, ".output-text", ["a report as text", "a frame as text", "a frame as text", "a frame as text"]);
 
-  const labels = ["copy csv", "copy md", "save"];
+  const labels = ["copy csv", "copy md", "save", "pin…"];
   const toolbars = Array.from({ length: 6 }, () => labels);
   await expectToolbars(view, ...toolbars);
   const button = (label: number): string => `.output-toolbar .button:nth-child(${label})`;
@@ -915,6 +925,12 @@ async function showTables(view: Bun.WebView): Promise<void> {
   await expectValue(view, "[0, 2].map((i) => window.kept[i][2].length)", [iris.length, iris.length]);
   await expectValue(view, `window.kept[1][2].split("\\n").length`, 152);
   await expectToolbars(view, ...toolbars); // once they stopped saying `copied`
+
+  await scrollAndClick(view, pinButton(4));
+  await expectValue(view, `document.querySelector(${JSON.stringify(PATH_FIELD)}).value`, "tables/cell-2.csv");
+  await expectTexts(view, `${DIALOG} [aria-pressed], ${SIZE_FIELD}`, []);
+  await press(view, "Escape");
+  await expectTexts(view, DIALOG, []);
 
   const type = { "font-family": "var(--font-code)", "font-size": "var(--size-code)", "text-align": "left" };
   await expectStyle(view, "th", { ...type, "font-weight": "500", "border-bottom": "1px solid var(--border)" });
@@ -964,7 +980,7 @@ async function showErrors(view: Bun.WebView): Promise<void> {
   const unread = "An output could not be read (no such blob). Run the cell again.";
   await expectTexts(view, `${nth(6)} .output-error`, [unread]);
   await expectStyle(view, `${nth(6)} .output-error`, { color: "var(--err)" });
-  await expectToolbars(view, ["copy", "png", "svg"]);
+  await expectToolbars(view, ["copy", "png", "svg", "pin…"]);
   await view.click(`${nth(8)} .button:nth-of-type(2)`);
   await expectTexts(view, `${nth(8)} .output-error`, [unread]);
   await expectValue(view, `${box(`${nth(8)} .output-error`)}.top >= ${box(`${nth(8)} .button:last-child`)}.bottom`, true);
@@ -1005,6 +1021,226 @@ async function showInstalls(view: Bun.WebView): Promise<void> {
   await expectValue(view, "window.sent", [names[0], names[3]].map((name) => ({ type: "install", package: name })));
 }
 
+// Stands in for matplotlib, which python3 may lack. Drawing takes a while, so that figures reach the page one by one.
+const PLOTS = `import sys
+import time
+import types
+
+from pictures import Picture
+
+
+class Figure:
+    dpi = 100
+    bbox_inches = None
+    size = (8, 5)
+
+    def get_size_inches(self):
+        return self.size
+
+    def set_size_inches(self, *size):
+        self.size = size
+
+    def savefig(self, file, format, **options):
+        time.sleep(0.2)
+        file.write(b'${svgOf(800, 500, "")}' if format == "svg" else Picture(800, 500)._repr_png_())
+
+
+def plot(count=1):
+    opened.update((number, Figure()) for number in range(1, count + 1))
+
+
+opened = {}
+pyplot = types.ModuleType("matplotlib.pyplot")
+pyplot.get_fignums, pyplot.figure, pyplot.close = lambda: list(opened), opened.get, opened.pop
+sys.modules["matplotlib.pyplot"] = pyplot
+`;
+
+const DIALOG = "dialog.dialog:modal";
+const PATH_FIELD = `${DIALOG} > .field > input`;
+const SIZE_FIELD = `${DIALOG} > .pin-size > .field > input`;
+const PIN_OR_UNPIN = `${DIALOG} > .dialog-actions > .button-solid`;
+
+/** A selector for `pin…` below the last of the outputs that are the nth child of the page, while no dialog is open. */
+function pinButton(n: number): string {
+  return `${nth(n)} > .output:last-child > .output-toolbar > .button:last-child`;
+}
+
+/** Replaces the text of a field. */
+async function fill(view: Bun.WebView, field: string, text: string): Promise<void> {
+  await view.evaluate(`((input) => (input.focus(), input.select()))(document.querySelector(${JSON.stringify(field)}))`);
+  await view.type(text);
+}
+
+/** Throws unless the dialog is as wide as it should be, and under `pin…` or, without room there, at the window's bottom. */
+async function expectDialogPlace(view: Bun.WebView): Promise<void> {
+  await expectValue(view, `(() => {
+    const button = ${box(".button:has(+ .dialog)")};
+    const { left, top, right, bottom, width, height } = ${box(".dialog")};
+    const wanted = Math.max(0, Math.min(button.bottom, innerHeight - height));
+    return [width, Math.abs(right - button.right) <= 0.5, Math.abs(top - wanted) <= 0.5, left >= 0 && bottom <= innerHeight];
+  })()`, [340, true, true, true]);
+}
+
+/** Pins a figure, runs its cell, and leaves the dialog open beside pins that are up to date and one that isn't. */
+async function showPins(view: Bun.WebView): Promise<void> {
+  await resize(view, 1280, 880);
+  const means = "species,petal_length\nsetosa,1.462\nversicolor,4.26\nvirginica,5.552\n";
+  await Bun.write(join(projectOf(view), "pictures.py"), PICTURES);
+  await Bun.write(join(projectOf(view), "plots.py"), PLOTS);
+  await Bun.write(join(projectOf(view), "frames.py"), FRAMES);
+  const csv = (text: string): string => `from frames import DataFrame\n\nDataFrame(${JSON.stringify(text)})\n`;
+  const cells = [
+    "# %%\nfrom plots import plot\n\nplot()\n",
+    `# %% pin="figures/sepal-hist.png"\nplot()\n`,
+    `# %% pin="tables/summary.csv"\n${csv(means)}`,
+  ];
+  const project = await openNotebook(view, "pins.nb.py", cells.join("\n"));
+  const expectPins = (freshness: string, pins: string): Promise<void> =>
+    expectModeLine(view, "nb", "iris/pins.nb.py", freshness, pins, "uv · py3.12", "idle");
+  const chip = (n: number): string => `${nth(n)} .output-toolbar > .chip:first-child`;
+  await sendOps(view, { type: "run", cellIds: ["c1", "c2", "c3"] });
+  await expectPins("● 3 fresh", "⌖ 2 pins");
+  await expectInFile(join(project, "figures/sepal-hist.png"), PNG_START);
+  await expectInFile(join(project, "tables/summary.csv"), means);
+  await expectTexts(view, chip(2), []);
+  await expectTexts(view, chip(4), ["● figures/sepal-hist.png · synced"]);
+  await expectTexts(view, chip(6), ["● tables/summary.csv · synced"]);
+  await expectToolbars(view, ["copy", "png", "pin…"], ["copy", "png", "pin…"], ["copy csv", "copy md", "save", "pin…"]);
+
+  await view.click(pinButton(2));
+  const parts = `[...document.querySelector("${DIALOG}").children].map((part) => part.textContent)`;
+  const line = "writes: # %% pin=";
+  await expectValue(view, parts, [
+    "Pin output to a file", "Path in project", "svgpngpdf", "Sizepx · 2× dpi", "Update on every run", `${line}"figures/cell-1.svg"`, "CancelPin",
+  ]);
+  await expectValue(view, `document.querySelector("${PATH_FIELD}:focus")?.value`, "figures/cell-1.svg");
+  await expectValue(view, `(({ value, placeholder }) => [value, placeholder])(document.querySelector("${SIZE_FIELD}"))`, ["", "800 × 500"]);
+  await expectValue(view, `document.querySelector("${DIALOG} input[type=checkbox]").checked`, true);
+  await expectDialogPlace(view);
+  const format = (n: number): string => `${DIALOG} .button[aria-pressed]:nth-child(${n})`;
+  const pressed = `${DIALOG} [aria-pressed=true]`;
+  await expectTexts(view, pressed, ["svg"]);
+  await view.click(format(2));
+  await expectTexts(view, pressed, ["png"]);
+  await expectValue(view, `document.querySelector("${PATH_FIELD}").value`, "figures/cell-1.png");
+  await expectTexts(view, ".dialog-command", [`${line}"figures/cell-1.png"`]);
+  await view.click(format(1));
+  await expectTexts(view, pressed, ["svg"]);
+  for (const [path, formats] of [["", []], ["figures/.svg", []], ["figures/petal.PDF", ["pdf"]], ["figures/petal.svg", ["svg"]]] as const) {
+    await fill(view, PATH_FIELD, path);
+    if (path === "") await press(view, "Backspace");
+    await expectTexts(view, pressed, formats);
+    await expectTexts(view, `${PIN_OR_UNPIN}:enabled`, formats.length > 0 ? ["Pin"] : []);
+    await expectTexts(view, ".dialog-command", [path === "" ? "writes: # %%" : `${line}"${path}"`]);
+  }
+
+  await press(view, "Enter");
+  await expectTexts(view, "dialog", []);
+  await expectTexts(view, ".button:focus", ["pin…"]);
+  await expectInFile(join(project, "pins.nb.py"), `# %% pin="figures/petal.svg"\n${cells[0]!.slice("# %%\n".length)}`);
+  await expectTexts(view, chip(2), ["◆ figures/petal.svg · stale"]);
+  await expectPins("● 2 fresh ◆ 1 stale", "⌖ 3 pins · 1 stale");
+  const petal = join(project, "figures/petal.svg");
+  if (await Bun.file(petal).exists()) throw new Error("pinning wrote the file before the cell ran");
+
+  await sendOps(view, { type: "run", cellIds: ["c1"] });
+  await expectPins("● 1 fresh ◆ 2 order", "⌖ 3 pins");
+  await expectTexts(view, chip(2), ["● figures/petal.svg · synced"]);
+  await expectInFile(petal, svgOf(800, 500, ""));
+
+  await sendOps(view, { type: "edit", cellId: "c3", source: csv(`${means}mean,3.758\n`), version: 0 });
+  await expectPins("● 1 fresh ◆ 1 stale ◆ 1 order", "⌖ 3 pins · 1 stale");
+  await expectTexts(view, chip(6), ["◆ tables/summary.csv · stale"]);
+  await expectStyle(view, chip(2), { color: "var(--ok)" });
+  await expectValue(view, `Math.round(${box(chip(2))}.left) === ${box(nth(2))}.left`, true);
+  await view.click(pinButton(2));
+  await expectValue(view, `document.querySelector("${PATH_FIELD}:focus")?.value`, "figures/petal.svg");
+  await expectDialogPlace(view);
+}
+
+/** Shows what can go wrong with pins, unpins a cell, and leaves the dialog open. */
+async function showPinStates(view: Bun.WebView): Promise<void> {
+  await Bun.write(join(projectOf(view), "pictures.py"), PICTURES);
+  await Bun.write(join(projectOf(view), "plots.py"), PLOTS);
+  const cells = [
+    `# %% pin="a.txt"\nfrom plots import plot\n`,
+    `# %% pin="b.svg"\nprint("no figure")\n`,
+    "# %%\nplot(2)\n",
+    `# %% pin="c.svg" hide\nplot()\n`,
+  ];
+  const project = await openNotebook(view, "states.nb.py", cells.join("\n"));
+  const file = join(project, "states.nb.py");
+  await sendOps(view, { type: "run", cellIds: ["c1", "c2", "c3", "c4"] });
+  await expectModeLine(view, "nb", "iris/states.nb.py", "● 4 fresh", "⌖ 3 pins · 1 stale", "uv · py3.12", "idle");
+  const notices = [
+    "cell 1 · nb can't pin to a.txt. Pin to a .svg, .png, .pdf or .csv file.",
+    "cell 2 · b.svg was not written, because the cell shows no figure. Show one, or change its pin.",
+  ];
+  await expectTexts(view, ".toast", notices);
+
+  const [two, pinned] = [5, 7]; // where the outputs of the last two cells are
+  await expectToolbars(view, ["copy", "png"], ["copy", "png", "pin…"], ["copy", "png", "pin…"]);
+  await scrollAndClick(view, pinButton(two));
+  await fill(view, SIZE_FIELD, "big");
+  await expectTexts(view, `${PIN_OR_UNPIN}:disabled`, ["Pin"]);
+  await expectStyle(view, PIN_OR_UNPIN, { "background-color": "transparent", color: "var(--fg-dim)" });
+  await press(view, "Enter");
+  await expectTexts(view, `${PIN_OR_UNPIN}:disabled`, ["Pin"]);
+  await resize(view, 1280, 480); // so low that the dialog has to move up when its line wraps
+  await fill(view, SIZE_FIELD, "640 × 480");
+  const markerOf = (path: string): string => `# %% pin="${path}" pin-size="640x480"`;
+  for (const path of ["figures/cell-3.svg", `figures/${"long".repeat(20)}.svg`, "figures/cell-3.svg"]) {
+    await fill(view, PATH_FIELD, path);
+    await expectTexts(view, ".dialog-command", [`writes: ${markerOf(path)}`]);
+    await expectValue(view, `(({ scrollWidth, clientWidth }) => scrollWidth - clientWidth)(document.querySelector(".dialog-command"))`, 0);
+    await expectDialogPlace(view);
+  }
+  await resize(view, 1280);
+  const marker = markerOf("figures/cell-3.svg");
+  await press(view, "Enter");
+  await expectInFile(file, `\n${marker}\nplot(2)\n`);
+  await expectTexts(view, `${nth(two)} .chip`, ["◆ figures/cell-3.svg · stale"]);
+
+  const saved = await Bun.file(file).text();
+  await scrollAndClick(view, pinButton(two));
+  await expectValue(view, `document.querySelector("${SIZE_FIELD}").value`, "640x480");
+  await fill(view, PATH_FIELD, "../a.svg");
+  await view.click(PIN_OR_UNPIN);
+  await expectTexts(view, ".toast", ["../a.svg is outside the project folder. Pin to a file in it.", ...notices]);
+  await expectNoSave(file, saved);
+
+  for (const close of ["Escape", "Cancel"]) {
+    await scrollAndClick(view, pinButton(pinned));
+    await fill(view, PATH_FIELD, "figures/other.png");
+    await (close === "Escape" ? press(view, "Escape") : view.click(`${DIALOG} > .dialog-actions > .button-outline`));
+    await expectTexts(view, "dialog", []);
+    await expectTexts(view, ".button:focus", ["pin…"]);
+  }
+  await expectNoSave(file, saved);
+
+  await scrollAndClick(view, pinButton(pinned));
+  await expectTexts(view, ".dialog-command", [`writes: # %% pin="c.svg" hide`]);
+  await view.click(`${DIALOG} input[type=checkbox]`);
+  await expectTexts(view, ".dialog-command", ["writes: # %% hide"]);
+  await expectTexts(view, PIN_OR_UNPIN, ["Unpin"]);
+  await view.click(PIN_OR_UNPIN);
+  await expectInFile(file, "\n# %% hide\nplot()\n");
+  await expectTexts(view, `${nth(pinned)} .chip`, []);
+  await expectInFile(join(project, "c.svg"), "<svg");
+
+  await scrollAndClick(view, pinButton(pinned));
+  await view.click(`${DIALOG} input[type=checkbox]`);
+  await expectTexts(view, `${PIN_OR_UNPIN}:disabled`, ["Unpin"]); // nothing is pinned any more
+  await resize(view, 420);
+  await expectDialogPlace(view);
+  await expectNoSidewaysScroll(view, ".document");
+  await resize(view, 1280);
+  await expectDialogPlace(view);
+  await press(view, "Escape");
+  await scrollAndClick(view, pinButton(two));
+  await expectDialogPlace(view);
+}
+
 const COMBOBOX = "input[role=combobox]";
 const SELECTED = "[role=option][aria-selected=true] > :first-child";
 // The first buttons of their kind in the gallery. They open the dialog, the minibuffer and the menu.
@@ -1030,6 +1266,7 @@ async function showPrimitives(view: Bun.WebView): Promise<void> {
 
   await useButtons(view);
   await useChipsAndToast(view);
+  await useField(view);
   await useMinibuffer(view);
   await useMenu(view);
   await useDialog(view);
@@ -1074,6 +1311,27 @@ async function useChipsAndToast(view: Bun.WebView): Promise<void> {
   }
   await expectTexts(view, "p.toast[role=status]", ["re-ran 1 cell · 0.6s"]);
   await expectStyle(view, ".toast", { color: "var(--fg)", "font-size": "var(--size-small)", position: "static" });
+}
+
+async function useField(view: Bun.WebView): Promise<void> {
+  await expectStyle(view, ".button[aria-pressed=true]", { "background-color": "var(--bg-accent)", color: "var(--fg)", border: "1px solid var(--fg)" });
+  await expectStyle(view, ".button[aria-pressed=false]", { "background-color": "transparent", border: "1px solid var(--border)" });
+  const input = ".field > input";
+  await expectValue(view, `document.querySelector("${input}").labels[0].textContent`, "Path in project");
+  await expectStyle(view, ".field", { color: "var(--fg-dim)", "font-size": "var(--size-small)" });
+  await expectStyle(view, input, {
+    color: "var(--fg)", "background-color": "var(--bg)", border: "1px solid var(--border)", "border-radius": "var(--radius-control)",
+    "font-family": "var(--font-code)", "font-size": "var(--size-code)",
+  });
+  await view.evaluate(`document.querySelector("${input}").focus()`);
+  await expectStyle(view, `${input}:focus-visible`, { outline: "1.5px solid var(--accent)" });
+  await fill(view, input, "figures/petal.png");
+  const enter = (init = ""): string =>
+    `document.querySelector("${input}").dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true, ${init} }))`;
+  await expectValue(view, enter("isComposing: true"), true);
+  await expectTexts(view, ".toast", ["re-ran 1 cell · 0.6s"]);
+  await expectValue(view, enter(), false); // or it would click the button that gets focus
+  await expectTexts(view, ".toast", ["entered · figures/petal.png"]);
 }
 
 async function useMinibuffer(view: Bun.WebView): Promise<void> {
@@ -1211,6 +1469,15 @@ async function useMenu(view: Bun.WebView): Promise<void> {
   await expectTexts(view, ".menu", []);
   await expectTexts(view, ".button:focus", ["petal_length ▾"]);
   await view.click(COLUMN);
+  // Or this Escape would also close what the menu is in.
+  await expectValue(view, `(() => {
+    let reached = false;
+    document.body.addEventListener("keydown", () => (reached = true), { once: true });
+    const escape = new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true });
+    return [document.querySelector(".menu-item").dispatchEvent(escape), reached];
+  })()`, [false, false]);
+  await expectTexts(view, ".menu", []);
+  await view.click(COLUMN);
   await view.click(".menu-item:nth-child(2)");
   await expectTexts(view, ".toast", ["selected · Plot against column…"]);
   await view.click(COLUMN);
@@ -1234,9 +1501,10 @@ async function useDialog(view: Bun.WebView): Promise<void> {
   ]);
   await expectStyle(view, ".dialog", {
     "background-color": "var(--bg)", border: "1px solid var(--fg)", "border-radius": "var(--radius-float)", "box-shadow": "var(--shadow-float)",
+    width: "var(--dialog-width)",
   });
   await expectStyle(view, ".dialog-command", { "font-family": "var(--font-code)", "background-color": "var(--bg-dim)" });
-  // It scrolls sideways, so a dialog taller than the window could squeeze it to nothing.
+  // A dialog taller than the window must not squeeze it.
   await expectStyle(view, ".dialog-command", { "flex-shrink": "0" });
   await expectValue(view, `getComputedStyle(${dialog}, "::backdrop").backgroundColor`, "rgba(0, 0, 0, 0)");
 
@@ -1268,6 +1536,8 @@ export const SCENES: readonly Scene[] = [
   { name: "outputs-table", steps: showTables },
   { name: "outputs-error", steps: showErrors },
   { name: "install-offer", steps: showInstalls },
+  { name: "pins", steps: showPins },
+  { name: "pin-states", steps: showPinStates },
   { name: "open-failed", steps: openFailed },
   { name: "primitives", steps: showPrimitives },
 ];

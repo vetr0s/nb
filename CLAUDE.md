@@ -99,9 +99,8 @@ library, router, icon pack, utility belt, date library or ORM.
 - `docs/LOOP.md` explains how the loop picks, reviews and merges items. Working by hand, follow the same
   order and tick the item in the same change.
 - Read the `## Inbox` notes tagged with the item's slug first. They are part of it.
-- Found a bug or follow-up outside the current task? Don't widen the current change.
-- In the loop, leave BACKLOG.md and IDEAS.md alone and report follow-ups in the final message. By hand,
-  add them to the Inbox and delete the notes you handled.
+- Don't widen a change with bugs or follow-ups from outside its task. In the loop, leave BACKLOG.md and IDEAS.md
+  alone and report them in the final message. By hand, add them to the Inbox and delete the notes you handled.
 - A task is done only when its acceptance criterion is met and verified.
 
 ## Decisions log
@@ -157,9 +156,11 @@ adding one. Entries are from 2026-12-06 unless dated.
 - `nb export` shows what a joining tab does (2026-12-08). Raw HTML is left out of md, as renderers strip it.
 - `nb ls` lists each project a notebook was opened in (2026-12-08), until `nb gc` finds its folder gone. `nb gc` cleans
   up only the project it is run in (2026-12-11), as deleting outputs elsewhere would surprise.
-- **Fonts** (2026-12-08)**:** only the upright `wght` faces, as no wireframe uses italics.
+- **Fonts** (2026-12-11)**:** only the `wght` faces, and italics only of Inter, as prose has emphasis and code doesn't.
 - **Editing** (2026-12-10)**:** an editor shows the server's text only while none of its own edits are on their way, as a
   late echo would undo typing. Tab moves between cells, so nobody gets stuck. Completion is out, as no wireframe has it.
+- **Prose** (2026-12-11)**:** raw HTML shows as text, and only web and mail links work: a script in the app's page could
+  run code. The source is edited in the prose font, until focus leaves, so a click moves little of the text.
 - **Mode line** (2026-12-10)**:** `env` comes from `.venv/pyvenv.cfg`. Unlike in `v2Notebook`, `idle` has no time and
   `following editor` no program, as no message has them. `terms` waits for its own item.
 - **Outputs** (2026-12-11)**:** a table is drawn from the CSV, as HTML may only run in the sandboxed iframe. Images are

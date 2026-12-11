@@ -11,8 +11,8 @@ import { findServer, isAlive, stateDir, type ServerInfo } from "@nb/server/state
 
 /** The new server first waits up to 6 s for a recorded one to answer, and then up to 5 s for a locked index.db. */
 const START_TIMEOUT_MS = 15_000;
-/** How long another server that took the port first has to write server.json. */
-const LOST_RACE_MS = 1000;
+/** How long another server that took the port first has to write server.json. Several looks of START_ANSWER_MS must fit. */
+const LOST_RACE_MS = 3000;
 /** Short, as a wait for the old server's answer would miss the new one's server.json. */
 const START_ANSWER_MS = 500;
 /** Kernels get 2 s to exit, after their notebooks are saved. */

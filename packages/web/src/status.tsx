@@ -10,11 +10,10 @@ import type { Signal } from "@preact/signals";
 import type { CellId, ClientOp } from "@nb/protocol";
 import { actingOn, commands, keysOf, matching, type Command } from "./commands.ts";
 import type { Store } from "./store.ts";
+import { themeCommand, type Theme } from "./theme.ts";
 import { Minibuffer } from "./ui/minibuffer.tsx";
 import { ModeLine } from "./ui/mode-line.tsx";
 import { Toast } from "./ui/toast.tsx";
-
-export type Theme = "operandi" | "vivendi";
 
 interface StatusProps {
   readonly store: Store;
@@ -35,7 +34,8 @@ export function Status({ store, send, project, theme }: StatusProps) {
     if (op.type === "run") leaveOutputs(op.cellIds);
     send(op);
   };
-  const commandsOf = (id: CellId | null): Command[] => commands(store, sendOp, id, pinOf(id));
+  // The theme is the page's, so it switches without a notebook too.
+  const commandsOf = (id: CellId | null): Command[] => [...commands(store, sendOp, id, pinOf(id)), themeCommand(theme, localStorage)];
 
   const close = (): void => {
     setOpen(false);

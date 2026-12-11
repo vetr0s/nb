@@ -6,7 +6,7 @@
 import { Database } from "bun:sqlite";
 import { join } from "node:path";
 import type { ClientOp, InstallBroadcast } from "@nb/protocol";
-import type { Theme } from "../src/status.tsx";
+import type { Theme } from "../src/theme.ts";
 
 export interface Scene {
   readonly name: string;
@@ -132,6 +132,8 @@ async function connected(view: Bun.WebView): Promise<void> {
 }
 
 const THEME_SEGMENTS: Readonly<Record<Theme, string>> = { operandi: "☀ operandi", vivendi: "☾ vivendi" };
+/** The minibuffer's command that leaves each theme. */
+const SWITCH_FROM: Readonly<Record<Theme, string>> = { operandi: "Theme: switch to Modus Vivendi", vivendi: "Theme: switch to Modus Operandi" };
 
 async function shownTheme(view: Bun.WebView): Promise<Theme> {
   return view.evaluate<Theme>("document.documentElement.dataset.theme");
@@ -2091,15 +2093,16 @@ async function showMinibuffer(view: Bun.WebView): Promise<void> {
   await expectStyle(view, ".echo-hints", { color: "var(--fg-dim)", "font-size": "var(--size-small)" });
   await expectModeLineAtBottom(view);
 
+  const toggle = SWITCH_FROM[await shownTheme(view)];
   await view.click(cellOf("c2"));
   await pressChord(view, "k");
   await expectMinibuffer(view);
   await expectTexts(view, ".minibuffer-completions > .minibuffer-acting-on:first-child", ["ACTING ON · cell 2"]);
   const labels = [
-    "Run cell", "Insert code cell below", "Delete cell", "Move cell up", "Move cell down", "Pin output to file…", "Interrupt kernel", "Restart kernel",
+    "Run cell", "Insert code cell below", "Delete cell", "Move cell up", "Move cell down", "Pin output to file…", "Interrupt kernel", "Restart kernel", toggle,
   ];
   await expectTexts(view, OPTION_LABELS, labels);
-  await expectTexts(view, ".minibuffer [role=option] > :last-child", ["⇧↵", ...labels.slice(1, 5), "⌘⇧P", "Interrupt kernel", "loses variables"]);
+  await expectTexts(view, ".minibuffer [role=option] > :last-child", ["⇧↵", ...labels.slice(1, 5), "⌘⇧P", "Interrupt kernel", "loses variables", "⌘⇧T"]);
   const small = { "font-size": "var(--size-small)" };
   await expectStyle(view, ".minibuffer-option-keys", { "font-family": "var(--font-code)", color: "var(--fg)", ...small }); // selected
   await expectStyle(view, "[aria-selected=false] > .minibuffer-option-keys", { color: "var(--fg-dim)", ...small });
@@ -2137,7 +2140,7 @@ async function showMinibuffer(view: Bun.WebView): Promise<void> {
   await pressChord(view, "k");
   await expectMinibuffer(view);
   await expectTexts(view, ".minibuffer-acting-on", []);
-  await expectTexts(view, OPTION_LABELS, NO_CELL);
+  await expectTexts(view, OPTION_LABELS, [...NO_CELL, toggle]);
   await press(view, "Escape");
   await pressChord(view, "p", true);
   await Bun.sleep(200);
@@ -2159,7 +2162,7 @@ async function showMinibuffer(view: Bun.WebView): Promise<void> {
   const completions = `document.querySelector(".minibuffer-completions")`;
   await expectValue(view, `${completions}.scrollHeight > ${completions}.clientHeight`, true);
   await press(view, "ArrowUp");
-  await expectTexts(view, SELECTED, ["Restart kernel"]);
+  await expectTexts(view, SELECTED, [toggle]);
   await expectValue(view, `(() => {
     const option = ${box("[role=option][aria-selected=true]")};
     const list = ${box(".minibuffer-completions")};
@@ -2298,6 +2301,62 @@ async function useCommands(view: Bun.WebView): Promise<void> {
   await expectValue(view, KERNEL_STATE, "idle");
 }
 
+const DARK = `matchMedia("(prefers-color-scheme: dark)").matches`;
+const BACKGROUNDS: Readonly<Record<Theme, string>> = { operandi: "#ffffff", vivendi: "#000000" };
+
+/** Throws unless the page shows `theme`, in its colors and in the mode line. */
+async function expectTheme(view: Bun.WebView, theme: Theme): Promise<void> {
+  await expectValue(view, "document.documentElement.dataset.theme", theme);
+  await expectStyle(view, "body", { "background-color": BACKGROUNDS[theme] });
+  await expectValue(view, `document.querySelector(".mode-line").lastElementChild.textContent.trim()`, THEME_SEGMENTS[theme]);
+}
+
+/** Makes the system prefer `theme`, and gives the page time to hear of it. */
+async function preferTheme(view: Bun.WebView, theme: Theme): Promise<void> {
+  await emulate(view, theme);
+  await expectValue(view, DARK, theme === "vivendi");
+  await Bun.sleep(200);
+}
+
+/** Opens the minibuffer on cell 2 and leaves only the theme command listed. */
+async function findThemeCommand(view: Bun.WebView, from: Theme): Promise<void> {
+  await view.click(cellOf("c2"));
+  await pressChord(view, "k");
+  await view.type("theme");
+  await expectTexts(view, ".minibuffer [role=option]", [`${SWITCH_FROM[from]}⌘⇧T`]);
+}
+
+/** Switches the theme by ⌘⇧T in a cell, then back from the minibuffer. A reload and the system keep each choice. Leaves the command listed. */
+async function toggleTheme(view: Bun.WebView): Promise<void> {
+  await connected(view);
+  const system: Theme = (await view.evaluate<boolean>(DARK)) ? "vivendi" : "operandi";
+  const other: Theme = system === "vivendi" ? "operandi" : "vivendi";
+  await expectTheme(view, system);
+
+  await view.click(cellOf("c2"));
+  await pressChord(view, "t", true);
+  await expectTheme(view, other);
+  await expectFocus(view, editorOf("c2"));
+  await view.navigate(view.url);
+  await connected(view);
+  await expectTheme(view, other);
+  await preferTheme(view, other);
+  await preferTheme(view, system);
+  await expectTheme(view, other);
+
+  await findThemeCommand(view, other);
+  await press(view, "Enter");
+  await expectTheme(view, system);
+  await expectFocus(view, editorOf("c2"));
+  await view.navigate(view.url);
+  await connected(view);
+  await preferTheme(view, other);
+  await expectTheme(view, system);
+  await preferTheme(view, system);
+
+  await findThemeCommand(view, system);
+}
+
 export const SCENES: readonly Scene[] = [
   { name: "document-column", steps: showColumn },
   { name: "long-notebook", steps: showLongNotebook },
@@ -2312,6 +2371,7 @@ export const SCENES: readonly Scene[] = [
   { name: "mode-line-narrow", steps: showNarrowModeLine },
   { name: "minibuffer", steps: showMinibuffer },
   { name: "commands", steps: useCommands },
+  { name: "theme-toggle", steps: toggleTheme },
   { name: "unrecorded", steps: showUnrecorded },
   { name: "scratch", steps: showScratch },
   { name: "outputs-text", steps: showText },

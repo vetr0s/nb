@@ -177,10 +177,12 @@ adding one. Entries are from 2026-12-06 unless dated.
 - **Scratch** (2026-12-11)**:** entries live in the session's memory, as the variables they made do. A promoted cell hasn't
   run, as only changed cells run by themselves. "One key" is Enter on `promote ↑`. The minibuffer promotes only the
   latest entry, so its labels hold no code.
-- **Minibuffer** (2026-12-11)**:** it lists the ops a client sends, plus pin and promote. Copy, save and install stay on
+- **Minibuffer** (2026-12-11)**:** it lists the ops a client sends, plus pin, promote and theme. Copy, save and install stay on
   their buttons, which Tab reaches. A command runs once the minibuffer has closed, so the focus it sets stays. Delete and
   Restart ask nothing, as only a typed choice reaches them. Unlike in v2Minibuffer, the acted-on cell has no outline, as
   focus is in the combobox and opening draws no cell.
+- **Theme** (2026-12-11)**:** a ⌘⇧T choice goes in `localStorage`, as it is per browser, and beats the system's for good. It
+  is listed without a notebook, as it is the page's. Other open tabs get it on their next load: the item asked for no more.
 - **Loop:** it runs on the owner's Mac and merges its own PRs, gated by fresh reviewers and CI. The script owns git
   and GitHub and agents only edit files, so nothing written on a public repo can steer or approve a change.
 

@@ -93,8 +93,9 @@ Syntax highlighting should follow Modus's own mapping for Python.
   Status chips sit above it on the right. A fresh cell shows nothing.
 - Prose cell: renders in place and becomes editable on click.
 - Output: below the code, no box (figures get a 1px `--border` frame). The
-  toolbar row below it is always visible, in quiet buttons: copy · format(s) ·
-  pin… on the right, and history (‹ v4/6 › compare) plus the pin chip on the left.
+  toolbar row below a figure or a table is always visible, in quiet buttons: copy ·
+  format(s) · pin… on the right, and history (‹ v4/6 › compare) plus the pin chip on
+  the left. Text has none.
 - Inline variable hint: `--fg-dim` text after the first assignment line,
   for example `df · DataFrame 150×5`.
 - Scratch section: after the last cell, behind a dashed divider, collapsed by

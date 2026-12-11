@@ -1,9 +1,9 @@
-// `connect` and `send` against a stand-in for the nb server: the socket the page opens, what it sends, and what
-// it says when the socket closes.
+// `connect`, `send` and `readData` against a stand-in for the nb server: the socket the page opens, what it sends,
+// what it says when the socket closes, and the output data it fetches.
 import { afterEach, expect, test } from "bun:test";
 import type { Server, ServerWebSocket } from "bun";
 import { PROTOCOL_VERSION, type ClientOp, type ServerBroadcast } from "@nb/protocol";
-import { connect, send as sendOp } from "../src/connection.ts";
+import { connect, readData, send as sendOp } from "../src/connection.ts";
 import { createStore, type Store } from "../src/store.ts";
 
 const NO_SERVER = "Could not connect to the nb server. Start it if it isn't running, then open the link it prints, which carries the token this page needs.";
@@ -112,4 +112,33 @@ test("openFailed's message stays after the server closes the socket", async () =
   const store = createStore();
   await closed(store, page);
   expect(store.closed.value).toBe(message);
+});
+
+test("readData gives an output's data its type, and says why it can't", async () => {
+  const requests: string[] = [];
+  const known = "a".repeat(64);
+  const server = Bun.serve({
+    hostname: "127.0.0.1",
+    port: 0,
+    fetch(req) {
+      const { pathname, search } = new URL(req.url);
+      requests.push(pathname + search);
+      if (!pathname.endsWith(known)) return new Response("no such blob", { status: 404 });
+      return new Response("<svg/>", { headers: { "content-type": "application/octet-stream" } });
+    },
+  });
+  servers.push(server);
+  const page = new URL(`http://127.0.0.1:${server.port}/?token=t&project=/my%20p&path=a.nb.py`);
+
+  const inline = await readData(page, { mime: "image/svg+xml", text: "<svg>é</svg>" });
+  expect([inline.type, await inline.text()]).toEqual(["image/svg+xml", "<svg>é</svg>"]);
+  expect(requests).toEqual([]);
+  const fetched = await readData(page, { mime: "image/svg+xml", blob: known });
+  expect([fetched.type, await fetched.text()]).toEqual(["image/svg+xml", "<svg/>"]);
+  expect(requests).toEqual([`/api/blobs/${known}?project=%2Fmy+p`]);
+
+  const gone = { mime: "image/png", blob: "b".repeat(64) } as const;
+  await expect(readData(page, gone)).rejects.toThrow("An output could not be read (no such blob). Run the cell again.");
+  await server.stop(true);
+  await expect(readData(page, gone)).rejects.toThrow(/^An output could not be read \(.+\)\. Run the cell again\.$/);
 });

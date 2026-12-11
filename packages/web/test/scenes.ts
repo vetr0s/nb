@@ -4,7 +4,7 @@
 // `primitives` goes on to open test/gallery.html, which needs no server.
 import { Database } from "bun:sqlite";
 import { join } from "node:path";
-import type { ClientOp } from "@nb/protocol";
+import type { ClientOp, InstallBroadcast } from "@nb/protocol";
 import type { Theme } from "../src/status.tsx";
 
 export interface Scene {
@@ -343,9 +343,9 @@ async function expectNoSidewaysScroll(view: Bun.WebView, selector: string): Prom
   await expectValue(view, `${element}.scrollWidth - ${element}.clientWidth`, 0);
 }
 
-async function resize(view: Bun.WebView, width: number): Promise<void> {
-  await view.cdp("Emulation.setDeviceMetricsOverride", { width, height: 800, deviceScaleFactor: 1, mobile: false });
-  await expectValue(view, "innerWidth", width);
+async function resize(view: Bun.WebView, width: number, height = 800): Promise<void> {
+  await view.cdp("Emulation.setDeviceMetricsOverride", { width, height, deviceScaleFactor: 1, mobile: false });
+  await expectValue(view, "[innerWidth, innerHeight]", [width, height]);
 }
 
 const IRIS = [
@@ -651,6 +651,343 @@ async function expectCellInView(view: Bun.WebView, index: number): Promise<void>
   })()`, [index, true]);
 }
 
+/** Writes a notebook of these code cells into the page's project, opens it and runs them all. */
+async function runCells(view: Bun.WebView, path: string, ...sources: readonly string[]): Promise<void> {
+  await openNotebook(view, path, sources.map((source) => `# %%\n${source}\n`).join("\n"));
+  await sendOps(view, { type: "run", cellIds: sources.map((_, i) => `c${i + 1}`) });
+  await expectModeLine(view, "nb", `iris/${path}`, `● ${sources.length} fresh`, "uv · py3.12", "idle");
+}
+
+/** A selector for the nth cell or cell's outputs on the page. */
+function nth(n: number): string {
+  return `.document > :nth-child(${n})`;
+}
+
+/** Throws unless `below` starts `px` below `above`. */
+async function expectGap(view: Bun.WebView, above: string, below: string, px: number): Promise<void> {
+  await expectValue(view, `Math.abs(${box(below)}.top - ${box(above)}.bottom - ${px}) <= 0.5`, true);
+}
+
+/** Throws unless each toolbar on the page has exactly these buttons. */
+async function expectToolbars(view: Bun.WebView, ...toolbars: readonly (readonly string[])[]): Promise<void> {
+  await expectValue(view, `[...document.querySelectorAll(".output-toolbar")].map((toolbar) =>
+    [...toolbar.querySelectorAll(".button.button-quiet")].map((button) => button.textContent))`, toolbars);
+}
+
+/** Scrolls to an element and clicks it. */
+async function scrollAndClick(view: Bun.WebView, selector: string): Promise<void> {
+  await view.evaluate(`document.querySelector(${JSON.stringify(selector)}).scrollIntoView({ block: "center" })`);
+  await view.click(selector);
+}
+
+const SCROLL_TO_START = `document.querySelector(".document").scrollTop = 0`;
+
+// Keeps what the page copies and saves in `window.kept`, so a shot never touches the owner's clipboard or folders.
+const KEEP_FILES = `window.kept = [];
+async function keep(name, blob) {
+  window.kept.push([name, blob.type, await blob.text()]);
+}
+navigator.clipboard.write = async ([item]) => keep("clipboard", await item.getType(item.types[0]));
+HTMLAnchorElement.prototype.click = function () {
+  fetch(this.href).then((res) => res.blob()).then((blob) => keep(this.download, blob));
+};`;
+
+/** Throws unless the page has kept exactly these files: the name, the type and how the text starts. */
+async function expectKept(view: Bun.WebView, ...files: readonly (readonly [string, string, string])[]): Promise<void> {
+  const starts = JSON.stringify(files.map(([, , start]) => start.length));
+  await expectValue(view, `window.kept.map(([name, type, text], i) => [name, type, text.slice(0, ${starts}[i])])`, files);
+}
+
+/** Runs cells that print and that end in a value, and leaves the first ones in view. */
+async function showText(view: Bun.WebView): Promise<void> {
+  await runCells(
+    view,
+    "text.nb.py",
+    `import sys\nfor done in (0, 50, 100):\n    print(f"\\r{done}%", end="", file=sys.stderr)\nprint("\\n\\033[31mred\\033[0m")`,
+    `print("\\r \\r", end="")`,
+    `print("loaded 150 rows")\n"a value"`,
+    `for n in range(1, 3001):\n    print("line", n)`,
+    `class Letters:\n    def __repr__(self):\n        return "w" * 300_000\n\nLetters()`,
+  );
+  // Long texts as their start and length, as an error names them.
+  const texts = `[...document.querySelectorAll(".outputs > .output > pre.output-text")].map(({ textContent: text }) =>
+    text.length < 50 ? text : [text.slice(0, 10), text.length])`;
+  const lines = Array.from({ length: 1000 }, (_, i) => `line ${i + 2001}`).join("\n");
+  for (const reload of [false, true]) {
+    if (reload) {
+      await view.navigate(view.url);
+      await connected(view);
+    }
+    await expectValue(view, texts, ["100%\nred", "loaded 150 rows", "'a value'", ["line 2001\n", lines.length], ["wwwwwwwwww", 300_000]]);
+    await expectTexts(view, ".output-more", ["… 2,000 earlier lines · nb export shows them all"]);
+    // The second cell's output shows nothing.
+    await expectValue(view, `[...document.querySelector(".document").children].map((element) => element.classList[0])`, [
+      "cell", "outputs", "cell", "cell", "outputs", "cell", "outputs", "cell", "outputs",
+    ]);
+  }
+  await expectToolbars(view);
+  await expectGap(view, nth(1), `${nth(2)} .output-text`, 12);
+  await expectGap(view, `${nth(2)} .output-text`, nth(3), 28);
+  await expectGap(view, nth(3), nth(4), 28);
+  await expectGap(view, nth(4), `${nth(5)} .output:nth-child(1) > .output-text`, 12);
+  await expectGap(view, `${nth(5)} .output:nth-child(1) > .output-text`, `${nth(5)} .output:nth-child(2) > .output-text`, 12);
+  await expectGap(view, `${nth(5)} .output:nth-child(2) > .output-text`, nth(6), 28);
+  const type = { "font-family": "var(--font-code)", "font-size": "var(--size-code)" };
+  await expectStyle(view, ".output-text", { ...type, color: "var(--fg)", "white-space": "pre-wrap" });
+  await expectStyle(view, ".output-more", { color: "var(--fg-dim)" });
+  await resize(view, 420);
+  await expectNoSidewaysScroll(view, ".document");
+  await resize(view, 1280);
+}
+
+/** An SVG of a line across the whole picture, with a note in it that doesn't show. */
+function svgOf(width: number, height: number, note: string): string {
+  const line = `<path d="M0 ${height} L${width} 0" stroke="#0031a9" stroke-width="2"/>`;
+  return `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}"><!--${note}-->${line}</svg>`;
+}
+
+// A value that shows as a PNG, as an SVG or as both.
+const PICTURES = `import struct
+import zlib
+
+
+class Picture:
+    def __init__(self, width, height, png=True, svg=None):
+        self.width, self.height, self.png, self.svg = width, height, png, svg
+
+    def __repr__(self):
+        return f"<Picture {self.width}x{self.height}>"
+
+    def _repr_svg_(self):
+        return self.svg
+
+    def _repr_png_(self):
+        if not self.png:
+            return None
+        rows = b""
+        for y in range(self.height):
+            at = y * self.width // self.height
+            rows += b"\\0" + b"\\xff" * (3 * at) + b"\\x00\\x31\\xa9" + b"\\xff" * (3 * (self.width - at - 1))
+        header = struct.pack(">2I5B", self.width, self.height, 8, 2, 0, 0, 0)
+        chunks = ((b"IHDR", header), (b"IDAT", zlib.compress(rows)), (b"IEND", b""))
+        parts = (struct.pack(">I", len(data)) + kind + data + struct.pack(">I", zlib.crc32(kind + data)) for kind, data in chunks)
+        return b"\\x89PNG\\r\\n\\x1a\\n" + b"".join(parts)
+`;
+
+const PNG_START = "�PNG"; // the first byte of a PNG isn't text
+
+/** Shows images, uses their toolbars, and leaves the first ones in view. */
+async function showImages(view: Bun.WebView): Promise<void> {
+  await view.cdp("Page.addScriptToEvaluateOnNewDocument", { source: KEEP_FILES });
+  const small = svgOf(300, 100, "");
+  await Bun.write(join(projectOf(view), "pictures.py"), PICTURES);
+  await Bun.write(join(projectOf(view), "small.svg"), small);
+  await Bun.write(join(projectOf(view), "large.svg"), svgOf(480, 120, "x".repeat(300_000)));
+  await runCells(
+    view,
+    "images.nb.py",
+    "from pictures import Picture\n\nPicture(480, 320)",
+    `Picture(480, 120, svg=open("large.svg").read())`,
+    "Picture(2000, 100)",
+    `Picture(300, 100, png=False, svg=open("small.svg").read())`,
+  );
+  const images = (property: string): string => `[...document.querySelectorAll("img.output-image")].map((image) => ${property})`;
+  await expectValue(view, images("image.naturalWidth"), [480, 480, 2000, 300]);
+  const [png, svg] = ["data:image/png;base64", "data:image/svg+xml;base64"];
+  await expectValue(view, images(`image.src.split(",")[0]`), [png, svg, png, svg]);
+  await expectValue(view, images("image.alt"), ["<Picture 480x320>", "<Picture 480x120>", "<Picture 2000x100>", "<Picture 300x100>"]);
+  await expectValue(view, images("Math.round(image.getBoundingClientRect().width)"), [482, 482, 760, 302]); // with its frame
+  await expectStyle(view, ".output-image", { border: "1px solid var(--border)" });
+
+  await expectToolbars(view, ["copy", "png"], ["copy", "png", "svg"], ["copy", "png"], ["copy", "svg"]);
+  await expectStyle(view, ".output-toolbar .button", { color: "var(--fg-dim)", "font-size": "var(--size-small)", opacity: "1" });
+  await expectValue(view, `${box(".output-toolbar .button:last-child")}.right === ${box(".cell")}.right`, true);
+  await expectValue(view, `${box(".output-toolbar .button")}.top >= ${box(".output-image")}.bottom`, true);
+
+  const button = (cell: number, label: number): string => `${nth(cell * 2)} .output-toolbar .button:nth-child(${label})`;
+  await scrollAndClick(view, button(2, 1));
+  await expectTexts(view, button(2, 1), ["copied"]);
+  await Bun.sleep(1_500);
+  await expectTexts(view, button(2, 1), ["copied"]);
+  await expectTexts(view, button(2, 1), ["copy"]);
+  await scrollAndClick(view, button(2, 2));
+  await scrollAndClick(view, button(2, 3));
+  const kept = [["clipboard", "image/png", PNG_START], ["figure.png", "image/png", PNG_START], ["figure.svg", "image/svg+xml", "<svg "]] as const;
+  await expectKept(view, ...kept);
+  await expectTexts(view, button(2, 2), ["png"]);
+  await scrollAndClick(view, button(4, 1));
+  await expectKept(view, ...kept, ["clipboard", "text/plain", small]);
+  await expectTexts(view, button(4, 1), ["copied"]);
+  await expectTexts(view, button(4, 1), ["copy"]);
+  await view.evaluate(SCROLL_TO_START);
+}
+
+// A class that passes for that of pandas, which python3 may lack.
+const FRAMES = `class DataFrame:
+    __module__ = "pandas"
+
+    def __init__(self, csv):
+        self.csv = csv
+
+    def __repr__(self):
+        return "a frame as text"
+
+    def _repr_html_(self):
+        return '<p id="injected">a frame as HTML</p>'
+
+    def to_csv(self):
+        return self.csv
+
+
+class Report:
+    def __repr__(self):
+        return "a report as text"
+
+    def _repr_html_(self):
+        return '<p id="injected">a report as HTML</p>'
+
+
+def read_csv(path):
+    with open(path) as file:
+        return DataFrame(file.read())
+`;
+
+/** Shows tables, uses the first one's toolbar, and leaves that one in view. */
+async function showTables(view: Bun.WebView): Promise<void> {
+  await view.cdp("Page.addScriptToEvaluateOnNewDocument", { source: KEEP_FILES });
+  const data = join(projectOf(view), "data");
+  const [names, , ...rows] = (await Bun.file(join(data, "iris.csv")).text()).trim().split("\n") as [string, ...string[]];
+  const indexed = ["5.005999999999999,3.5,1.4,0.2,<b>setosa</b>", ...rows].map((row, i) => `${i},${row}\n`);
+  const iris = `,${names}\n${indexed.join("")}`;
+  const letters = Array.from({ length: 12 }, (_, i) => `column_${i}`).join(",");
+  await Bun.write(join(projectOf(view), "frames.py"), FRAMES);
+  await Bun.write(join(data, "numbered.csv"), iris);
+  await Bun.write(join(data, "means.csv"), "species,petal_length\nsetosa,1.462\nversicolor,4.26\nvirginica,5.552\n");
+  await Bun.write(join(data, "large.csv"), `,word\n${Array.from({ length: 300 }, (_, i) => `${i},${"w".repeat(1000)}\n`).join("")}`);
+  await Bun.write(join(data, "wide.csv"), `,${letters}\n0,${letters}\n`);
+  await runCells(
+    view,
+    "tables.nb.py",
+    `from frames import Report, read_csv\n\nread_csv("data/numbered.csv")`,
+    `read_csv("data/means.csv")`,
+    `read_csv("data/large.csv")`,
+    "Report()",
+    `read_csv("data/wide.csv")`,
+    "from frames import DataFrame\n\nDataFrame('\"\"\\n')",
+  );
+  const table = (cell: number): string => `${nth(cell * 2)} table`;
+  const shownRows = (cell: number): string =>
+    `[...document.querySelectorAll("${table(cell)} > tbody > tr")].map((row) => [...row.children].map((value) => value.textContent))`;
+  await expectTexts(view, `${table(1)} > thead th`, ["sepal_length", "sepal_width", "petal_length", "petal_width", "species"]);
+  await expectValue(view, `${shownRows(1)}.length`, 11);
+  await expectValue(view, `${shownRows(1)}[0]`, ["5.006", "3.5", "1.4", "0.2", "<b>setosa</b>"]);
+  await expectTexts(view, `${table(1)} > tbody > tr:last-child > .output-more`, ["… 140 more rows"]);
+  await expectTexts(view, "table b", []);
+  await expectTexts(view, `${table(2)} > thead th`, ["species", "petal_length"]);
+  await expectValue(view, shownRows(2), [["setosa", "1.462"], ["versicolor", "4.26"], ["virginica", "5.552"]]);
+  await expectTexts(view, `${table(3)} > tbody > tr:last-child`, ["… more rows"]);
+  await expectTexts(view, `${table(3)} > tbody > tr:first-child > td`, [`${"w".repeat(49)}…`]);
+  await expectTexts(view, "#injected", []);
+  await expectTexts(view, ".output-text", ["a report as text", "a frame as text"]);
+
+  const labels = ["copy csv", "copy md", "save"];
+  await expectToolbars(view, labels, labels, labels, labels);
+  const button = (label: number): string => `.output-toolbar .button:nth-child(${label})`;
+  await view.click(button(1));
+  await expectTexts(view, `${nth(2)} ${button(1)}`, ["copied"]);
+  await view.click(button(2));
+  await view.click(button(3));
+  const md = `| ${names.replaceAll(",", " | ")} |\n| --- | --- | --- | --- | --- |\n| 5.005999999999999 | 3.5 | 1.4 | 0.2 | <b>setosa</b> |\n`;
+  await expectKept(view, ["clipboard", "text/plain", iris], ["clipboard", "text/plain", md], ["table.csv", "text/csv", iris]);
+  await expectValue(view, "[0, 2].map((i) => window.kept[i][2].length)", [iris.length, iris.length]);
+  await expectValue(view, `window.kept[1][2].split("\\n").length`, 152);
+  await expectToolbars(view, labels, labels, labels, labels); // once they stopped saying `copied`
+
+  const type = { "font-family": "var(--font-code)", "font-size": "var(--size-code)", "text-align": "left" };
+  await expectStyle(view, "th", { ...type, "font-weight": "500", "border-bottom": "1px solid var(--border)" });
+  await expectStyle(view, "td", type);
+  await expectStyle(view, "td.output-more", { color: "var(--fg-dim)" });
+  await resize(view, 420);
+  await expectNoSidewaysScroll(view, ".document");
+  const wide = `document.querySelector("${nth(10)} .output-table")`;
+  await expectValue(view, `${wide}.scrollWidth > ${wide}.clientWidth`, true);
+  await resize(view, 1280);
+  await view.evaluate(SCROLL_TO_START);
+}
+
+// Answers each request for a blob as the server does when it is gone. A real refusal would be a console error.
+const NO_BLOBS = `{
+  const { fetch } = window;
+  window.fetch = (input, ...init) =>
+    new URL(input, location.href).pathname.startsWith("/api/blobs/")
+      ? Promise.resolve(new Response("no such blob", { status: 404 }))
+      : fetch(input, ...init);
+}`;
+
+/** Leaves an error, one with a hint, an output that can't be read, and one with a button whose file can't be. */
+async function showErrors(view: Bun.WebView): Promise<void> {
+  await view.cdp("Page.addScriptToEvaluateOnNewDocument", { source: NO_BLOBS });
+  await resize(view, 1280, 1000); // all four fit
+  await Bun.write(join(projectOf(view), "pictures.py"), PICTURES);
+  await Bun.write(join(projectOf(view), "notes/helper.py"), "");
+  await runCells(
+    view,
+    "notes/demo.nb.py",
+    "def ratio(a, b):\n    return a / b\n\nratio(1, 0)",
+    "import helper",
+    "from pictures import Picture\n\nPicture(480, 320)",
+    `Picture(300, 100, svg='${svgOf(300, 100, "")}')`,
+  );
+  const traceback = `document.querySelector("pre.output-error").textContent`;
+  await expectValue(view, `${traceback}.includes("in ratio") && ${traceback}.endsWith("ZeroDivisionError: division by zero")`, true);
+  await expectStyle(view, "pre.output-error", { color: "var(--err)", "font-family": "var(--font-code)", "font-size": "var(--size-code)" });
+  await expectTexts(view, `${nth(4)} .output > pre + .output-advice`, [
+    "Cells import from the project folder, so they don't find notes/helper.py. Move it to the project folder or add its folder to sys.path, then run the cell again.",
+  ]);
+  const unread = "An output could not be read (no such blob). Run the cell again.";
+  await expectTexts(view, `${nth(6)} .output-error`, [unread]);
+  await expectStyle(view, `${nth(6)} .output-error`, { color: "var(--err)" });
+  await expectToolbars(view, ["copy", "png", "svg"]);
+  await view.click(`${nth(8)} .button:nth-of-type(2)`);
+  await expectTexts(view, `${nth(8)} .output-error`, [unread]);
+  await expectValue(view, `${box(`${nth(8)} .output-error`)}.top >= ${box(`${nth(8)} .button:last-child`)}.bottom`, true);
+}
+
+/** Leaves an offer to install a package in each of its four states. */
+async function showInstalls(view: Bun.WebView): Promise<void> {
+  await view.cdp("Page.addScriptToEvaluateOnNewDocument", { source: KEEP_SOCKET });
+  await resize(view, 1280, 1200); // all four fit
+  const names = ["nb_missing_a", "nb_missing_b", "nb_missing_c", "nb_missing_d"] as const;
+  await runCells(view, "missing.nb.py", ...names.map((name) => `import ${name}`));
+  const offers = names.map((name) =>
+    `The module ${name} isn't in this project's environment. Check its spelling and your local files first. nb can only guess that a package of the same name has it. ` +
+    `Install the package ${name} with "nb add ${name}" if you know that this is right, then run the cell again.`);
+  const advice = ".output > pre.output-error + .output-advice";
+  const button = `${advice} + .button.button-outline`;
+  await expectTexts(view, advice, offers);
+  await expectTexts(view, button, names.map((name) => `Install ${name}`));
+  await expectStyle(view, advice, { color: "var(--fg)", "font-family": "var(--font-ui)", "white-space": "pre-wrap" });
+
+  await view.evaluate("(window.sent = [], window.nbSocket.send = (message) => void window.sent.push(JSON.parse(message)), true)");
+  await view.click(`${nth(2)} .button`);
+  await expectValue(view, "window.sent", [{ type: "install", package: names[0] }]);
+
+  const states = [
+    { package: names[1], state: "installing", message: `Installing ${names[1]} in the project's environment.` },
+    { package: names[2], state: "installed", message: `Installed ${names[2]} in /home/me/iris/.venv. Run the cells that need this now.` },
+    { package: names[3], state: "failed", message: `${names[3]} could not be installed. Fix the problem below, then try again.\nERROR: No matching distribution found for ${names[3]}` },
+  ] as const satisfies readonly Omit<InstallBroadcast, "type">[];
+  for (const state of states) {
+    const message = JSON.stringify({ type: "install", ...state } satisfies InstallBroadcast);
+    await view.evaluate(`window.nbSocket.dispatchEvent(new MessageEvent("message", { data: ${JSON.stringify(message)} }))`);
+  }
+  await expectTexts(view, advice, [offers[0]!, ...states.map(({ message }) => message)]);
+  await expectTexts(view, button, [`Install ${names[0]}`, `Installing ${names[1]}…`, `Installed ${names[2]}`, `Install ${names[3]}`]);
+  await expectValue(view, `[...document.querySelectorAll("${button}")].map((button) => button.disabled)`, [false, true, true, false]);
+  await view.click(`${nth(8)} .button`);
+  await expectValue(view, "window.sent", [names[0], names[3]].map((name) => ({ type: "install", package: name })));
+}
+
 const COMBOBOX = "input[role=combobox]";
 const SELECTED = "[role=option][aria-selected=true] > :first-child";
 // The first buttons of their kind in the gallery. They open the dialog, the minibuffer and the menu.
@@ -909,6 +1246,11 @@ export const SCENES: readonly Scene[] = [
   { name: "mode-line-narrow", steps: showNarrowModeLine },
   { name: "unrecorded", steps: showUnrecorded },
   { name: "scratch", steps: showScratch },
+  { name: "outputs-text", steps: showText },
+  { name: "outputs-images", steps: showImages },
+  { name: "outputs-table", steps: showTables },
+  { name: "outputs-error", steps: showErrors },
+  { name: "install-offer", steps: showInstalls },
   { name: "open-failed", steps: openFailed },
   { name: "primitives", steps: showPrimitives },
 ];

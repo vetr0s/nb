@@ -1,8 +1,9 @@
 // The page's one WebSocket to the nb server, on the page's own origin: the token
 // rides in the cookie that the first page load set. Every message the server
 // sends goes to the store, in order. A closed socket is never reopened; `closed`
-// says why the page stopped and what to do.
-import type { ClientOp, ServerBroadcast } from "@nb/protocol";
+// says why the page stopped and what to do. Output data too long for a message
+// is fetched from the same server.
+import type { ClientOp, OutputData, ServerBroadcast } from "@nb/protocol";
 import { applyBroadcast, type Store } from "./store.ts";
 
 const NO_SERVER = "Could not connect to the nb server. Start it if it isn't running, then open the link it prints, which carries the token this page needs.";
@@ -25,4 +26,18 @@ export function connect(store: Store, page: URL): WebSocket {
 export function send(store: Store, ws: WebSocket, op: ClientOp): void {
   store.rejected.value = null;
   ws.send(JSON.stringify(op));
+}
+
+/** An output's data, as a blob of its type. The server itself never says the type of one that it stores. */
+export async function readData(page: URL, data: OutputData): Promise<Blob> {
+  if (data.text !== undefined) return new Blob([data.text], { type: data.mime });
+  const query = new URLSearchParams({ project: page.searchParams.get("project") ?? "" });
+  try {
+    const res = await fetch(new URL(`/api/blobs/${data.blob}?${query}`, page));
+    if (!res.ok) throw new Error(await res.text());
+    const blob = await res.blob();
+    return blob.slice(0, blob.size, data.mime);
+  } catch (err) {
+    throw new Error(`An output could not be read (${(err as Error).message}). Run the cell again.`);
+  }
 }

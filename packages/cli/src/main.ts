@@ -9,16 +9,13 @@ import { ownLine, runCommand } from "./run.ts";
 import { serverCommand } from "./server.ts";
 
 const usage = `usage:
-  nb                         open web UI for the current folder
   nb new [name]              scratch project + notebook
-  nb run <file> [--cell N]   headless run; prints text outputs, updates cache and pins
-  nb attach <file>           REPL on the live kernel; entries land in Scratch
+  nb run <file> [--cell N]   headless run; prints text outputs
   nb add <pkg...>            install into the project env
   nb export <file> --to html|md [--hide-code]   report with outputs, to stdout
   nb export <file> --to py [--no-markdown]      plain script, to stdout
-  nb check <file>            clean-room reproducibility check
-  nb history <file>          list or restore saved versions of the file
-  nb ls | nb gc | nb server start|stop|status`;
+  nb ls                      known projects, the one opened last first
+  nb server start|stop|status`;
 
 /** Run the command line. Resolves to the exit code. */
 async function main(args: string[]): Promise<number> {

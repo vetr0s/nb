@@ -170,6 +170,12 @@ describe("KernelProcess", () => {
     expect(isAlive(kernel.pid ?? 0)).toBe(false);
   });
 
+  test("one long print arrives in time, though it comes in thousands of pieces", async () => {
+    const messages = await run(start(), "e1", "print('x' * 40_000_000)");
+    const texts = messages.flatMap((m) => (m.type === "stream" ? [m.text.length] : []));
+    expect(texts).toEqual([40_000_000, 1]); // the newline is a write of its own
+  });
+
   test("a request sent after shutdown began is dropped (#68)", async () => {
     // A kernel that logs the requests it gets, and lingers so a late one is seen.
     const dir = mkdtempSync(join(tmpdir(), "nb-kernel-log-"));

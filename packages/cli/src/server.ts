@@ -9,9 +9,12 @@ import { closeSync, fstatSync, mkdirSync, openSync, readFileSync } from "node:fs
 import { join } from "node:path";
 import { findServer, isAlive, stateDir, type ServerInfo } from "@nb/server/state";
 
-const START_TIMEOUT_MS = 10_000;
+/** The new server first waits up to 6 s for a recorded one to answer, and then up to 5 s for a locked index.db. */
+const START_TIMEOUT_MS = 15_000;
 /** How long another server that took the port first has to write server.json. */
 const LOST_RACE_MS = 1000;
+/** Short, as a wait for the old server's answer would miss the new one's server.json. */
+const START_ANSWER_MS = 500;
 /** Kernels get 2 s to exit, after their notebooks are saved. */
 const STOP_TIMEOUT_MS = 10_000;
 const POLL_MS = 50;
@@ -65,7 +68,7 @@ export async function startServer(): Promise<{ info: ServerInfo; started: boolea
   let deadline = Date.now() + START_TIMEOUT_MS;
   child.once("exit", () => (deadline = Math.min(deadline, Date.now() + LOST_RACE_MS)));
   while (Date.now() < deadline) {
-    const found = await findServer(dir);
+    const found = await findServer(dir, START_ANSWER_MS);
     if (found.state === "running") return { info: found.info, started: found.info.pid === child.pid };
     await Bun.sleep(POLL_MS);
   }

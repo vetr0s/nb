@@ -38,7 +38,8 @@ interface SocketData {
   readonly project: string;
   readonly path: string;
   readonly headless: boolean;
-  /** Set when the socket opens; null when the notebook couldn't be opened. */
+  readonly onlyReads: boolean;
+  /** Set when the socket opens; null when the notebook couldn't be opened, or needn't be. */
   joined?: Promise<Joined | null>;
 }
 
@@ -78,6 +79,7 @@ export function createServer({ port, token, allowedOrigins = [], sessions = new 
           project: url.searchParams.get("project") ?? "",
           path: url.searchParams.get("path") ?? "",
           headless: url.searchParams.get("headless") === "1",
+          onlyReads: url.searchParams.get("readonly") === "1",
         };
         if (srv.upgrade(req, { data })) return undefined;
         return new Response("expected a WebSocket upgrade", { status: 400 });
@@ -123,6 +125,12 @@ export function createServer({ port, token, allowedOrigins = [], sessions = new 
 async function join(ws: ServerWebSocket<SocketData>, sessions: SessionRegistry): Promise<Joined | null> {
   const client: SessionClient = { headless: ws.data.headless, send: (message) => void ws.send(JSON.stringify(message)) };
   try {
+    const unopened = ws.data.onlyReads ? await sessions.unopened(ws.data.project, ws.data.path) : null;
+    if (unopened !== null) {
+      for (const message of unopened) client.send(message);
+      ws.close();
+      return null;
+    }
     const session = await sessions.open(ws.data.project, ws.data.path);
     return { session, client, leave: session.join(client) };
   } catch (err) {

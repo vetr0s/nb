@@ -164,6 +164,7 @@ export class KernelProcess {
     channel.on("data", (chunk: string) => {
       if (child !== this.child) return; // a restarted-away process
       buffered += chunk;
+      if (!chunk.includes("\n")) return; // searching a long line again for each of its chunks is slow
       let newline = buffered.indexOf("\n");
       while (newline !== -1) {
         const line = buffered.slice(0, newline);

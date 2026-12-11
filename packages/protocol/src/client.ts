@@ -6,6 +6,8 @@
 // relative to the project>`. A message that isn't an operation closes the connection.
 // `&headless=1` is for a client that runs the cells itself, as `nb run` does: cells
 // changed by an outside save are re-run only while a client without it is connected.
+// `&readonly=1` is for a client that only reads, as `nb export` does. If the notebook isn't
+// open, it gets the file's cells, a `stopped` kernel and `joined`, and the connection closes.
 import type { DoneMessage, ErrorMessage, OutputData, RunStatus, VarInfo } from "./kernel.ts";
 
 /**

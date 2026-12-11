@@ -655,7 +655,7 @@ class Kernel:
         """Report globals that are new or changed since the last report."""
         changed = []
         for name, value in list(self.ns.items()):
-            if name.startswith("_") or is_a(value, HIDDEN_VARS):
+            if not isinstance(name, str) or name.startswith("_") or is_a(value, HIDDEN_VARS):
                 continue
             try:
                 info = {"name": name, "type": TYPE_QUALNAME.__get__(type(value)), "summary": summarize(value)}
@@ -688,6 +688,7 @@ class Kernel:
             prefix, dot, partial = token.rpartition(".")
             names = attr_names(self.lookup(prefix)) if dot else self.global_names()
             hide_private = not partial.startswith("_")
+            names = [n for n in names if isinstance(n, str)]  # user code can put any key in a namespace
             matches = sorted({n for n in names if n.startswith(partial) and not (hide_private and n.startswith("_"))})
             reply.update(matches=matches, start=offsets[cursor - len(partial)], end=offsets[cursor])
         except Exception:

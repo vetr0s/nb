@@ -102,6 +102,17 @@ test.each(["../iris", "a/b", "-iris", "iris.", ".", "", "my iris"])("the name %p
   expect(existsSync(join(root, "state"))).toBe(false);
 });
 
+test("a project whose notebook can't be written leaves no folder that takes the name", async () => {
+  fakeUv();
+  const name = "a".repeat(250); // short enough for the folder, but not for the notebook in it
+  for (let i = 0; i < 2; i++) {
+    const { code, out, err } = await nb(["new", name]);
+    expect({ code, out }).toEqual({ code: 1, out: "" });
+    expect(err).toMatch(/^nb: .*\.nb\.py could not be created \(ENAMETOOLONG.*\)\. Check that you can write there and that the path is not too long, then try again\.\n$/);
+  }
+  expect(readdirSync(scratch)).toEqual([]);
+});
+
 test("more than one name is refused", async () => {
   expect(await nb(["new", "a", "b"])).toEqual({ code: 1, out: "", err: 'nb: "nb new" takes one name. Run nb new [name].\n' });
 });

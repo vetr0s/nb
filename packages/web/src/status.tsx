@@ -31,7 +31,11 @@ export function Status({ store, send, project, theme }: StatusProps) {
   const [query, setQuery] = useState("");
   const [cellId, setCellId] = useState<CellId | null>(null);
   const pending = useRef<Command | null>(null);
-  const commandsOf = (id: CellId | null): Command[] => commands(store, send, id, pinOf(id));
+  const sendOp = (op: ClientOp): void => {
+    if (op.type === "run") leaveOutputs(op.cellIds);
+    send(op);
+  };
+  const commandsOf = (id: CellId | null): Command[] => commands(store, sendOp, id, pinOf(id));
 
   const close = (): void => {
     setOpen(false);
@@ -100,6 +104,12 @@ export function Status({ store, send, project, theme }: StatusProps) {
 /** The id of the code cell that has focus in its editor or its outputs. */
 function focusedCell(): CellId | null {
   return document.activeElement?.closest("[data-cell]")?.getAttribute("data-cell") ?? null;
+}
+
+/** Moves focus from the outputs of one of `cellIds` to that cell's editor, as a run replaces them and focus would fall to the page. */
+function leaveOutputs(cellIds: readonly CellId[]): void {
+  const id = document.activeElement?.closest<HTMLElement>(".outputs")?.dataset.cell;
+  if (id !== undefined && cellIds.includes(id)) document.querySelector<HTMLElement>(`.cell-code[data-cell="${CSS.escape(id)}"] .cm-content`)?.focus();
 }
 
 /** What clicks the last `pin…` in a cell's outputs, if they have one. */

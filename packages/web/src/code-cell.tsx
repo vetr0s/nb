@@ -44,8 +44,6 @@ export function CodeCell({ cell, store, send }: CodeCellProps) {
   const parent = useRef<HTMLDivElement>(null);
   const editor = useRef<{ readonly view: EditorView; readonly sync: Sync }>(null);
   const closed = store.closed.value !== null;
-  // Read before Preact reorders the cells, as moving the editor's element takes its focus.
-  const focused = parent.current?.contains(document.activeElement) ?? false;
 
   // Layout effects, as a key pressed after the paint could send the old text as an edit of the new version.
   useLayoutEffect(() => {
@@ -74,10 +72,6 @@ export function CodeCell({ cell, store, send }: CodeCellProps) {
   useLayoutEffect(() => {
     editor.current!.view.dispatch({ effects: readOnly.reconfigure(EditorState.readOnly.of(closed)) });
   }, [closed]);
-
-  useLayoutEffect(() => {
-    if (focused && !parent.current!.contains(document.activeElement)) editor.current!.view.focus();
-  });
 
   return (
     <div

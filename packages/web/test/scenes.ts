@@ -1936,6 +1936,14 @@ async function useCommands(view: Bun.WebView): Promise<void> {
   await expectCode(view, ".document > .cell-code", PALETTE);
   await expectFile(file, (text) => text, notebookOf(...PALETTE));
   await expectFocus(view, editorOf("c2"));
+  // Without moveBefore, as in a browser that lacks it, Preact moves cell 2 up with insertBefore, which takes its focus.
+  await view.evaluate("delete Element.prototype.moveBefore");
+  await command("move cell up");
+  await expectCode(view, ".document > .cell-code", moved);
+  await expectFocus(view, editorOf("c2"));
+  await command("move cell down");
+  await expectFile(file, (text) => text, notebookOf(...PALETTE));
+  await expectFocus(view, editorOf("c2"));
 
   await waitFor(view, `document.querySelector(${JSON.stringify(pinOf("c2"))}) !== null`, "cell 2's pin…");
   await pressChord(view, "p", true);
@@ -1949,6 +1957,13 @@ async function useCommands(view: Bun.WebView): Promise<void> {
   await expectValue(view, `document.querySelector("${PATH_FIELD}:focus")?.value`, "figures/cell-2.png");
   await press(view, "Escape");
   await expectFocus(view, pinOf("c2"));
+  // The run replaces the outputs that hold the focused `pin…`.
+  await view.evaluate("(window.focused = document.activeElement, true)");
+  await pressShiftEnter(view);
+  await expectValue(view, "window.sent.at(-1)", { type: "run", cellIds: ["c2"] });
+  await waitFor(view, `!window.focused.isConnected && document.querySelector(${JSON.stringify(pinOf("c2"))}) !== null`, "cell 2's new outputs");
+  await expectValue(view, KERNEL_STATE, "idle", 10_000);
+  await expectFocus(view, editorOf("c2"));
 
   await view.click(cellOf("c2"));
   const kept = await Bun.file(file).text();

@@ -1,9 +1,9 @@
-// `connect`, `send` and `readData` against a stand-in for the nb server: the socket the page opens, what it sends,
-// what it says when the socket closes, and the output data it fetches.
+// `connect`, `send`, `readData` and `readProject` against a stand-in for the nb server: the socket the page opens,
+// what it sends, what it says when the socket closes, and the output data and listing it fetches.
 import { afterEach, expect, test } from "bun:test";
 import type { Server, ServerWebSocket } from "bun";
-import { PROTOCOL_VERSION, type ClientOp, type ServerBroadcast } from "@nb/protocol";
-import { connect, readData, send as sendOp } from "../src/connection.ts";
+import { PROTOCOL_VERSION, type ClientOp, type ProjectListing, type ServerBroadcast } from "@nb/protocol";
+import { connect, readData, readProject, send as sendOp } from "../src/connection.ts";
 import { createStore, type Store } from "../src/store.ts";
 
 const NO_SERVER = "Could not connect to the nb server. Start it if it isn't running, then open the link it prints, which carries the token this page needs.";
@@ -155,4 +155,28 @@ test("readData gives an output's data its type, and says why it can't", async ()
   await expect(readData(page, gone)).rejects.toThrow("An output could not be read (no such blob). Run the cell again.");
   await server.stop(true);
   await expect(readData(page, gone)).rejects.toThrow(/^An output could not be read \(.+\)\. Run the cell again\.$/);
+});
+
+test("readProject lists the page's project, and says why it can't", async () => {
+  const requests: string[] = [];
+  const listing: ProjectListing = { files: ["a.nb.py", "data/x.csv"], more: false, dependencies: ["pandas"] };
+  let fail = false;
+  const server = Bun.serve({
+    hostname: "127.0.0.1",
+    port: 0,
+    fetch(req) {
+      const { pathname, search } = new URL(req.url);
+      requests.push(pathname + search);
+      return fail ? new Response("nope", { status: 500 }) : Response.json(listing);
+    },
+  });
+  servers.push(server);
+  const page = new URL(`http://127.0.0.1:${server.port}/?project=/my%20p&path=a.nb.py`);
+
+  expect(await readProject(page)).toEqual(listing);
+  expect(requests).toEqual(["/api/listing?project=%2Fmy+p"]);
+  fail = true;
+  await expect(readProject(page)).rejects.toThrow(/^nope$/);
+  await server.stop(true);
+  await expect(readProject(page)).rejects.toThrow(LOST);
 });

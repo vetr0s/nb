@@ -15,7 +15,10 @@
 import { timingSafeEqual } from "node:crypto";
 import { isAbsolute } from "node:path";
 import type { Server, ServerWebSocket } from "bun";
+import { FILE_LIMIT, type ProjectListing } from "@nb/protocol";
 import { BlobStore, blobDir, isBlobHash } from "./blobs/store.ts";
+import { readDependencies } from "./config.ts";
+import { listFiles } from "./files.ts";
 import { parseOp } from "./session/ops.ts";
 import { SessionRegistry } from "./session/registry.ts";
 import type { Session, SessionClient } from "./session/session.ts";
@@ -92,6 +95,7 @@ export function createServer({ port, token, allowedOrigins = [], sessions = new 
       if (req.method === "GET" && url.pathname.startsWith(BLOBS)) {
         return blob(url.pathname.slice(BLOBS.length), url.searchParams.get("project") ?? "");
       }
+      if (req.method === "GET" && url.pathname === "/api/listing") return listing(url.searchParams.get("project") ?? "");
       if (req.method === "POST" && url.pathname === "/api/packages") {
         srv.timeout(req, 0); // else Bun drops a request without an answer after 10 s
         return addPackages(sessions, url.searchParams, req.signal);
@@ -159,6 +163,17 @@ async function blob(hash: string, project: string): Promise<Response> {
   if (!isBlobHash(hash) || !(await store.has(hash))) return new Response("no such blob", { status: 404 });
   // Never the output's own type: an HTML blob opened directly would run as a page of the app.
   return new Response(Bun.file(store.path(hash)), { headers: { "content-type": "application/octet-stream", "x-content-type-options": "nosniff" } });
+}
+
+/** GET /api/listing?project=<absolute folder>: the project's files and dependencies, as a `ProjectListing`. */
+async function listing(project: string): Promise<Response> {
+  if (!isAbsolute(project)) return new Response("Add ?project= with the absolute path of the project folder.", { status: 400 });
+  try {
+    const { files, more } = await listFiles(project, FILE_LIMIT);
+    return Response.json({ files, more, dependencies: await readDependencies(project) } satisfies ProjectListing);
+  } catch (err) {
+    return new Response((err as Error).message, { status: 500 });
+  }
 }
 
 /**

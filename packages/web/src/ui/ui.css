@@ -143,6 +143,8 @@
   max-height: 50vh;
   overflow-y: auto;
   padding: var(--space-4) 0;
+  /* Else the selected option ends at the padding's edge, and a scroll rounded to whole pixels cuts it. */
+  scroll-padding-block: var(--space-4);
   border-top: 1px solid var(--border);
 }
 

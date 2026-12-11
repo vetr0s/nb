@@ -451,6 +451,12 @@ class CompleteAndInspect(KernelTest):
             self.send({"type": "complete", "req_id": req_id, "code": code, "cursor": len(code)})
             self.assertEqual(self.recv()["matches"], [expected])
 
+    def test_names_that_are_no_strings_are_left_out(self):
+        self.execute("class C: pass\nc = C()\nc.__dict__[2024] = c.alpha = 1\nglobals()[2024] = value_one = 1")
+        for req_id, code, expected in [("n1", "value_", "value_one"), ("n2", "c.al", "alpha")]:
+            self.send({"type": "complete", "req_id": req_id, "code": code, "cursor": len(code)})
+            self.assertEqual(self.recv()["matches"], [expected])
+
     def test_private_names_only_when_asked(self):
         self.execute("class C:\n    _hidden = 1\n    shown = 2\nc = C()")
         self.send({"type": "complete", "req_id": "c8", "code": "c.", "cursor": 2})

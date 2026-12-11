@@ -64,10 +64,10 @@ export async function removeServerInfo(dir: string): Promise<void> {
 }
 
 /** The recorded server: `silent` when its pid is alive but doesn't answer as nb. */
-export async function findServer(dir: string): Promise<FoundServer> {
+export async function findServer(dir: string, timeoutMs = HEALTH_TIMEOUT_MS): Promise<FoundServer> {
   const info = await readServerInfo(dir);
   if (info === null || !isAlive(info.pid)) return { state: "stopped" };
-  return { state: (await answers(info)) ? "running" : "silent", info };
+  return { state: (await answers(info, timeoutMs)) ? "running" : "silent", info };
 }
 
 /** False for another user's process too: the server runs as this user. */
@@ -87,9 +87,9 @@ export function askServer({ port, token }: ServerInfo, path: string, options: { 
   });
 }
 
-async function answers(info: ServerInfo): Promise<boolean> {
+async function answers(info: ServerInfo, timeoutMs: number): Promise<boolean> {
   try {
-    const res = await askServer(info, "/api/health", { signal: AbortSignal.timeout(HEALTH_TIMEOUT_MS) });
+    const res = await askServer(info, "/api/health", { signal: AbortSignal.timeout(timeoutMs) });
     const body = (await json(res)) as { pid?: unknown } | null;
     return res.statusCode === 200 && body?.pid === info.pid;
   } catch {

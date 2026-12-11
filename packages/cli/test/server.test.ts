@@ -207,6 +207,19 @@ test.each([
   await other.stop(true);
 });
 
+test("two starts at once beside a recorded server that never answers end with one new server", async () => {
+  const hung = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch: () => new Promise<Response>(() => {}) });
+  await writeServerInfo(state, { port: hung.port ?? 0, token: "old", pid: bystander() });
+  const port = unusedPort();
+  const results = await Promise.all([nbServer("start", { port }), nbServer("start", { port })]);
+  const { pid } = await recorded();
+  for (const { code, out, err } of results) {
+    expect({ code, err }).toEqual({ code: 0, err: "" });
+    expect(out).toContain(`http://127.0.0.1:${port} (pid ${pid})`);
+  }
+  await hung.stop(true);
+}, 60_000);
+
 test("start says why the server could not start", async () => {
   const other = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch: () => new Response() });
   const taken = await nbServer("start", { port: other.port });

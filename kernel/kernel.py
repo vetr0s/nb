@@ -687,6 +687,7 @@ class Kernel:
             prefix, dot, partial = token.rpartition(".")
             names = attr_names(self.lookup(prefix)) if dot else self.global_names()
             hide_private = not partial.startswith("_")
+            names = [n for n in names if isinstance(n, str)]  # user code can put any key in a namespace
             matches = sorted({n for n in names if n.startswith(partial) and not (hide_private and n.startswith("_"))})
             reply.update(matches=matches, start=cursor - len(partial), end=cursor)
         except Exception:

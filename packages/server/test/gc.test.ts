@@ -37,14 +37,16 @@ describe("pruning", () => {
   });
 
   /** Runs of these cell hashes get the numbers 1, 2, 3... */
-  const run = (...hashes: string[]): void => hashes.forEach((hash) => store.start("a.nb.py", hash, now));
-  const edit = (from: string, to: string): unknown => store.link(null, "a.nb.py", from, to, now);
+  const run = (...hashes: string[]): void => hashes.forEach((hash) => store.start("a.nb.py", hash, ++now));
+  const edit = (from: string, to: string): unknown => store.link(null, "a.nb.py", from, to, ++now);
   const prune = (keep: number, cells: string[] = [], shown: number[] = []): number => store.prune("a.nb.py", keep, cells, new Set(shown));
 
   test("keeps the last runs of each lineage, across the edits of its cell", () => {
-    run("a", "a", "b", "other", "c");
+    run("a", "a");
     edit("a", "b");
+    run("b", "other");
     edit("b", "c");
+    run("c");
     expect(prune(2)).toBe(2);
     expect(seqs(db)).toEqual([3, 4, 5]);
     expect(prune(2)).toBe(0);
@@ -68,27 +70,73 @@ describe("pruning", () => {
   });
 
   test("two cells that started as copies of one don't use up each other's versions", () => {
+    run("copied");
     edit("copied", "x");
     edit("copied", "y");
-    run("copied", "x", "y", "x", "x");
+    run("x", "y", "x", "x");
     expect(prune(2)).toBe(1);
     expect(seqs(db)).toEqual([1, 3, 4, 5]);
   });
 
   test("ends for an edit that was undone, before and after a run", () => {
+    run("a");
     edit("a", "a");
     edit("a", "b");
+    run("b");
     edit("b", "a");
-    run("a", "b", "a", "b");
-    prune(2);
-    expect(seqs(db)).toEqual([3, 4]);
+    run("a");
+    edit("a", "b");
+    run("b");
+    prune(2, ["b"]);
+    expect(seqs(db)).toEqual([2, 3, 4]); // 2 is one of the last runs of the cell's text
   });
 
   test("counts a version that has not run yet as the cell's, and keeps the runs before it", () => {
-    edit("a", "typed");
     run("a", "a", "a");
+    edit("a", "typed");
     prune(2);
     expect(seqs(db)).toEqual([2, 3]);
+  });
+
+  test("keeps the versions of a cell when another one is edited to the same text", () => {
+    run("a", "a", "b", "b", "b");
+    edit("b", "a");
+    prune(2, ["a", "a"]);
+    expect(seqs(db)).toEqual([1, 2, 4, 5]);
+  });
+
+  test("keeps the versions of a cell when its copy is edited and changed back, even if that is then deleted", () => {
+    run("a", "a");
+    edit("a", "b");
+    run("b", "b", "b");
+    edit("b", "a");
+    prune(2, ["a", "a"]);
+    expect(seqs(db)).toEqual([1, 2, 4, 5]);
+    prune(2, ["a"]);
+    expect(seqs(db)).toEqual([1, 2, 4, 5]);
+  });
+
+  test("keeps the versions from before a cell had the text that another one is edited to", () => {
+    run("z", "z", "z");
+    edit("z", "a"); // and it doesn't run again
+    run("b", "b");
+    edit("b", "a");
+    prune(2, ["a", "a"]);
+    expect(seqs(db)).toEqual([2, 3, 4, 5]);
+    edit("a", "c"); // either cell
+    prune(2, ["a", "c"]);
+    expect(seqs(db)).toEqual([2, 3, 4, 5]);
+  });
+
+  test("doesn't start over each time a copy of a cell is edited and changed back", () => {
+    for (let i = 0; i < 5; i++) {
+      run("a");
+      edit("a", "b");
+      run("b", "a"); // the other cell still has that text
+      edit("b", "a");
+    }
+    prune(2, ["a", "a"]);
+    expect(seqs(db)).toEqual([11, 13, 14, 15]); // the last two of each text
   });
 
   test("spares the runs it is told that clients show", () => {
@@ -104,7 +152,6 @@ describe("pruning", () => {
     expect(prune(2, ["x", "copied"])).toBe(1);
     expect(seqs(db)).toEqual([1, 2, 4, 5]);
 
-    now = 1;
     run("copied", "copied", "copied");
     prune(2, ["copied", "x"]);
     expect(seqs(db)).toEqual([4, 5, 7, 8]);
@@ -114,18 +161,16 @@ describe("pruning", () => {
     prune(2, ["x", "y"]);
     expect(seqs(db)).toEqual([4, 5, 7, 8]);
 
-    now = 2;
     run("y", "y");
     edit("y", "copied"); // or changed back
     prune(2, ["x", "copied"]);
-    expect(seqs(db)).toEqual([4, 5, 9, 10]);
+    expect(seqs(db)).toEqual([4, 5, 7, 8, 9, 10]);
   });
 
   test("finds all that a cell was edited from, however often it was changed back", () => {
     run("a");
     let last = "a";
     for (const next of ["b", "c", "a", "d", "e", "b", "f"]) {
-      now += 1;
       edit(last, next);
       run(next);
       last = next;
@@ -137,8 +182,8 @@ describe("pruning", () => {
   test("stays fast with years of edits", () => {
     db.transaction(() => {
       for (let i = 0; i < 20_000; i++) {
-        edit(`v${i}`, `v${i + 1}`);
         run(`v${i}`);
+        edit(`v${i}`, `v${i + 1}`);
       }
     })();
     const start = performance.now();
@@ -347,8 +392,9 @@ describe("POST /api/gc", () => {
     const [original = "", copy = ""] = parse(notebook).cells.map((cell) => cellHash(cell));
     withDb((db) => {
       const store = new RunStore(db);
-      for (const hash of [original, original, copy]) store.start("a.nb.py", hash, 0);
-      store.link(null, "a.nb.py", original, copy, 0);
+      for (const hash of [original, original]) store.start("a.nb.py", hash, 0);
+      store.link(null, "a.nb.py", original, copy, 1);
+      store.start("a.nb.py", copy, 2);
     });
     writeFileSync(path, notebook);
     expect(await gc()).toEqual(removed("1 old run and 0 unused files"));
@@ -448,8 +494,9 @@ describe("POST /api/gc", () => {
     const [first = ""] = session.cellHashes();
     withDb((db) => {
       const store = new RunStore(db);
-      for (const hash of [first, "edited copy"]) store.start("a.nb.py", hash, 0);
-      store.link(null, "a.nb.py", first, "edited copy", 0);
+      store.start("a.nb.py", first, 0);
+      store.link(null, "a.nb.py", first, "edited copy", 1);
+      store.start("a.nb.py", "edited copy", 2);
     });
     expect(await gc()).toEqual(removed("0 old runs and 1 unused file")); // the output of run 4
     expect(withDb(seqs)).toEqual([1, 2, 5, 6, 7]);

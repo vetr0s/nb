@@ -78,6 +78,8 @@ const clientOps: Samples<ClientOp> = {
   cancel: [{ type: "cancel" }],
   restart: [{ type: "restart" }],
   install: [{ type: "install", package: "pyyaml" }],
+  scratch: [{ type: "scratch", source: "df.head()\n" }],
+  promote: [{ type: "promote", entryId: "c4" }],
 };
 
 const broadcasts: Samples<ServerBroadcast> = {
@@ -150,6 +152,10 @@ const broadcasts: Samples<ServerBroadcast> = {
     { type: "install", package: "pyyaml", state: "installing", message: "Installing pyyaml in /p/.venv." },
     { type: "install", package: "pyyaml", state: "installed", message: "Installed pyyaml in /p/.venv. Run the cells that need it." },
     { type: "install", package: "pandsa", state: "failed", message: "pandsa could not be installed. Fix the problem below, then try again.\nno such package" },
+  ],
+  scratch: [
+    { type: "scratch", entries: [{ id: "c4", source: "df.head()\n", at: 1781190000000 }] },
+    { type: "scratch", entries: [] },
   ],
   runFinished: [
     { type: "runFinished", cellId: "c1", seq: 7, status: "error", reads: [] },

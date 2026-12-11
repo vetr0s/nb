@@ -159,6 +159,48 @@ describe("saving", () => {
   });
 });
 
+describe("promoting scratch code", () => {
+  test("a promoted entry becomes the last cell, for every client and in the file", async () => {
+    const { session, client, path, ran } = await setupFile();
+    for (const source of ["d = 4\n", "e = 5\n"]) session.apply(client, { type: "scratch", source });
+    const other = new FakeClient();
+    session.join(other);
+    client.clear();
+    other.clear();
+
+    const promote: ClientOp = { type: "promote", entryId: "c4" };
+    session.apply(client, promote);
+    const saved = `${NOTEBOOK}\n# %%\nd = 4\n`;
+    await fileBecomes(path, saved);
+    for (const { got } of [client, other]) {
+      expect(got).toEqual([
+        { type: "cellInserted", after: "c3", cell: { id: "c6", kind: "code", source: "d = 4\n", attrs: [] } },
+        { type: "scratch", entries: [{ id: "c5", source: "e = 5\n", at: expect.any(Number) }] },
+      ]);
+    }
+    expect(ran).toEqual(["d = 4\n"]); // as scratch code
+
+    client.clear();
+    other.clear();
+    session.apply(client, promote);
+    expect(client.got).toEqual([{ type: "rejected", op: promote, message: expect.stringContaining("This scratch entry is gone.") }]);
+    expect(other.got).toEqual([]);
+    await session.close();
+    expect(readFileSync(path, "utf8")).toBe(saved);
+  });
+
+  test("an entry can be promoted into an empty notebook", () => {
+    const { session, client } = setup("");
+    session.apply(client, { type: "scratch", source: "d = 4\n" });
+    client.clear();
+    session.apply(client, { type: "promote", entryId: "c1" });
+    expect(client.got).toEqual([
+      { type: "cellInserted", after: null, cell: { id: "c2", kind: "code", source: "d = 4\n", attrs: [] } },
+      { type: "scratch", entries: [] },
+    ]);
+  });
+});
+
 describe("an outside edit before the client's edit was saved (#89, #95)", () => {
   test("edits to different cells both reach the file, and only the outside one runs", async () => {
     const { client, path, ran, edit } = await setupFile();

@@ -46,6 +46,15 @@ export interface InstallOffer {
   readonly message: string;
 }
 
+/** Code that was run without being in a cell. */
+export interface ScratchEntry {
+  /** Unlike any cell's. Messages about its run have it as their `cellId`. */
+  readonly id: CellId;
+  readonly source: string;
+  /** When it was sent, in unix milliseconds. */
+  readonly at: number;
+}
+
 /** One output of a run, in the order the kernel produced it. */
 export type Output =
   | { readonly kind: "stream"; readonly name: "stdout" | "stderr"; readonly text: string }
@@ -135,7 +144,33 @@ export interface InstallOp {
   readonly package: string;
 }
 
-export type ClientOp = EditOp | InsertOp | MoveOp | DeleteOp | RunOp | InterruptOp | CancelOp | RestartOp | InstallOp;
+/**
+ * Run code that is in no cell, and keep it as a `ScratchEntry`. If the run is dropped from the queue,
+ * the sender gets a `rejected` `run` of the entry's id, as for a cell.
+ */
+export interface ScratchOp {
+  readonly type: "scratch";
+  readonly source: string;
+}
+
+/** Make a scratch entry the notebook's last cell. It isn't run. */
+export interface PromoteOp {
+  readonly type: "promote";
+  readonly entryId: CellId;
+}
+
+export type ClientOp =
+  | EditOp
+  | InsertOp
+  | MoveOp
+  | DeleteOp
+  | RunOp
+  | InterruptOp
+  | CancelOp
+  | RestartOp
+  | InstallOp
+  | ScratchOp
+  | PromoteOp;
 
 // ── server → clients ─────────────────────────────────────────────────────────
 
@@ -151,9 +186,10 @@ export interface PythonEnv {
  * latest run replayed (runStarted, output..., vars, runFinished), then a
  * `freshness` message listing the non-fresh cells (if any), then a `save`
  * message if the last save failed, then an `install` message for each install
- * that still runs, so a client that joins late sees what the others see, then
- * `joined`. A replayed error has its traceback entries joined into one. A
- * markdown cell has no run: one that was code before shows no output.
+ * that still runs, then a `scratch` message with the entries (if any), so a
+ * client that joins late sees what the others see, then `joined`. A replayed
+ * error has its traceback entries joined into one. A markdown cell has no run:
+ * one that was code before shows no output. A scratch entry's run isn't replayed.
  */
 export interface SnapshotBroadcast {
   readonly type: "snapshot";
@@ -270,6 +306,12 @@ export interface InstallBroadcast {
   readonly message: string;
 }
 
+/** All scratch entries, oldest first. Sent whenever one is added or promoted. */
+export interface ScratchBroadcast {
+  readonly type: "scratch";
+  readonly entries: readonly ScratchEntry[];
+}
+
 /** Sent instead of a snapshot when the notebook can't be opened; the connection then closes. */
 export interface OpenFailedBroadcast {
   readonly type: "openFailed";
@@ -306,6 +348,7 @@ export type ServerBroadcast =
   | ConflictBroadcast
   | SaveBroadcast
   | InstallBroadcast
+  | ScratchBroadcast
   | OpenFailedBroadcast
   | JoinedBroadcast
   | RejectedBroadcast;

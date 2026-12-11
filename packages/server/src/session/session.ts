@@ -79,6 +79,10 @@
 // clients hear how it goes, and so does one that joins meanwhile. It goes on when
 // the client that asked leaves, as a run does, and ends with the session.
 //
+// Scratch: code that a client runs without putting it in a cell is kept in a list of
+// entries. Its run goes through the queue as a cell's does, with the entry's id. Promoting
+// an entry turns it into the last cell, with an id of its own, and runs nothing.
+//
 // Freshness (see freshness.ts) is recomputed after every change to the
 // document and every run start, and only cells whose state changed are
 // broadcast. A joining client gets, after the replay, a `freshness` message
@@ -99,6 +103,7 @@ import type {
   PythonEnv,
   RunFinishedBroadcast,
   RunStatus,
+  ScratchEntry,
   ServerBroadcast,
   VarsBroadcast,
 } from "@nb/protocol";
@@ -277,6 +282,7 @@ export class Session {
   private closed: Promise<void> | undefined;
   /** The installs that still run, by package. */
   private readonly installing = new Map<string, InstallBroadcast>();
+  private scratch: readonly ScratchEntry[] = [];
   private nextId = 1;
   /** Snapshots sent for outside edits so far. */
   private version = 0;
@@ -571,6 +577,7 @@ export class Session {
     if (notFresh.length > 0) client.send({ type: "freshness", cells: notFresh }); // #78
     if (this.saveError !== null) client.send({ type: "save", error: this.saveError });
     for (const message of this.installing.values()) client.send(message);
+    if (this.scratch.length > 0) client.send({ type: "scratch", entries: this.scratch });
     client.send({ type: "joined" });
     return () => this.clients.delete(client);
   }
@@ -690,6 +697,26 @@ export class Session {
         void this.install(op.package);
         return;
       }
+      case "scratch": {
+        const { source } = op;
+        const id = this.newId();
+        this.scratch = [...this.scratch, { id, source, at: this.now() }];
+        this.broadcast({ type: "scratch", entries: this.scratch });
+        this.queue.push({ cellId: id, code: source, hash: cellHash({ kind: "code", source, attrs: [] }), from });
+        this.pump();
+        return;
+      }
+      case "promote": {
+        const entry = this.scratch.find((e) => e.id === op.entryId);
+        if (entry === undefined) return;
+        const after = this.cells.at(-1)?.id ?? null;
+        const cell = this.newCell("code", entry.source);
+        this.cells.push(cell);
+        this.scratch = this.scratch.filter((e) => e !== entry);
+        this.broadcast({ type: "cellInserted", after, cell: view(cell) }); // first, as the page focuses it once the entry is gone
+        this.broadcast({ type: "scratch", entries: this.scratch });
+        return;
+      }
     }
   }
 
@@ -697,6 +724,7 @@ export class Session {
   private check(op: ClientOp): string | null {
     const missing = (id: CellId): string =>
       `Cell ${id} no longer exists; it was probably deleted by another client. Reload the notebook and try again.`;
+    const dead = this.kernelState === "dead" ? (this.kernelMessage ?? "The kernel isn't running. Restart the kernel to run cells again.") : null;
     switch (op.type) {
       case "edit":
       case "delete":
@@ -708,7 +736,7 @@ export class Session {
         if (op.after === op.cellId) return "A cell can't be moved after itself. Pick another cell, or null for the top.";
         return op.after !== null && this.find(op.after) === undefined ? missing(op.after) : null;
       case "run": {
-        if (this.kernelState === "dead") return this.kernelMessage ?? "The kernel isn't running. Restart the kernel to run cells again.";
+        if (dead !== null) return dead;
         for (const id of op.cellIds) {
           const target = this.find(id);
           if (target === undefined) return missing(id);
@@ -716,6 +744,11 @@ export class Session {
         }
         return null;
       }
+      case "scratch":
+        return dead;
+      case "promote":
+        if (this.scratch.some((e) => e.id === op.entryId)) return null;
+        return "This scratch entry is gone. It was probably promoted in another window. Look for it among the cells.";
       case "interrupt":
       case "cancel":
       case "restart":

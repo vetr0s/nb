@@ -17,6 +17,7 @@ import type {
   PythonEnv,
   RejectedBroadcast,
   RunFinishedBroadcast,
+  ScratchEntry,
   ServerBroadcast,
   VarInfo,
 } from "@nb/protocol";
@@ -43,6 +44,8 @@ export interface Store {
   readonly saveError: Signal<string | null>;
   /** The latest message of each package's install. */
   readonly installs: Signal<ReadonlyMap<string, InstallBroadcast>>;
+  /** Oldest first. */
+  readonly scratch: Signal<readonly ScratchEntry[]>;
   /** The latest op the server refused from this client. */
   readonly rejected: Signal<RejectedBroadcast | null>;
   /** Why the page has no notebook, or none any more. */
@@ -64,6 +67,7 @@ export function createStore(): Store {
     conflicts: signal(new Map()),
     saveError: signal(null),
     installs: signal(new Map()),
+    scratch: signal([]),
     rejected: signal(null),
     closed: signal(null),
     version: signal(0),
@@ -158,6 +162,9 @@ export function applyBroadcast(store: Store, message: ServerBroadcast): void {
       return;
     case "install":
       store.installs.value = new Map(store.installs.value).set(message.package, message);
+      return;
+    case "scratch":
+      store.scratch.value = message.entries;
       return;
     case "openFailed":
       store.closed.value = message.message;

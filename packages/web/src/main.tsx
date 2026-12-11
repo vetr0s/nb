@@ -1,5 +1,6 @@
 import { effect, signal } from "@preact/signals";
 import { render } from "preact";
+import type { ClientOp } from "@nb/protocol";
 import { App } from "./app.tsx";
 import { connect } from "./connection.ts";
 import type { Theme } from "./status.tsx";
@@ -21,5 +22,6 @@ dark.addEventListener("change", () => {
 
 const page = new URL(location.href);
 const store = createStore();
-connect(store, page);
-render(<App store={store} project={page.searchParams.get("project") ?? ""} theme={theme} />, document.getElementById("app")!);
+const socket = connect(store, page);
+const send = (op: ClientOp): void => socket.send(JSON.stringify(op));
+render(<App store={store} project={page.searchParams.get("project") ?? ""} theme={theme} send={send} />, document.getElementById("app")!);

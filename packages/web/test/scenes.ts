@@ -207,6 +207,59 @@ async function showUnrecorded(view: Bun.WebView): Promise<void> {
   await expectTexts(view, ".mode-line + .echo-area > .toast", [notice]);
 }
 
+/** Promotes a scratch entry by keyboard, then one of three by mouse, and leaves the section open with two. */
+async function showScratch(view: Bun.WebView): Promise<void> {
+  await openNotebook(view, "scratch.nb.py", "# %%\nx = 1\n");
+  await expectTexts(view, ".cell", ["x = 1\n"]);
+  await expectTexts(view, ".scratch", []);
+
+  const long = `"${"w".repeat(200)}"\n`;
+  const summary = ".scratch > summary";
+  await sendOps(view, { type: "scratch", source: long });
+  await expectTexts(view, `.scratch:not([open]) > summary`, ["Scratch · 1 from nb attach"]);
+  await expectStyle(view, ".scratch", { "border-top": "1px dashed var(--border)" });
+  await expectStyle(view, summary, { "font-size": "var(--size-code)", "font-weight": "500" });
+  await expectStyle(view, `${summary} > span`, { color: "var(--fg-dim)", "font-weight": "400" });
+  await expectValue(view, `Math.abs(${box(".scratch")}.top - ${box(".cell:nth-child(1)")}.bottom - 28) <= 0.5`, true);
+
+  await view.click(".cell");
+  await press(view, "Tab");
+  await expectStyle(view, `${summary}:focus`, { outline: "1.5px solid var(--accent)" });
+  await press(view, "Enter");
+  await expectTexts(view, ".scratch[open] code", [long]);
+  await resize(view, 420);
+  await expectNoSidewaysScroll(view, ".document");
+  await expectValue(view, `(() => {
+    const text = document.createRange();
+    text.selectNodeContents(document.querySelector(".scratch .button"));
+    return text.getClientRects().length;
+  })()`, 1);
+  await resize(view, 1280);
+  await press(view, "Tab");
+  await expectTexts(view, ".scratch .button.button-quiet:focus", ["promote ↑"]);
+  await press(view, "Enter");
+  await expectTexts(view, ".document > .cell-code", ["x = 1\n", long]);
+  await expectTexts(view, ".cell-code:focus", [long]);
+  await expectTexts(view, ".scratch", []);
+
+  const sources = ["df.head()\n", "def double(n):\n    return 2 * n\n", "x + 1\n"];
+  await sendOps(view, ...sources.map((source): ClientOp => ({ type: "scratch", source })));
+  await expectTexts(view, `.scratch:not([open]) > summary`, ["Scratch · 3 from nb attach"]);
+  await view.click(summary);
+  await expectTexts(view, ".scratch[open] code", sources);
+  await expectValue(view, `[...document.querySelectorAll(".scratch time")].map((time) => /^([01]\\d|2[0-3]):[0-5]\\d$/.test(time.textContent))`, [true, true, true]);
+  const type = { "font-family": "var(--font-code)", "font-size": "var(--size-code)" };
+  await expectStyle(view, ".scratch time", { ...type, color: "var(--fg-dim)" });
+  await expectStyle(view, ".scratch code", { ...type, color: "var(--fg)", "white-space": "pre-wrap" });
+
+  await view.click(".scratch .button");
+  await expectTexts(view, ".document > .cell-code", ["x = 1\n", long, "df.head()\n"]);
+  await expectTexts(view, ".cell-code:focus", ["df.head()\n"]);
+  await expectTexts(view, ".scratch[open] > summary", ["Scratch · 2 from nb attach"]);
+  await expectTexts(view, ".scratch code", sources.slice(1));
+  await expectModeLine(view, "nb", "iris/scratch.nb.py", "uv · py3.12", "idle");
+}
+
 /** Opens a notebook that doesn't exist, and throws unless the page says so in --err. */
 async function openFailed(view: Bun.WebView): Promise<void> {
   const url = new URL(view.url);
@@ -613,6 +666,7 @@ export const SCENES: readonly Scene[] = [
   { name: "mode-line", steps: showModeLine },
   { name: "mode-line-narrow", steps: showNarrowModeLine },
   { name: "unrecorded", steps: showUnrecorded },
+  { name: "scratch", steps: showScratch },
   { name: "open-failed", steps: openFailed },
   { name: "primitives", steps: showPrimitives },
 ];

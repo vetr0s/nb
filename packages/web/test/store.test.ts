@@ -169,6 +169,18 @@ const cases: Record<ServerBroadcast["type"], readonly [string, () => void]> = {
       expect(store.installs.value.get("pyyaml")).toBe(done);
     },
   ],
+  scratch: [
+    "scratch sets the entries, and a snapshot keeps them",
+    () => {
+      const first = { id: "c4", source: "x + 1\n", at: 1781190000000 };
+      const second = { id: "c5", source: "x + 2\n", at: 1781190060000 };
+      const store = storeWith([{ type: "scratch", entries: [first, second] }]);
+      applyBroadcast(store, { type: "snapshot", protocol: PROTOCOL_VERSION, path: "demo.nb.py", version: 1, cells: [C1] });
+      expect(store.scratch.value).toEqual([first, second]);
+      applyBroadcast(store, { type: "scratch", entries: [second] });
+      expect(store.scratch.value).toEqual([second]);
+    },
+  ],
   openFailed: [
     "openFailed sets the closed message",
     () => {

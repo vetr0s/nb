@@ -1,4 +1,6 @@
 import type { Signal } from "@preact/signals";
+import type { ClientOp } from "@nb/protocol";
+import { Scratch } from "./scratch.tsx";
 import { Status, type Theme } from "./status.tsx";
 import type { Store } from "./store.ts";
 
@@ -6,9 +8,10 @@ interface AppProps {
   readonly store: Store;
   readonly project: string;
   readonly theme: Signal<Theme>;
+  readonly send: (op: ClientOp) => void;
 }
 
-export function App({ store, project, theme }: AppProps) {
+export function App({ store, project, theme, send }: AppProps) {
   const closed = store.closed.value;
   const busy = store.path.value === null && closed === null; // until a snapshot, or why none will come
   return (
@@ -26,6 +29,7 @@ export function App({ store, project, theme }: AppProps) {
             </div>
           ),
         )}
+        {store.scratch.value.length > 0 && <Scratch entries={store.scratch.value} send={send} />}
       </main>
       <Status store={store} project={project} theme={theme} />
     </div>

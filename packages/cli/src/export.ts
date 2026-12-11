@@ -18,7 +18,7 @@ import { readFile } from "node:fs/promises";
 import { basename } from "node:path";
 import { exportPy, parse } from "@nb/format";
 import type { BlobHash, CellId, CellView, Output, OutputData } from "@nb/protocol";
-import { cantOpen, errorText, openNotebook, ownLine, write } from "./run.ts";
+import { cantOpen, errorText, latestRuns, openNotebook, ownLine, write } from "./run.ts";
 
 export type ReportFormat = "html" | "md";
 
@@ -49,13 +49,9 @@ export async function exportCommand(file: string, to: string | undefined, hideCo
     await write(process.stdout, exportPy(parse(text), { keepMarkdown: !noMarkdown }));
     return 0;
   }
-  const { session, snapshot } = await openNotebook(file, true);
+  const { session, snapshot } = await openNotebook(file, "readonly");
   try {
-    const outputs = new Map<CellId, Output[]>();
-    for (let message = await session.next(); message.type !== "joined"; message = await session.next()) {
-      if (message.type === "runStarted") outputs.set(message.cellId, []);
-      if (message.type === "output") outputs.get(message.cellId)?.push(message.output);
-    }
+    const outputs = new Map([...(await latestRuns(session))].map(([id, run]) => [id, run.outputs]));
     const report = await renderReport({ path: snapshot.path, cells: snapshot.cells, outputs }, to, hideCode, (hash) => session.blob(hash));
     await write(process.stdout, report);
     // Not `skip` cells: `nb run` leaves them out, so its advice can't help.

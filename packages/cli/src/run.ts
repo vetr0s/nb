@@ -26,6 +26,14 @@ export const OTHER_VERSION = 'The server speaks another version of nb. Run "nb s
 /** A notebook that takes longer to open is waiting for its project's packages. */
 const SLOW_OPEN_MS = 1000;
 
+/** A parameter of `/ws`, see `@nb/protocol`. */
+type OpenMode = "readonly" | "fresh";
+
+interface LatestRun {
+  readonly outputs: Output[];
+  status?: RunStatus;
+}
+
 /** Which of stdout and stderr were last left without a newline. Both count, as they can share a terminal. */
 const openLines = new Set<NodeJS.WriteStream>();
 
@@ -34,10 +42,9 @@ export async function runCommand(file: string, cell: string | undefined): Promis
   const { session, snapshot, kernel } = await openNotebook(file);
   try {
     if (kernel.state === "dead") session.send({ type: "restart" }); // its variables are gone anyway
-    const signals: NodeJS.Signals[] = ["SIGINT", "SIGTERM"];
-    if (!ignoresHangup()) signals.push("SIGHUP");
+    const signals = endSignals();
     for (const { id, number } of chooseCells(snapshot.cells, cell)) {
-      const status = await runCell(session, id, number, signals);
+      const status = await runCell(session, id, number, signals, (output) => print(output, session));
       if (status === "ok") continue;
       console.error(ownLine(`Cell ${number} ${status === "error" ? "failed. Fix it, then run it again" : "was interrupted"}. No cell after it was run.`));
       return 1;
@@ -54,16 +61,16 @@ export function cantOpen(file: string, err: Error): Error {
 }
 
 /**
- * Join a notebook's session, which the server opens if it must. With `onlyRead` it doesn't, and sends the file's
- * cells instead. The caller closes the connection.
+ * Join a notebook's session, which the server opens if it must. With `readonly` it doesn't, and sends the file's
+ * cells instead. With `fresh` it starts a second session, for this client only. The caller closes the connection.
  */
-export async function openNotebook(file: string, onlyRead = false): Promise<{ session: Connection; snapshot: SnapshotBroadcast; kernel: KernelBroadcast }> {
+export async function openNotebook(file: string, mode?: OpenMode): Promise<{ session: Connection; snapshot: SnapshotBroadcast; kernel: KernelBroadcast }> {
   const notebook = await realpath(resolve(file)).catch((err: Error) => {
     throw cantOpen(file, err);
   });
   const project = projectOf(dirname(notebook));
   const { info } = await startServer();
-  const session = new Connection(info, project, relative(project, notebook), onlyRead);
+  const session = new Connection(info, project, relative(project, notebook), mode);
   const slow = setTimeout(() => console.error("nb: Opening the notebook. The first time, this installs the project's packages."), SLOW_OPEN_MS);
   try {
     const snapshot = await session.next();
@@ -79,6 +86,19 @@ export async function openNotebook(file: string, onlyRead = false): Promise<{ se
   }
 }
 
+/** What a joining client is sent of each cell's latest run. One without a `status` hasn't finished. */
+export async function latestRuns(session: Connection): Promise<Map<CellId, LatestRun>> {
+  const runs = new Map<CellId, LatestRun>();
+  for (let message = await session.next(); message.type !== "joined"; message = await session.next()) {
+    if (message.type === "runStarted") runs.set(message.cellId, { outputs: [] });
+    const run = "cellId" in message ? runs.get(message.cellId) : undefined;
+    if (run === undefined) continue;
+    if (message.type === "output") run.outputs.push(message.output);
+    if (message.type === "runFinished") run.status = message.status;
+  }
+  return runs;
+}
+
 /** The nearest project that a folder is or is in, else the folder itself. */
 export function projectOf(folder: string): string {
   for (let dir = folder; ; dir = dirname(dir)) {
@@ -89,12 +109,17 @@ export function projectOf(folder: string): string {
 }
 
 /** The cells to run, numbered from 1 among the code cells. */
-function chooseCells(cells: readonly CellView[], wanted: string | undefined): { id: CellId; number: number }[] {
+export function chooseCells(cells: readonly CellView[], wanted: string | undefined): { id: CellId; number: number }[] {
   const code = cells.filter((c) => c.kind === "code").map(({ id, attrs }, i) => ({ id, number: i + 1, skip: attrs.some((a) => a.key === "skip") }));
   if (wanted === undefined) return code.filter((c) => !c.skip);
   const chosen = code.filter((c) => String(c.number) === wanted);
   if (chosen.length > 0) return chosen;
   throw new Error(`There is no cell ${wanted}. The notebook has ${code.length} code cell${code.length === 1 ? "" : "s"}. Give --cell a number from 1, not counting markdown cells.`);
+}
+
+/** The signals that end a run. */
+export function endSignals(): NodeJS.Signals[] {
+  return ignoresHangup() ? ["SIGINT", "SIGTERM"] : ["SIGINT", "SIGTERM", "SIGHUP"];
 }
 
 /** Whether nb was started with SIGHUP ignored, as `nohup` does. A listener would undo that, and Bun can't tell. */
@@ -107,8 +132,8 @@ function ignoresHangup(): boolean {
   return action[0] === 1n; // SIG_IGN
 }
 
-/** Run one cell and print its outputs. The first of `signals` interrupts it, and the next ends this process. */
-async function runCell(session: Connection, cellId: CellId, number: number, signals: readonly NodeJS.Signals[]): Promise<RunStatus> {
+/** Run one cell and `show` its outputs. The first of `signals` interrupts it, and the next ends this process. */
+export async function runCell(session: Connection, cellId: CellId, number: number, signals: readonly NodeJS.Signals[], show: (output: Output) => Promise<void>): Promise<RunStatus> {
   let interrupted = false;
   const stopListening = (): void => signals.forEach((signal) => process.off(signal, interrupt));
   const interrupt = (): void => {
@@ -127,7 +152,7 @@ async function runCell(session: Connection, cellId: CellId, number: number, sign
       if (message.type === "runStarted" && message.yours) seq = message.seq;
       if (message.type === "output" && message.seq === seq && printError === undefined) {
         try {
-          await print(message.output, session);
+          await show(message.output);
         } catch (err) {
           printError = err;
           if (!interrupted) interrupt(); // a second one could cut short the cell's own cleanup
@@ -146,7 +171,7 @@ async function runCell(session: Connection, cellId: CellId, number: number, sign
   }
 }
 
-async function print(output: Output, session: Connection): Promise<void> {
+export async function print(output: Output, session: Connection): Promise<void> {
   if (output.kind === "stream") {
     await write(process[output.name], output.text);
   } else if (output.kind === "error") {
@@ -190,8 +215,8 @@ class Connection {
   private readonly socket: WebSocket;
   private readonly messages: ReadableStreamDefaultReader<ServerBroadcast>;
 
-  constructor(private readonly info: ServerInfo, private readonly project: string, path: string, onlyRead: boolean) {
-    const url = `ws://127.0.0.1:${info.port}/ws?${new URLSearchParams({ project, path, headless: "1", ...(onlyRead ? { readonly: "1" } : {}) })}`;
+  constructor(private readonly info: ServerInfo, private readonly project: string, path: string, mode: OpenMode | undefined) {
+    const url = `ws://127.0.0.1:${info.port}/ws?${new URLSearchParams({ project, path, headless: "1", ...(mode === undefined ? {} : { [mode]: "1" }) })}`;
     // The DOM's type has no headers. Bun's WebSocket does.
     this.socket = new WebSocket(url, { headers: { authorization: `Bearer ${info.token}` } } as unknown as string[]);
     const messages = new ReadableStream<ServerBroadcast>({

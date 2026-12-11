@@ -132,6 +132,7 @@ adding one. Entries are from 2026-12-06 unless dated.
 - **Kernel:** forces Agg. Cells import from the project folder, but not through PYTHONPATH: a project's `queue.py`
   would break the kernel (2026-12-07). Unless `idle-timeout-minutes` is set it never stops, as that loses work.
   `inspect` hides defaults whose repr could run user code, not annotations: the item named only defaults (2026-12-10).
+  Each run forgets the warnings shown for cells, not for modules: the item named only cells (2026-12-10).
 - **Freshness:** fresh/stale/order markers replace execution counts. Reads during imports or of system folders don't
   count, as config and fonts aren't data. Each run first checks the input files, as watches report late (2026-12-10).
 - **Saving:** edits are saved at once, and an outside edit is merged by cell. Where both changed a cell, or an edit
@@ -147,7 +148,10 @@ adding one. Entries are from 2026-12-06 unless dated.
   `nb --help` lists only commands that exist (2026-12-10), so the item that builds one adds its line.
 - `nb run` uses the live kernel, as a fresh one is `nb check`'s job. A cell that succeeded but was not recorded gets
   a notice and doesn't stop it (2026-12-07). A project is the nearest folder up with a `pyproject.toml` or `.nb/nb.db`.
-- `nb new` refuses a taken name, as the folder may be someone's work, and leaves opening it to `nb-open` (2026-12-09).
+- `nb check` fails if a cell has no finished live run (2026-12-10), else exit code 0 could mean that none was compared.
+  Memory addresses and run numbers don't count, as each kernel has others. Its runs aren't kept in `nb.db`.
+- `nb new` refuses a taken name, as it may be someone's work (2026-12-09). Opening it is left to `nb-open`, so no
+  kernel starts.
 - `nb export` shows what a joining tab does (2026-12-08). Of a notebook that isn't open it shows the file, without
   starting a kernel, through `/ws?readonly=1` (2026-12-10). Other clients still start one when they open a notebook.
   Raw HTML is left out of md, as renderers strip it. `hide` drops a cell's code and keeps its outputs, as in the brief.

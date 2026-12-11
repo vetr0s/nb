@@ -11,6 +11,7 @@
 // A WebSocket on /ws?project=&path= joins that notebook's session. It is
 // accepted before the notebook is opened: creating a .venv can take longer
 // than an HTTP request may, and a browser can't read why an upgrade failed.
+// With &fresh=1 it gets a session of its own instead, which ends with the socket.
 import { timingSafeEqual } from "node:crypto";
 import { isAbsolute } from "node:path";
 import type { Server, ServerWebSocket } from "bun";
@@ -39,6 +40,7 @@ interface SocketData {
   readonly path: string;
   readonly headless: boolean;
   readonly onlyReads: boolean;
+  readonly fresh: boolean;
   /** Set when the socket opens; null when the notebook couldn't be opened, or needn't be. */
   joined?: Promise<Joined | null>;
 }
@@ -80,6 +82,7 @@ export function createServer({ port, token, allowedOrigins = [], sessions = new 
           path: url.searchParams.get("path") ?? "",
           headless: url.searchParams.get("headless") === "1",
           onlyReads: url.searchParams.get("readonly") === "1",
+          fresh: url.searchParams.get("fresh") === "1",
         };
         if (srv.upgrade(req, { data })) return undefined;
         return new Response("expected a WebSocket upgrade", { status: 400 });
@@ -130,6 +133,11 @@ async function join(ws: ServerWebSocket<SocketData>, sessions: SessionRegistry):
       for (const message of unopened) client.send(message);
       ws.close();
       return null;
+    }
+    if (ws.data.fresh) {
+      const { session, close } = await sessions.openFresh(ws.data.project, ws.data.path);
+      session.join(client);
+      return { session, client, leave: () => void close() };
     }
     const session = await sessions.open(ws.data.project, ws.data.path);
     return { session, client, leave: session.join(client) };

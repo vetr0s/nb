@@ -69,7 +69,7 @@ library, router, icon pack, utility belt, date library or ORM.
 | Package | Where | Why |
 |---|---|---|
 | preact, @preact/signals | web | small rendering and state |
-| @codemirror/* | web | code editing |
+| @codemirror/*, @lezer/highlight | web | code editing, and the tags that its colors are set by |
 | marked | web | markdown cells |
 | vite | web (dev) | dev server and bundling |
 | typescript | root (dev) | `bun run typecheck` |
@@ -147,16 +147,16 @@ adding one. Entries are from 2026-12-06 unless dated.
   `nb --help` lists only commands that exist (2026-12-10), so the item that builds one adds its line.
 - `nb run` uses the live kernel, as a fresh one is `nb check`'s job. A cell that succeeded but was not recorded gets
   a notice and doesn't stop it (2026-12-07). A project is the nearest folder up with a `pyproject.toml` or `.nb/nb.db`.
-- `nb new` refuses a taken name, as the folder may be someone's work (2026-12-09). It opens no notebook, so no
-  kernel is left running. It doesn't open the web UI, which is `nb-open`'s job.
+- `nb new` refuses a taken name, as the folder may be someone's work, and leaves opening it to `nb-open` (2026-12-09).
 - `nb export` shows what a joining tab does (2026-12-08). Of a notebook that isn't open it shows the file, without
   starting a kernel, through `/ws?readonly=1` (2026-12-10). Other clients still start one when they open a notebook.
   Raw HTML is left out of md, as renderers strip it. `hide` drops a cell's code and keeps its outputs, as in the brief.
 - `nb ls` lists each project a notebook was opened in, even a deleted one (2026-12-08): the item asked for no more.
 - **Fonts** (2026-12-08)**:** only the upright `wght` faces, as no wireframe uses italics.
-- **Mode line** (2026-12-10)**:** `env` comes from `.venv/pyvenv.cfg`. Departures from `v2Notebook`: `idle` has no time,
-  as no message carries a run's duration, and `following editor` names no program, as the server can't tell which wrote
-  the file. `terms` waits for `nb attach`, and the hints for the minibuffer.
+- **Editing** (2026-12-10)**:** an editor shows the server's text only while none of its own edits are on their way, as a
+  late echo would undo typing. Tab moves between cells, so nobody gets stuck. Completion is out, as no wireframe has it.
+- **Mode line** (2026-12-10)**:** `env` comes from `.venv/pyvenv.cfg`. Unlike in `v2Notebook`, `idle` has no time and
+  `following editor` no program, as no message has them. `terms` waits for `nb attach`, and the hints for the minibuffer.
 - **Loop:** it runs on the owner's Mac and merges its own PRs, gated by fresh reviewers and CI. The script owns git
   and GitHub and agents only edit files, so nothing written on a public repo can steer or approve a change.
 

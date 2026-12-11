@@ -713,6 +713,21 @@ finds that is not a bug goes to `IDEAS.md`.
   true on mac returns `⌘K`, and with key `з`, code `KeyP`, metaKey and shiftKey it
   returns `⌘⇧P`. The existing cases still pass, and a key of `k` with code `KeyJ`, as on
   a Latin layout like Dvorak, still returns `⌘K`.
+- [ ] `sidebar-unwritten-pin-chip` **The sidebar shows a pin that never ran as pinned.**
+  In packages/web/src/sidebar.tsx, `pinsOf` (line 41) sets `stale:
+  store.pins.value.get(cell.id) === "stale"`. A pin that nb never tried to write has no
+  entry in `store.pins`, as `PinsBroadcast` in packages/protocol/src/client.ts leaves it
+  out, so `stale` comes out false. `Files` (line 115) then gives that path a `synced`
+  chip that reads `pinned`. A user who adds `pin="data/iris.csv"` to a cell that has
+  never run sees their input file marked as kept in sync by nb, though nb never wrote
+  it. `PinChip` in pin.tsx:43 shows nothing in the same case. Carry the pin's state, or
+  the lack of one, through `pinsOf` and `pinnedPaths`. Show no chip on a file row whose
+  pins have no state. Show `stale` if any pin of the path is stale, else `pinned` if any
+  is synced. The Pins list below keeps listing every pinned cell. deps: none. Accept: A
+  test in packages/web/test renders `Files` for a store with a code cell
+  `pin="data/iris.csv"` and a listing that holds `data/iris.csv`. With an empty
+  `store.pins` the row has no chip. With `synced` for that cell it shows `pinned`, and
+  with `stale` it shows `stale`.
 
 ## Phase 0: Scaffold
 
@@ -893,7 +908,7 @@ Every item here adds or updates its scenes in `packages/web/test/scenes.ts`.
   deps: ui-primitives, document-column. Accept: scene matches `v2Minibuffer`.
 - [x] `theme-toggle` **Theme toggle.** ⌘⇧T switches theme and remembers it per browser.
   deps: minibuffer, mode-line. Accept: a scene toggles it.
-- [ ] `sidebar` (spec) **Sidebar.** Hidden until ⌘B; tabs Files and Packages.
+- [x] `sidebar` (spec) **Sidebar.** Hidden until ⌘B; tabs Files and Packages.
   deps: minibuffer. Accept: a scene for each tab.
 - [ ] `follow-ui` (spec) **Follow mode UI.** External edits appear live with stale and order
   chips. deps: document-column, ui-primitives. Accept: a scene edits the file on disk.
@@ -1044,4 +1059,4 @@ Review notes. The loop handles a note with the item it is tagged with. It sorts 
 - [audit-web] BACKLOG.md:1032 The note that `keysOf` reads only `event.key` is settled by `shortcut-non-latin-layout` → delete it.
 - [audit-web] packages/web/src/theme.ts:29 ⌘⇧T is "reopen closed tab" in Chrome, Safari and Firefox, and Chrome reserves it, so in a normal tab the page probably never receives it. I inferred this and did not try it in a real browser. → Try ⌘⇧T in a real Chrome tab, and if the browser takes it, choose another shortcut and update DESIGN.md, the brief and the wireframe to match.
 - [audit-web] packages/web/src/theme.ts:30 Chrome and Safari use ⌘⇧T (Ctrl+Shift+T elsewhere) to reopen a closed tab. Chromium lists that shortcut as reserved, so a real browser window probably never passes it to the page. The `theme-toggle` scene sends its keys through CDP `Input.dispatchKeyEvent`, which skips the browser's own shortcuts, so it cannot catch this. I did not try it in a real window. → Press ⌘⇧T in a normal Chrome and Safari window. If the page never sees it, pick another key and update DESIGN.md, docs/brief.md and v2Minibuffer to match.
-- [standalone] CLAUDE.md:1 the file is 201 lines, over its ~170-line limit → prune stale detail from the decisions log.
+- [audit-web] packages/server/src/files.ts:11 A single unreadable subfolder fails the whole listing. Examples are a root-owned `pgdata/` or a folder with mode 000. Files and Packages then both show only the error, though the dependencies could still be read. AC 8 asks for this, so it is not a bug in this change. → Decide whether an unreadable subfolder should be skipped or noted, so the rest still lists.

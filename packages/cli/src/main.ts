@@ -3,6 +3,7 @@
 import { parseArgs } from "node:util";
 import { addCommand } from "./add.ts";
 import { exportCommand } from "./export.ts";
+import { lsCommand } from "./ls.ts";
 import { newCommand } from "./new.ts";
 import { ownLine, runCommand } from "./run.ts";
 import { serverCommand } from "./server.ts";
@@ -52,6 +53,9 @@ async function main(args: string[]): Promise<number> {
     case "export":
       if (target === undefined || rest.length > 0) throw new Error('"nb export" takes one notebook. Run nb export <file> --to html|py|md.');
       return exportCommand(target, values.to, values["hide-code"] === true, values["no-markdown"] === true);
+    case "ls":
+      if (target !== undefined) throw new Error('"nb ls" takes no arguments. Run nb ls.');
+      return lsCommand();
     default:
       throw new Error(`unknown command "${command}". Run "nb --help" for the list.\n\n${usage}`);
   }

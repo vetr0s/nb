@@ -54,6 +54,18 @@ test("a change in the file is taken even then, and one elsewhere in the file is 
   expect(takes(page, "c", 3)).toBe(false);
 });
 
+test("a snapshot is never an own edit coming back, even with the source of one", () => {
+  const elsewhere = sync("a\n", "ax\n", "a\n");
+  for (const version of [1, 2]) expect(takes(elsewhere, "a\n", version)).toBe(false);
+  expect(takes(elsewhere, "ax\n", 2)).toBe(false);
+  expect(takes(elsewhere, "a\n", 2)).toBe(false);
+  expect(elsewhere.sent).toEqual([]);
+
+  const here = sync("a\n", "ax\n", "axy\n");
+  expect(takes(here, "ax\n", 1)).toBe(true);
+  expect(here.sent).toEqual([]);
+});
+
 test("a change covers only the span that differs", () => {
   const cases = [
     ["a = 1", "a = 1", { from: 5, to: 5, insert: "" }],

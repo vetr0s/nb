@@ -37,15 +37,15 @@ Echo area
 - The text an editor shows for a source: `\r\n` and `\r` become `\n`, then one final `\n` is dropped. And the source for a text, as in AC 2.
 - The one span in which two texts differ, as a CodeMirror change: skip the common start, then the common end.
 - What to do with a source from the server (AC 3, 4). It keeps `sent`, this page's sources that haven't come back, and the server's last source and version. The first rule that fits decides:
-  1. The source is in `sent`. Drop it and all before it. Keep the editor's text.
-  2. `sent` is empty. Take the source.
-  3. The version is new and the source differs from the server's last one, so the file changed the cell. Empty `sent` and take the source.
+  1. The version is new, so this is a snapshot and not an edit that comes back. If the source differs from the server's last one, the file changed the cell: empty `sent` and take the source. Otherwise, keep `sent` and the editor's text.
+  2. The source is in `sent`. Drop it and all before it. Keep the editor's text.
+  3. `sent` is empty. Take the source.
   4. Otherwise, keep the editor's text.
 
 `packages/web/src/code-cell.tsx`: new. `CodeCell({ cell, store, send })` mounts an `EditorView` in its div and destroys it on unmount.
 - It applies a new `cell` in a layout effect. A plain effect runs after paint, so a keystroke could go out with the new `version` and the old text, and overwrite the file's change.
 - A source it takes is dispatched with `Transaction.remote` and without history. The update listener sends all other changes.
-- Extensions: `history`, `defaultKeymap`, `historyKeymap`, `python()`, `indentUnit` of four spaces because CodeMirror's default is two, a `HighlightStyle` for AC 9, `aria-label` `Code cell`, and `EditorState.readOnly` in a compartment for AC 7. Without `drawSelection`, the browser draws the caret and the selection.
+- Extensions: `history`, `defaultKeymap`, `historyKeymap`, `python()`, `indentUnit` of four spaces because CodeMirror's default is two, a `HighlightStyle` for AC 9, `aria-label` `Code cell`, `EditorState.readOnly` in a compartment for AC 7, and a `cursorScrollMargin` as wide as a line's padding, so Home shows AC 8's 14px again. Without `drawSelection`, the browser draws the caret and the selection.
 
 `packages/web/src/connection.ts`: add `send(store, ws, op)`. It clears `store.rejected` and sends the op as JSON. `connect` stays as it is.
 
@@ -70,7 +70,7 @@ Write the tests first. Scenes run in both themes.
 Unit tests
 - AC 1, 2: edits.test.ts, `an editor shows a source without its final newline, and writes it back with one`. Cases: `""`, `"a\n"`, `"a"`, `"a\n\n"`, `"a\r\nb\r\n"`.
 - AC 3: edits.test.ts, `a page's own edits coming back leave its text alone`. Send `x`, `xy`, `x`, and receive all three, then receive only the last.
-- AC 4: edits.test.ts, `another client's edit is taken, unless an own edit is on its way`, and `a change in the file is taken even then, and one elsewhere in the file is not`.
+- AC 4: edits.test.ts, `another client's edit is taken, unless an own edit is on its way`, `a change in the file is taken even then, and one elsewhere in the file is not`, and `a snapshot is never an own edit coming back, even with the source of one`.
 - AC 5: edits.test.ts, `a change covers only the span that differs`. Cases: equal texts, an insert, a delete, a replacement, `aa` to `aaa`. Each change applied to the first text gives the second.
 - AC 12: connection.test.ts, `send sends an operation and forgets the last refusal`.
 - AC 11 to 14: status.test.tsx, `a failed save shows until one works`, `a refusal shows until it is forgotten`, `a conflict names its cell until that cell goes`, and `notices come in order, each once`. The last one has all kinds at once, and a refusal with the kernel message's text. The conflict test covers two cells with one message and a markdown cell.
@@ -80,7 +80,7 @@ New scene `code-editing`. It wraps `WebSocket` as `KEEP_SOCKET` does, and delays
 2. AC 2: click into the cell and move the caret. The file is still byte for byte the same.
 3. AC 3, and the backlog item's criterion: put the caret after `radius` and type `_of_the_circle`, 60 ms per letter. The editor and the file both have `radius_of_the_circle = 2`. Wait out the delay and check again.
 4. AC 6: type `if radius:`, Enter and `pass` on a new line. The file has `    pass`. ⌘Z until it is gone from the file, then ⌘⇧Z brings it back.
-5. AC 5: change `import math` to `import math, sys` on disk. The editor shows it and keeps focus. The next letter lands at the caret's old place in the text. ⌘Z removes that letter and not `, sys`.
+5. AC 2, 5: put the caret in the middle of a line. Change `import math` to `import math, sys` on disk, with the marker's extra spaces back. The editor shows it and keeps focus, and the file stays as written. The next letter lands at the caret's old place in the text. ⌘Z until `pass` is gone too. `, sys` stays.
 6. AC 2: that letter made no new cell, which an edit with an old `version` would.
 7. AC 4: another tab edits the empty cell with `sendOps`, and the editor shows it.
 8. AC 9: the comment is `--fg`. AC 8: select a word, and its `::selection` style is as listed. Leave the cell focused.
@@ -91,11 +91,11 @@ New scene `edit-notices`, on two cells `a = 1` and `b = 2`, with `KEEP_SOCKET`. 
 3. AC 11, 12: type `# %%` on a new line of the first cell. The refusal goes, and the save error shows. Backspace: the save error goes.
 4. AC 14: type `%` and repeat step 2. All three show in order. Leave them for the shot.
 
-New scene `tab-through`, on 40 one-line code cells and then one of 6 lines, with `KEEP_SOCKET`. AC 10: focus the first cell and Tab to the last. After each Tab, the focused cell with 1.5px around it is inside the window and above the mode line. Shift-Tab halfway back with the same check. Close the socket, and Shift-Tab to the first cell: each is also below the alert. End on a cell right under the alert.
+New scene `tab-through`, on 40 one-line code cells and then one of 6 lines, with `KEEP_SOCKET`. AC 10: focus the first cell and Tab to the last. After each Tab, the focused cell with 1.5px around it is inside the window and above the mode line. Shift-Tab halfway back with the same check. Close the socket, scroll the next cell back partly under the alert, and Shift-Tab to the first cell: each is also below the alert. End on a cell right under the alert.
 
 Changed scenes
 - `document-column`. AC 1: `div.cell-code`, with a helper that joins a cell's `.cm-line` texts. AC 6: the click and Tab checks, on `:focus-within`. AC 8: every style listed. AC 9: `import`, `as` and `True` are `--keyword`, `"data/iris.csv"` is `--accent`, and `df` is `--fg`.
-- `long-notebook`. AC 8: the sideways scroll is now `.cm-scroller`'s. AC 5: focus survives the cell added on disk.
+- `long-notebook`. AC 8: the sideways scroll is now `.cm-scroller`'s, and End then Home leaves it at 0. AC 5: focus survives the cell added on disk.
 - `connection-lost`. AC 7: after the alert, click a code cell and type. Its text stays the same, and it has `aria-readonly="true"`.
 
 Run: `tools/boxed.sh bun run shots` prints `22 shots, 0 problems`. Compare `document-column` with v2Notebook and v2NotebookDark.

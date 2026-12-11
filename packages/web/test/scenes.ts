@@ -71,6 +71,13 @@ async function expectInFile(path: string, text: string): Promise<void> {
   }
 }
 
+/** Throws unless the file at `path` is still exactly `text` after 600 ms. A save would have tidied its marker. */
+async function expectNoSave(path: string, text: string): Promise<void> {
+  await Bun.sleep(600);
+  const found = await Bun.file(path).text();
+  if (found !== text) throw new Error(`nothing was edited, but ${path} was saved as ${JSON.stringify(found)}`);
+}
+
 /** Throws unless the first code in the page that matches `pattern` has the color `token`. */
 async function expectCodeColor(view: Bun.WebView, pattern: RegExp, token: string): Promise<void> {
   const found = await view.evaluate<boolean>(`(() => {
@@ -373,6 +380,11 @@ async function showLongNotebook(view: Bun.WebView): Promise<void> {
 
   await view.evaluate(`document.querySelector(".cell-code .cm-content").focus()`);
   await expectCode(view, ".cell-code:focus-within", [LONG_LINE]);
+  const scrolled = `document.querySelector(".cell-code:focus-within .cm-scroller").scrollLeft`;
+  await press(view, "End");
+  await expectValue(view, `${scrolled} > 0`, true);
+  await press(view, "Home");
+  await expectValue(view, scrolled, 0);
   await Bun.write(join(project, "long.nb.py"), `# %%\n# Added above\n\n${LONG}`);
   await waitFor(view, `document.querySelectorAll(".cell").length === 4`, "the cell added on disk");
   await expectCode(view, ".cell:nth-child(1)", ["# Added above"]);
@@ -436,9 +448,7 @@ async function editCode(view: Bun.WebView): Promise<void> {
   const focused = ".cell-code:nth-child(1):focus-within";
   await expectCode(view, focused, ["import math\nradius = 2  # cm"]);
   await press(view, "ArrowUp", "ArrowLeft");
-  await Bun.sleep(600);
-  const saved = await Bun.file(file).text();
-  if (saved !== UNTIDY) throw new Error(`moving the caret saved ${JSON.stringify(saved)}`);
+  await expectNoSave(file, UNTIDY);
 
   await press(view, "Tab");
   await view.type("1");
@@ -472,15 +482,22 @@ async function editCode(view: Bun.WebView): Promise<void> {
   await undoUntil(view, "    pass", true, true);
   await expectInFile(file, `\n${indented}\n`);
 
-  await Bun.write(file, (await Bun.file(file).text()).replace("import math", "import math, sys"));
+  await press(view, "ArrowUp", "End", "ArrowLeft");
   const merged = indented.replace("import math", "import math, sys");
+  const outside = UNTIDY.replace("import math\nradius = 2  # cm", merged);
+  await Bun.write(file, outside);
   await expectCode(view, focused, [merged]);
-  await view.type("e");
-  await expectCode(view, focused, [`${merged}e`]);
-  await expectInFile(file, `\n${merged}e\n`);
+  await expectNoSave(file, outside);
+  await view.type("2");
+  const lettered = merged.replace("if radius:", "if radius2:");
+  await expectCode(view, focused, [lettered]);
+  await expectInFile(file, `\n${lettered}\n`);
   await Bun.sleep(600);
   await expectValue(view, eachCell("cell.className"), ["cell cell-code", "cell cell-code"]);
-  await pressUndo(view);
+  // Past the letter too, so an undo of the file's change would show.
+  await undoUntil(view, "pass", false);
+  await expectValue(view, `document.querySelector(".cm-line").textContent`, "import math, sys");
+  await undoUntil(view, "    pass", true, true);
   await expectCode(view, focused, [merged]);
 
   await sendOps(view, { type: "edit", cellId: "c2", source: "print(*[math.pi])\n", version: 1 });
@@ -559,6 +576,9 @@ async function tabThrough(view: Bun.WebView): Promise<void> {
   for (let cell = 46; cell >= 20; cell--) await back(cell);
   await view.evaluate("window.nbSocket.close()");
   await waitFor(view, `document.querySelector(${JSON.stringify(ALERT)}) !== null`, "an alert");
+  // The next one back starts out partly under the alert.
+  await view.evaluate(`document.querySelector(".document").scrollTop += ${box(".cell:nth-of-type(20)")}.top - 20`);
+  await expectValue(view, `${box(".cell:nth-of-type(20)")}.top < ${box(ALERT)}.bottom`, true);
   for (let cell = 19; cell >= 0; cell--) await back(cell);
 }
 

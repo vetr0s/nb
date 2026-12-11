@@ -14,18 +14,21 @@ export interface Sync {
 
 /** Takes in a source from the server, and returns whether the editor has to show it. */
 export function takes(sync: Sync, source: string, version: number): boolean {
-  const fileChanged = version !== sync.version && source !== sync.source;
+  const snapshot = version !== sync.version;
+  const changed = source !== sync.source;
   sync.source = source;
   sync.version = version;
+  // A snapshot is never an edit coming back. Where the file changed a cell, the server moves late edits to a new one.
+  if (snapshot) {
+    if (changed) sync.sent = [];
+    return changed;
+  }
   const own = sync.sent.indexOf(source);
   if (own !== -1) {
     sync.sent.splice(0, own + 1);
     return false;
   }
-  // The edits on their way will replace another client's, but not the file's: the server moves them to a new cell.
-  if (sync.sent.length > 0 && !fileChanged) return false;
-  sync.sent = [];
-  return true;
+  return sync.sent.length === 0; // edits on their way will replace another client's
 }
 
 /** The text that an editor shows for a cell's source. */

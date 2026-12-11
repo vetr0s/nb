@@ -34,6 +34,8 @@ const EXTENSIONS: Extension = [
   indentUnit.of("    "),
   syntaxHighlighting(colors),
   EditorView.contentAttributes.of({ "aria-label": "Code cell" }),
+  // x is the padding of .cm-line, so a caret at a line's start scrolls its cell all the way back. y is the default.
+  EditorView.cursorScrollMargin.of({ x: 14, y: 5 }),
 ];
 
 const readOnly = new Compartment();

@@ -638,6 +638,33 @@ finds that is not a bug goes to `IDEAS.md`.
   cell runs `warnings.simplefilter('ignore')`, a later run of `helper.f()` sends no
   warning. The existing tests of cells' warnings still pass. The two-run assertions fail
   without the fix.
+- [ ] `attach-blank-lines` **A blank line inside a block cuts code short in nb attach.**
+  `Entry.add` in packages/cli/src/attach.ts ends an entry with a block at the first
+  empty line. The loop in `attachCommand` then runs that entry at once, without looking
+  at the next line. Code pasted or piped from a file often has blank lines inside a
+  function or class. A class with a blank line between two methods is split: the first
+  part runs as a cut-off class, the second fails with `IndentationError: unexpected
+  indent`, and code after it runs against the wrong class. Over a pipe the command still
+  exits 0. The file comment says that cells can be pasted from a file. An empty line in
+  a block should end the entry only if the next line doesn't continue the block. After
+  such a line, hold the entry and wait up to 100 ms for the next line that isn't blank.
+  If that line is indented, or starts with `elif`, `else`, `except` or `finally`, add it
+  to the held entry and go on reading. If it is any other line, or a cell marker, run
+  the held entry and start a new one with that line. If no line comes in that time or
+  the input ends, run the held entry, so that someone who types, or a program that
+  writes to the pipe and waits for the output, still gets an answer. Do the same in a
+  terminal, where ctrl-c during the wait drops the held code. Code without a block, and
+  a cell marker outside strings and brackets, end an entry as they do now. Keep the
+  blank lines in the source that is sent. Update the file comment and the comment on
+  `Entry.add`. Out of scope: history, arrow keys and a paste mode. deps: none. Accept:
+  Tests in packages/cli/test/attach.test.ts drive the real command over a pipe. Piping
+  `class A:`, a method `f`, a blank line, a method `g` that returns 2, a blank line and
+  `print(A().g())` in one write prints `2`, with nothing on stderr and exit code 0, and
+  Scratch holds two entries, the whole class and the `print`. `if False:`, ` print(1)`,
+  two blank lines, ` print(2)`, a blank line, `else:`, ` print(3)` prints only `3` from
+  one entry. A block, a blank line and a cell marker followed by an indented line stay
+  two entries. With the input left open, a `for` block and a blank line run without any
+  further input. The first two fail without the fix, and the existing tests still pass.
 
 ## Phase 0: Scaffold
 
@@ -856,7 +883,7 @@ Every item here adds or updates its scenes in `packages/web/test/scenes.ts`.
 - [x] `scratch` (spec) **Scratch.** Code from `nb attach` lands in a collapsed Scratch
   section; one key promotes an entry to a real cell. deps: document-column.
   Accept: test of promoting, and a scene.
-- [ ] `nb-attach` **`nb attach <file>`.** REPL on the live kernel; entries land in Scratch.
+- [x] `nb-attach` **`nb attach <file>`.** REPL on the live kernel; entries land in Scratch.
   deps: server-cmd, scratch. Accept: test that drives it over a pipe.
 - [ ] `nb-gc` **`nb gc` and pruning.** Keep the last N versions per lineage (`[tool.nb]`,
   default 20). Collect blobs no `output_data` row references and stale `.tmp-*` files
@@ -970,14 +997,8 @@ Review notes. The loop handles a note with the item it is tagged with. It sorts 
 - [audit-web] packages/web/src/code-cell.tsx:79 Any `keyup` of Tab scrolls to the focused cell, even with Ctrl held. A simulated Ctrl+Tab keyup moved a page that was scrolled to its end from `scrollTop` 3691 to 28. I did not check in a real browser that switching back to the tab sends that keyup. → Ignore the keyup when Ctrl, Alt or Meta is held.
 - [audit-web] packages/web/src/app.css:20 When a notice appears in the echo area, `.document` shrinks and can hide the line being typed. With a failed save, the focused cell spanned y 713–759 and the mode line moved up to y 726. The next key brings the line back. → Keep the focused editor's caret in view when the echo area grows.
 - [audit-web] packages/web/src/code-cell.tsx:55 Opening time grows with the square of the cell count, as all editors mount at once. 400 three-line cells took about 0.7 s, 800 took 2.6 s and 1000 took 5 to 7 s. Typing stayed smooth. → Find what makes each mount slower than the last, or mount the editors off screen later.
-- [standalone] packages/web/src/scratch.tsx:33 `origin/main` now has CodeMirror cells (#166), and its `.cell` is a plain `<div>` that can't take focus, so `.cell.focus()` will do nothing and AC 10 breaks after the merge. The scene's `.cell-code:focus` checks would fail too. I read this from main's source and didn't run the merge. → When merging main, focus the new cell's editor (`.cm-content`), use main's `send`, and check that holding Enter on `promote ↑` doesn't type newlines into the promoted cell.
-- [nb-attach] packages/server/src/session/session.ts:704 Each `scratch` op sends every client the full list, so traffic grows with the square of the entry count. With short one-line entries, the second 1000 sent 140 MB to each client, and `backpressureLimit: 0` makes the server buffer it for a slow tab. → Before a piped script can add thousands of entries, broadcast only the added or removed entry, or cap the list.
-- [nb-attach] packages/server/src/session/session.ts:688 A scratch run dropped from the queue stays in the Scratch list as if it had run. Its sender is told "The cell was not run, because it was cancelled first. Run the cell again if you need it.", although there is no cell. I reproduced this with a `cancel` while a second scratch run was queued. → When the REPL shows rejections, word them for code that is in no cell, and decide whether an entry that never ran should stay.
 - [input-watch] packages/server/src/session/session.ts:926 `finish` adds the files that a scratch run read to `readsOf` under the entry's id, and nothing removes them, not even promoting. The session watches those files until it closes and stats each one before every run, though no cell can become stale from them. I read this from the code and did not reproduce it. → Leave out ids that aren't cells when refreshing the watch set.
-- [nb-attach] packages/server/src/session/session.ts `Session.applyOp`, case `promote`: Promoting an entry with a marker line stops every later save of the notebook. Reproduced with `# %% c\nc = 3`: the entry left Scratch, and the save failed with "Cell 4 has a line that would read back as a cell marker". The file then stays unsaved until someone edits that cell. Pasting cells from a file into `nb attach` would do this. → Reject the promote with that advice and keep the entry, or split the code at its markers.
-- [nb-attach] packages/server/src/session/session.ts `Session.applyOp`, case `scratch`: Blank code adds an entry that shows only a time and `promote ↑`, and promoting it adds an empty cell. Reproduced the blank row by sending `""`. → Don't send blank input from `nb attach`.
-- [nb-attach] packages/server/src/session/session.ts `Session.dropQueued`: Scratch code dropped from the queue is refused with cell wording, such as "The cell was not run, because the notebook was interrupted first. Run the cell again." A terminal has no cell to run again. I read this in the code and did not run it. → Word it for code typed in a terminal.
 - [audit-web] packages/web/src/app.css:77 The focus ring on the Scratch line has square corners and no offset, so it touches the triangle and the last letter (seen in a 1280px shot). `Button` has a 4px radius and a 1.5px offset. → Give the summary `--radius-control` and the same `outline-offset`.
-- [standalone] packages/web/test/scenes.ts:404 `document-column` checks `.cm-editor.cm-focused` once without waiting, but CodeMirror adds that class on a 10 ms timer, so the shots sometimes fail with "not in the page" (once in four runs here) → Wait for `.cm-editor.cm-focused` before that loop's `expectStyle`.
-- [standalone] packages/web/src/scratch.tsx:36 Holding Enter on `promote ↑` past the key-repeat delay types into the promoted cell, because focus lands in its editor while the key is still down. Five simulated repeats saved five blank lines above the code in the `.nb.py` file. A normal press is fine. → Ignore repeated Enter keydowns (`event.repeat`) until the key that promoted the entry is released, and test it in the `scratch` scene.
 - [test-cleanup] packages/web/test/scenes.ts:404 `document-column` checks `.cm-editor.cm-focused` once without waiting. The engineer saw this fail a shots run with "not in the page", and says CodeMirror adds the class on a short timer. I did not reproduce it. → Wait for `.cm-editor.cm-focused` before that loop's `expectStyle`.
+- [test-cleanup] packages/cli/src/attach.ts:100 No test notices if the last entry is interrupted and the exit code is still 0: `await run(); return 0;` passes all the attach tests. Two other breaks also pass: line 59 returning true after refused code, and `keep` keeping every message. → Send SIGINT during a piped entry that only the end of the input completes, and expect exit code 1. For line 59, send SIGTERM while a terminal's code is queued.
+- [audit-web] packages/web/src/scratch.tsx:36 An entry can now also go away because its run was dropped from the queue, but `Entry`'s cleanup assumes that it was promoted. If its `promote ↑` has focus, focus moves into the notebook's last cell, where the next key would edit it. I read this in the code and did not run it. → Move focus to that cell only for an entry that was promoted, and fix the comment.

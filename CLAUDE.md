@@ -180,7 +180,8 @@ adding one. Entries are from 2026-12-06 unless dated.
 - **Minibuffer** (2026-12-11)**:** it lists the ops a client sends, plus pin, promote and theme. Copy, save and install stay on
   their buttons, which Tab reaches. A command runs once the minibuffer has closed, so the focus it sets stays. Delete and
   Restart ask nothing, as only a typed choice reaches them. Unlike in v2Minibuffer, the acted-on cell has no outline, as
-  focus is in the combobox and opening draws no cell.
+  focus is in the combobox and opening draws no cell. A shortcut reads its key's `code` only for a character that is
+  neither ASCII nor Latin, such as `л` or `؛`. `;` or `ğ` reads as typed, as Latin layouts must keep theirs.
 - **Theme** (2026-12-11)**:** a ⌘⇧T choice goes in `localStorage`, as it is per browser, and beats the system's for good. It
   is listed without a notebook, as it is the page's. Other open tabs get it on their next load: the item asked for no more.
   A held shortcut runs once, as a held ⌘⇧T flashed the page and a held ⇧↵ only queued the same run again.

@@ -2018,10 +2018,13 @@ async function useDialog(view: Bun.WebView): Promise<void> {
 const MOD = process.platform === "darwin" ? 4 : 2;
 const SHIFT = 8;
 
-/** Presses ⌘ and a letter, with Shift if `shift`, held for `repeats` auto-repeats. Like `pressUndo`, as `view.press` sends no key code. */
-async function pressChord(view: Bun.WebView, letter: string, shift = false, repeats = 0): Promise<void> {
+/**
+ * Presses ⌘ and a letter's key, with Shift if `shift`, on a layout where it types `typed`, held for `repeats` auto-repeats.
+ * Like `pressUndo`, as `view.press` sends no key code.
+ */
+async function pressChord(view: Bun.WebView, letter: string, shift = false, typed = shift ? letter.toUpperCase() : letter, repeats = 0): Promise<void> {
   const upper = letter.toUpperCase();
-  const key = { key: shift ? upper : letter, code: `Key${upper}`, windowsVirtualKeyCode: upper.charCodeAt(0), modifiers: MOD | (shift ? SHIFT : 0) };
+  const key = { key: typed, code: `Key${upper}`, windowsVirtualKeyCode: upper.charCodeAt(0), modifiers: MOD | (shift ? SHIFT : 0) };
   await view.cdp("Input.dispatchKeyEvent", { type: "rawKeyDown", ...key });
   for (let i = 0; i < repeats; i++) await view.cdp("Input.dispatchKeyEvent", { type: "rawKeyDown", autoRepeat: true, ...key });
   await view.cdp("Input.dispatchKeyEvent", { type: "keyUp", ...key });
@@ -2112,6 +2115,11 @@ async function showMinibuffer(view: Bun.WebView): Promise<void> {
   await press(view, "Escape");
   await expectTexts(view, ".minibuffer", []);
   await expectTexts(view, ".echo-hints > span", ["⌘K commands", "⇧↵ run"]);
+  await expectFocus(view, editorOf("c2"));
+  // On a Russian layout the K key types л.
+  await pressChord(view, "k", false, "л");
+  await expectMinibuffer(view);
+  await press(view, "Escape");
   await expectFocus(view, editorOf("c2"));
 
   // Focus that left the minibuffer stays where it went, and the minibuffer still acts on the cell it opened on.
@@ -2252,6 +2260,13 @@ async function useCommands(view: Bun.WebView): Promise<void> {
   await press(view, "Escape");
   await expectTexts(view, ".button:focus", ["pin…"]);
   await expectFocus(view, pinOf("c2"));
+  // Russian types З on Shift+P, and Arabic types the sign ؛.
+  for (const typed of ["З", "؛"]) {
+    await pressChord(view, "p", true, typed);
+    await expectValue(view, `document.querySelector("${PATH_FIELD}:focus")?.value`, "figures/cell-2.png");
+    await press(view, "Escape");
+    await expectFocus(view, pinOf("c2"));
+  }
 
   await view.click(cellOf("c2"));
   await command("pin");
@@ -2337,7 +2352,7 @@ async function toggleTheme(view: Bun.WebView): Promise<void> {
   await view.click(cellOf("c2"));
   // Held: an odd number of repeats, so a switch on each would end on the system's theme.
   await view.evaluate(`window.repeats = 0, addEventListener("keydown", (event) => void (window.repeats += Number(event.repeat)), true)`);
-  await pressChord(view, "t", true, 3);
+  await pressChord(view, "t", true, "T", 3);
   await expectValue(view, "window.repeats", 3);
   await expectTheme(view, other);
   await expectFocus(view, editorOf("c2"));

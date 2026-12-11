@@ -1,6 +1,8 @@
 // What `bun run shots` captures. Each web change adds or updates the scenes it affects.
 // Every scene opens iris.nb.py from a copy of examples/iris on a real nb server.
+// `long-notebook` and `connection-lost` go on to open notebooks of their own.
 // `primitives` goes on to open test/gallery.html, which needs no server.
+import { join } from "node:path";
 
 export interface Scene {
   readonly name: string;
@@ -88,25 +90,158 @@ async function openFailed(view: Bun.WebView): Promise<void> {
   const text = await view.evaluate<string>(`document.querySelector(${JSON.stringify(ALERT)}).textContent`);
   if (!text.includes("could not be read")) throw new Error(`the alert says: ${text}`);
   await expectStyle(view, ALERT, { color: "var(--err)" });
+  await expectModeLineAtBottom(view);
 }
 
-// shortcut: a specimen stands in for cells until `document-column` renders real ones.
-const SPECIMEN = `
-<p>Sepal width by species · 0O 1lI</p>
-<pre style="font: var(--size-code) / var(--line-height) var(--font-code)">df.groupby("species")["sepal_width"].mean()  # 0O 1lI</pre>`;
+const SCROLL_TO_END = `(() => {
+  const column = document.querySelector(".document");
+  column.scrollTop = column.scrollHeight;
+})()`;
 
-async function showFonts(view: Bun.WebView): Promise<void> {
+/** A JS expression for the box of the first element that matches `selector`. */
+function box(selector: string): string {
+  return `document.querySelector(${JSON.stringify(selector)}).getBoundingClientRect()`;
+}
+
+/** A JS expression for the array of what `property` gives for each cell. */
+function eachCell(property: string): string {
+  return `[...document.querySelectorAll(".cell")].map((cell) => ${property})`;
+}
+
+async function expectModeLineAtBottom(view: Bun.WebView): Promise<void> {
+  await expectValue(view, `${box(".mode-line")}.bottom === innerHeight`, true);
+}
+
+async function expectNoSidewaysScroll(view: Bun.WebView, selector: string): Promise<void> {
+  const element = `document.querySelector(${JSON.stringify(selector)})`;
+  await expectValue(view, `${element}.scrollWidth - ${element}.clientWidth`, 0);
+}
+
+async function resize(view: Bun.WebView, width: number): Promise<void> {
+  await view.cdp("Emulation.setDeviceMetricsOverride", { width, height: 800, deviceScaleFactor: 1, mobile: false });
+  await expectValue(view, "innerWidth", width);
+}
+
+const IRIS = [
+  "# Iris quick look\nLoad the sample data and plot petal sizes.\n",
+  `import pandas as pd\ndf = pd.read_csv("data/iris.csv")\n`,
+  `df.groupby("species").mean()\n`,
+  `fig = df.plot.scatter(x="petal_length", y="petal_width", logy=True)\n`,
+] as const;
+
+/** Checks the column on iris.nb.py, and leaves the last cell focused. */
+async function showColumn(view: Bun.WebView): Promise<void> {
   await connected(view);
-  await view.evaluate(`(() => {
-    document.querySelector(".document").innerHTML = ${JSON.stringify(SPECIMEN)};
-    document.body.offsetHeight;
-    return document.fonts.ready.then(() => true);
-  })()`);
+  await expectTexts(view, ".document > .cell", IRIS);
+  await expectTexts(view, ".document > div.cell.cell-prose", IRIS.slice(0, 1));
+  await expectTexts(view, ".document > pre.cell.cell-code", IRIS.slice(1));
+  await expectValue(view, `${eachCell("cell.getBoundingClientRect()")}.every((cell, i, cells) =>
+    i === 0 || Math.abs(cell.top - cells[i - 1].bottom - 28) <= 0.5)`, true);
+  await expectValue(view, eachCell("[cell.getBoundingClientRect().left, cell.getBoundingClientRect().width]"), IRIS.map(() => [260, 760]));
+
+  await expectStyle(view, ".cell-code", {
+    "background-color": "var(--bg-dim)", color: "var(--fg)", "border-radius": "var(--radius-control)", padding: "12px 14px",
+    "font-family": "var(--font-code)", "font-size": "var(--size-code)", "line-height": "var(--line-height)",
+  });
+  await expectStyle(view, ".cell-prose", {
+    "background-color": "transparent", color: "var(--fg)", "white-space": "pre-wrap",
+    "font-family": "var(--font-ui)", "font-size": "var(--size-prose)", "line-height": "var(--line-height)",
+  });
+  await view.evaluate("document.fonts.ready.then(() => true)");
   await view.cdp("DOM.enable");
   await view.cdp("CSS.enable");
-  await expectFont(view, ".document p", "Inter");
-  await expectFont(view, ".document pre", "JetBrains Mono");
+  await expectFont(view, ".cell-code", "JetBrains Mono");
+  await expectFont(view, ".cell-prose", "Inter");
   await expectFont(view, ".mode-line", "JetBrains Mono");
+  await expectModeLineAtBottom(view);
+
+  await view.click(".cell-code:nth-child(3)");
+  await expectTexts(view, ".cell-code:focus", [IRIS[2]]);
+  await press(view, "Tab");
+  await expectTexts(view, ".cell-code:focus", [IRIS[3]]);
+  await expectStyle(view, ".cell-code:focus", { outline: "1.5px solid var(--accent)" });
+  await expectStyle(view, ".cell-code:not(:focus)", { "outline-style": "none" });
+}
+
+const LONG_LINE = `ones = ${"1 + ".repeat(48)}1\n`;
+const LONG = `# %% [md]
+# ${"w".repeat(200)}
+
+# %%
+${LONG_LINE}
+# %%
+${"x = 1\n".repeat(60)}`;
+
+/** Opens a notebook that holds `source`, and returns its file. Each theme has its own, so no shot sees another's edits. */
+async function openNotebook(view: Bun.WebView, name: string, source: string): Promise<string> {
+  const url = new URL(view.url);
+  const theme = await view.evaluate<string>("document.documentElement.dataset.theme");
+  const path = `${name}-${theme}.nb.py`;
+  const file = join(url.searchParams.get("project") ?? "", path);
+  await Bun.write(file, source);
+  url.searchParams.set("path", path);
+  await view.navigate(url.href);
+  await connected(view);
+  return file;
+}
+
+/** Checks a notebook longer than the window, with a line and a word wider than it, and leaves it at its end. */
+async function showLongNotebook(view: Bun.WebView): Promise<void> {
+  await connected(view);
+  const file = await openNotebook(view, "long-notebook", LONG);
+  await expectValue(view, eachCell("cell.scrollHeight - cell.clientHeight"), [0, 0, 0]);
+  await expectValue(view, eachCell("cell.scrollWidth > cell.clientWidth"), [false, true, false]);
+  await expectNoSidewaysScroll(view, ".document");
+  await expectValue(view, `${eachCell("cell.clientHeight")}.at(-1) > 1200`, true);
+  await expectValue(view, `${box(".cell-prose")}.width`, 760);
+  await expectValue(view, `${box(".cell-prose")}.height >= 2 * parseFloat(getComputedStyle(document.querySelector(".cell-prose")).lineHeight)`, true);
+
+  await resize(view, 420);
+  await expectValue(view, eachCell("cell.getBoundingClientRect().left"), [20, 20, 20]);
+  await expectValue(view, eachCell(`document.querySelector(".document").clientWidth - cell.getBoundingClientRect().right`), [20, 20, 20]);
+  await expectNoSidewaysScroll(view, ".document");
+  await resize(view, 1280);
+
+  await view.cdp("Input.dispatchMouseEvent", { type: "mouseWheel", x: 20, y: 400, deltaX: 0, deltaY: 200 });
+  await expectValue(view, `document.querySelector(".document").scrollTop > 0`, true);
+
+  await view.evaluate(`document.querySelector(".cell-code").focus()`);
+  await expectTexts(view, ".cell-code:focus", [LONG_LINE]);
+  await Bun.write(file, `# %% [md]\n# Added above\n\n${LONG}`);
+  await waitFor(view, `document.querySelectorAll(".cell").length === 4`, "the cell added on disk");
+  await expectTexts(view, ".cell:nth-child(1)", ["Added above\n"]);
+  await expectTexts(view, ".cell-code:focus", [LONG_LINE]);
+
+  await view.evaluate(SCROLL_TO_END);
+  await expectModeLineAtBottom(view);
+  await expectValue(view, `Math.abs(${box(".mode-line")}.top - ${box(".cell:last-child")}.bottom - 40) <= 0.5`, true);
+  await expectValue(view, "document.documentElement.scrollHeight === innerHeight", true);
+}
+
+// Lets a scene close the page's socket to nb. Vite's own has another path.
+const KEEP_SOCKET = `window.WebSocket = class extends WebSocket {
+  constructor(...args) {
+    super(...args);
+    if (new URL(this.url).pathname === "/ws") window.nbSocket = this;
+  }
+};`;
+
+/** Loses the connection at the end of a long notebook, and throws unless the alert is in view. */
+async function loseConnection(view: Bun.WebView): Promise<void> {
+  await connected(view);
+  await view.cdp("Page.addScriptToEvaluateOnNewDocument", { source: KEEP_SOCKET });
+  await openNotebook(view, "connection-lost", LONG);
+  await view.evaluate(SCROLL_TO_END);
+  await expectValue(view, `document.querySelector(".document").scrollTop > 0`, true);
+  await view.evaluate("window.nbSocket.close()");
+  await waitFor(view, `document.querySelector(${JSON.stringify(ALERT)}) !== null`, "an alert");
+  await expectValue(view, `document.querySelector(${JSON.stringify(ALERT)}).textContent.startsWith("Lost the connection")`, true);
+  await expectValue(view, `${box(ALERT)}.top >= 0 && ${box(ALERT)}.bottom <= ${box(".mode-line")}.top`, true);
+  await expectValue(view, `(() => {
+    const { x, y, width, height } = ${box(ALERT)};
+    return document.elementFromPoint(x + width / 2, y + height / 2)?.role;
+  })()`, "alert");
+  await expectStyle(view, ALERT, { "background-color": "var(--bg)" });
 }
 
 const COMBOBOX = "input[role=combobox]";
@@ -365,8 +500,9 @@ async function useDialog(view: Bun.WebView): Promise<void> {
 }
 
 export const SCENES: readonly Scene[] = [
-  { name: "shell", steps: connected },
-  { name: "fonts", steps: showFonts },
+  { name: "document-column", steps: showColumn },
+  { name: "long-notebook", steps: showLongNotebook },
+  { name: "connection-lost", steps: loseConnection },
   { name: "open-failed", steps: openFailed },
   { name: "primitives", steps: showPrimitives },
 ];

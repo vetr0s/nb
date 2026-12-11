@@ -10,19 +10,50 @@ body {
 .shell {
   display: flex;
   flex-direction: column;
-  height: 100%;
+  height: 100vh;
 }
 
 .document {
   flex-grow: 1;
   overflow-y: auto;
-  width: 100%;
-  max-width: var(--column-width);
-  margin: 0 auto;
   padding: var(--space-56) var(--space-20) var(--space-40);
-  box-sizing: border-box;
 }
 
+.document > * {
+  box-sizing: border-box;
+  max-width: var(--column-width);
+  margin-inline: auto;
+}
+
+/* In view when the notebook is scrolled down, and over the cells. */
 .document [role="alert"] {
+  position: sticky;
+  top: 0;
+  background: var(--bg);
   color: var(--err);
+}
+
+.cell {
+  margin-block: 0;
+}
+
+.cell + .cell {
+  margin-top: var(--space-28);
+}
+
+.cell-code {
+  padding: var(--space-12) 14px;
+  overflow-x: auto;
+  border-radius: var(--radius-control);
+  background: var(--bg-dim);
+  font: var(--size-code) / var(--line-height) var(--font-code);
+}
+
+.cell-code:focus {
+  outline: 1.5px solid var(--accent);
+}
+
+.cell-prose {
+  overflow-wrap: break-word;
+  white-space: pre-wrap;
 }

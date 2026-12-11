@@ -8,6 +8,17 @@ export function App({ store }: { readonly store: Store }) {
     <div class="shell">
       <main class="document" aria-busy={busy ? "true" : "false"}>
         {closed !== null && <p role="alert">{closed}</p>}
+        {store.cells.value.map((cell) =>
+          cell.kind === "code" ? (
+            <pre key={cell.id} class="cell cell-code" tabIndex={0}>
+              {cell.source}
+            </pre>
+          ) : (
+            <div key={cell.id} class="cell cell-prose">
+              {cell.source}
+            </div>
+          ),
+        )}
       </main>
       <ModeLine left={["nb"]} />
     </div>

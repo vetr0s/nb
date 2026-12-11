@@ -253,6 +253,12 @@ before adding one. Entries are from 2026-12-06 unless dated.
   notebook's. `nb add` looks up from the current folder in the same way, and installs through
   `POST /api/packages` (2026-12-08). It writes no pins itself: the session will, for every client (`pins`).
   Its installer runs in the current folder, as uv and pip read `./x`, `x.whl`, `pkg @ ./x` and `file:x` from there.
+- `nb new [name]` makes `~/nb-scratch/<name>/` with a `pyproject.toml` that lists numpy, pandas and matplotlib,
+  and `<name>.nb.py` with one cell that imports them (2026-12-09). Without a name it takes today's date, then `-2`
+  and on. A taken name is refused, as the folder may be someone's work. Names follow PEP 508, so they are valid
+  project names and stay in `~/nb-scratch`. The project is named `scratch-<name>`, as uv leaves out a dependency
+  named like the project, so `nb new pandas` would lack pandas. The server creates the `.venv` through
+  `POST /api/env`, which opens no notebook, so no kernel is left running. It doesn't open the web UI, which is `nb-open`'s job.
 - `nb export` writes to stdout (2026-12-08). `--to py` is `exportPy` of the file and needs no server. It keeps
   markdown as comments unless `--no-markdown`, as the brief leans that way (#53). html and md join the session,
   so they show what a joining tab does: each code cell's latest output in this server, stale or still running,

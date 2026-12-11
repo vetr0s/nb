@@ -817,6 +817,10 @@ class Vars(KernelTest):
         got = self.vars("import sys\nhuge = 10 ** (sys.get_int_max_str_digits() + 1)\nok = 1")
         self.assertEqual(got, {"ok": ("int", "1")})
 
+    def test_a_global_whose_name_is_no_string_does_not_end_the_kernel(self):
+        self.assertEqual(self.vars("globals().update({2024: 'sales'})\nok = 1"), {"ok": ("int", "1")})
+        self.assertEqual(self.vars("after = 2", "e2"), {"after": ("int", "2")})
+
     @unittest.skipUnless(importlib.util.find_spec("numpy"), "numpy is not installed")
     def test_numpy_array_shape_and_dtype(self):
         got = self.vars("import numpy as np\na = np.zeros((3, 4))\nv = np.arange(5)")

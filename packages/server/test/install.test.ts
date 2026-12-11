@@ -93,8 +93,8 @@ test("a failed install says why, and can be tried again", async () => {
   }
 });
 
-const post = (query: [string, string][], init: RequestInit = {}): Promise<Response> =>
-  fetch(new URL(`/api/packages?${new URLSearchParams(query)}`, server.url), { method: "POST", headers: { authorization: "Bearer secret" }, ...init });
+const post = (query: [string, string][], init: RequestInit = {}, path = "/api/packages"): Promise<Response> =>
+  fetch(new URL(`${path}?${new URLSearchParams(query)}`, server.url), { method: "POST", headers: { authorization: "Bearer secret" }, ...init });
 
 test("POST /api/packages installs into a project without a notebook, and answers with the result", async () => {
   writeFileSync(go, "");
@@ -124,6 +124,15 @@ test("a request that names no project, folder or package, is a GET or comes from
   expect((await post(query, { headers: {} })).status).toBe(401);
   expect((await post(query, { headers: { cookie: "nb_token=secret", origin: "http://127.0.0.1:1" } })).status).toBe(403);
   expect(calls()).toEqual([]);
+});
+
+test("a project folder that is gone is reported as a folder, not as an unreadable notebook", async () => {
+  const gone = join(root, "gone");
+  const why = `The project folder ${gone} could not be opened (ENOENT: no such file or directory, realpath '${gone}'). Check that it exists and that you can read it, then try again.`;
+  const answers = [post([["project", gone], ["cwd", root], ["package", "numpy"]]), post([["project", gone]], {}, "/api/env")];
+  for (const answer of answers) expect(await (await answer).text()).toBe(why);
+  expect(sessions.open(gone, "demo.nb.py")).rejects.toThrow(new Error(why));
+  expect(sessions.unopened(gone, "demo.nb.py")).rejects.toThrow(new Error(why));
 });
 
 test.each(["an operation", "a request"])("closing the registry ends an install that %s asked for", async (asked) => {

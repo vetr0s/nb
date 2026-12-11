@@ -655,7 +655,7 @@ class Kernel:
         """Report globals that are new or changed since the last report."""
         changed = []
         for name, value in list(self.ns.items()):
-            if name.startswith("_") or is_a(value, HIDDEN_VARS):
+            if not isinstance(name, str) or name.startswith("_") or is_a(value, HIDDEN_VARS):
                 continue
             try:
                 info = {"name": name, "type": TYPE_QUALNAME.__get__(type(value)), "summary": summarize(value)}

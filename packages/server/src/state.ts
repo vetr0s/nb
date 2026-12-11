@@ -12,7 +12,8 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 import { json } from "node:stream/consumers";
 
-const HEALTH_TIMEOUT_MS = 2000;
+/** A server answers nothing while it waits for a locked database, which takes up to 5 s. */
+const HEALTH_TIMEOUT_MS = 6000;
 
 export interface ServerInfo {
   readonly port: number;

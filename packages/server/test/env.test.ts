@@ -3,7 +3,6 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, readlinkSync, realpat
 import { tmpdir } from "node:os";
 import { join, relative } from "node:path";
 import type { KernelMessage } from "@nb/protocol";
-import { hashBytes } from "../src/blobs/store.ts";
 import { ensureEnv, installPackages, startKernel } from "../src/kernel/env.ts";
 import type { KernelProcess } from "../src/kernel/process.ts";
 import { createServer } from "../src/server.ts";
@@ -296,6 +295,8 @@ test("with neither uv nor Python, the error says what to install", async () => {
   await expect(ensureEnv(project)).rejects.toThrow("Install uv");
 });
 
+const sha256 = (data: Uint8Array): string => new Bun.CryptoHasher("sha256").update(data).digest("hex");
+
 test("the kernel runs in the project's .venv, and a blob it writes is served by hash", async () => {
   tool("uv", uvVenv);
   // A relative folder: the kernel must still get an absolute NB_BLOB_DIR.
@@ -316,22 +317,22 @@ Png()`,
     const png = Buffer.from("\x89PNG fake", "latin1");
     const result = messages.find((m) => m.type === "result");
     const hash = result?.type === "result" ? result.data.find((d) => d.mime === "image/png")?.blob : undefined;
-    expect(hash).toBe(hashBytes(png));
+    expect(hash).toBe(sha256(png));
 
     const get = (name: string, folder: string, headers: Record<string, string> = { authorization: "Bearer secret" }): Promise<Response> =>
       fetch(new URL(`/api/blobs/${name}?project=${encodeURIComponent(folder)}`, server.url), { headers });
-    const res = await get(hashBytes(png), project);
+    const res = await get(sha256(png), project);
     expect(res.status).toBe(200);
     expect(Buffer.from(await res.arrayBuffer())).toEqual(png);
     // Blobs can hold HTML: opened directly, one must not run as a page of the app.
     expect(res.headers.get("content-type")).toBe("application/octet-stream");
     expect(res.headers.get("x-content-type-options")).toBe("nosniff");
 
-    expect((await get(hashBytes(png), project, {})).status).toBe(401);
-    expect((await get(hashBytes(Buffer.from("other")), project)).status).toBe(404);
-    expect((await get(hashBytes(png), log)).status).toBe(404); // a file, not a folder
+    expect((await get(sha256(png), project, {})).status).toBe(401);
+    expect((await get(sha256(Buffer.from("other")), project)).status).toBe(404);
+    expect((await get(sha256(png), log)).status).toBe(404); // a file, not a folder
     expect((await get("..%2Fnb.db", project)).status).toBe(404);
-    expect((await get(hashBytes(png), "project")).status).toBe(400);
+    expect((await get(sha256(png), "project")).status).toBe(400);
   } finally {
     server.stop(true);
     await kernel.shutdown();

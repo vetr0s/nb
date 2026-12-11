@@ -259,6 +259,13 @@ test("a first run says that it installs packages, stop ends the install, and the
   expect(readFileSync(installs, "utf8")).toBe("\n\n");
 }, 30_000);
 
+test("the help lists only commands that nb has", async () => {
+  const { out } = await run([...SOURCE, "--help"]);
+  const listed = new Set([...out.matchAll(/^  nb (\w+)/gm)].map(([, name]) => name));
+  expect([...listed]).toEqual(["new", "run", "add", "export", "ls", "server"]);
+  expect((await run([...SOURCE, "attach"])).err).toStartWith('nb: unknown command "attach".');
+});
+
 test("an unknown or missing action is an error that lists the actions", async () => {
   for (const action of ["bogus", ""]) {
     const { code, err } = await nbServer(action);

@@ -148,6 +148,7 @@ before adding one. Entries are from 2026-12-06 unless dated.
   `snapshot.protocol` is `PROTOCOL_VERSION` (2026-12-08). The CLI stops at another one with `OTHER_VERSION`:
   a server outlives upgrades, and one older than `joined` would leave `nb export` waiting.
   The web app checks neither, and `edit.version` didn't raise it: the server serves the page it talks to.
+  Offsets into code are UTF-16 code units, as in JavaScript, and the kernel converts them (2026-12-10).
 - Every kernel request gets an answer: `execute` ends with `done`, a failed
   `complete`/`inspect` sends an empty reply, an unreadable line gets a `ProtocolError`
   with `exec_id: null` (#15). So does every cell a client asks to run: a `runStarted` marked
@@ -202,6 +203,8 @@ before adding one. Entries are from 2026-12-06 unless dated.
   it. `runFinished.unrecorded` has it too, for `nb run`, which stops reading there. A replay leaves
   it out, as a joining client gets the `kernel` message.
   After one failed write, a run's later ones don't wait 5 s for a lock: that blocks all notebooks.
+  `inspect` shows a default as `...` unless it is a built-in scalar, or a list or tuple of them, as any other
+  repr could run user code (2026-12-10). Annotations keep their repr: the item named only defaults.
 - Cells import from the project folder. The kernel sets that once its own modules are loaded,
   not through PYTHONPATH, so a project's `queue.py` can't break it (2026-12-07). Under
   PYTHONSAFEPATH `sys.path` stays as it is, as that asks Python not to add such a folder.

@@ -17,9 +17,10 @@ export interface MenuProps {
 
 /** A popover list under its nearest positioned ancestor. The caller unmounts it to close it. */
 export function Menu({ label, items, footer, onClose }: MenuProps) {
+  const root = useRef<HTMLDivElement>(null);
   const first = useRef<HTMLButtonElement>(null);
   const footerId = useId();
-  useFocus(first);
+  useFocus(first, root);
 
   function onKeyDown(event: TargetedKeyboardEvent<HTMLDivElement>): void {
     if (event.key === "Escape") {
@@ -37,6 +38,7 @@ export function Menu({ label, items, footer, onClose }: MenuProps) {
 
   return (
     <div
+      ref={root}
       class="menu"
       onMouseDown={(event) => event.preventDefault()} // keeps focus on an item
     >

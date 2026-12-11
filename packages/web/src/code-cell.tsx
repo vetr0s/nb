@@ -76,6 +76,7 @@ export function CodeCell({ cell, store, send }: CodeCellProps) {
   return (
     <div
       class="cell cell-code"
+      data-cell={cell.id}
       ref={parent}
       // Chrome shows only the caret of an editor that Tab reaches. Done on focus, this would move text under a click.
       onKeyUp={({ key, currentTarget }) => {

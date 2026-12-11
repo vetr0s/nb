@@ -161,19 +161,25 @@ adding one. Entries are from 2026-12-06 unless dated.
 - **Editing** (2026-12-10)**:** an editor shows the server's text only while none of its own edits are on their way, as a
   late echo would undo typing. Tab moves between cells, so nobody gets stuck. Completion is out, as no wireframe has it.
 - **Mode line** (2026-12-10)**:** `env` comes from `.venv/pyvenv.cfg`. Unlike in `v2Notebook`, `idle` has no time and
-  `following editor` no program, as no message has them. `terms` waits for its own item, and the hints for the minibuffer.
+  `following editor` no program, as no message has them. `terms` waits for its own item.
 - **Outputs** (2026-12-11)**:** a table is drawn from the CSV, as HTML may only run in the sandboxed iframe. Images are
   `data:` URLs, as an SVG's object URL opened in a tab of its own would run its scripts as the app. HTML may run scripts
   and load from the network, as charts need, but not open tabs or download: the item asked for no more. Only its `#`
   links work. A click on any other does nothing, as it would load a page in place of the output. A script can still load
   one. Its `srcdoc` frames start with the same script, as their pages have origins of their own that it can't reach. It
-  follows the theme, though some is made for a white page.
+  follows the theme, though some is made for a white page. The app's shortcuts don't reach an HTML output that has focus,
+  and none are forwarded, as its scripts could send them too. Tab leads out.
 - **Pins** (2026-12-11)**:** the kernel writes the file, as only it has the figure. `pin-size` is in the figure's own pixels.
   Pinning runs nothing, as a run can take hours. Unchecking `Update on every run` unpins, as a pin is nothing else. A pin
   that nb can't write to, such as `a.txt`, counts as stale only once its cell is, as nb never tried to write it. The pins
   of a renamed notebook are stale until they run, as the cells of a copy have the same hashes.
 - **Scratch** (2026-12-11)**:** entries live in the session's memory, as the variables they made do. A promoted cell hasn't
-  run, as only changed cells run by themselves. "One key" is Enter on `promote ↑`, until there is a minibuffer.
+  run, as only changed cells run by themselves. "One key" is Enter on `promote ↑`. The minibuffer promotes only the
+  latest entry, so its labels hold no code.
+- **Minibuffer** (2026-12-11)**:** it lists the ops a client sends, plus pin and promote. Copy, save and install stay on
+  their buttons, which Tab reaches. A command runs once the minibuffer has closed, so the focus it sets stays. Delete and
+  Restart ask nothing, as only a typed choice reaches them. Unlike in v2Minibuffer, the acted-on cell has no outline, as
+  focus is in the combobox and opening draws no cell.
 - **Loop:** it runs on the owner's Mac and merges its own PRs, gated by fresh reviewers and CI. The script owns git
   and GitHub and agents only edit files, so nothing written on a public repo can steer or approve a change.
 

@@ -1,4 +1,5 @@
 import { Fragment } from "preact";
+import { useLayoutEffect } from "preact/hooks";
 import type { Signal } from "@preact/signals";
 import type { ClientOp } from "@nb/protocol";
 import { CodeCell } from "./code-cell.tsx";
@@ -18,6 +19,11 @@ interface AppProps {
 export function App({ store, send, read, project, theme }: AppProps) {
   const closed = store.closed.value;
   const busy = store.path.value === null && closed === null; // until a snapshot, or why none will come
+  // Read before Preact reorders the cells. Where the browser lacks moveBefore, moving a cell takes its focus.
+  const focused = document.activeElement;
+  useLayoutEffect(() => {
+    if (focused instanceof HTMLElement && focused.isConnected && document.activeElement === document.body) focused.focus();
+  });
   return (
     <div class="shell">
       <main class="document" aria-busy={busy ? "true" : "false"}>
@@ -36,7 +42,7 @@ export function App({ store, send, read, project, theme }: AppProps) {
         )}
         {store.scratch.value.length > 0 && <Scratch entries={store.scratch.value} send={send} />}
       </main>
-      <Status store={store} project={project} theme={theme} />
+      <Status store={store} send={send} project={project} theme={theme} />
     </div>
   );
 }

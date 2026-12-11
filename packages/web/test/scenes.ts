@@ -1,6 +1,7 @@
 // What `bun run shots` captures. Each web change adds or updates the scenes it affects.
 // Every scene opens iris.nb.py from its own copy of examples/iris on a real nb server.
 // Some go on to a notebook that they write into that copy, and run or edit its cells.
+// Shortcuts are pressed as the user's system has them: ⌘ is Meta on macOS and Control elsewhere.
 // `primitives` goes on to open test/gallery.html, which needs no server.
 import { Database } from "bun:sqlite";
 import { join } from "node:path";
@@ -198,7 +199,8 @@ async function showModeLine(view: Bun.WebView): Promise<void> {
 
   await expectModeLineAtBottom(view);
   await expectStyle(view, ".mode-line-left > :first-child", { "font-weight": "500" });
-  await expectTexts(view, ".echo-area", []);
+  await expectTexts(view, ".echo-area", ["⌘K commands⇧↵ run"]);
+  await expectTexts(view, ".toast", []);
   const theme = await shownTheme(view);
   for (const next of [theme === "vivendi" ? "operandi" : "vivendi", theme] as const) {
     await emulate(view, next);
@@ -334,8 +336,9 @@ function eachCell(property: string): string {
   return `[...document.querySelectorAll(".cell")].map((cell) => ${property})`;
 }
 
+/** Throws unless the echo area is at the window's bottom, with the mode line right above it. */
 async function expectModeLineAtBottom(view: Bun.WebView): Promise<void> {
-  await expectValue(view, `${box(".mode-line")}.bottom === innerHeight`, true);
+  await expectValue(view, `[${box(".echo-area")}.bottom === innerHeight, ${box(".mode-line")}.bottom === ${box(".echo-area")}.top]`, [true, true]);
 }
 
 async function expectNoSidewaysScroll(view: Bun.WebView, selector: string): Promise<void> {
@@ -1111,11 +1114,19 @@ async function showHtml(view: Bun.WebView): Promise<void> {
   // Around the frame, so it isn't over the text.
   await expectStyle(view, `${nth(10)} iframe`, { outline: "1.5px solid var(--accent)", "outline-offset": "1.5px" });
   await expectStyle(view, `${nth(8)} iframe`, { "outline-style": "none" });
+  // The keys go to the output's own page, and Tab leads out of it.
+  await pressChord(view, "k");
+  await Bun.sleep(200);
+  await expectTexts(view, ".minibuffer", []);
   await press(view, "End");
   await expectValue(view, scrolls, ["scrolled", "about:srcdoc"]);
   await press(view, "Tab");
   await expectValue(view, focused, 11);
   await expectStyle(view, `${nth(10)} iframe`, { "outline-style": "none" });
+  await pressChord(view, "k");
+  await expectTexts(view, `${COMBOBOX}:focus`, [""]);
+  await press(view, "Escape");
+  await expectValue(view, focused, 11);
 
   await resize(view, 420);
   await expectNoSidewaysScroll(view, ".document");
@@ -1572,6 +1583,8 @@ async function useMinibuffer(view: Bun.WebView): Promise<void> {
   await expectStyle(view, "[role=option]:nth-child(1) > :last-child", { color: "var(--fg)", "font-size": "var(--size-small)" });
   await expectStyle(view, "[role=option]:nth-child(2)", { "background-color": "transparent" });
   await expectStyle(view, "[role=option]:nth-child(2) > :last-child", { color: "var(--fg-dim)", "font-size": "var(--size-small)" });
+  await expectStyle(view, "[role=option]:nth-child(3) > .minibuffer-option-keys", { "font-family": "var(--font-code)" });
+  await expectStyle(view, "[role=option]:nth-child(1) > .minibuffer-option-hint", { "font-family": "var(--font-ui)" });
 
   await expectModeLine(view, "nb", "iris.nb.py", "● 3 fresh ◆ 1 stale", "uv · py3.12", "idle");
   await expectTexts(view, "footer.mode-line > .mode-line-left:first-child > span", ["nb", "iris.nb.py", "● 3 fresh ◆ 1 stale"]);
@@ -1693,6 +1706,12 @@ async function useMenu(view: Bun.WebView): Promise<void> {
   await press(view, "ArrowDown", "ArrowDown", "Enter");
   await expectTexts(view, ".toast", ["selected · Sort · Filter…"]);
   await expectTexts(view, ".button:focus", ["petal_length ▾"]);
+  // Focus that left the menu stays where it went.
+  await view.click(COLUMN);
+  await view.click(COMBOBOX);
+  await view.click(".menu-item:nth-child(1)");
+  await expectTexts(view, ".toast", ["selected · Plot histogram"]);
+  await expectTexts(view, `${COMBOBOX}:focus`, [""]);
   await view.click(COLUMN);
   await expectTexts(view, focused, ["Plot histogram"]);
 }
@@ -1729,6 +1748,292 @@ async function useDialog(view: Bun.WebView): Promise<void> {
   await expectValue(view, `${dialog}?.contains(document.activeElement)`, true);
 }
 
+// CDP's modifier bits. ⌘ is Meta on macOS and Control elsewhere, as the app reads it.
+const MOD = process.platform === "darwin" ? 4 : 2;
+const SHIFT = 8;
+
+/** Presses ⌘ and a letter, with Shift if `shift`. Like `pressUndo`, as `view.press` sends no key code. */
+async function pressChord(view: Bun.WebView, letter: string, shift = false): Promise<void> {
+  const upper = letter.toUpperCase();
+  const key = { key: shift ? upper : letter, code: `Key${upper}`, windowsVirtualKeyCode: upper.charCodeAt(0), modifiers: MOD | (shift ? SHIFT : 0) };
+  await view.cdp("Input.dispatchKeyEvent", { type: "rawKeyDown", ...key });
+  await view.cdp("Input.dispatchKeyEvent", { type: "keyUp", ...key });
+}
+
+async function pressShiftEnter(view: Bun.WebView): Promise<void> {
+  await view.press("Enter", { modifiers: ["Shift"] });
+}
+
+const PALETTE = ["a = 1", "from pictures import Picture\n\nPicture(480, 320)", "b = 2"] as const;
+
+/** The text of a notebook of these code cells, as `runCells` writes it. */
+function notebookOf(...sources: readonly string[]): string {
+  return sources.map((source) => `# %%\n${source}\n`).join("\n");
+}
+
+/** Opens palette.nb.py, runs its cells, of which the second shows an image, and waits for its `pin…`. Returns the file. */
+async function openPalette(view: Bun.WebView): Promise<string> {
+  await Bun.write(join(projectOf(view), "pictures.py"), PICTURES);
+  await runCells(view, "palette.nb.py", ...PALETTE);
+  await waitFor(view, `document.querySelector(${JSON.stringify(pinOf("c2"))}) !== null`, "cell 2's pin…");
+  return join(projectOf(view), "palette.nb.py");
+}
+
+/** Selectors for a code cell, its editor and the last `pin…` of its outputs. */
+function cellOf(id: string): string {
+  return `.cell-code[data-cell="${id}"]`;
+}
+function editorOf(id: string): string {
+  return `${cellOf(id)} .cm-content`;
+}
+function pinOf(id: string): string {
+  return `.outputs[data-cell="${id}"] .output:last-child [aria-haspopup=dialog]`;
+}
+
+/** Throws unless the first element that matches `selector` has focus. */
+async function expectFocus(view: Bun.WebView, selector: string): Promise<void> {
+  await expectValue(view, `document.activeElement === document.querySelector(${JSON.stringify(selector)})`, true);
+}
+
+/** Throws unless `read` gives `expected` for the file at `path` within 2 s. */
+async function expectFile(path: string, read: (text: string) => unknown, expected: unknown): Promise<void> {
+  const deadline = performance.now() + 2_000;
+  for (;;) {
+    const found = read(await Bun.file(path).text());
+    if (Bun.deepEquals(found, expected)) return;
+    if (performance.now() > deadline) throw new Error(`${path} gives ${JSON.stringify(found)}, not ${JSON.stringify(expected)}`);
+    await Bun.sleep(50);
+  }
+}
+
+const OPTION_LABELS = ".minibuffer [role=option] > :first-child";
+const NO_CELL = ["Insert code cell below", "Interrupt kernel", "Restart kernel"];
+const KERNEL_STATE = `[...document.querySelectorAll(".mode-line > span")].at(-2).textContent.trim()`;
+
+/** Throws unless the minibuffer has its parts in order at the window's bottom, with its combobox focused and empty. */
+async function expectMinibuffer(view: Bun.WebView): Promise<void> {
+  await expectValue(view, `document.querySelector("${COMBOBOX}:focus")?.value`, "");
+  await expectTexts(view, ".echo-area", []);
+  const parts = `[...document.querySelector(".shell > .minibuffer:last-child").children].map((part) => part.localName + "." + part.className)`;
+  await expectValue(view, parts, ["div.minibuffer-completions", "footer.mode-line", "div.minibuffer-input"]);
+  await expectValue(view, `${box(".minibuffer-input")}.bottom === innerHeight`, true);
+}
+
+/** Opens the minibuffer on each kind of place, then checks its looks in a low and a narrow window, and leaves it open on cell 2. */
+async function showMinibuffer(view: Bun.WebView): Promise<void> {
+  await openPalette(view);
+  await expectValue(view, `[...document.querySelector(".echo-area").children].map((child) => child.localName + "." + child.className)`, ["p.echo-hints"]);
+  await expectTexts(view, ".echo-hints > span", ["⌘K commands", "⇧↵ run"]);
+  await expectStyle(view, ".echo-hints", { color: "var(--fg-dim)", "font-size": "var(--size-small)" });
+  await expectModeLineAtBottom(view);
+
+  await view.click(cellOf("c2"));
+  await pressChord(view, "k");
+  await expectMinibuffer(view);
+  await expectTexts(view, ".minibuffer-completions > .minibuffer-acting-on:first-child", ["ACTING ON · cell 2"]);
+  const labels = [
+    "Run cell", "Insert code cell below", "Delete cell", "Move cell up", "Move cell down", "Pin output to file…", "Interrupt kernel", "Restart kernel",
+  ];
+  await expectTexts(view, OPTION_LABELS, labels);
+  await expectTexts(view, ".minibuffer [role=option] > :last-child", ["⇧↵", ...labels.slice(1, 5), "⌘⇧P", "Interrupt kernel", "loses variables"]);
+  const small = { "font-size": "var(--size-small)" };
+  await expectStyle(view, ".minibuffer-option-keys", { "font-family": "var(--font-code)", color: "var(--fg)", ...small }); // selected
+  await expectStyle(view, "[aria-selected=false] > .minibuffer-option-keys", { color: "var(--fg-dim)", ...small });
+  await expectStyle(view, ".minibuffer-option-hint", { "font-family": "var(--font-ui)", color: "var(--fg-dim)", ...small });
+
+  await press(view, "Escape");
+  await expectTexts(view, ".minibuffer", []);
+  await expectTexts(view, ".echo-hints > span", ["⌘K commands", "⇧↵ run"]);
+  await expectFocus(view, editorOf("c2"));
+
+  // Focus that left the minibuffer stays where it went, and the minibuffer still acts on the cell it opened on.
+  await pressChord(view, "k");
+  await scrollAndClick(view, cellOf("c3"));
+  await expectFocus(view, editorOf("c3"));
+  await pressChord(view, "k");
+  await expectTexts(view, `${COMBOBOX}:focus`, [""]);
+  await expectTexts(view, ".minibuffer-acting-on", ["ACTING ON · cell 2"]);
+  await scrollAndClick(view, cellOf("c3"));
+  await view.click(".minibuffer [role=option]:first-child");
+  await expectTexts(view, ".minibuffer", []);
+  await expectFocus(view, editorOf("c3"));
+  await pressChord(view, "k");
+  await scrollAndClick(view, cellOf("c1"));
+  await pressShiftEnter(view);
+  await expectTexts(view, ".minibuffer", []);
+  await expectFocus(view, editorOf("c1"));
+
+  await expectValue(view, KERNEL_STATE, "idle", 10_000);
+  await waitFor(view, `document.querySelector(${JSON.stringify(pinOf("c2"))}) !== null`, "cell 2's pin… after its run");
+  await view.evaluate(`document.querySelector(${JSON.stringify(pinOf("c2"))}).focus()`);
+  await pressChord(view, "k");
+  await expectTexts(view, ".minibuffer-acting-on", ["ACTING ON · cell 2"]);
+  await press(view, "Escape");
+  await view.evaluate("document.activeElement.blur()");
+  await pressChord(view, "k");
+  await expectMinibuffer(view);
+  await expectTexts(view, ".minibuffer-acting-on", []);
+  await expectTexts(view, OPTION_LABELS, NO_CELL);
+  await press(view, "Escape");
+  await pressChord(view, "p", true);
+  await Bun.sleep(200);
+  await expectTexts(view, "dialog", []);
+
+  await scrollAndClick(view, pinOf("c2"));
+  await waitFor(view, `document.querySelector("${PATH_FIELD}:focus") !== null`, "the pin dialog");
+  await pressChord(view, "k");
+  await Bun.sleep(200);
+  await expectTexts(view, ".minibuffer", []);
+  await expectTexts(view, `${DIALOG} h2`, ["Pin output to a file"]);
+  await press(view, "Escape");
+  await expectTexts(view, "dialog", []);
+
+  await resize(view, 1280, 400);
+  await view.evaluate(`document.querySelector(${JSON.stringify(editorOf("c2"))}).focus()`);
+  await pressChord(view, "k");
+  await expectMinibuffer(view);
+  const completions = `document.querySelector(".minibuffer-completions")`;
+  await expectValue(view, `${completions}.scrollHeight > ${completions}.clientHeight`, true);
+  await press(view, "ArrowUp");
+  await expectTexts(view, SELECTED, ["Restart kernel"]);
+  await expectValue(view, `(() => {
+    const option = ${box("[role=option][aria-selected=true]")};
+    const list = ${box(".minibuffer-completions")};
+    return option.top >= list.top && option.bottom <= list.bottom;
+  })()`, true);
+  await press(view, "Escape");
+  await resize(view, 1280);
+
+  await resize(view, 360);
+  await view.evaluate(`document.querySelector(${JSON.stringify(editorOf("c2"))}).focus()`);
+  await pressChord(view, "k");
+  await expectMinibuffer(view);
+  const sameHeights = `[...document.querySelectorAll("[role=option]")].map((option) => option.getBoundingClientRect().height).every((height, _, [first]) => height === first)`;
+  await expectValue(view, sameHeights, true);
+  const label = `document.querySelector("[role=option] > .minibuffer-option-label")`;
+  const keys = `document.querySelector("[role=option] > .minibuffer-option-keys")`;
+  await view.evaluate(`${label}.textContent = "${"w".repeat(400)}"`);
+  await expectValue(view, `${label}.scrollWidth > ${label}.clientWidth`, true);
+  await expectValue(view, `${keys}.scrollWidth === ${keys}.clientWidth && ${keys}.getBoundingClientRect().right <= innerWidth`, true);
+  await expectValue(view, sameHeights, true);
+  // The hint is several pieces of text, so it is one line if they all share a top.
+  await expectValue(view, `[".minibuffer-input > label", ".minibuffer-hint"].map((selector) => {
+    const text = document.createRange();
+    text.selectNodeContents(document.querySelector(selector));
+    return new Set([...text.getClientRects()].map((rect) => Math.round(rect.top))).size;
+  })`, [1, 1]);
+  await expectNoSidewaysScroll(view, ".minibuffer");
+  await expectNoSidewaysScroll(view, "html");
+  await press(view, "Escape");
+  await resize(view, 1280);
+
+  await view.evaluate(SCROLL_TO_START);
+  await view.click(cellOf("c2"));
+  await pressChord(view, "k");
+  await expectMinibuffer(view);
+}
+
+/** Runs each command, by its keys or from the minibuffer, and checks where focus goes and what reaches the file and the kernel. */
+async function useCommands(view: Bun.WebView): Promise<void> {
+  await view.cdp("Page.addScriptToEvaluateOnNewDocument", { source: KEEP_SOCKET });
+  const file = await openPalette(view);
+  await view.evaluate(`(() => {
+    window.sent = [];
+    const send = window.nbSocket.send.bind(window.nbSocket);
+    window.nbSocket.send = (message) => (window.sent.push(JSON.parse(message)), send(message));
+    return true;
+  })()`);
+  const command = async (query: string): Promise<void> => {
+    await pressChord(view, "k");
+    await view.type(query);
+    await press(view, "Enter");
+  };
+
+  await view.click(cellOf("c2"));
+  await pressShiftEnter(view);
+  await expectValue(view, "window.sent.at(-1)", { type: "run", cellIds: ["c2"] });
+  await expectValue(view, `window.sent.some(({ type }) => type === "edit")`, false);
+  await expectCode(view, cellOf("c2"), [PALETTE[1]]);
+  await expectFocus(view, editorOf("c2"));
+  await expectValue(view, KERNEL_STATE, "idle", 10_000);
+
+  await pressChord(view, "k");
+  await view.type("move");
+  await expectTexts(view, ".minibuffer-hint", ["2 matches · ↑↓ · ↵ run · esc"]);
+  await press(view, "Enter");
+  const moved = [PALETTE[1], PALETTE[0], PALETTE[2]];
+  await expectCode(view, ".document > .cell-code", moved);
+  await expectFile(file, (text) => text, notebookOf(...moved));
+  await expectFocus(view, editorOf("c2"));
+  await command("move cell down");
+  await expectCode(view, ".document > .cell-code", PALETTE);
+  await expectFile(file, (text) => text, notebookOf(...PALETTE));
+  await expectFocus(view, editorOf("c2"));
+  // Without moveBefore, as in a browser that lacks it, Preact moves cell 2 up with insertBefore, which takes its focus.
+  await view.evaluate("delete Element.prototype.moveBefore");
+  await command("move cell up");
+  await expectCode(view, ".document > .cell-code", moved);
+  await expectFocus(view, editorOf("c2"));
+  await command("move cell down");
+  await expectFile(file, (text) => text, notebookOf(...PALETTE));
+  await expectFocus(view, editorOf("c2"));
+
+  await waitFor(view, `document.querySelector(${JSON.stringify(pinOf("c2"))}) !== null`, "cell 2's pin…");
+  await pressChord(view, "p", true);
+  await expectValue(view, `document.querySelector("${PATH_FIELD}:focus")?.value`, "figures/cell-2.png");
+  await press(view, "Escape");
+  await expectTexts(view, ".button:focus", ["pin…"]);
+  await expectFocus(view, pinOf("c2"));
+
+  await view.click(cellOf("c2"));
+  await command("pin");
+  await expectValue(view, `document.querySelector("${PATH_FIELD}:focus")?.value`, "figures/cell-2.png");
+  await press(view, "Escape");
+  await expectFocus(view, pinOf("c2"));
+  // The run replaces the outputs that hold the focused `pin…`.
+  await view.evaluate("(window.focused = document.activeElement, true)");
+  await pressShiftEnter(view);
+  await expectValue(view, "window.sent.at(-1)", { type: "run", cellIds: ["c2"] });
+  await waitFor(view, `!window.focused.isConnected && document.querySelector(${JSON.stringify(pinOf("c2"))}) !== null`, "cell 2's new outputs");
+  await expectValue(view, KERNEL_STATE, "idle", 10_000);
+  await expectFocus(view, editorOf("c2"));
+
+  await view.click(cellOf("c2"));
+  const kept = await Bun.file(file).text();
+  await command("insert");
+  await expectCode(view, ".document > .cell-code", [PALETTE[0], PALETTE[1], "", PALETTE[2]]);
+  await expectFile(file, (text) => text.match(/^# %%/gm)?.length, 4);
+  await expectFocus(view, editorOf("c2"));
+
+  const third = `document.querySelectorAll(".document > .cell-code")[2].contains(document.activeElement)`;
+  for (let presses = 0; !(await view.evaluate<boolean>(third)); presses++) {
+    if (presses === 4) throw new Error("Tab never reached the inserted cell");
+    await press(view, "Tab");
+  }
+  await command("delete");
+  await expectCode(view, ".document > .cell-code", PALETTE);
+  await expectFile(file, (text) => text, kept);
+
+  await sendOps(view, { type: "scratch", source: "c = 3\n" });
+  await waitFor(view, `document.querySelector(".scratch") !== null`, "the scratch section");
+  await command("promote");
+  await expectCode(view, ".document > .cell-code", [...PALETTE, "c = 3"]);
+  await expectFile(file, (text) => text.endsWith("\n# %%\nc = 3\n"), true);
+  await expectTexts(view, ".scratch", []);
+
+  await sendOps(view, { type: "scratch", source: "import time\ntime.sleep(600)\n" });
+  await expectValue(view, KERNEL_STATE, "busy", 10_000);
+  await command("interrupt");
+  await expectValue(view, "window.sent.at(-1)", { type: "interrupt" });
+  await expectValue(view, KERNEL_STATE, "idle", 10_000);
+
+  await command("restart");
+  await expectValue(view, "window.sent.at(-1)", { type: "restart" });
+  const restarted = "The kernel was restarted, so variables and imports from earlier runs are gone.";
+  await expectValue(view, `[...document.querySelectorAll(".toast")].map((toast) => toast.textContent)`, [restarted], 10_000);
+  await expectValue(view, KERNEL_STATE, "idle");
+}
+
 export const SCENES: readonly Scene[] = [
   { name: "document-column", steps: showColumn },
   { name: "long-notebook", steps: showLongNotebook },
@@ -1738,6 +2043,8 @@ export const SCENES: readonly Scene[] = [
   { name: "tab-through", steps: tabThrough },
   { name: "mode-line", steps: showModeLine },
   { name: "mode-line-narrow", steps: showNarrowModeLine },
+  { name: "minibuffer", steps: showMinibuffer },
+  { name: "commands", steps: useCommands },
   { name: "unrecorded", steps: showUnrecorded },
   { name: "scratch", steps: showScratch },
   { name: "outputs-text", steps: showText },

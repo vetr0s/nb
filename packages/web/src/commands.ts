@@ -1,0 +1,60 @@
+// What the minibuffer lists for a place in the notebook, and how a key event reads in its notation.
+// Plain functions of the store, so they are tested without a page. status.tsx runs them.
+import type { CellId, ClientOp } from "@nb/protocol";
+import type { Store } from "./store.ts";
+
+export interface Command {
+  readonly label: string;
+  /** Its shortcut, as `keysOf` reads one. */
+  readonly keys?: string;
+  readonly hint?: string;
+  readonly run: () => void;
+}
+
+/**
+ * What can be done to the notebook and the kernel, for the code cell `cellId` or for none.
+ * `pin` opens that cell's pin dialog, and is given only when its outputs have one.
+ */
+export function commands(store: Store, send: (op: ClientOp) => void, cellId: CellId | null, pin?: () => void): Command[] {
+  if (store.path.value === null || store.closed.value !== null) return [];
+  const cells = store.cells.value;
+  const at = cells.findIndex(({ id, kind }) => id === cellId && kind === "code");
+  const cell = cells[at];
+  const list: Command[] = [];
+  const last = cells.at(-1)?.id ?? null;
+  if (cell !== undefined) list.push({ label: "Run cell", keys: "⇧↵", run: () => send({ type: "run", cellIds: [cell.id] }) });
+  list.push({ label: "Insert code cell below", run: () => send({ type: "insert", after: cell?.id ?? last, kind: "code", source: "" }) });
+  if (cell !== undefined) {
+    list.push({ label: "Delete cell", run: () => send({ type: "delete", cellId: cell.id }) });
+    const above = at < 2 ? null : cells[at - 2]!.id;
+    if (at > 0) list.push({ label: "Move cell up", run: () => send({ type: "move", cellId: cell.id, after: above }) });
+    const below = cells[at + 1];
+    if (below !== undefined) list.push({ label: "Move cell down", run: () => send({ type: "move", cellId: cell.id, after: below.id }) });
+    if (pin !== undefined) list.push({ label: "Pin output to file…", keys: "⌘⇧P", run: pin });
+  }
+  const entry = store.scratch.value.at(-1);
+  if (entry !== undefined) list.push({ label: "Promote latest scratch entry", run: () => send({ type: "promote", entryId: entry.id }) });
+  list.push({ label: "Interrupt kernel", run: () => send({ type: "interrupt" }) });
+  list.push({ label: "Restart kernel", hint: "loses variables", run: () => send({ type: "restart" }) });
+  return list;
+}
+
+/** What the `ACTING ON` line names: `cell 2` for the second code cell. */
+export function actingOn(store: Store, cellId: CellId | null): string | undefined {
+  const number = store.cells.value.filter(({ kind }) => kind === "code").findIndex(({ id }) => id === cellId) + 1;
+  return number === 0 ? undefined : `cell ${number}`;
+}
+
+/** The commands whose label contains `query`, ignoring case. */
+export function matching(list: readonly Command[], query: string): Command[] {
+  return list.filter(({ label }) => label.toLowerCase().includes(query.toLowerCase()));
+}
+
+type KeyLike = Pick<KeyboardEvent, "key" | "metaKey" | "ctrlKey" | "altKey" | "shiftKey">;
+
+/** A key event as the minibuffer shows it, such as `⌘⇧P`, where ⌘ is Ctrl unless `mac`. Null with Alt or the other one of Meta and Ctrl. */
+export function keysOf({ key, metaKey, ctrlKey, altKey, shiftKey }: KeyLike, mac: boolean): string | null {
+  if (altKey || (mac ? ctrlKey : metaKey)) return null;
+  const name = key === "Enter" ? "↵" : key.length === 1 ? key.toUpperCase() : key;
+  return `${(mac ? metaKey : ctrlKey) ? "⌘" : ""}${shiftKey ? "⇧" : ""}${name}`;
+}

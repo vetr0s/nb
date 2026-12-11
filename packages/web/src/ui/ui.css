@@ -200,12 +200,18 @@
   font-weight: 500;
 }
 
-/* The path gives way, so the kernel and the theme stay in view. */
-.mode-line-left > :nth-child(2) {
+/* The path gives way, then the freshness, so the kernel and the theme stay in view. */
+.mode-line-left > :nth-child(n + 2) {
   flex-shrink: 1;
-  min-width: var(--space-28);
   overflow: hidden;
   text-overflow: ellipsis;
+}
+
+/* It only gets the space that the others leave. */
+.mode-line-left > :nth-child(2) {
+  flex: 1 0 0;
+  min-width: var(--space-28);
+  max-width: max-content;
 }
 
 /* Drawn, not typed: --accent on --bg-mode-line is 3.3:1 in Vivendi, too low for text. */

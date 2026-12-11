@@ -1,7 +1,7 @@
 import type { ComponentChildren } from "preact";
 
 export interface ModeLineProps {
-  /** Identity and state. The second segment is the path, which gives way in a narrow window. */
+  /** Identity and state. The second segment is the path, which gives way first in a narrow window. */
   readonly left: readonly ComponentChildren[];
   /** Environment. */
   readonly right?: readonly ComponentChildren[];

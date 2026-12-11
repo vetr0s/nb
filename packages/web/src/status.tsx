@@ -47,7 +47,7 @@ export function leftSegments(store: Store, project: string): ComponentChildren[]
 /** Whether an outside editor is followed, the environment, the kernel's state and the theme. */
 export function rightSegments(store: Store, theme: Theme): ComponentChildren[] {
   const segments: ComponentChildren[] = [];
-  if (store.version.value > 0) segments.push("⌁ following editor");
+  if (store.version.value > 0) segments.push(<>⌁<span class="following"> following editor</span></>);
   const env = store.env.value;
   if (env !== null) segments.push(`${env.tool} · py${env.python}`);
   const kernel = store.kernel.value;

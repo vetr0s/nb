@@ -37,7 +37,7 @@ export interface Store {
   readonly vars: Signal<ReadonlyMap<CellId, readonly VarInfo[]>>;
   /** Cells that aren't fresh. */
   readonly freshness: Signal<ReadonlyMap<CellId, "stale" | "order">>;
-  /** Its `message` lacks what a finished run's `unrecorded` says too. */
+  /** Its `message` lacks what a finished run's `unrecorded` says too, unless it is about the run in progress. */
   readonly kernel: Signal<KernelBroadcast | null>;
   readonly conflicts: Signal<ReadonlyMap<CellId, string>>;
   readonly saveError: Signal<string | null>;
@@ -173,10 +173,12 @@ export function applyBroadcast(store: Store, message: ServerBroadcast): void {
 }
 
 /**
- * `kernel` without the end of its message that a run's `unrecorded` repeats, which goes with that run.
- * The server sends no new message when the run's cell starts again or is deleted.
+ * `kernel` without the end of its message that a run's `unrecorded` repeats, which goes with that run:
+ * the server sends no new message when the run's cell is deleted. While busy, the message is about the
+ * run in progress, even if an earlier run has the same text.
  */
 function withoutNotice(kernel: KernelBroadcast, runs: ReadonlyMap<CellId, Run>): KernelBroadcast {
+  if (kernel.state === "busy") return kernel;
   const { message, ...rest } = kernel;
   const notice = [...runs.values()].flatMap((run) => run.finished?.unrecorded ?? []).find((text) => message?.endsWith(text));
   if (message === undefined || notice === undefined) return kernel;

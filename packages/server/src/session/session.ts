@@ -755,8 +755,10 @@ export class Session {
     this.queue.shift();
     this.clock = seq;
     this.active = { ...next, seq, execId: `run-${seq}`, startedAt, interruptible: false, heldInterrupt: false, outputs: 0 };
+    const told = this.kernelMessage !== undefined;
     this.kernelMessage = undefined; // a restart or crash notice is old news once a run starts
-    this.setKernelState("busy");
+    if (told && this.kernelState === "busy") this.broadcast(this.kernelBroadcast()); // so is that of the queue's previous run
+    else this.setKernelState("busy");
     this.runOf.set(next.cellId, this.active);
     for (const client of this.clients) {
       client.send({ type: "runStarted", cellId: next.cellId, seq, ...(client === next.from ? { yours: true } : {}) });

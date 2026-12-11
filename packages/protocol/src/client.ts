@@ -228,7 +228,8 @@ export interface FreshnessBroadcast {
 /**
  * Kernel state. `message` explains a stop, e.g. that in-memory state was lost, or says that a
  * run was not fully recorded. That can come mid-run with an unchanged state, and comes with the
- * `idle` or `dead` that the run ends in. A later run, restart, stop or crash replaces it.
+ * `idle` or `dead` that the run ends in. A later run, restart, stop or crash replaces it, so
+ * with `busy` it is about the run in progress.
  */
 export interface KernelBroadcast {
   readonly type: "kernel";

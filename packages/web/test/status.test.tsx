@@ -1,5 +1,6 @@
 // What the mode line and the echo area show for a notebook. The scenes check how that looks.
 import { expect, test } from "bun:test";
+import type { ComponentChildren, VNode } from "preact";
 import { PROTOCOL_VERSION, type CellView, type KernelState, type PythonEnv, type ServerBroadcast } from "@nb/protocol";
 import { leftSegments, notices, rightSegments } from "../src/status.tsx";
 import { applyBroadcast, createStore, type Store } from "../src/store.ts";
@@ -9,8 +10,8 @@ const cell = (id: string, kind: CellView["kind"] = "code"): CellView => ({ id, k
 /** c1, c3 and c4 are the code cells 1, 2 and 3. */
 const CELLS = [cell("c1"), cell("c2", "md"), cell("c3"), cell("c4")];
 
-const snapshot = (version = 0, env?: PythonEnv): ServerBroadcast => ({
-  type: "snapshot", protocol: PROTOCOL_VERSION, path: "notes/a.nb.py", version, cells: CELLS, ...(env === undefined ? {} : { env }),
+const snapshot = (version = 0, env?: PythonEnv, cells = CELLS): ServerBroadcast => ({
+  type: "snapshot", protocol: PROTOCOL_VERSION, path: "notes/a.nb.py", version, cells, ...(env === undefined ? {} : { env }),
 });
 const started = (cellId: string, seq: number): ServerBroadcast => ({ type: "runStarted", cellId, seq });
 const finished = (cellId: string, seq: number, unrecorded?: string): ServerBroadcast => ({
@@ -57,11 +58,17 @@ test("freshness counts the code cells that have run, and leaves out zeros", () =
   expect(freshness(storeWith({ type: "freshness", cells: [{ cellId: "c1", state: "order" }] }))).toBeUndefined();
 });
 
+/** A segment's text, without that of components in it. */
+function text(segment: ComponentChildren): string {
+  if (Array.isArray(segment)) return segment.map(text).join("");
+  return typeof segment === "string" ? segment : text((segment as VNode<{ children: ComponentChildren }>).props.children);
+}
+
 test("following shows once the file changed outside nb", () => {
   const store = storeWith();
   expect(rightSegments(store, "operandi")).toEqual(["☀ operandi"]);
   apply(store, snapshot(1));
-  expect(rightSegments(store, "operandi")).toEqual(["⌁ following editor", "☀ operandi"]);
+  expect(rightSegments(store, "operandi").map(text)).toEqual(["⌁ following editor", "☀ operandi"]);
 });
 
 test("the environment shows its tool and Python", () => {
@@ -99,13 +106,14 @@ test("a kernel message shows until one without it arrives", () => {
 
 /** What the server sends when c1's run can't be recorded, up to the run's end. */
 const failed = [kernel("busy"), started("c1", 1), kernel("busy", FULL), finished("c1", 1, FULL)];
+/** How the next run in a queue starts after that. */
+const next = (cellId: string): ServerBroadcast[] => [kernel("busy"), started(cellId, 2)];
 
 test("an unrecorded run names its cell until that cell runs again", () => {
-  // Queued runs follow each other with no kernel message in between.
-  const queued = storeWith(...failed, started("c3", 2));
+  const queued = storeWith(...failed, ...next("c3"));
   expect(notices(queued)).toEqual([`cell 1 · ${FULL}`]);
   apply(queued, finished("c3", 2));
-  const ended = storeWith(...failed, started("c3", 2), finished("c3", 2), kernel("idle"));
+  const ended = storeWith(...failed, ...next("c3"), finished("c3", 2), kernel("idle"));
   for (const store of [queued, ended]) {
     expect(notices(store)).toEqual([`cell 1 · ${FULL}`]);
     apply(store, started("c1", 3));
@@ -116,7 +124,7 @@ test("an unrecorded run names its cell until that cell runs again", () => {
 });
 
 test("an unrecorded run's notice goes when its cell is deleted", () => {
-  const queued = storeWith(...failed, started("c3", 2));
+  const queued = storeWith(...failed, ...next("c3"));
   const alone = storeWith(...failed, kernel("idle", FULL));
   const joined = storeWith(kernel("idle", FULL), started("c1", 1), finished("c1", 1, FULL));
   for (const store of [queued, alone, joined]) {
@@ -126,8 +134,33 @@ test("an unrecorded run's notice goes when its cell is deleted", () => {
   }
 });
 
+test("the notice of a running cell that is gone never names the next one", () => {
+  for (const gone of [deleted("c1"), snapshot(1, undefined, CELLS.slice(1))]) {
+    const store = storeWith(kernel("busy"), started("c1", 1), kernel("busy", FULL), gone, finished("c1", 1, FULL), ...next("c3"));
+    expect(notices(store)).toEqual([]);
+  }
+});
+
+/** Stores of a page that saw c1 and c4 fail in one queue, and of one that joined while c4 ran. */
+const bothFailed = (): Store[] => [
+  storeWith(...failed, ...next("c4"), kernel("busy", FULL)),
+  storeWith(kernel("busy", FULL), started("c1", 1), finished("c1", 1, FULL), started("c4", 2)),
+];
+
+test("a running cell keeps its notice when an earlier cell has the same one", () => {
+  for (const store of bothFailed()) {
+    expect(notices(store)).toEqual([`cells 1, 3 · ${FULL}`]);
+    apply(store, deleted("c1"));
+    expect(notices(store)).toEqual([`cell 2 · ${FULL}`]);
+    apply(store, finished("c4", 2, FULL), kernel("idle", FULL));
+    expect(notices(store)).toEqual([`cell 2 · ${FULL}`]);
+    apply(store, deleted("c4"));
+    expect(notices(store)).toEqual([]);
+  }
+});
+
 test("cells with the same notice share a line", () => {
-  const store = storeWith(...failed, started("c4", 2), kernel("busy", FULL), finished("c4", 2, FULL), kernel("idle", FULL));
+  const store = storeWith(...failed, ...next("c4"), kernel("busy", FULL), finished("c4", 2, FULL), kernel("idle", FULL));
   expect(notices(store)).toEqual([`cells 1, 3 · ${FULL}`]);
   apply(store, started("c3", 3), finished("c3", 3, "Another reason."));
   expect(notices(store)).toEqual([`cells 1, 3 · ${FULL}`, "cell 2 · Another reason."]);

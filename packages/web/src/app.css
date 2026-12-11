@@ -34,3 +34,16 @@ body {
 .echo-area {
   padding: var(--space-4) var(--space-12);
 }
+
+/* In a window narrower than --column-width, which a media query can't read, the mode line saves space. */
+@media (max-width: 760px) {
+  .mode-line,
+  .mode-line-left {
+    gap: var(--space-8);
+  }
+
+  /* Only ⌁ shows, but a screen reader still says the words. */
+  .following {
+    font-size: 0;
+  }
+}

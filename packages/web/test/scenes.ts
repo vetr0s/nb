@@ -115,10 +115,15 @@ async function expectFlushRight(view: Bun.WebView): Promise<void> {
   })()`, true);
 }
 
+/** The folder of the page's project. */
+function projectOf(view: Bun.WebView): string {
+  return new URL(view.url).searchParams.get("project") ?? "";
+}
+
 /** Writes a notebook into the page's project and opens it. Returns the project's folder. */
 async function openNotebook(view: Bun.WebView, path: string, text: string): Promise<string> {
   const url = new URL(view.url);
-  const project = url.searchParams.get("project") ?? "";
+  const project = projectOf(view);
   await Bun.write(join(project, path), text);
   url.searchParams.set("path", path);
   await view.navigate(url.href);
@@ -168,17 +173,18 @@ async function showModeLine(view: Bun.WebView): Promise<void> {
   }
 }
 
-/** Leaves a busy kernel in a narrow window, where the path gives way. */
+/** Leaves a busy kernel and all segments in a narrow window, where the path gives way. */
 async function showNarrowModeLine(view: Bun.WebView): Promise<void> {
   await view.cdp("Emulation.setDeviceMetricsOverride", { width: 420, height: 800, deviceScaleFactor: 1, mobile: false });
-  await openNotebook(view, "sleep.nb.py", "# %%\nimport time\ntime.sleep(600)\n");
-  await sendOps(view, { type: "run", cellIds: ["c1"] });
-  await expectModeLine(view, "nb", "iris/sleep.nb.py", "● 1 fresh", "uv · py3.12", "busy");
+  await Bun.write(join(projectOf(view), ".venv", "pyvenv.cfg"), "version = 3.12.0\n"); // `venv` is wider than `uv`
+  const project = await openNotebook(view, "sleep.nb.py", "# %%\n600\n");
+  await Bun.write(join(project, "sleep.nb.py"), "# %%\nimport time\ntime.sleep(600)\n"); // the cell runs, as it changed
+  await expectModeLine(view, "nb", "iris/sleep.nb.py", "● 1 fresh", "⌁ following editor", "venv · py3.12", "busy");
   const path = ".mode-line-left > :nth-child(2)";
   await expectValue(view, `document.querySelector("${path}").scrollWidth > document.querySelector("${path}").clientWidth`, true);
   await expectStyle(view, path, { "text-overflow": "ellipsis" });
   // The others show in full: none is cut, and those on the right start after the left part ends.
-  await expectValue(view, `[...document.querySelectorAll(".mode-line span:not(${path}, .spinner)")].filter((segment) => segment.scrollWidth > segment.clientWidth).length`, 0);
+  await expectValue(view, `[...document.querySelectorAll(".mode-line-left, .mode-line span:not(${path}, .spinner)")].filter((segment) => segment.scrollWidth > segment.clientWidth).length`, 0);
   await expectValue(view, `document.querySelector(".mode-line-left").getBoundingClientRect().right <= document.querySelector(".mode-line > span").getBoundingClientRect().left`, true);
   await expectFlushRight(view);
 

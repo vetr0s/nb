@@ -2,6 +2,7 @@
 // the server, starting it if needed; none of them touch kernels, venvs, SQLite or blobs directly.
 import { parseArgs } from "node:util";
 import { addCommand } from "./add.ts";
+import { checkCommand } from "./check.ts";
 import { exportCommand } from "./export.ts";
 import { lsCommand } from "./ls.ts";
 import { newCommand } from "./new.ts";
@@ -14,6 +15,7 @@ const usage = `usage:
   nb add <pkg...>            install into the project env
   nb export <file> --to html|md [--hide-code]   report with outputs, to stdout
   nb export <file> --to py [--no-markdown]      plain script, to stdout
+  nb check <file>            clean-room reproducibility check
   nb ls                      known projects, the one opened last first
   nb server start|stop|status`;
 
@@ -50,6 +52,9 @@ async function main(args: string[]): Promise<number> {
     case "export":
       if (target === undefined || rest.length > 0) throw new Error('"nb export" takes one notebook. Run nb export <file> --to html|py|md.');
       return exportCommand(target, values.to, values["hide-code"] === true, values["no-markdown"] === true);
+    case "check":
+      if (target === undefined || rest.length > 0) throw new Error('"nb check" takes one notebook. Run nb check <file>.');
+      return checkCommand(target);
     case "ls":
       if (target !== undefined) throw new Error('"nb ls" takes no arguments. Run nb ls.');
       return lsCommand();

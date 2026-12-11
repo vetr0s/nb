@@ -534,14 +534,76 @@ test("a message that isn't an operation closes that connection and changes nothi
   expect(other.got).toEqual([]);
 });
 
-test("closing the registry stops the kernels, even one busy with a cell", async () => {
-  writeFileSync(join(project, "demo.nb.py"), "# %%\nimport os\nprint(os.getpid())\nwhile True: pass\n");
-  const client = new WsClient("demo.nb.py");
+/** Run a cell that never ends. Resolves to the process id of the client's kernel. */
+async function keepBusy(client: WsClient): Promise<number> {
   await client.see(snapshot);
   client.op({ type: "run", cellIds: ["c1"] });
   const out = await client.see((m) => m.type === "output");
-  const pid = out.type === "output" && out.output.kind === "stream" ? Number(out.output.text) : NaN;
+  return out.type === "output" && out.output.kind === "stream" ? Number(out.output.text) : NaN;
+}
+
+const ENDLESS = "# %%\nimport os\nprint(os.getpid())\nwhile True: pass\n";
+
+test("closing the registry stops the kernels, even those busy with a cell", async () => {
+  writeFileSync(join(project, "demo.nb.py"), ENDLESS);
+  const pids = [
+    await keepBusy(new WsClient("demo.nb.py")),
+    await keepBusy(new WsClient("demo.nb.py", project, { fresh: "1" })),
+  ];
+  expect(new Set(pids).size).toBe(2);
+  for (const pid of pids) expect(process.kill(pid, 0)).toBe(true);
+  await sessions.close();
+  for (const pid of pids) expect(() => process.kill(pid, 0)).toThrow();
+});
+
+test("closing the registry waits for the kernel of a fresh session whose client has just left", async () => {
+  writeFileSync(join(project, "demo.nb.py"), ENDLESS);
+  const client = new WsClient("demo.nb.py", project, { fresh: "1" });
+  const pid = await keepBusy(client);
   expect(process.kill(pid, 0)).toBe(true);
+  client.ws.close();
+  await client.closed;
+  await Bun.sleep(50); // the server has seen it too
   await sessions.close();
   expect(() => process.kill(pid, 0)).toThrow();
+});
+
+test("a fresh session has its own kernel and leaves the live one, the file and the database alone", async () => {
+  const live = new WsClient("demo.nb.py");
+  await live.see(snapshot);
+  live.op({ type: "run", cellIds: ["c1"] });
+  await live.see(finished);
+  live.clear();
+
+  const fresh = new WsClient("demo.nb.py", project, { fresh: "1" });
+  await fresh.see((m) => m.type === "joined");
+  expect(fresh.types()).toEqual(["snapshot", "kernel", "joined"]); // no run of the live session
+  fresh.op({ type: "run", cellIds: ["c2"] });
+  expect(await fresh.see((m) => m.type === "output")).toMatchObject({ output: { ename: "NameError" } });
+  fresh.op({ type: "edit", cellId: "c1", source: "x = 2\n", version: 0 });
+  await fresh.see((m) => m.type === "cellEdited");
+  fresh.ws.close();
+  await sessions.close(); // saves what isn't saved yet
+
+  expect(live.got.filter((m) => m.type !== "kernel")).toEqual([]); // its own run ends with an `idle`
+  expect(readFileSync(join(project, "demo.nb.py"), "utf8")).toBe(NOTEBOOK);
+  const db = openDb(dbPath(project));
+  expect(db.query("SELECT seq, status FROM runs").all()).toEqual([{ seq: 1, status: "ok" }]);
+  db.close();
+});
+
+test("a fresh session sends outputs but doesn't keep them, as that would be in the server's memory", async () => {
+  writeFileSync(join(project, "demo.nb.py"), "# %%\nprint('x')\n1\n");
+  const { session, close } = await sessions.openFresh(project, "demo.nb.py");
+  const client = new FakeClient();
+  session.join(client);
+  session.apply(client, { type: "run", cellIds: ["c1"] });
+  await client.next(finished);
+  expect(client.types().filter((type) => type === "output")).toHaveLength(2);
+
+  const later = new FakeClient(); // it would be sent what was kept
+  session.join(later);
+  expect(later.types()).toContain("runFinished");
+  expect(later.types()).not.toContain("output");
+  await close();
 });

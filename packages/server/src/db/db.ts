@@ -23,7 +23,7 @@ export function dbPath(projectDir: string): string {
 
 /**
  * Open (creating if needed) a database and bring it up to date. Use ":memory:"
- * in tests. Throws if the file was written by a newer nb.
+ * for one that isn't kept. Throws if the file was written by a newer nb.
  */
 export function openDb(path: string, migrations: readonly Migration[] = MIGRATIONS): Database {
   // Outputs of a private notebook are stored here. A folder that exists keeps its mode.

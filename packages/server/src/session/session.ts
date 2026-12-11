@@ -146,6 +146,8 @@ export interface SessionOptions {
   readonly db: Database;
   /** Stop the kernel once it has been idle this long. Absent: never. */
   readonly idleTimeoutMinutes?: number | undefined;
+  /** Only send outputs to the clients and keep none, so one that joins later gets none. */
+  readonly dropOutputs?: boolean;
   /** What clients are told of the project's `.venv`. */
   readonly env?: PythonEnv | undefined;
   readonly now?: () => number;
@@ -271,6 +273,8 @@ export class Session {
   private saveError: string | null = null;
   /** Aborts when the session closes, which also ends its installs. */
   private readonly closing = new AbortController();
+  /** Set once the session closes. */
+  private closed: Promise<void> | undefined;
   /** The installs that still run, by package. */
   private readonly installing = new Map<string, InstallBroadcast>();
   private nextId = 1;
@@ -283,6 +287,7 @@ export class Session {
   private kernelState: KernelState = "idle";
   private kernelMessage: string | undefined;
   private readonly idleTimeoutMinutes: number | undefined;
+  private readonly dropOutputs: boolean;
   private readonly env: PythonEnv | undefined;
   private idleTimer: ReturnType<typeof setTimeout> | undefined;
   /** The run each cell's shown output came from. */
@@ -309,6 +314,7 @@ export class Session {
     this.runs = new RunStore(options.db);
     this.now = options.now ?? Date.now;
     this.idleTimeoutMinutes = options.idleTimeoutMinutes;
+    this.dropOutputs = options.dropOutputs ?? false;
     this.env = options.env;
     const parsed = parse(options.text);
     this.eol = parsed.eol;
@@ -322,8 +328,13 @@ export class Session {
     this.resetIdleTimer();
   }
 
-  /** End the session: drop the clients and queued runs, save, and stop the watches and the kernel. */
-  async close(): Promise<void> {
+  /** End the session: drop the clients and queued runs, save, and stop the watches and the kernel. Later calls wait for the first. */
+  close(): Promise<void> {
+    this.closed ??= this.shutDown();
+    return this.closed;
+  }
+
+  private async shutDown(): Promise<void> {
     this.closing.abort();
     this.resetIdleTimer();
     this.clients.clear();
@@ -827,10 +838,12 @@ export class Session {
   }
 
   private output(run: StartedRun, output: Output): void {
-    this.record(run, () => {
-      this.runs.addOutput(run.seq, run.outputs, output);
-      run.outputs += 1;
-    });
+    if (!this.dropOutputs) {
+      this.record(run, () => {
+        this.runs.addOutput(run.seq, run.outputs, output);
+        run.outputs += 1;
+      });
+    }
     this.broadcast({ type: "output", cellId: run.cellId, seq: run.seq, output: withModuleAdvice(output, this.project, this.path) });
   }
 

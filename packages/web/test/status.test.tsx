@@ -184,3 +184,50 @@ test("a kernel message doesn't repeat a cell's notice", () => {
   apply(store, kernel("idle", `${RESTARTED} ${FULL}`));
   expect(notices(store)).toEqual([RESTARTED, `cell 1 · ${FULL}`]);
 });
+
+const UNSAVED = "The notebook could not be saved: disk is full. Your edits are only in memory. Fix this, then edit any cell to save them all.";
+const GONE = "Cell c9 no longer exists; it was probably deleted by another client. Reload the notebook and try again.";
+const BELOW = "The cell above changed in the file before an edit made here was saved. This cell holds the edit. Keep one and delete the other.";
+
+const save = (error: string | null): ServerBroadcast => ({ type: "save", error });
+const rejected = (message: string): ServerBroadcast => ({ type: "rejected", op: { type: "delete", cellId: "c9" }, message });
+const conflict = (cellId: string, message = BELOW): ServerBroadcast => ({ type: "conflict", cellId, message });
+
+test("a failed save shows until one works", () => {
+  const store = storeWith(save(UNSAVED));
+  expect(notices(store)).toEqual([UNSAVED]);
+  apply(store, save(null));
+  expect(notices(store)).toEqual([]);
+});
+
+test("a refusal shows until it is forgotten", () => {
+  const store = storeWith(rejected(GONE));
+  expect(notices(store)).toEqual([GONE]);
+  store.rejected.value = null;
+  expect(notices(store)).toEqual([]);
+});
+
+test("a conflict names its cell until that cell goes", () => {
+  const store = storeWith(conflict("c3"));
+  expect(notices(store)).toEqual([`cell 2 · ${BELOW}`]);
+  apply(store, conflict("c4"));
+  expect(notices(store)).toEqual([`cells 2, 3 · ${BELOW}`]);
+  apply(store, deleted("c3"));
+  expect(notices(store)).toEqual([`cell 2 · ${BELOW}`]);
+  apply(store, conflict("c2")); // markdown, so it has no number
+  expect(notices(store)).toEqual([`cell 2 · ${BELOW}`]);
+  apply(store, deleted("c4"));
+  expect(notices(store)).toEqual([BELOW]);
+  apply(store, deleted("c2"));
+  expect(notices(store)).toEqual([]);
+});
+
+test("notices come in order, each once", () => {
+  const ofCells = [`cell 1 · ${FULL}`, `cell 2 · ${BELOW}`];
+  const store = storeWith(...failed, kernel("idle", RESTARTED), conflict("c3"), rejected(GONE), save(UNSAVED));
+  expect(notices(store)).toEqual([RESTARTED, UNSAVED, GONE, ...ofCells]);
+  apply(store, rejected(RESTARTED));
+  expect(notices(store)).toEqual([RESTARTED, UNSAVED, ...ofCells]);
+  apply(store, rejected(FULL));
+  expect(notices(store)).toEqual([RESTARTED, UNSAVED, ...ofCells]);
+});

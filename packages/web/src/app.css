@@ -21,6 +21,13 @@ body {
   flex-grow: 1;
   overflow-y: auto;
   padding: var(--space-56) var(--space-20) var(--space-40);
+  /* Room for the focus outline of a cell that Tab scrolls to. */
+  scroll-padding-block: var(--space-28);
+}
+
+/* Room for the alert's two lines too. */
+.document:has(> [role="alert"]) {
+  scroll-padding-top: calc(var(--space-56) + var(--space-28));
 }
 
 .document > * {
@@ -34,6 +41,7 @@ body {
 .document [role="alert"] {
   position: sticky;
   top: calc(-1 * var(--space-56));
+  z-index: 1;
   background: var(--bg);
   color: var(--err);
 }
@@ -47,15 +55,36 @@ body {
 }
 
 .cell-code {
-  padding: var(--space-12) 14px;
-  overflow-x: auto;
   border-radius: var(--radius-control);
   background: var(--bg-dim);
   font: var(--size-code) / var(--line-height) var(--font-code);
 }
 
-.cell-code:focus {
+.cell-code:focus-within {
   outline: 1.5px solid var(--accent);
+}
+
+.cell-code .cm-editor {
+  outline: none;
+}
+
+.cell-code .cm-scroller {
+  font: inherit;
+}
+
+/* The padding is inside the editor, so a click at a cell's edge reaches it. */
+.cell-code .cm-content {
+  padding: var(--space-12) 0;
+  caret-color: var(--fg);
+}
+
+.cell-code .cm-line {
+  padding: 0 14px;
+}
+
+.cell-code ::selection {
+  background: var(--bg-accent);
+  color: var(--fg);
 }
 
 .cell-prose {

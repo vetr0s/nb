@@ -31,8 +31,10 @@ function Entry({ entry: { id, source, at }, send }: EntryProps) {
   const row = useRef<HTMLDivElement>(null);
   useLayoutEffect(
     () => () => {
-      // It was promoted, so its cell is the last one.
-      if (row.current?.contains(document.activeElement)) [...document.querySelectorAll<HTMLElement>(".cell")].at(-1)?.focus();
+      if (!row.current?.contains(document.activeElement)) return;
+      const cell = [...document.querySelectorAll(".cell")].at(-1); // it was promoted, so its cell is the last one
+      cell?.querySelector<HTMLElement>(".cm-content")?.focus();
+      cell?.scrollIntoView({ block: "nearest" }); // the focus shows only the caret
     },
     [],
   );

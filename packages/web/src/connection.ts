@@ -2,7 +2,7 @@
 // rides in the cookie that the first page load set. Every message the server
 // sends goes to the store, in order. A closed socket is never reopened; `closed`
 // says why the page stopped and what to do.
-import type { ServerBroadcast } from "@nb/protocol";
+import type { ClientOp, ServerBroadcast } from "@nb/protocol";
 import { applyBroadcast, type Store } from "./store.ts";
 
 const NO_SERVER = "Could not connect to the nb server. Start it if it isn't running, then open the link it prints, which carries the token this page needs.";
@@ -19,4 +19,10 @@ export function connect(store: Store, page: URL): WebSocket {
     store.closed.value ??= store.path.value === null ? NO_SERVER : LOST; // openFailed already said why
   });
   return ws;
+}
+
+/** Send an operation. The server's refusal of an earlier one is old news then. */
+export function send(store: Store, ws: WebSocket, op: ClientOp): void {
+  store.rejected.value = null;
+  ws.send(JSON.stringify(op));
 }

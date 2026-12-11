@@ -54,8 +54,47 @@ async function expectTexts(view: Bun.WebView, selector: string, texts: readonly 
   await expectValue(view, `[...document.querySelectorAll(${JSON.stringify(selector)})].map((element) => element.textContent)`, texts);
 }
 
+/** Throws unless the editors in the elements that match `selector` show exactly these texts, in order. */
+async function expectCode(view: Bun.WebView, selector: string, texts: readonly string[]): Promise<void> {
+  await expectValue(view, `[...document.querySelectorAll(${JSON.stringify(selector)})].map((element) =>
+    [...element.querySelectorAll(".cm-line")].map((line) => line.textContent))`, texts.map((text) => text.split("\n")));
+}
+
+/** Throws unless the file at `path` has `text` within 2 s. */
+async function expectInFile(path: string, text: string): Promise<void> {
+  const deadline = performance.now() + 2_000;
+  for (;;) {
+    const found = await Bun.file(path).text();
+    if (found.includes(text)) return;
+    if (performance.now() > deadline) throw new Error(`${path} is ${JSON.stringify(found)}, without ${JSON.stringify(text)}`);
+    await Bun.sleep(50);
+  }
+}
+
+/** Throws unless the file at `path` is still exactly `text` after 600 ms. A save would have tidied its marker. */
+async function expectNoSave(path: string, text: string): Promise<void> {
+  await Bun.sleep(600);
+  const found = await Bun.file(path).text();
+  if (found !== text) throw new Error(`nothing was edited, but ${path} was saved as ${JSON.stringify(found)}`);
+}
+
+/** Throws unless the first code in the page that matches `pattern` has the color `token`. */
+async function expectCodeColor(view: Bun.WebView, pattern: RegExp, token: string): Promise<void> {
+  const found = await view.evaluate<boolean>(`(() => {
+    const texts = document.createNodeIterator(document.querySelector(".document"), NodeFilter.SHOW_TEXT);
+    let text = texts.nextNode();
+    while (text !== null && !(text.parentElement.closest(".cm-line") && ${pattern}.test(text.data))) text = texts.nextNode();
+    const probe = document.body.appendChild(document.createElement("span"));
+    probe.style.color = "var(${token})";
+    const wanted = getComputedStyle(probe).color;
+    probe.remove();
+    return text !== null && getComputedStyle(text.parentElement).color === wanted;
+  })()`);
+  if (!found) throw new Error(`no code matches ${pattern}, or the first that does isn't ${token}`);
+}
+
 /** Throws unless `selector` has each of these styles. A probe element turns tokens into computed values. */
-async function expectStyle(view: Bun.WebView, selector: string, expected: Readonly<Record<string, string>>): Promise<void> {
+async function expectStyle(view: Bun.WebView, selector: string, expected: Readonly<Record<string, string>>, pseudo = ""): Promise<void> {
   const wrong = await view.evaluate<string[]>(`(() => {
     const element = document.querySelector(${JSON.stringify(selector)});
     if (element === null) return ["not in the page"];
@@ -65,7 +104,7 @@ async function expectStyle(view: Bun.WebView, selector: string, expected: Readon
     const wrong = [];
     for (const [property, value] of Object.entries(${JSON.stringify(expected)})) {
       probe.style.setProperty(property, value);
-      const found = getComputedStyle(element).getPropertyValue(property);
+      const found = getComputedStyle(element, ${JSON.stringify(pseudo)}).getPropertyValue(property);
       const wanted = getComputedStyle(probe).getPropertyValue(property);
       if (found !== wanted || found === "") wrong.push(property + " is " + found + ", not " + wanted);
     }
@@ -209,13 +248,14 @@ async function showUnrecorded(view: Bun.WebView): Promise<void> {
 
 /** Promotes a scratch entry by keyboard, then one of three by mouse, and leaves the section open with two. */
 async function showScratch(view: Bun.WebView): Promise<void> {
-  await openNotebook(view, "scratch.nb.py", "# %%\nx = 1\n");
-  await expectTexts(view, ".cell", ["x = 1\n"]);
+  const project = await openNotebook(view, "scratch.nb.py", "# %%\nx = 1\n");
+  await expectCode(view, ".cell", ["x = 1"]);
   await expectTexts(view, ".scratch", []);
 
-  const long = `"${"w".repeat(200)}"\n`;
+  // As a cell, it fits the window, but not in the place of the section.
+  const long = `"${"w".repeat(200)}"${"\nx".repeat(29)}`;
   const summary = ".scratch > summary";
-  await sendOps(view, { type: "scratch", source: long });
+  await sendOps(view, { type: "scratch", source: `${long}\n` });
   await expectTexts(view, `.scratch:not([open]) > summary`, ["Scratch · 1 from nb attach"]);
   await expectStyle(view, ".scratch", { "border-top": "1px dashed var(--border)" });
   await expectStyle(view, summary, { "font-size": "var(--size-code)", "font-weight": "500" });
@@ -226,7 +266,7 @@ async function showScratch(view: Bun.WebView): Promise<void> {
   await press(view, "Tab");
   await expectStyle(view, `${summary}:focus`, { outline: "1.5px solid var(--accent)" });
   await press(view, "Enter");
-  await expectTexts(view, ".scratch[open] code", [long]);
+  await expectTexts(view, ".scratch[open] code", [`${long}\n`]);
   await resize(view, 420);
   await expectNoSidewaysScroll(view, ".document");
   await expectValue(view, `(() => {
@@ -238,9 +278,11 @@ async function showScratch(view: Bun.WebView): Promise<void> {
   await press(view, "Tab");
   await expectTexts(view, ".scratch .button.button-quiet:focus", ["promote ↑"]);
   await press(view, "Enter");
-  await expectTexts(view, ".document > .cell-code", ["x = 1\n", long]);
-  await expectTexts(view, ".cell-code:focus", [long]);
+  await expectCode(view, ".document > .cell-code", ["x = 1", long]);
+  await expectCellInView(view, 1);
   await expectTexts(view, ".scratch", []);
+  await sendOps(view, { type: "delete", cellId: "c3" });
+  await expectCode(view, ".cell", ["x = 1"]);
 
   const sources = ["df.head()\n", "def double(n):\n    return 2 * n\n", "x + 1\n"];
   await sendOps(view, ...sources.map((source): ClientOp => ({ type: "scratch", source })));
@@ -253,8 +295,10 @@ async function showScratch(view: Bun.WebView): Promise<void> {
   await expectStyle(view, ".scratch code", { ...type, color: "var(--fg)", "white-space": "pre-wrap" });
 
   await view.click(".scratch .button");
-  await expectTexts(view, ".document > .cell-code", ["x = 1\n", long, "df.head()\n"]);
-  await expectTexts(view, ".cell-code:focus", ["df.head()\n"]);
+  await expectCode(view, ".document > .cell-code", ["x = 1", "df.head()"]);
+  await expectCellInView(view, 1);
+  await view.type("top = ");
+  await expectInFile(join(project, "scratch.nb.py"), "\n# %%\ntop = df.head()\n");
   await expectTexts(view, ".scratch[open] > summary", ["Scratch · 2 from nb attach"]);
   await expectTexts(view, ".scratch code", sources.slice(1));
   await expectModeLine(view, "nb", "iris/scratch.nb.py", "uv · py3.12", "idle");
@@ -311,20 +355,34 @@ const IRIS = [
   `fig = df.plot.scatter(x="petal_length", y="petal_width", logy=True)\n`,
 ] as const;
 
+const IRIS_CODE = IRIS.slice(1).map((source) => source.trimEnd());
+
 /** Checks the column on iris.nb.py, and leaves the last cell focused. */
 async function showColumn(view: Bun.WebView): Promise<void> {
   await connected(view);
-  await expectTexts(view, ".document > .cell", IRIS);
+  await expectValue(view, eachCell("cell.className"), ["cell cell-prose", ...IRIS_CODE.map(() => "cell cell-code")]);
   await expectTexts(view, ".document > div.cell.cell-prose", IRIS.slice(0, 1));
-  await expectTexts(view, ".document > pre.cell.cell-code", IRIS.slice(1));
+  await expectCode(view, ".document > div.cell.cell-code", IRIS_CODE);
   await expectValue(view, `${eachCell("cell.getBoundingClientRect()")}.every((cell, i, cells) =>
     i === 0 || Math.abs(cell.top - cells[i - 1].bottom - 28) <= 0.5)`, true);
   await expectValue(view, eachCell("[cell.getBoundingClientRect().left, cell.getBoundingClientRect().width]"), IRIS.map(() => [260, 760]));
 
-  await expectStyle(view, ".cell-code", {
-    "background-color": "var(--bg-dim)", color: "var(--fg)", "border-radius": "var(--radius-control)", padding: "12px 14px",
-    "font-family": "var(--font-code)", "font-size": "var(--size-code)", "line-height": "var(--line-height)",
+  await expectStyle(view, ".cell-code", { "background-color": "var(--bg-dim)", "border-radius": "var(--radius-control)" });
+  await expectStyle(view, ".cell-code .cm-line", {
+    color: "var(--fg)", "font-family": "var(--font-code)", "font-size": "var(--size-code)", "line-height": "var(--line-height)",
   });
+  await expectStyle(view, ".cell-code .cm-content", { "caret-color": "var(--fg)" });
+  // From the cell's edges to the text: its left, the top of its first line, and the bottom of its last one.
+  await expectValue(view, `[...document.querySelectorAll(".cell-code")].map((cell) => {
+    const lines = [...cell.querySelectorAll(".cm-line")].map((line) => line.getBoundingClientRect());
+    const text = document.createRange();
+    text.selectNodeContents(cell.querySelector(".cm-line"));
+    const { left, top, bottom } = cell.getBoundingClientRect();
+    return [text.getBoundingClientRect().left - left, lines[0].top - top, bottom - lines.at(-1).bottom].map(Math.round);
+  })`, IRIS_CODE.map(() => [14, 12, 12]));
+  for (const keyword of [/\bimport\b/, /\bas\b/, /\bTrue\b/]) await expectCodeColor(view, keyword, "--keyword");
+  await expectCodeColor(view, /"data\/iris\.csv"/, "--accent");
+  await expectCodeColor(view, /\bdf\b/, "--fg");
   await expectStyle(view, ".cell-prose", {
     "background-color": "transparent", color: "var(--fg)", "white-space": "pre-wrap",
     "font-family": "var(--font-ui)", "font-size": "var(--size-prose)", "line-height": "var(--line-height)",
@@ -332,26 +390,28 @@ async function showColumn(view: Bun.WebView): Promise<void> {
   await view.evaluate("document.fonts.ready.then(() => true)");
   await view.cdp("DOM.enable");
   await view.cdp("CSS.enable");
-  await expectFont(view, ".cell-code", "JetBrains Mono");
+  await expectFont(view, ".cell-code .cm-line", "JetBrains Mono");
   await expectFont(view, ".cell-prose", "Inter");
   await expectFont(view, ".mode-line-left > :first-child", "JetBrains Mono"); // the font lacks ☀ and ☾
   await expectModeLineAtBottom(view);
   await expectModeLine(view, "nb", "iris/iris.nb.py", "uv · py3.12", "idle");
 
   await view.click(".cell-code:nth-child(3)");
-  await expectTexts(view, ".cell-code:focus", [IRIS[2]]);
+  await expectCode(view, ".cell-code:focus-within", IRIS_CODE.slice(1, 2));
   await press(view, "Tab");
-  await expectTexts(view, ".cell-code:focus", [IRIS[3]]);
-  await expectStyle(view, ".cell-code:focus", { outline: "1.5px solid var(--accent)" });
-  await expectStyle(view, ".cell-code:not(:focus)", { "outline-style": "none" });
+  await expectCode(view, ".cell-code:focus-within", IRIS_CODE.slice(2));
+  await expectStyle(view, ".cell-code:focus-within", { outline: "1.5px solid var(--accent)" });
+  await expectStyle(view, ".cell-code:not(:focus-within)", { "outline-style": "none" });
+  for (const part of [".cm-editor.cm-focused", ".cm-content:focus"]) await expectStyle(view, part, { "outline-style": "none" });
 }
 
-const LONG_LINE = `ones = ${"1 + ".repeat(48)}1\n`;
+const LONG_LINE = `ones = ${"1 + ".repeat(48)}1`;
 const LONG = `# %% [md]
 # ${"w".repeat(200)}
 
 # %%
 ${LONG_LINE}
+
 # %%
 ${"x = 1\n".repeat(60)}`;
 
@@ -359,9 +419,11 @@ ${"x = 1\n".repeat(60)}`;
 async function showLongNotebook(view: Bun.WebView): Promise<void> {
   const project = await openNotebook(view, "long.nb.py", LONG);
   await expectValue(view, eachCell("cell.scrollHeight - cell.clientHeight"), [0, 0, 0]);
-  await expectValue(view, eachCell("cell.scrollWidth > cell.clientWidth"), [false, true, false]);
+  await expectValue(view, eachCell("cell.scrollWidth - cell.clientWidth"), [0, 0, 0]);
+  await expectValue(view, `[...document.querySelectorAll(".cm-scroller")].map((line) => line.scrollWidth > line.clientWidth)`, [true, false]);
   await expectNoSidewaysScroll(view, ".document");
-  await expectValue(view, `${eachCell("cell.clientHeight")}.at(-1) > 1200`, true);
+  const lineHeight = `document.querySelector(".cm-line").getBoundingClientRect().height`;
+  await expectValue(view, `Math.abs(${box(".cell:last-child")}.height - 60 * ${lineHeight} - 24) <= 1`, true);
   await expectValue(view, `${box(".cell-prose")}.width`, 760);
   await expectValue(view, `${box(".cell-prose")}.height >= 2 * parseFloat(getComputedStyle(document.querySelector(".cell-prose")).lineHeight)`, true);
 
@@ -374,12 +436,17 @@ async function showLongNotebook(view: Bun.WebView): Promise<void> {
   await view.cdp("Input.dispatchMouseEvent", { type: "mouseWheel", x: 20, y: 400, deltaX: 0, deltaY: 200 });
   await expectValue(view, `document.querySelector(".document").scrollTop > 0`, true);
 
-  await view.evaluate(`document.querySelector(".cell-code").focus()`);
-  await expectTexts(view, ".cell-code:focus", [LONG_LINE]);
+  await view.evaluate(`document.querySelector(".cell-code .cm-content").focus()`);
+  await expectCode(view, ".cell-code:focus-within", [LONG_LINE]);
+  const scrolled = `document.querySelector(".cell-code:focus-within .cm-scroller").scrollLeft`;
+  await press(view, "End");
+  await expectValue(view, `${scrolled} > 0`, true);
+  await press(view, "Home");
+  await expectValue(view, scrolled, 0);
   await Bun.write(join(project, "long.nb.py"), `# %%\n# Added above\n\n${LONG}`);
   await waitFor(view, `document.querySelectorAll(".cell").length === 4`, "the cell added on disk");
-  await expectTexts(view, ".cell:nth-child(1)", ["# Added above\n"]);
-  await expectTexts(view, ".cell-code:focus", [LONG_LINE]);
+  await expectCode(view, ".cell:nth-child(1)", ["# Added above"]);
+  await expectCode(view, ".cell-code:focus-within", [LONG_LINE]);
 
   await view.evaluate(SCROLL_TO_END);
   await expectModeLineAtBottom(view);
@@ -387,11 +454,11 @@ async function showLongNotebook(view: Bun.WebView): Promise<void> {
   await expectValue(view, "document.documentElement.scrollHeight === innerHeight", true);
 }
 
-// Lets a scene close the page's socket to nb. Vite's own has another path.
+// Lets a scene use the page's socket to nb. Vite's own has another path, and that of `sendOps` comes later.
 const KEEP_SOCKET = `window.WebSocket = class extends WebSocket {
   constructor(...args) {
     super(...args);
-    if (new URL(this.url).pathname === "/ws") window.nbSocket = this;
+    if (new URL(this.url).pathname === "/ws") window.nbSocket ??= this;
   }
 };`;
 
@@ -410,6 +477,178 @@ async function loseConnection(view: Bun.WebView): Promise<void> {
     return document.elementFromPoint(x + width / 2, y + height / 2)?.role;
   })()`, "alert");
   await expectStyle(view, ALERT, { "background-color": "var(--bg)" });
+
+  await view.click(640, 400);
+  const text = `document.querySelector(".cell-code:focus-within [aria-readonly=true]").textContent`;
+  const before = await view.evaluate<string>(text);
+  await view.type("y");
+  await Bun.sleep(200);
+  await expectValue(view, text, before);
+}
+
+// Holds back each message to the page by 300 ms, as a slow server would.
+const SLOW_SERVER = `window.WebSocket = class extends WebSocket {
+  addEventListener(type, listener, ...options) {
+    const slow = type === "message" && new URL(this.url).pathname === "/ws";
+    super.addEventListener(type, slow ? (event) => setTimeout(listener, 300, event) : listener, ...options);
+  }
+};`;
+
+const UNTIDY = `# %%   name="circle"\nimport math\nradius = 2  # cm\n\n# %%\n`; // a save leaves one space in the marker
+
+/** Types into a cell of a slow server's notebook, while the file and another tab change it too. */
+async function editCode(view: Bun.WebView): Promise<void> {
+  await view.cdp("Page.addScriptToEvaluateOnNewDocument", { source: SLOW_SERVER });
+  const file = join(await openNotebook(view, "circle.nb.py", UNTIDY), "circle.nb.py");
+  await expectCode(view, ".cm-content", ["import math\nradius = 2  # cm", ""]);
+
+  await view.click(".cell-code");
+  const focused = ".cell-code:nth-child(1):focus-within";
+  await expectCode(view, focused, ["import math\nradius = 2  # cm"]);
+  await press(view, "ArrowUp", "ArrowLeft");
+  await expectNoSave(file, UNTIDY);
+
+  await press(view, "Tab");
+  await view.type("1");
+  await expectInFile(file, "\n# %%\n1\n");
+  await press(view, "Backspace");
+  await view.press("Tab", { modifiers: ["Shift"] });
+  await expectCode(view, focused, ["import math\nradius = 2  # cm"]);
+
+  await press(view, "ArrowUp", "ArrowUp", "Home", "ArrowDown");
+  for (const _ of "radius") await press(view, "ArrowRight");
+  for (const letter of "_of_the_circle") {
+    await view.type(letter);
+    await Bun.sleep(60);
+  }
+  const typed = "import math\nradius_of_the_circle = 2  # cm";
+  for (const wait of [0, 600]) {
+    await Bun.sleep(wait);
+    await expectCode(view, focused, [typed]);
+    await expectInFile(file, `\n${typed}\n`);
+  }
+
+  await press(view, "End", "Enter");
+  await view.type("if radius:");
+  await press(view, "Enter");
+  await view.type("pass");
+  const indented = `${typed}\nif radius:\n    pass`;
+  await expectCode(view, focused, [indented]);
+  await expectInFile(file, `\n${indented}\n`);
+  await undoUntil(view, "_of_the_circle", false);
+  await expectInFile(file, "\nimport math\nradius = 2  # cm\n\n");
+  await undoUntil(view, "    pass", true, true);
+  await expectInFile(file, `\n${indented}\n`);
+
+  await press(view, "ArrowUp", "End", "ArrowLeft");
+  const merged = indented.replace("import math", "import math, sys");
+  const outside = UNTIDY.replace("import math\nradius = 2  # cm", merged);
+  await Bun.write(file, outside);
+  await expectCode(view, focused, [merged]);
+  await expectNoSave(file, outside);
+  await view.type("2");
+  const lettered = merged.replace("if radius:", "if radius2:");
+  await expectCode(view, focused, [lettered]);
+  await expectInFile(file, `\n${lettered}\n`);
+  await Bun.sleep(600);
+  await expectValue(view, eachCell("cell.className"), ["cell cell-code", "cell cell-code"]);
+  // Past the letter too, so an undo of the file's change would show.
+  await undoUntil(view, "pass", false);
+  await expectValue(view, `document.querySelector(".cm-line").textContent`, "import math, sys");
+  await undoUntil(view, "    pass", true, true);
+  await expectCode(view, focused, [merged]);
+
+  await sendOps(view, { type: "edit", cellId: "c2", source: "print(*[math.pi])\n", version: 1 });
+  await expectCode(view, ".cell-code", [merged, "print(*[math.pi])"]);
+
+  for (const other of [/# cm/, /\*/]) await expectCodeColor(view, other, "--fg");
+  await view.press("ArrowLeft", { modifiers: ["Alt", "Shift"] });
+  await expectValue(view, "getSelection().toString()", "pass");
+  await expectStyle(view, ".cm-line", { color: "var(--fg)", "background-color": "var(--bg-accent)" }, "::selection");
+  await expectCode(view, focused, [merged]);
+}
+
+/** Presses ⌘Z, or ⌘⇧Z. `view.press` sends no key code, and without one CodeMirror takes ⌘⇧Z for ⌘Z. */
+async function pressUndo(view: Bun.WebView, redo = false): Promise<void> {
+  const key = { key: "z", code: "KeyZ", windowsVirtualKeyCode: 90, modifiers: redo ? 12 : 4 };
+  await view.cdp("Input.dispatchKeyEvent", { type: "rawKeyDown", ...key });
+  await view.cdp("Input.dispatchKeyEvent", { type: "keyUp", ...key });
+}
+
+/** Undoes or redoes until the focused editor has `text`, or lacks it if `present` is false. */
+async function undoUntil(view: Bun.WebView, text: string, present: boolean, redo = false): Promise<void> {
+  for (let presses = 0; (await view.evaluate<string>("document.activeElement.innerText")).includes(text) !== present; presses++) {
+    if (presses === 5) throw new Error(`${redo ? "redo" : "undo"} never ${present ? "brought back" : "removed"} ${text}`);
+    await pressUndo(view, redo);
+  }
+}
+
+/** Brings up each notice about an edit, and leaves all three. */
+async function showEditNotices(view: Bun.WebView): Promise<void> {
+  await view.cdp("Page.addScriptToEvaluateOnNewDocument", { source: KEEP_SOCKET });
+  const notebook = (b: number): string => `# %%\na = 1\n\n# %%\nb = ${b}\n`;
+  const project = await openNotebook(view, "two.nb.py", notebook(2));
+  const conflict = "cell 3 · The cell above changed in the file before an edit made here was saved. This cell holds the edit. Keep one and delete the other.";
+  const refused = "Cell c99 no longer exists; it was probably deleted by another client. Reload the notebook and try again.";
+  const unsaved = `The notebook could not be saved: Cell 1 has a line that would read back as a cell marker: "# %%". Indent it or change its start so the line doesn't begin with "# %%" (markdown lines must not begin with "%%"). Your edits are only in memory. Fix this, then edit any cell to save them all.`;
+
+  await Bun.write(join(project, "two.nb.py"), notebook(20));
+  await expectCode(view, ".cell-code", ["a = 1", "b = 20"]);
+  await sendOps(view, { type: "edit", cellId: "c2", source: "b = 3\n", version: 0 });
+  await expectCode(view, ".cell-code", ["a = 1", "b = 20", "b = 3"]);
+  await expectTexts(view, ".toast", [conflict]);
+
+  const editMissing = JSON.stringify({ type: "edit", cellId: "c99", source: "", version: 0 } satisfies ClientOp);
+  await view.evaluate(`window.nbSocket.send(${JSON.stringify(editMissing)})`);
+  await expectTexts(view, ".toast", [refused, conflict]);
+
+  await view.click(".cell-code");
+  await press(view, "End", "Enter");
+  await view.type("# %%");
+  await expectTexts(view, ".toast", [unsaved, conflict]);
+  await press(view, "Backspace");
+  await expectTexts(view, ".toast", [conflict]);
+  await view.type("%");
+  await expectTexts(view, ".toast", [unsaved, conflict]);
+  await view.evaluate(`window.nbSocket.send(${JSON.stringify(editMissing)})`);
+  await expectTexts(view, ".toast", [unsaved, refused, conflict]);
+}
+
+// 40 cells of one line, then 8 of six. At the window's edge, only a part of those is in view before Tab gets there.
+const MANY = Array.from({ length: 48 }, (_, i) => `# %%\n${`x${i} = ${i}\n`.repeat(i < 40 ? 1 : 6)}`).join("\n");
+
+/** Tabs through more cells than fit the window, and back with the connection lost. */
+async function tabThrough(view: Bun.WebView): Promise<void> {
+  await view.cdp("Page.addScriptToEvaluateOnNewDocument", { source: KEEP_SOCKET });
+  await openNotebook(view, "many.nb.py", MANY);
+  await view.evaluate(`document.querySelector(".cell .cm-content").focus()`);
+  await expectCellInView(view, 0);
+  for (let cell = 1; cell <= 47; cell++) {
+    await press(view, "Tab");
+    await expectCellInView(view, cell);
+  }
+  const back = async (cell: number): Promise<void> => {
+    await view.press("Tab", { modifiers: ["Shift"] });
+    await expectCellInView(view, cell);
+  };
+  for (let cell = 46; cell >= 20; cell--) await back(cell);
+  await view.evaluate("window.nbSocket.close()");
+  await waitFor(view, `document.querySelector(${JSON.stringify(ALERT)}) !== null`, "an alert");
+  // The next one back starts out partly under the alert.
+  await view.evaluate(`document.querySelector(".document").scrollTop += ${box(".cell:nth-of-type(20)")}.top - 20`);
+  await expectValue(view, `${box(".cell:nth-of-type(20)")}.top < ${box(ALERT)}.bottom`, true);
+  for (let cell = 19; cell >= 0; cell--) await back(cell);
+}
+
+/** Throws unless the cell of this index has focus, and it and its outline are in view. */
+async function expectCellInView(view: Bun.WebView, index: number): Promise<void> {
+  await expectValue(view, `(() => {
+    const cells = [...document.querySelectorAll(".cell")];
+    const focused = cells.findIndex((cell) => cell.matches(":focus-within"));
+    const { top, bottom } = cells[focused]?.getBoundingClientRect() ?? {};
+    const alert = document.querySelector(${JSON.stringify(ALERT)})?.getBoundingClientRect().bottom ?? 0;
+    return [focused, top - 1.5 >= alert && bottom + 1.5 <= ${box(".mode-line")}.top];
+  })()`, [index, true]);
 }
 
 const COMBOBOX = "input[role=combobox]";
@@ -663,6 +902,9 @@ export const SCENES: readonly Scene[] = [
   { name: "document-column", steps: showColumn },
   { name: "long-notebook", steps: showLongNotebook },
   { name: "connection-lost", steps: loseConnection },
+  { name: "code-editing", steps: editCode },
+  { name: "edit-notices", steps: showEditNotices },
+  { name: "tab-through", steps: tabThrough },
   { name: "mode-line", steps: showModeLine },
   { name: "mode-line-narrow", steps: showNarrowModeLine },
   { name: "unrecorded", steps: showUnrecorded },

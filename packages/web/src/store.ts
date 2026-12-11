@@ -1,7 +1,7 @@
 // The notebook as the server last described it, in signals the views render
 // from. `applyBroadcast` applies one server message; nothing else writes here
-// except the connection, which sets `closed`. Values are the objects the server
-// sent, so a view can tell by identity what changed.
+// except the connection, which sets `closed` and clears `rejected`. Values are
+// the objects the server sent, so a view can tell by identity what changed.
 //
 // Run messages for a cell that is markdown or unknown here are ignored, and so
 // are `output` and `runFinished` for a seq this client never saw start: a cell
@@ -46,7 +46,7 @@ export interface Store {
   readonly installs: Signal<ReadonlyMap<string, InstallBroadcast>>;
   /** Oldest first. */
   readonly scratch: Signal<readonly ScratchEntry[]>;
-  /** The latest op the server refused from this client. */
+  /** The latest op the server refused from this client, until it sends another. */
   readonly rejected: Signal<RejectedBroadcast | null>;
   /** Why the page has no notebook, or none any more. */
   readonly closed: Signal<string | null>;

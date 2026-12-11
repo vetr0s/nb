@@ -189,8 +189,8 @@ function Html({ html }: { readonly html: string }) {
 }
 
 /**
- * What each HTML output's page starts with: the app's look, and a script that tells the app the page's
- * height, as a number, and whether the keyboard's focus is on the page itself, as a boolean.
+ * What each HTML output's page starts with: a script that keeps it and its frames' pages in place, the app's look, and a
+ * script that tells the app the page's height, as a number, and whether the keyboard's focus is on it, as a boolean.
  */
 function pageStart(): string {
   const tokens = getComputedStyle(document.documentElement);
@@ -198,13 +198,31 @@ function pageStart(): string {
   // Without a `base`, the page would get the app's, which names the project's folder. This one leads nowhere.
   return `<!doctype html>
 <base href="http://nb.invalid/">
+<script>{
+  const later = setTimeout, base = document.querySelector("base"), address = base.href;
+  const start = "<!doctype html>" + base.outerHTML + document.currentScript.outerHTML;
+  // A link to a part of the page works only with its real address as the base, and \`//\` addresses only without.
+  // Any other link would load its page in place of the output, so it does nothing.
+  addEventListener("click", (event) => {
+    const link = event.composedPath()[0].closest?.(":any-link");
+    const href = link?.getAttribute("href") ?? link?.getAttributeNS("http://www.w3.org/1999/xlink", "href");
+    if (href === undefined) return;
+    if (!href.startsWith("#")) return event.preventDefault();
+    base.href = "about:srcdoc";
+    later(() => base.href = address);
+  }, true);
+  // A frame's page has an origin of its own, so it can't be reached from here. It starts as this one does instead.
+  new MutationObserver(() => {
+    for (const frame of document.querySelectorAll("iframe[srcdoc]")) if (!frame.srcdoc.startsWith(start)) frame.srcdoc = start + frame.srcdoc;
+  }).observe(document, { childList: true, subtree: true, attributeFilter: ["srcdoc"] });
+}</script>
 <meta name="color-scheme" content="light dark">
 <style>body { margin: 0; font: ${size}/${lineHeight} ${font}; outline: none }</style>
 <script>{
   // Taken now, as the output's own scripts can give these names to something else.
   const app = parent, later = setTimeout, styleOf = getComputedStyle;
   const [frameWidth, frameHeight] = ["innerWidth", "innerHeight"].map((name) => Object.getOwnPropertyDescriptor(window, name).get);
-  const page = document.documentElement, base = document.querySelector("base"), address = base.href;
+  const page = document.documentElement;
   let told = -1, last = {}, settled = {}, resized, due;
   const tell = () => {
     if (document.readyState === "loading") return; // too early to tell
@@ -253,12 +271,6 @@ function pageStart(): string {
   for (const event of ["focusin", "focusout"]) {
     addEventListener(event, () => app.postMessage(event === "focusin" && document.body.matches(":focus-visible"), "*"));
   }
-  // A link to a part of the page works only with its real address as the base, and \`//\` addresses only without.
-  addEventListener("click", (event) => {
-    if (!event.composedPath()[0].closest?.('a[href^="#"]')) return;
-    base.href = "about:srcdoc";
-    later(() => base.href = address);
-  }, true);
 }</script>`;
 }
 

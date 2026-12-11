@@ -1135,6 +1135,38 @@ async function showHtml(view: Bun.WebView): Promise<void> {
   await Bun.sleep(300); // until Chrome draws the frames, as it doesn't while they are out of view
 }
 
+// Links 40px apart, and scripts that show the output and the frame in it are still there. Only the last link stays in its page.
+const LINKS_HTML = `<style>a { display: block; height: 40px; } svg, iframe { display: block; border: 0; }</style>
+<a href="elsewhere.html">A relative link</a>
+<a href="https://example.com/">A link to another site</a>
+<a href="https://example.com/" target="_blank">A link that opens a tab</a>
+<svg width="300" height="40"><a xlink:href="https://example.com/"><rect width="300" height="40" fill="transparent"/><text y="25" fill="currentColor">An SVG link</text></a></svg>
+<iframe height="80" srcdoc="<style>body { margin: 0; } a { display: block; height: 40px; }</style>
+<a href='https://example.com/'>A link in a frame, as folium's maps have</a>
+<a href='#end'>A link to the end of the frame</a><p id='end' style='margin-top: 200px'>The end</p>
+<script>setInterval(() => top.postMessage(['tick', 'frame', scrollY], '*'), 100)</script>"></iframe>
+<script>setInterval(() => parent.postMessage(["tick", "page"], "*"), 100)</script>`;
+
+/** Clicks each link of an HTML output, and throws if the output or the frame in it goes, or a link within a page fails. */
+async function clickHtmlLinks(view: Bun.WebView): Promise<void> {
+  await view.cdp("Page.addScriptToEvaluateOnNewDocument", { source: KEEP_TOLD });
+  await Bun.write(join(projectOf(view), "links.html"), LINKS_HTML);
+  await runCells(view, "links.nb.py", `class Links:\n    def _repr_html_(self):\n        with open("links.html") as file:\n            return file.read()\n\nLinks()`);
+  const frame = `document.querySelector("iframe.output-html")`;
+  const ticks = (from: string): string => `window.told.filter(([what, where]) => what === "tick" && where === "${from}").length`;
+  await expectValue(view, `${frame}?.clientHeight`, 240, 10_000);
+  await expectValue(view, `${ticks("frame")} > 0`, true, 10_000);
+  await Bun.sleep(300); // a click lands on what Chrome drew last, so before this it can miss the frame
+  const { left, top } = await view.evaluate<{ left: number; top: number }>(`${frame}.getBoundingClientRect().toJSON()`);
+  for (const link of [0, 1, 2, 3, 4, 5]) {
+    await view.click(left + 10, top + 20 + 40 * link);
+    await Bun.sleep(500); // a page that replaced the output would be in by now
+    for (const from of ["page", "frame"]) await expectValue(view, `${ticks(from)} > ${await view.evaluate<number>(ticks(from))}`, true);
+    await expectValue(view, `${frame}.clientHeight`, 240, 0);
+  }
+  await expectValue(view, `window.told.findLast(([, where]) => where === "frame")[2] > 0`, true);
+}
+
 // Answers each request for a blob as the server does when it is gone. A real refusal would be a console error.
 const NO_BLOBS = `{
   const { fetch } = window;
@@ -1376,17 +1408,17 @@ async function showPinStates(view: Bun.WebView): Promise<void> {
   await resize(view, 1280, 480); // so low that the dialog has to move up when its line wraps
   await fill(view, SIZE_FIELD, "640 × 480");
   const markerOf = (path: string): string => `# %% pin="${path}" pin-size="640x480"`;
-  for (const path of ["figures/cell-3.svg", `figures/${"long".repeat(20)}.svg`, "figures/cell-3.svg"]) {
+  for (const path of ["figures/cell-4.svg", `figures/${"long".repeat(20)}.svg`, "figures/cell-4.svg"]) {
     await fill(view, PATH_FIELD, path);
     await expectTexts(view, ".dialog-command", [`writes: ${markerOf(path)}`]);
     await expectValue(view, `(({ scrollWidth, clientWidth }) => scrollWidth - clientWidth)(document.querySelector(".dialog-command"))`, 0);
     await expectDialogPlace(view);
   }
   await resize(view, 1280);
-  const marker = markerOf("figures/cell-3.svg");
+  const marker = markerOf("figures/cell-4.svg");
   await press(view, "Enter");
   await expectInFile(file, `\n${marker}\nplot(2)\n`);
-  await expectTexts(view, `${nth(two)} .chip`, ["◆ figures/cell-3.svg · stale"]);
+  await expectTexts(view, `${nth(two)} .chip`, ["◆ figures/cell-4.svg · stale"]);
 
   const saved = await Bun.file(file).text();
   await scrollAndClick(view, pinButton(two));
@@ -1416,6 +1448,7 @@ async function showPinStates(view: Bun.WebView): Promise<void> {
   await expectInFile(join(project, "c.svg"), "<svg");
 
   await scrollAndClick(view, pinButton(pinned));
+  await expectValue(view, `document.querySelector("${PATH_FIELD}").value`, "figures/cell-5.svg"); // as the cell above has cell-4
   await view.click(`${DIALOG} input[type=checkbox]`);
   await expectTexts(view, `${PIN_OR_UNPIN}:disabled`, ["Unpin"]); // nothing is pinned any more
   await resize(view, 420);
@@ -2018,6 +2051,7 @@ export const SCENES: readonly Scene[] = [
   { name: "outputs-images", steps: showImages },
   { name: "outputs-table", steps: showTables },
   { name: "outputs-html", steps: showHtml },
+  { name: "outputs-html-links", steps: clickHtmlLinks },
   { name: "outputs-error", steps: showErrors },
   { name: "install-offer", steps: showInstalls },
   { name: "pins", steps: showPins },

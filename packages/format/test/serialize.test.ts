@@ -162,8 +162,8 @@ describe("marker attributes", () => {
       expect(read).toEqual({ ok: true, kind: "code", attrs: [attr] });
     }
     expect(makeAttr("hide", null)).toEqual({ key: "hide", value: null, raw: "hide" });
-    expect(makeAttr("pin", "a.svg").raw).toBe("pin=a.svg");
-    expect(makeAttr("pin", "C:\\figs\\").raw).toBe("pin=C:\\figs\\"); // bare values have no escapes
+    expect(makeAttr("pin", "a.svg").raw).toBe('pin="a.svg"');
+    expect(makeAttr("pin", "C:\\figs\\").raw).toBe('pin="C:\\\\figs\\\\"');
     expect(makeAttr("pin", "C:\\my figs\\").raw).toBe('pin="C:\\\\my figs\\\\"');
   });
 
@@ -179,9 +179,9 @@ describe("marker attributes", () => {
 
   test("formatAttr keeps raw only when it reads back as the same key and value", () => {
     expect(formatAttr({ key: "pin", value: "a.svg", raw: "pin='a.svg'" })).toBe("pin='a.svg'");
-    expect(formatAttr({ key: "pin", value: "b.svg", raw: "pin='a.svg'" })).toBe("pin=b.svg");
-    expect(formatAttr({ key: "name", value: "x", raw: "pin=x" })).toBe("name=x");
-    expect(formatAttr({ key: "k", value: "a", raw: "k=a extra" })).toBe("k=a");
+    expect(formatAttr({ key: "pin", value: "b.svg", raw: "pin='a.svg'" })).toBe('pin="b.svg"');
+    expect(formatAttr({ key: "name", value: "x", raw: "pin=x" })).toBe('name="x"');
+    expect(formatAttr({ key: "k", value: "a", raw: "k=a extra" })).toBe('k="a"');
     // raw must be exactly one attribute token, with nothing around it.
     expect(formatAttr({ key: "x", value: null, raw: "[md] x" })).toBe("x");
     expect(formatAttr({ key: "x", value: null, raw: "x\n" })).toBe("x");

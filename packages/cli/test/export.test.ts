@@ -17,7 +17,7 @@ const snapshot = (name: string): string => readFileSync(join(FIXTURES, name), "u
 
 /** The cells as a session's snapshot has them. */
 function cellsOf(text: string): CellView[] {
-  return parse(text).cells.map((cell, i) => ({ id: `c${i + 1}`, kind: cell.kind, source: cell.source, attrs: cell.attrs.map(({ key, value }) => ({ key, value })) }));
+  return parse(text).cells.map((cell, i) => ({ id: `c${i + 1}`, kind: cell.kind, source: cell.source, attrs: cell.attrs }));
 }
 
 const PNG = "a".repeat(64);

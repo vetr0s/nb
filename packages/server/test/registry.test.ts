@@ -8,6 +8,7 @@ import { dbPath, openDb } from "../src/db/db.ts";
 import { createServer } from "../src/server.ts";
 import { SessionRegistry } from "../src/session/registry.ts";
 import { RunStore } from "../src/session/runs.ts";
+import type { Session } from "../src/session/session.ts";
 import { FakeClient } from "./fixtures/fake-client.ts";
 
 const python = Bun.which(process.env.NB_TEST_PYTHON ?? "python3");
@@ -526,6 +527,11 @@ test("a message that isn't an operation closes that connection and changes nothi
     '{"type":"scratch"}',
     '{"type":"scratch","source":1}',
     '{"type":"promote"}',
+    '{"type":"pin","path":"a.svg","size":null}',
+    '{"type":"pin","cellId":"c1","size":null}',
+    '{"type":"pin","cellId":"c1","path":1,"size":null}',
+    '{"type":"pin","cellId":"c1","path":"a.svg"}',
+    '{"type":"pin","cellId":"c1","path":"a.svg","size":800}',
   ];
   for (const message of bad) {
     const client = new WsClient("demo.nb.py");
@@ -593,6 +599,26 @@ test("a fresh session has its own kernel and leaves the live one, the file and t
   const db = openDb(dbPath(project));
   expect(db.query("SELECT seq, status FROM runs").all()).toEqual([{ seq: 1, status: "ok" }]);
   db.close();
+});
+
+test("a fresh session writes no pinned files", async () => {
+  const source = "class S:\n    def _repr_svg_(self): return '<svg/>'\nS()\n";
+  writeFileSync(join(project, "demo.nb.py"), `# %% pin=figures/a.svg\n${source}\n# %% pin=a.txt\n1\n`);
+  const runAll = async (session: Session): Promise<ServerBroadcast[]> => {
+    const client = new FakeClient();
+    session.join(client);
+    const last = client.next((m) => finished(m) && m.type === "runFinished" && m.cellId === "c2");
+    session.apply(client, { type: "run", cellIds: ["c1", "c2"] });
+    await last;
+    return client.got.filter(finished);
+  };
+  const fresh = await sessions.openFresh(project, "demo.nb.py");
+  for (const run of await runAll(fresh.session)) expect(run).not.toHaveProperty("pinError"); // it was not to write any
+  await fresh.close();
+  expect(existsSync(join(project, "figures"))).toBe(false);
+
+  await runAll(await sessions.open(project, "demo.nb.py"));
+  expect(readFileSync(join(project, "figures/a.svg"), "utf8")).toBe("<svg/>");
 });
 
 test("a fresh session sends outputs but doesn't keep them, as that would be in the server's memory", async () => {

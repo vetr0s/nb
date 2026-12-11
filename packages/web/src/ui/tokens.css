@@ -27,6 +27,7 @@
 
   --column-width: 760px;
   --sidebar-width: 280px;
+  --dialog-width: 340px;
 }
 
 :root[data-theme="operandi"] {

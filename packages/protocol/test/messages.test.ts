@@ -9,7 +9,8 @@ type Samples<U extends { type: string }> = { [T in U["type"]]: Extract<U, { type
 const kernelRequests: Samples<KernelRequest> = {
   execute: [
     { type: "execute", exec_id: "e1", code: "x = 1\nx" },
-    { type: "execute", exec_id: "e2", code: "df.plot()", pins: [{ path: "figures/petal.svg" }] },
+    { type: "execute", exec_id: "e2", code: "df.plot()", pin: { path: "figures/petal.svg", scale: 2 } },
+    { type: "execute", exec_id: "e3", code: "df.plot()", pin: { path: "figures/petal.png", size: { width: 800, height: 500 }, scale: 2 } },
   ],
   complete: [{ type: "complete", req_id: "c1", code: "import o", cursor: 8 }],
   inspect: [{ type: "inspect", req_id: "i1", code: "len(", cursor: 3 }],
@@ -56,6 +57,7 @@ const kernelMessages: Samples<KernelMessage> = {
   done: [
     { type: "done", exec_id: "e1", status: "ok", reads: ["data/iris.csv"] },
     { type: "done", exec_id: "e2", status: "interrupted", reads: [] },
+    { type: "done", exec_id: "e3", status: "ok", reads: [], pin_error: "figures/a.svg was not written, because the cell shows no figure. Show one, or change its pin." },
   ],
   vars: [{ type: "vars", exec_id: "e1", vars: [{ name: "df", type: "DataFrame", summary: "150×5" }] }],
   complete_reply: [{ type: "complete_reply", req_id: "c1", matches: ["os", "operator"], start: 7, end: 8 }],
@@ -73,6 +75,11 @@ const clientOps: Samples<ClientOp> = {
   ],
   move: [{ type: "move", cellId: "c2", after: null }],
   delete: [{ type: "delete", cellId: "c2" }],
+  pin: [
+    { type: "pin", cellId: "c2", path: "figures/petal.svg", size: null },
+    { type: "pin", cellId: "c2", path: "figures/petal.svg", size: "800 × 500" },
+    { type: "pin", cellId: "c2", path: null, size: null },
+  ],
   run: [{ type: "run", cellIds: ["c1", "c2"] }],
   interrupt: [{ type: "interrupt" }],
   cancel: [{ type: "cancel" }],
@@ -97,14 +104,18 @@ const broadcasts: Samples<ServerBroadcast> = {
           kind: "code",
           source: "df.plot()\n",
           attrs: [
-            { key: "pin", value: "figures/petal.svg" },
-            { key: "hide", value: null },
+            { key: "pin", value: "figures/petal.svg", raw: 'pin="figures/petal.svg"' },
+            { key: "hide", value: null, raw: "hide" },
           ],
         },
       ],
     },
   ],
   cellEdited: [{ type: "cellEdited", cellId: "c1", source: "x = 2\n" }],
+  cellAttrs: [
+    { type: "cellAttrs", cellId: "c2", attrs: [{ key: "pin", value: "a b.svg", raw: "pin='a b.svg'" }] },
+    { type: "cellAttrs", cellId: "c2", attrs: [] },
+  ],
   cellInserted: [
     { type: "cellInserted", after: "c1", cell: { id: "c3", kind: "md", source: "Notes\n", attrs: [] } },
   ],
@@ -158,6 +169,11 @@ const broadcasts: Samples<ServerBroadcast> = {
   runFinished: [
     { type: "runFinished", cellId: "c1", seq: 7, status: "error", reads: [] },
     { type: "runFinished", cellId: "c1", seq: 8, status: "ok", reads: [], unrecorded: "The cell's run was not fully recorded: disk is full. Fix this, then run the cell again to record it." },
+    { type: "runFinished", cellId: "c1", seq: 9, status: "ok", reads: [], pinError: "nb can't pin to a.txt. Pin to a .svg, .png, .pdf or .csv file." },
+  ],
+  pins: [
+    { type: "pins", cells: [{ cellId: "c2", state: "synced" }, { cellId: "c3", state: "stale" }] },
+    { type: "pins", cells: [] },
   ],
   vars: [{ type: "vars", cellId: "c1", vars: [{ name: "x", type: "int", summary: "2" }] }],
   freshness: [

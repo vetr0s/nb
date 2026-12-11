@@ -22,7 +22,11 @@ export function Menu({ label, items, footer, onClose }: MenuProps) {
   useFocus(first);
 
   function onKeyDown(event: TargetedKeyboardEvent<HTMLDivElement>): void {
-    if (event.key === "Escape") return onClose();
+    if (event.key === "Escape") {
+      event.preventDefault(); // or it closes a dialog that the menu is in
+      event.stopPropagation();
+      return onClose();
+    }
     const step = event.key === "ArrowDown" ? 1 : event.key === "ArrowUp" ? -1 : 0;
     if (step === 0) return;
     event.preventDefault(); // or the page scrolls

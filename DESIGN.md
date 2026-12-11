@@ -69,8 +69,8 @@ Syntax highlighting should follow Modus's own mapping for Python.
 │ [sidebar ⌘B]   document column (≤760, centered)│
 │                                                │
 ├────────────────────────────────────────────────┤
-│ mode line: nb · path · freshness · editor · env · kernel · terms · theme │
-│ minibuffer / echo area (⌘K opens completions upward)                     │
+│ mode line: nb · path · freshness · pins · editor · env · kernel · terms · theme │
+│ minibuffer / echo area (⌘K opens completions upward)                            │
 └────────────────────────────────────────────────┘
 ```
 
@@ -84,7 +84,8 @@ Syntax highlighting should follow Modus's own mapping for Python.
 | `Menu` | Popover list. The footer line explains side effects ("inserts a code cell") |
 | `Minibuffer` | Bottom input with completions above. Shows what it's acting on and shortcuts |
 | `ModeLine` | Monospace segments. Left: identity and state. Right: environment |
-| `Dialog` | Pin, export. Always shows the equivalent CLI command or file change |
+| `Field` | A text input below its label |
+| `Dialog` | Pin, export. Always shows the equivalent CLI command or file change. 340px wide (`--dialog-width`), under the button that opened it |
 | `Toast` | Echo-area messages ("re-ran 1 cell · 0.6s"), not floating popups |
 
 ## Cell anatomy

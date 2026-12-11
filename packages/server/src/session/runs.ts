@@ -1,4 +1,5 @@
-// Runs, their outputs and the links between the versions of a cell, in the project database (schema v1, migration 0001).
+// Runs, their outputs and pinned files, and the links between the versions of a cell, in the project database (schema
+// v1, migration 0001).
 import type { Database } from "bun:sqlite";
 import type { Output, OutputData, RunStatus } from "@nb/protocol";
 
@@ -12,6 +13,11 @@ type OutputRow =
 type DataRow =
   | { readonly mime: string; readonly text: string; readonly blob: null }
   | { readonly mime: string; readonly text: null; readonly blob: string };
+
+/** How the last write of a pinned file went. `message` says why it failed. */
+export type PinWrite =
+  | { readonly status: "pending" | "written"; readonly message?: undefined }
+  | { readonly status: "failed"; readonly message: string };
 
 export class RunStore {
   constructor(private readonly db: Database) {}
@@ -85,6 +91,24 @@ export class RunStore {
 
   finish(seq: number, status: RunStatus, durationMs: number): void {
     this.db.run("UPDATE runs SET status = ?, duration_ms = ? WHERE seq = ?", [status, durationMs, seq]);
+  }
+
+  /** Record how the write of a pinned file goes. Until it is `written` again, when it last was stays. */
+  recordPin(path: string, notebook: string, cellHash: string, { status, message }: PinWrite, at: number): void {
+    this.db.run(
+      `INSERT INTO pins (path, notebook, cell_hash, last_written, status, message) VALUES (?, ?, ?, ?, ?, ?)
+       ON CONFLICT (path) DO UPDATE SET notebook = excluded.notebook, cell_hash = excluded.cell_hash,
+         last_written = coalesce(excluded.last_written, last_written), status = excluded.status, message = excluded.message`,
+      [path, notebook, cellHash, status === "written" ? at : null, status, message ?? null],
+    );
+  }
+
+  /** The pinned files that a notebook's runs were the last to write or fail to. */
+  pins(notebook: string): { path: string; hash: string; written: boolean }[] {
+    return this.db
+      .query<{ path: string; hash: string; status: string }, [string]>("SELECT path, cell_hash AS hash, status FROM pins WHERE notebook = ?")
+      .all(notebook)
+      .map(({ path, hash, status }) => ({ path, hash, written: status === "written" }));
   }
 
   /** Record that a cell was edited from one hash to another at that time, in the row `id` or else a new one. Returns the row. */

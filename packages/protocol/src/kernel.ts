@@ -18,9 +18,14 @@ export type OutputData =
   | { readonly mime: string; readonly text: string; readonly blob?: never }
   | { readonly mime: string; readonly blob: BlobHash; readonly text?: never };
 
-/** A pinned file the kernel renders for this run. Format comes from the extension. */
+/** The file that a run writes if it ends as `ok`. The extension says what: the cell's last figure, or else its value. */
 export interface PinRequest {
+  /** Starts at the project folder. */
   readonly path: string;
+  /** The figure's size, in pixels of its own dpi. Absent: the one it has, trimmed. */
+  readonly size?: { readonly width: number; readonly height: number };
+  /** What the figure's dpi is multiplied by. */
+  readonly scale: number;
 }
 
 // ── server → kernel ──────────────────────────────────────────────────────────
@@ -29,7 +34,7 @@ export interface ExecuteRequest {
   readonly type: "execute";
   readonly exec_id: ExecId;
   readonly code: string;
-  readonly pins?: readonly PinRequest[];
+  readonly pin?: PinRequest;
 }
 
 /** Completions at `cursor`, an offset into `code` in UTF-16 code units, as in JavaScript strings. */
@@ -121,6 +126,8 @@ export interface DoneMessage {
   readonly exec_id: ExecId;
   readonly status: RunStatus;
   readonly reads: readonly string[];
+  /** Why the file of the request's `pin` was not written, and what to do. Only with `ok`. */
+  readonly pin_error?: string;
 }
 
 /** One global, summarized for the inline hints (shape, len, dtype; kept short). */

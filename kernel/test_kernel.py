@@ -420,6 +420,22 @@ class Streams(KernelTest):
         self.assertIn("Figure 1 could not be rendered", msgs[0]["text"])
         self.assertEqual(msgs[-1]["status"], "ok")
 
+    def test_every_run_shows_its_warnings(self):
+        cell = "import warnings\nwarnings.warn('old')"
+        for run, code in enumerate([cell, cell, "x = 1\nwarnings.warn('old')"], start=1):
+            with self.subTest(run=run):
+                self.assertEqual(self.printed(self.execute(code)), [
+                    ("stderr", f"<run-{run}>:2: UserWarning: old\n  warnings.warn('old')\n")])
+
+    def test_a_warning_repeated_in_one_run_shows_once(self):
+        msgs = self.execute("import warnings\nfor _ in range(3): warnings.warn('old')")
+        [(name, text)] = self.printed(msgs)
+        self.assertEqual((name, text.count("UserWarning: old")), ("stderr", 1))
+
+    def test_the_filters_a_cell_sets_hold_in_later_runs(self):
+        self.execute("import warnings\nwarnings.simplefilter('ignore')")
+        self.assertEqual(self.printed(self.execute("warnings.warn('old')")), [])
+
     def test_input_raises_eof_error(self):
         msgs = self.execute("input('Name? ')")
         self.assertEqual(self.printed(msgs), [("stdout", "Name? ")])

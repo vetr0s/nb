@@ -200,8 +200,8 @@ before adding one. Entries are from 2026-12-06 unless dated.
   error never stops a restart, so a cell that filled the disk can still be killed. Nor does it
   end a run that has started (2026-12-07): clients are told once per run, in the `kernel` message.
   The `idle` or `dead` that the run ends in repeats it; a later run, restart, stop or crash replaces
-  it. `runFinished.unrecorded` has it too, for `nb run`, which stops reading there. A replay leaves
-  it out, as a joining client gets the `kernel` message.
+  it. `runFinished.unrecorded` has it too, for `nb run`, which stops reading there. A replay has
+  it too, as a later run's `kernel` message replaces the notice.
   After one failed write, a run's later ones don't wait 5 s for a lock: that blocks all notebooks.
   `inspect` shows a default as `...` unless it is a built-in scalar, or a list or tuple of them, as any other
   repr could run user code (2026-12-10). Annotations keep their repr: the item named only defaults.
@@ -287,6 +287,11 @@ before adding one. Entries are from 2026-12-06 unless dated.
   the list (`GET /api/projects`), as core rule 3 says.
 - **Fonts** (2026-12-08)**:** `web/src/fonts` has only the upright `wght` faces, all subsets, as no wireframe
   uses italics. They take the family names the tokens use, so an installed copy can't stand in.
+- **Mode line** (2026-12-10)**:** `env` comes from `.venv/pyvenv.cfg`, read when the notebook opens. The line departs from
+  `v2Notebook`: `idle` has no time, as no message carries a run's duration. `following editor` names no program, as the
+  server can't tell which one wrote the file. There is no `terms` before `nb attach`, and the hints below belong to the minibuffer.
+  The web store cuts from a `kernel` message what a run's `unrecorded` repeats, so that it goes when that cell runs again or
+  is deleted: the server sends no new `kernel` message then.
 - **Loop:** it runs on the owner's Mac and merges its own PRs, gated by fresh reviewers
   and CI. The script owns git and GitHub and agents only edit files, so nothing written
   on a public repo can steer or approve a change. Follow-ups live in BACKLOG.md.

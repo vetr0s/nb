@@ -184,8 +184,52 @@
   white-space: nowrap;
 }
 
-.mode-line-spacer {
+.mode-line-left {
+  display: flex;
   flex-grow: 1;
+  gap: var(--space-16);
+  min-width: 0;
+  overflow: hidden;
+}
+
+.mode-line span {
+  flex-shrink: 0;
+}
+
+.mode-line-left > :first-child {
+  font-weight: 500;
+}
+
+/* The path gives way, so the kernel and the theme stay in view. */
+.mode-line-left > :nth-child(2) {
+  flex-shrink: 1;
+  min-width: var(--space-28);
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* Drawn, not typed: --accent on --bg-mode-line is 3.3:1 in Vivendi, too low for text. */
+.spinner {
+  display: inline-block;
+  box-sizing: border-box;
+  width: var(--space-8);
+  height: var(--space-8);
+  border: 1.5px solid var(--accent);
+  border-top-color: transparent;
+  border-radius: 50%;
+  animation: spin 1s linear infinite;
+}
+
+@keyframes spin {
+  to {
+    transform: rotate(1turn);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .spinner {
+    animation: none;
+  }
 }
 
 .dialog {

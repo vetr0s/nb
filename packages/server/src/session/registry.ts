@@ -8,7 +8,7 @@ import { isAbsolute, relative, resolve, sep } from "node:path";
 import { readIdleTimeout } from "../config.ts";
 import { dbPath, openDb } from "../db/db.ts";
 import { knownProjects, openIndex, recordProject } from "../db/projects.ts";
-import { ensureEnv, installPackages, startKernel } from "../kernel/env.ts";
+import { describeEnv, ensureEnv, installPackages, startKernel } from "../kernel/env.ts";
 import { NotebookFile } from "./file.ts";
 import { Session } from "./session.ts";
 
@@ -108,7 +108,8 @@ export class SessionRegistry {
       // Nor one between this check and `openDb`, which would use a leftover `nb.db-wal` or `nb.db-shm`,
       // or make new ones where an open session lost its own.
       for (const other of this.started) if (other.project === project) other.session.checkOtherOpen();
-      const session = new Session({ project, path: relative(project, notebook), text, kernel, db: openDb(dbPath(project)), idleTimeoutMinutes });
+      const env = describeEnv(project);
+      const session = new Session({ project, path: relative(project, notebook), text, kernel, db: openDb(dbPath(project)), idleTimeoutMinutes, env });
       this.started.push({ project, session });
       session.follow(file);
       return session;

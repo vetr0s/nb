@@ -175,6 +175,20 @@ test("a change another program makes to the file reaches the clients (#97)", asy
   expect(await client.see(snapshot)).toMatchObject({ cells: [{ id: "c1", source: "x = 5\n" }, { id: "c2" }] });
 });
 
+test("the snapshot says what the environment is", async () => {
+  expect(await new WsClient("demo.nb.py").see(snapshot)).not.toHaveProperty("env");
+
+  const other = join(root, "other");
+  makeProject(other);
+  writeFileSync(join(other, ".venv", "pyvenv.cfg"), "uv = 0.13.10\nversion_info = 3.12.16\n");
+  writeFileSync(join(other, "demo.nb.py"), NOTEBOOK);
+  const client = new WsClient("demo.nb.py", other);
+  const env = { tool: "uv", python: "3.12" };
+  expect(await client.see(snapshot)).toMatchObject({ version: 0, env });
+  writeFileSync(join(other, "demo.nb.py"), NOTEBOOK.replace("x = 1", "x = 5"));
+  expect(await client.see((m) => m.type === "snapshot" && m.version === 1)).toMatchObject({ env });
+});
+
 test("a client that joins just after an outside save starts from the saved text", async () => {
   await new WsClient("demo.nb.py").see(snapshot);
   writeFileSync(join(project, "demo.nb.py"), NOTEBOOK.replace("x = 1", "x = 5"));

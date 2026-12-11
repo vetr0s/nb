@@ -1,0 +1,153 @@
+// What the mode line and the echo area show for a notebook. The scenes check how that looks.
+import { expect, test } from "bun:test";
+import { PROTOCOL_VERSION, type CellView, type KernelState, type PythonEnv, type ServerBroadcast } from "@nb/protocol";
+import { leftSegments, notices, rightSegments } from "../src/status.tsx";
+import { applyBroadcast, createStore, type Store } from "../src/store.ts";
+
+const PROJECT = "/home/me/scratch-iris";
+const cell = (id: string, kind: CellView["kind"] = "code"): CellView => ({ id, kind, source: "", attrs: [] });
+/** c1, c3 and c4 are the code cells 1, 2 and 3. */
+const CELLS = [cell("c1"), cell("c2", "md"), cell("c3"), cell("c4")];
+
+const snapshot = (version = 0, env?: PythonEnv): ServerBroadcast => ({
+  type: "snapshot", protocol: PROTOCOL_VERSION, path: "notes/a.nb.py", version, cells: CELLS, ...(env === undefined ? {} : { env }),
+});
+const started = (cellId: string, seq: number): ServerBroadcast => ({ type: "runStarted", cellId, seq });
+const finished = (cellId: string, seq: number, unrecorded?: string): ServerBroadcast => ({
+  type: "runFinished", cellId, seq, status: "ok", reads: [], ...(unrecorded === undefined ? {} : { unrecorded }),
+});
+const kernel = (state: KernelState, message?: string): ServerBroadcast => ({ type: "kernel", state, ...(message === undefined ? {} : { message }) });
+const deleted = (cellId: string): ServerBroadcast => ({ type: "cellDeleted", cellId });
+
+function apply(store: Store, ...messages: readonly ServerBroadcast[]): void {
+  for (const message of messages) applyBroadcast(store, message);
+}
+
+/** A store that got a snapshot of CELLS, then `messages`. */
+function storeWith(...messages: readonly ServerBroadcast[]): Store {
+  const store = createStore();
+  apply(store, snapshot(), ...messages);
+  return store;
+}
+
+test("before a snapshot, the line has only nb and the theme", () => {
+  const store = createStore();
+  for (const messages of [[], [{ type: "openFailed", message: "/p/a.nb.py could not be read." }]] as const) {
+    apply(store, ...messages);
+    expect(leftSegments(store, PROJECT)).toEqual(["nb"]);
+    expect(rightSegments(store, "operandi")).toEqual(["☀ operandi"]);
+  }
+});
+
+test("the path starts with the project folder's name", () => {
+  for (const project of [PROJECT, `${PROJECT}/`]) expect(leftSegments(storeWith(), project)).toEqual(["nb", "scratch-iris/notes/a.nb.py"]);
+});
+
+test("freshness counts the code cells that have run, and leaves out zeros", () => {
+  const freshness = (store: Store): unknown => leftSegments(store, PROJECT)[2];
+  expect(freshness(storeWith())).toBeUndefined();
+  const store = storeWith(started("c1", 1), finished("c1", 1), started("c2", 2));
+  expect(freshness(store)).toBe("● 1 fresh");
+  apply(store, started("c3", 3), started("c4", 4));
+  expect(freshness(store)).toBe("● 3 fresh");
+  apply(store, { type: "freshness", cells: [{ cellId: "c1", state: "stale" }, { cellId: "c4", state: "order" }] });
+  expect(freshness(store)).toBe("● 1 fresh ◆ 1 stale ◆ 1 order");
+  apply(store, { type: "freshness", cells: [{ cellId: "c3", state: "order" }] });
+  expect(freshness(store)).toBe("◆ 1 stale ◆ 2 order");
+  expect(freshness(storeWith({ type: "freshness", cells: [{ cellId: "c1", state: "order" }] }))).toBeUndefined();
+});
+
+test("following shows once the file changed outside nb", () => {
+  const store = storeWith();
+  expect(rightSegments(store, "operandi")).toEqual(["☀ operandi"]);
+  apply(store, snapshot(1));
+  expect(rightSegments(store, "operandi")).toEqual(["⌁ following editor", "☀ operandi"]);
+});
+
+test("the environment shows its tool and Python", () => {
+  const store = createStore();
+  apply(store, snapshot(0, { tool: "uv", python: "3.12" }));
+  expect(rightSegments(store, "operandi")).toEqual(["uv · py3.12", "☀ operandi"]);
+  expect(rightSegments(storeWith(), "operandi")).toEqual(["☀ operandi"]);
+});
+
+test("the kernel segment shows the state, until the page is closed", () => {
+  for (const state of ["starting", "idle", "stopped", "dead"] as const) {
+    const store = storeWith(kernel(state));
+    expect(rightSegments(store, "operandi")).toEqual([state, "☀ operandi"]);
+    store.closed.value = "Lost the connection to the nb server.";
+    expect(rightSegments(store, "operandi")).toEqual(["☀ operandi"]);
+  }
+});
+
+test("the theme has its glyph", () => {
+  expect(rightSegments(storeWith(), "operandi")).toEqual(["☀ operandi"]);
+  expect(rightSegments(storeWith(), "vivendi")).toEqual(["☾ vivendi"]);
+});
+
+const FULL = "The cell's run was not fully recorded: disk is full. Fix this, then run the cell again to record it.";
+const RESTARTED = "The kernel was restarted, so variables and imports from earlier runs are gone.";
+
+test("a kernel message shows until one without it arrives", () => {
+  const store = storeWith();
+  expect(notices(store)).toEqual([]);
+  apply(store, kernel("idle", RESTARTED));
+  expect(notices(store)).toEqual([RESTARTED]);
+  apply(store, kernel("busy"));
+  expect(notices(store)).toEqual([]);
+});
+
+/** What the server sends when c1's run can't be recorded, up to the run's end. */
+const failed = [kernel("busy"), started("c1", 1), kernel("busy", FULL), finished("c1", 1, FULL)];
+
+test("an unrecorded run names its cell until that cell runs again", () => {
+  // Queued runs follow each other with no kernel message in between.
+  const queued = storeWith(...failed, started("c3", 2));
+  expect(notices(queued)).toEqual([`cell 1 · ${FULL}`]);
+  apply(queued, finished("c3", 2));
+  const ended = storeWith(...failed, started("c3", 2), finished("c3", 2), kernel("idle"));
+  for (const store of [queued, ended]) {
+    expect(notices(store)).toEqual([`cell 1 · ${FULL}`]);
+    apply(store, started("c1", 3));
+    expect(notices(store)).toEqual([]);
+    apply(store, finished("c1", 3), started("c4", 4));
+    expect(notices(store)).toEqual([]);
+  }
+});
+
+test("an unrecorded run's notice goes when its cell is deleted", () => {
+  const queued = storeWith(...failed, started("c3", 2));
+  const alone = storeWith(...failed, kernel("idle", FULL));
+  const joined = storeWith(kernel("idle", FULL), started("c1", 1), finished("c1", 1, FULL));
+  for (const store of [queued, alone, joined]) {
+    expect(notices(store)).toEqual([`cell 1 · ${FULL}`]);
+    apply(store, deleted("c1"));
+    expect(notices(store)).toEqual([]);
+  }
+});
+
+test("cells with the same notice share a line", () => {
+  const store = storeWith(...failed, started("c4", 2), kernel("busy", FULL), finished("c4", 2, FULL), kernel("idle", FULL));
+  expect(notices(store)).toEqual([`cells 1, 3 · ${FULL}`]);
+  apply(store, started("c3", 3), finished("c3", 3, "Another reason."));
+  expect(notices(store)).toEqual([`cells 1, 3 · ${FULL}`, "cell 2 · Another reason."]);
+  apply(store, deleted("c1"));
+  expect(notices(store)).toEqual(["cell 1 · Another reason.", `cell 2 · ${FULL}`]);
+});
+
+test("a notice during a run names the running cell", () => {
+  expect(notices(storeWith(kernel("busy"), started("c3", 1), kernel("busy", FULL)))).toEqual([`cell 2 · ${FULL}`]);
+  // A client that joins during the run gets the message before the runs.
+  expect(notices(storeWith(kernel("busy", FULL), started("c1", 1), finished("c1", 1), started("c3", 2)))).toEqual([`cell 2 · ${FULL}`]);
+  expect(notices(storeWith(started("c3", 1), deleted("c3"), kernel("busy", FULL)))).toEqual([FULL]);
+});
+
+test("a kernel message doesn't repeat a cell's notice", () => {
+  const store = storeWith(...failed);
+  for (const state of ["idle", "busy", "dead"] as const) {
+    apply(store, kernel(state, FULL));
+    expect(notices(store)).toEqual([`cell 1 · ${FULL}`]);
+  }
+  apply(store, kernel("idle", `${RESTARTED} ${FULL}`));
+  expect(notices(store)).toEqual([RESTARTED, `cell 1 · ${FULL}`]);
+});

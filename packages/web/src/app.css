@@ -7,6 +7,10 @@ body {
   font: var(--size-prose) / var(--line-height) var(--font-ui);
 }
 
+#app {
+  height: 100%;
+}
+
 .shell {
   display: flex;
   flex-direction: column;
@@ -25,4 +29,8 @@ body {
 
 .document [role="alert"] {
   color: var(--err);
+}
+
+.echo-area {
+  padding: var(--space-4) var(--space-12);
 }

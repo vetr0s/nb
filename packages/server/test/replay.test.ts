@@ -5,7 +5,7 @@ import { afterEach, describe, expect, test } from "bun:test";
 import { chmodSync, existsSync, linkSync, mkdirSync, mkdtempSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import type { KernelBroadcast, KernelMessage, KernelRequest, Output, RunStatus, ServerBroadcast } from "@nb/protocol";
+import type { KernelBroadcast, KernelMessage, KernelRequest, Output, RunFinishedBroadcast, RunStatus, ServerBroadcast } from "@nb/protocol";
 import { dbPath, openDb } from "../src/db/db.ts";
 import { RunStore } from "../src/session/runs.ts";
 import { Session, type SessionKernel } from "../src/session/session.ts";
@@ -97,8 +97,9 @@ const printed = (cellId: string, seq: number, text: string): ServerBroadcast => 
   seq,
   output: { kind: "stream", name: "stdout", text },
 });
-const finished = (cellId: string, seq: number): ServerBroadcast => ({ type: "runFinished", cellId, seq, status: "ok", reads: [] });
+const finished = (cellId: string, seq: number): RunFinishedBroadcast =>({ type: "runFinished", cellId, seq, status: "ok", reads: [] });
 const vars = (cellId: string): ServerBroadcast => ({ type: "vars", cellId, vars: VARS });
+const NOT_RECORDED = "The cell's run was not fully recorded: disk is full. Fix this, then run the cell again to record it.";
 
 describe("replay to a client that joins late", () => {
   test("every kind of output reads back in order", () => {
@@ -190,7 +191,28 @@ describe("replay to a client that joins late", () => {
     const idle = client.next((m) => m.type === "kernel" && m.state === "idle");
     session.apply(client, { type: "restart" });
     await idle;
-    expect(replay(session)).toEqual([started("c1", 1), { type: "runFinished", cellId: "c1", seq: 1, status: "interrupted", reads: [] }]);
+    const unrecorded = "The end of the stopped cell's run could not be recorded: disk is full. Fix this before you run cells.";
+    expect(replay(session)).toEqual([started("c1", 1), { type: "runFinished", cellId: "c1", seq: 1, status: "interrupted", reads: [], unrecorded }]);
+  });
+
+  test("a replay says which run was not fully recorded, after a later run that was", () => {
+    const { session, db, run } = setup();
+    db.run("CREATE TRIGGER full BEFORE INSERT ON outputs BEGIN SELECT RAISE(ABORT, 'disk is full'); END");
+    run("c1", 1, "one");
+    db.run("DROP TRIGGER full");
+    run("c2", 2, "two");
+    const late = new FakeClient();
+    session.join(late);
+    expect(late.got[1]).toEqual({ type: "kernel", state: "idle" });
+    expect(replay(session)).toEqual([
+      started("c1", 1),
+      vars("c1"),
+      { ...finished("c1", 1), unrecorded: NOT_RECORDED },
+      started("c2", 2),
+      printed("c2", 2, "two"),
+      vars("c2"),
+      finished("c2", 2),
+    ]);
   });
 
   test("an output that could only be half recorded is left out, and the ones after it are kept", () => {
@@ -211,7 +233,7 @@ describe("replay to a client that joins late", () => {
       printed("c1", 1, "one"),
       { type: "output", cellId: "c1", seq: 1, output: { kind: "display", data: kept } },
       printed("c1", 1, "two"),
-      finished("c1", 1),
+      { ...finished("c1", 1), unrecorded: NOT_RECORDED },
     ]);
     expect(db.query("SELECT idx FROM outputs ORDER BY idx").values()).toEqual([[0], [1], [2]]);
   });

@@ -94,6 +94,7 @@ import type {
   KernelRequest,
   KernelState,
   Output,
+  PythonEnv,
   RunFinishedBroadcast,
   RunStatus,
   ServerBroadcast,
@@ -143,6 +144,8 @@ export interface SessionOptions {
   readonly db: Database;
   /** Stop the kernel once it has been idle this long. Absent: never. */
   readonly idleTimeoutMinutes?: number | undefined;
+  /** What clients are told of the project's `.venv`. */
+  readonly env?: PythonEnv | undefined;
   readonly now?: () => number;
 }
 
@@ -278,6 +281,7 @@ export class Session {
   private kernelState: KernelState = "idle";
   private kernelMessage: string | undefined;
   private readonly idleTimeoutMinutes: number | undefined;
+  private readonly env: PythonEnv | undefined;
   private idleTimer: ReturnType<typeof setTimeout> | undefined;
   /** The run each cell's shown output came from. */
   private readonly runOf = new Map<CellId, StartedRun>();
@@ -303,6 +307,7 @@ export class Session {
     this.runs = new RunStore(options.db);
     this.now = options.now ?? Date.now;
     this.idleTimeoutMinutes = options.idleTimeoutMinutes;
+    this.env = options.env;
     const parsed = parse(options.text);
     this.eol = parsed.eol;
     this.cells = parsed.cells.map((cell) => ({ id: this.newId(), cell }));
@@ -522,7 +527,7 @@ export class Session {
     }
     // A queued run of a changed cell holds code that is no longer in the file.
     this.dropQueued("The cell was not run, because it changed in the file first. Run the cell again.", (run) => changed.has(run.cellId));
-    this.broadcast({ type: "snapshot", protocol: PROTOCOL_VERSION, path: this.path, cells: this.cells.map(view), version: this.version });
+    this.broadcast(this.snapshot());
     for (const message of conflicts) this.broadcast(message);
     void this.save(); // the clients' side of the merge
 
@@ -546,7 +551,7 @@ export class Session {
   join(client: SessionClient): () => void {
     const replay = this.replay(); // first, as it can throw
     this.clients.add(client);
-    client.send({ type: "snapshot", protocol: PROTOCOL_VERSION, path: this.path, cells: this.cells.map(view), version: this.version });
+    client.send(this.snapshot());
     client.send(this.kernelBroadcast());
     for (const message of replay) client.send(message);
     const notFresh = [...this.freshness].map(([cellId, state]) => ({ cellId, state }));
@@ -856,12 +861,13 @@ export class Session {
     if (first) this.broadcast(this.kernelBroadcast());
   }
 
-  /** Record the end of a run, then tell the clients. A replay of `finished` leaves `unrecorded` out. */
+  /** Record the end of a run, then tell the clients. A replay repeats `finished`. */
   private reportFinished(run: StartedRun, status: RunStatus, reads: readonly string[]): void {
     this.record(run, () => this.runs.finish(run.seq, status, this.now() - run.startedAt));
     this.noteLoss(run); // SQLite can go on writing to a deleted file
-    run.finished = { type: "runFinished", cellId: run.cellId, seq: run.seq, status, reads };
-    this.broadcast(run.unrecorded === undefined ? run.finished : { ...run.finished, unrecorded: run.unrecorded });
+    const { cellId, seq, unrecorded } = run;
+    run.finished = { type: "runFinished", cellId, seq, status, reads, ...(unrecorded === undefined ? {} : { unrecorded }) };
+    this.broadcast(run.finished);
   }
 
   private finish(run: StartedRun, status: RunStatus, reads: readonly string[]): void {
@@ -1008,6 +1014,11 @@ export class Session {
     this.kernelState = state;
     this.resetIdleTimer();
     this.broadcast(this.kernelBroadcast());
+  }
+
+  private snapshot(): ServerBroadcast {
+    const { path, version, env } = this;
+    return { type: "snapshot", protocol: PROTOCOL_VERSION, path, cells: this.cells.map(view), version, ...(env === undefined ? {} : { env }) };
   }
 
   private kernelBroadcast(): ServerBroadcast {

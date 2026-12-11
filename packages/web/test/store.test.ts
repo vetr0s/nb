@@ -26,14 +26,18 @@ const VARS = [{ name: "x", type: "int", summary: "1" }];
 
 const cases: Record<ServerBroadcast["type"], readonly [string, () => void]> = {
   snapshot: [
-    "snapshot sets the path, the cells and the version",
+    "snapshot sets the path, the cells, the version and the environment",
     () => {
       const store = createStore();
-      applyBroadcast(store, { type: "snapshot", protocol: PROTOCOL_VERSION, path: "demo.nb.py", version: 2, cells: [C1, C2] });
+      applyBroadcast(store, { type: "snapshot", protocol: PROTOCOL_VERSION, path: "demo.nb.py", version: 2, cells: [C1, C2], env: { tool: "uv", python: "3.12" } });
       expect(store.path.value).toBe("demo.nb.py");
       expect(store.cells.value).toEqual([C1, C2]);
       expect(store.cells.value[0]).toBe(C1);
-      expect(store.version).toBe(2);
+      expect(store.version.value).toBe(2);
+      expect(store.env.value).toEqual({ tool: "uv", python: "3.12" });
+      applyBroadcast(store, { type: "snapshot", protocol: PROTOCOL_VERSION, path: "demo.nb.py", version: 3, cells: [C1, C2] });
+      expect(store.version.value).toBe(3);
+      expect(store.env.value).toBeNull();
     },
   ],
   cellEdited: [

@@ -138,6 +138,33 @@ body {
   margin-bottom: 0;
 }
 
+.prose li:has(> input, > p > input) {
+  list-style: none;
+}
+
+/* A task's box, where a bullet would be. The browser's own is gray, as nobody can tick it here. */
+.prose input {
+  appearance: none;
+  width: var(--space-12);
+  height: var(--space-12);
+  margin: 0 var(--space-4) 0 calc(-1 * var(--space-20));
+  border: 1px solid var(--fg);
+  border-radius: var(--radius-chip);
+  vertical-align: -1px;
+}
+
+.prose input:checked {
+  background: var(--fg);
+}
+
+.prose input:checked::before {
+  content: "";
+  display: block;
+  height: 100%;
+  background: var(--bg);
+  clip-path: polygon(12% 52%, 24% 40%, 42% 58%, 76% 18%, 88% 28%, 43% 80%);
+}
+
 .prose blockquote {
   margin-left: var(--space-28);
 }

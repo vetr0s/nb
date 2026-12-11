@@ -9,22 +9,53 @@ export function ProseCell({ cell, store, send }: EditorProps) {
   const [editing, setEditing] = useState(false);
   const opened = useRef(false);
   const click = useRef<{ readonly x: number; readonly y: number }>(null);
+  // The cell that focus went to when this one closed, and where that cell was in the window.
+  const next = useRef<{ readonly element: Element; readonly top: number }>(null);
   const html = useMemo(() => ({ __html: renderMarkdown(cell.source) }), [cell.source]);
 
   useLayoutEffect(() => {
-    if (!editing) return;
+    if (!editing) {
+      if (next.current === null) return;
+      const { element, top } = next.current;
+      element.closest(".document")!.scrollTop += element.getBoundingClientRect().top - top;
+      return;
+    }
     const view = EditorView.findFromDOM(parent.current!)!;
-    view.focus();
+    // Runs once the editor has measured its lines. A request makes `posAtCoords` measure them first.
+    view.requestMeasure({ read: () => {}, write: () => parent.current?.style.removeProperty("min-height") });
     const anchor = click.current === null ? view.state.selection.main.head : view.posAtCoords(click.current, false);
+    view.focus(); // after measuring, which scrolls the notebook if the editor has focus
     view.dispatch({ selection: { anchor }, scrollIntoView: true });
+    // Focus put the caret at the start. CodeMirror misses that if `anchor` is where the caret was the last time.
+    const { node, offset } = view.domAtPos(anchor);
+    getSelection()!.collapse(node, offset);
+
+    addEventListener("mouseup", leave);
+    addEventListener("dragend", leave);
+    return () => {
+      removeEventListener("mouseup", leave);
+      removeEventListener("dragend", leave);
+    };
   }, [editing]);
 
   const edit = (at: typeof click.current): void => {
     click.current = at;
     opened.current = true;
+    // Until it has measured its lines, the editor is short, which would scroll a notebook that is at its end.
+    parent.current!.style.minHeight = `${parent.current!.offsetHeight}px`;
     setEditing(true);
   };
-  const close = (): void => setEditing(false);
+  const close = (): void => {
+    const element = document.activeElement!.closest(".cell");
+    next.current = element && { element, top: element.getBoundingClientRect().top };
+    setEditing(false);
+  };
+  // Waits for focus to arrive, and for a click to find the cells below where they are until this one closes.
+  const leave = (): void => {
+    setTimeout(() => {
+      if (parent.current?.contains(document.activeElement) === false) close();
+    });
+  };
 
   return (
     <div
@@ -48,12 +79,8 @@ export function ProseCell({ cell, store, send }: EditorProps) {
           close();
         }
       }}
-      onFocusOut={({ currentTarget, relatedTarget }) => {
-        // When the window loses focus, the editor stays the active element.
-        if (currentTarget.contains((relatedTarget as Node | null) ?? document.activeElement)) return;
-        // Closing moves the cells below, so a press on one of those has to end first, to be a click.
-        if (document.querySelector(":active") !== null) addEventListener("mouseup", close, { once: true });
-        else close();
+      onFocusOut={() => {
+        if (editing && document.querySelector(":active") === null) leave(); // else when the press ends
       }}
     >
       {/* It stays once opened, so undo and edits that the server hasn't answered survive closing it. */}

@@ -681,7 +681,7 @@ finds that is not a bug goes to `IDEAS.md`.
   other cell's pin. The same holds if that pin is `figures/cell-2.png`, and for
   `tables/cell-2.csv` with a table. With no pins taken, the second cell still gets
   `figures/cell-2.svg`.
-- [ ] `html-links-leave-output` **A click on a link in an HTML output replaces the
+- [x] `html-links-leave-output` **A click on a link in an HTML output replaces the
   output.** The frame in `Html` (packages/web/src/outputs.tsx:154) has
   `sandbox="allow-scripts"`, and a sandboxed frame may always navigate itself. The click
   handler that `pageStart` adds (outputs.tsx:228) handles only `#` links. Any other link
@@ -1024,4 +1024,4 @@ Review notes. The loop handles a note with the item it is tagged with. It sorts 
 - [minibuffer] packages/web/src/outputs.tsx:147 Keys pressed while an HTML output has the focus go to its frame, so the app's shortcuts won't work after a click in a chart (from reading the code, not tried). → Check ⌘K after a click in an HTML output. Forwarded keys must not let a script in the output run the app's actions.
 - [audit-web] packages/web/src/outputs.tsx:147 A normal link to another site should open inside the frame, in place of the output, and many sites refuse to be framed. Opening tabs is left out on purpose, but losing the output isn't mentioned (from reading the code, not tried). → Decide what a click on an outside link does.
 - [minibuffer] packages/web/src/outputs.tsx:147 Keys pressed while an HTML output has focus go to its own page. Tab does land on the frame (seen in a scene), so ⌘K pressed there won't reach the app. I inferred the ⌘K part, as the minibuffer doesn't exist yet. → Pass the app's shortcuts on from the frame's start script and accept them only from that frame, or log that they don't work there.
-- [standalone] packages/cli/test/server.test.ts:210 "two starts at once beside a recorded server that never answers end with one new server" failed CI on #169 at 13.2 s, in a change that touched no CLI code. Seen once; main's CI has not failed on it. → Find the race and make the test deterministic.
+- [audit-web] packages/web/src/outputs.tsx:147 The Inbox note "Decide what a click on an outside link does" is settled by this item → delete it. The `allow-popups` note at the same line remains for the owner.

@@ -591,6 +591,24 @@ finds that is not a bug goes to `IDEAS.md`.
   `\u001b[0m`, and a second cell the stream `ok\n`. For md the report contains exactly
   one "```" fence pair, which holds `ok`. For html it contains exactly one `<pre>`,
   which holds `ok`.
+- [ ] `repeated-cell-warnings` **A Python warning shows only on a cell's first run in a
+  kernel.** `Kernel.run` in kernel/kernel.py executes every cell in the one namespace
+  `self.ns`. Python records each warning it has shown in that namespace's
+  `__warningregistry__`, keyed by text, category and line number, and nothing ever
+  clears it. So running a cell again with `warnings.warn('old')` shows nothing, and a
+  different cell that gives the same warning on the same line number also shows nothing.
+  The same holds for library warnings attributed to the cell's line. `nb check` then
+  compares a fresh kernel, which shows the warning, with a live run that lost it. It
+  reports a different output, and its advice to run `nb run` again can't help. Every run
+  should show its warnings as a first run does: drop the registry at the start of each
+  run with `self.ns.pop("__warningregistry__", None)`. Within one run, Python's
+  once-per-location rule and any filters the user set stay as they are. deps: none.
+  Accept: Tests in kernel/test_kernel.py drive a real kernel. Running `import warnings`
+  and `warnings.warn('old')` twice sends the stderr `UserWarning` both times, and a
+  different cell with the same warning on the same line number sends it too. In one run,
+  a loop that gives the same warning three times still sends it once. After a cell runs
+  `warnings.simplefilter('ignore')`, a later run sends no warning. The first two
+  assertions fail without the fix.
 
 ## Phase 0: Scaffold
 
@@ -804,7 +822,7 @@ Every item here adds or updates its scenes in `packages/web/test/scenes.ts`.
   Accept: scene matches `v2History`.
 - [ ] `file-history` **File history.** Every autosave kept in SQLite; restore from the
   palette or `nb history`. deps: minibuffer, server-cmd. Accept: test of a restore.
-- [ ] `nb-check` **`nb check`.** Run top to bottom in a fresh kernel and compare output
+- [x] `nb-check` **`nb check`.** Run top to bottom in a fresh kernel and compare output
   hashes with the live session. deps: nb-run. Accept: test.
 - [ ] `scratch` (spec) **Scratch.** Code from `nb attach` lands in a collapsed Scratch
   section; one key promotes an entry to a real cell. deps: document-column.
@@ -923,3 +941,6 @@ Review notes. The loop handles a note with the item it is tagged with. It sorts 
 - [audit-web] packages/web/src/app.css:29 The sticky alert can hide the focused cell completely. With the connection lost, I put a one-line cell at y 56.9–102.5, behind the alert at y 56–104. Shift-Tab then focused that cell and nothing scrolled. The alert also floats 56px down with cells above and below it, because Chrome counts the scroller's padding in `top: 0`. → Move the alert out of the scroller, or pin it to the window's top and set a matching `scroll-padding-top` on `.document`.
 - [audit-web] packages/web/src/app.css:31 The "Lost the connection" alert sticks 56px below the top of the window, not at the top, because `.document`'s top padding offsets `top: 0`. Code shows above and below it and is cut off at its edges (`connection-lost-*.png`). AC 11 still holds. → Stick it to the window's top edge, or show it outside the scrolling column.
 - [code-editing] packages/web/src/app.css:53 Tab scrolls a cell only just into view, so part of its focus outline is cut off. After tabbing down 400 cells' notebook to `x12`, the cell ended at 772.9px and the mode line started at 772.8px, hiding the outline's bottom edge. Shift-Tab left a cell at 0.3px, hiding its top edge. With the alert showing, Shift-Tab also left a focused cell partly under it. → Add `scroll-padding-block` to `.document`, with room for the alert, and check it in a scene.
+- [pins] packages/server/src/session/registry.ts:60 `nb check` runs the cells in a second session, so once pins write files, a check would overwrite them. → Decide whether a fresh session writes pins, with a test.
+- [pins] packages/server/src/session/registry.ts:60 `nb check` runs every cell in a second session that should leave the live one as it was. Pins are rewritten "after every run", so a check would overwrite the user's pinned files, even with output that differs. → Write no pins from a session made by `openFresh`, with a test.
+- [standalone] packages/cli/src/check.ts:43 A live run that SQLite couldn't fully record is replayed with status `ok` and only the outputs that were stored. If that stored part equals the fresh output, `nb check` calls the cell the same. This needs a failed database write and outputs that differ between runs. I found it by reading and did not reproduce it. Since the merge, the replayed `runFinished` carries `unrecorded`. → Keep `unrecorded` in `LatestRun`, and count such a run as one that can't be compared, with a test.

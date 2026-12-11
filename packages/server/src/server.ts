@@ -100,6 +100,10 @@ export function createServer({ port, token, allowedOrigins = [], sessions = new 
         srv.timeout(req, 0);
         return prepareEnv(sessions, url.searchParams.get("project") ?? "");
       }
+      if (req.method === "POST" && url.pathname === "/api/gc") {
+        srv.timeout(req, 0);
+        return collectGarbage(sessions, url.searchParams.get("project") ?? "");
+      }
       return new Response("not found", { status: 404 });
     },
     websocket: {
@@ -181,6 +185,16 @@ async function prepareEnv(sessions: SessionRegistry, project: string): Promise<R
   try {
     await sessions.prepare(project);
     return new Response();
+  } catch (err) {
+    return new Response((err as Error).message, { status: 500 });
+  }
+}
+
+/** POST /api/gc?project=<absolute folder>: delete what the project no longer needs. */
+async function collectGarbage(sessions: SessionRegistry, project: string): Promise<Response> {
+  if (!isAbsolute(project)) return new Response("Add ?project= with the absolute path of the project folder.", { status: 400 });
+  try {
+    return new Response(await sessions.collectGarbage(project));
   } catch (err) {
     return new Response((err as Error).message, { status: 500 });
   }

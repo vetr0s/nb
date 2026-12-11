@@ -292,7 +292,9 @@ class BlobStore:
     def put(self, data):
         digest = hashlib.sha256(data).hexdigest()
         target = os.path.join(self.path, digest)
-        if not os.path.exists(target):
+        try:
+            os.utime(target)  # `nb gc` spares new files, as the server may not have recorded this one yet
+        except OSError:
             # `.nb` gets its own step: makedirs applies the mode only to the last folder.
             os.makedirs(os.path.dirname(self.path), mode=0o700, exist_ok=True)
             os.makedirs(self.path, exist_ok=True)

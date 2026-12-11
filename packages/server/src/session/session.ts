@@ -69,6 +69,9 @@
 // between two runs of a cell share one link. One that can't be stored is tried again after
 // each operation and outside edit. No link starts or ends at a blank cell: all have one hash.
 //
+// Pruning: each time a client joins, SQLite keeps only the newest runs of each cell's
+// lineage, and the runs that the cells show.
+//
 // Input files: after a run, the session watches the files the cell read
 // (`done.reads`, minus system and cache folders). When one changes, that cell
 // and the code cells below it become stale. Nothing runs. Watches report late, so
@@ -152,6 +155,8 @@ export interface SessionOptions {
   readonly db: Database;
   /** Stop the kernel once it has been idle this long. Absent: never. */
   readonly idleTimeoutMinutes?: number | undefined;
+  /** How many runs of each lineage to keep in the database. Absent: all. */
+  readonly keepVersions?: number | undefined;
   /** Only send outputs to the clients and keep none, so one that joins later gets none. */
   readonly dropOutputs?: boolean;
   /** What clients are told of the project's `.venv`. */
@@ -179,6 +184,8 @@ interface DocCell {
 interface Edit {
   readonly from: Cell;
   to: Cell;
+  /** When the last of them was made. It may be stored only after the cell has run again. */
+  at: number;
   /** Its row in `lineage`. */
   row: number | null;
 }
@@ -294,6 +301,7 @@ export class Session {
   private kernelState: KernelState = "idle";
   private kernelMessage: string | undefined;
   private readonly idleTimeoutMinutes: number | undefined;
+  private readonly keepVersions: number | undefined;
   private readonly dropOutputs: boolean;
   private readonly env: PythonEnv | undefined;
   private idleTimer: ReturnType<typeof setTimeout> | undefined;
@@ -321,6 +329,7 @@ export class Session {
     this.runs = new RunStore(options.db);
     this.now = options.now ?? Date.now;
     this.idleTimeoutMinutes = options.idleTimeoutMinutes;
+    this.keepVersions = options.keepVersions;
     this.dropOutputs = options.dropOutputs ?? false;
     this.env = options.env;
     const parsed = parse(options.text);
@@ -518,7 +527,7 @@ export class Session {
       if (match.status !== "kept") {
         merged.changedAt = this.clock;
         const was = mine ?? old;
-        if (was !== undefined) this.unlinked.add({ from: was.cell, to: merged.cell, row: null });
+        if (was !== undefined) this.unlinked.add({ from: was.cell, to: merged.cell, at: this.now(), row: null });
         delete merged.edit;
         if (!keepMine) changed.add(id);
       }
@@ -567,6 +576,10 @@ export class Session {
     return this.cells.map((c) => c.id);
   }
 
+  cellHashes(): string[] {
+    return this.cells.map(({ cell }) => cellHash(cell));
+  }
+
   /** Connect a client: it gets the current state at once. Returns a function that disconnects it. */
   join(client: SessionClient): () => void {
     const replay = this.replay(); // first, as it can throw
@@ -580,7 +593,26 @@ export class Session {
     for (const message of this.installing.values()) client.send(message);
     if (this.scratch.length > 0) client.send({ type: "scratch", entries: this.scratch });
     client.send({ type: "joined" });
+    this.pruneRuns();
     return () => this.clients.delete(client);
+  }
+
+  /** The runs whose outputs the cells show. Throws if the database they are in is lost. */
+  shownRuns(): number[] {
+    const lost = this.dbLost();
+    if (lost !== undefined) throw new Error(`Nothing was removed, because ${lost}`);
+    return [...this.runOf.values()].map(({ seq }) => seq);
+  }
+
+  /** Delete the notebook's old runs from SQLite. What can't be deleted stays for the next time. */
+  private pruneRuns(): void {
+    const keep = this.keepVersions;
+    if (keep === undefined || this.dbLost() !== undefined) return;
+    try {
+      withoutWaiting(this.db, () => void this.runs.prune(this.path, keep, this.cellHashes(), new Set(this.shownRuns())));
+    } catch (err) {
+      console.error(`${this.path}: old runs were not removed: ${sentence(err as Error)}`);
+    }
   }
 
   /** The latest run of each code cell, as messages for a joining client. */
@@ -637,8 +669,9 @@ export class Session {
         }
         const was = into.cell;
         into.cell = { ...was, source: op.source };
-        into.edit ??= { from: was, to: into.cell, row: null };
+        into.edit ??= { from: was, to: into.cell, at: 0, row: null };
         into.edit.to = into.cell;
+        into.edit.at = this.now();
         this.unlinked.add(into.edit);
         into.changedAt = this.clock;
         this.broadcast({ type: "cellEdited", cellId: into.id, source: op.source });
@@ -1036,7 +1069,7 @@ export class Session {
     // An edit that is undone, or has emptied the cell, moves its row back to its start.
     const newHash = isBlank(edit.to) ? oldHash : cellHash(edit.to);
     if (edit.row === null && newHash === oldHash) return;
-    edit.row = this.runs.link(edit.row, this.path, oldHash, newHash, this.now());
+    edit.row = this.runs.link(edit.row, this.path, oldHash, newHash, edit.at);
   }
 
   /** Recompute freshness and broadcast the cells whose state changed. */

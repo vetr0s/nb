@@ -1,7 +1,10 @@
 // The user's index of known projects, `index.db` in the state folder. The server adds a
-// project, or moves it to the top, each time a notebook in it opens; `nb ls` lists them.
+// project, or moves it to the top, each time a notebook in it opens; `nb ls` lists them,
+// and `nb gc` removes those whose folder is gone.
 import type { Database } from "bun:sqlite";
+import { statSync } from "node:fs";
 import { join } from "node:path";
+import { isMissing } from "../blobs/store.ts";
 import { openDb, type Migration } from "./db.ts";
 
 // Never edit a migration that has shipped: add the next one to this list (CLAUDE.md, core rule 9).
@@ -35,4 +38,21 @@ export function recordProject(index: Database, project: string, at: number = Dat
 /** The folders of the known projects, the one opened last first. */
 export function knownProjects(index: Database): string[] {
   return index.query<{ path: string }, []>("SELECT path FROM projects ORDER BY opened_at DESC, path").all().map((row) => row.path);
+}
+
+/** Take the projects whose folder is gone off the list. Returns their folders. */
+export function forgetDeleted(index: Database): string[] {
+  const gone = knownProjects(index).filter(isGone);
+  for (const path of gone) index.query("DELETE FROM projects WHERE path = ?").run(path);
+  return gone;
+}
+
+/** False for a folder that nb can't look into. */
+function isGone(path: string): boolean {
+  try {
+    statSync(path);
+    return false;
+  } catch (err) {
+    return isMissing(err);
+  }
 }

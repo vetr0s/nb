@@ -87,13 +87,61 @@ export class RunStore {
     this.db.run("UPDATE runs SET status = ?, duration_ms = ? WHERE seq = ?", [status, durationMs, seq]);
   }
 
-  /** Record that a cell was edited from one hash to another, in the row `id` or else a new one. Returns the row. */
+  /** Record that a cell was edited from one hash to another at that time, in the row `id` or else a new one. Returns the row. */
   link(id: number | null, notebook: string, oldHash: string, newHash: string, at: number): number {
     const result = this.db.run(
       "INSERT OR REPLACE INTO lineage (id, notebook, old_hash, new_hash, at) VALUES (?, ?, ?, ?, ?)",
       [id, notebook, oldHash, newHash, at],
     );
     return Number(result.lastInsertRowid);
+  }
+
+  /**
+   * Delete a notebook's runs that have `keep` newer ones in the lineage of every cell that may have made them, except
+   * those in `shown`. Returns how many. `cells` are the hashes in the notebook now.
+   */
+  prune(notebook: string, keep: number, cells: readonly string[], shown: ReadonlySet<number>): number {
+    const runs = this.db
+      .query<{ seq: number; hash: string; at: number }, [string]>(
+        "SELECT seq, cell_hash AS hash, started_at AS at FROM runs WHERE notebook = ? ORDER BY seq DESC",
+      )
+      .all(notebook);
+    // These stay, as sessions rewrite theirs.
+    const links = this.db
+      .query<{ from: string; to: string; at: number }, [string]>(
+        'SELECT old_hash AS "from", new_hash AS "to", at FROM lineage WHERE notebook = ? ORDER BY at DESC, id DESC',
+      )
+      .all(notebook)
+      .values();
+    // Going back in time, the fewest newer runs in the lineage of any cell that may have had this hash.
+    const newer = new Map<string, number>(cells.map((hash) => [hash, 0]));
+    const old: number[] = [];
+    let link = links.next().value;
+    for (const { seq, hash, at } of runs) {
+      // An edit at the same time as a run came first, as the run that an edit leads to can start at once.
+      for (; link !== undefined && link.at > at; link = links.next().value) {
+        newer.set(link.from, Math.min(newer.get(link.from) ?? Infinity, newer.get(link.to) ?? 0));
+      }
+      const count = newer.get(hash) ?? 0; // 0 for a deleted cell or scratch code
+      if (count >= keep && !shown.has(seq)) old.push(seq);
+      newer.set(hash, count + 1);
+    }
+    if (old.length === 0) return 0; // without taking the write lock
+    this.db.transaction(() => {
+      for (const seq of old) this.db.run("DELETE FROM runs WHERE seq = ?", [seq]);
+    })();
+    return old.length;
+  }
+
+  /** The notebooks that have runs. */
+  notebooks(): string[] {
+    return this.db.query<{ notebook: string }, []>("SELECT DISTINCT notebook FROM runs").all().map(({ notebook }) => notebook);
+  }
+
+  /** The blobs that outputs use. */
+  blobs(): Set<string> {
+    const rows = this.db.query<{ blob: string }, []>("SELECT DISTINCT blob FROM output_data WHERE blob IS NOT NULL").all();
+    return new Set(rows.map(({ blob }) => blob));
   }
 
   /**

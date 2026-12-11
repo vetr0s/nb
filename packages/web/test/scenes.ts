@@ -405,7 +405,8 @@ async function showColumn(view: Bun.WebView): Promise<void> {
   await view.click(".cell-code:nth-child(3)");
   await expectCode(view, ".cell-code:focus-within", IRIS_CODE.slice(1, 2));
   await press(view, "Tab");
-  await expectCode(view, ".cell-code:focus-within", IRIS_CODE.slice(2));
+  // CodeMirror marks the editor that got focus 10 ms later, and unmarks the one that lost it first.
+  await expectCode(view, ".cell-code:focus-within:has(.cm-focused)", IRIS_CODE.slice(2));
   await expectStyle(view, ".cell-code:focus-within", { outline: "1.5px solid var(--accent)" });
   await expectStyle(view, ".cell-code:not(:focus-within)", { "outline-style": "none" });
   for (const part of [".cm-editor.cm-focused", ".cm-content:focus"]) await expectStyle(view, part, { "outline-style": "none" });

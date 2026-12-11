@@ -7,6 +7,10 @@ body {
   font: var(--size-prose) / var(--line-height) var(--font-ui);
 }
 
+#app {
+  height: 100%;
+}
+
 .shell {
   display: flex;
   flex-direction: column;
@@ -16,13 +20,61 @@ body {
 .document {
   flex-grow: 1;
   overflow-y: auto;
-  width: 100%;
-  max-width: var(--column-width);
-  margin: 0 auto;
   padding: var(--space-56) var(--space-20) var(--space-40);
-  box-sizing: border-box;
 }
 
+.document > * {
+  box-sizing: border-box;
+  max-width: var(--column-width);
+  margin-inline: auto;
+  overflow-wrap: break-word;
+}
+
+/* In view when the notebook is scrolled down, and over the cells. `top` counts from inside the padding. */
 .document [role="alert"] {
+  position: sticky;
+  top: calc(-1 * var(--space-56));
+  background: var(--bg);
   color: var(--err);
+}
+
+.cell {
+  margin-block: 0;
+}
+
+.cell + .cell {
+  margin-top: var(--space-28);
+}
+
+.cell-code {
+  padding: var(--space-12) 14px;
+  overflow-x: auto;
+  border-radius: var(--radius-control);
+  background: var(--bg-dim);
+  font: var(--size-code) / var(--line-height) var(--font-code);
+}
+
+.cell-code:focus {
+  outline: 1.5px solid var(--accent);
+}
+
+.cell-prose {
+  white-space: pre-wrap;
+}
+
+.echo-area {
+  padding: var(--space-4) var(--space-12);
+}
+
+/* In a window narrower than --column-width, which a media query can't read, the mode line saves space. */
+@media (max-width: 760px) {
+  .mode-line,
+  .mode-line-left {
+    gap: var(--space-8);
+  }
+
+  /* Only ⌁ shows, but a screen reader still says the words. */
+  .following {
+    font-size: 0;
+  }
 }

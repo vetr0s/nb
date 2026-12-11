@@ -10,9 +10,10 @@
 // from start to end. A .venv that has one and isn't being created was left by a
 // server that was killed: it is emptied and created again.
 
-import { existsSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { mkdir, readdir, rm, writeFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
+import type { PythonEnv } from "@nb/protocol";
 import { blobDir } from "../blobs/store.ts";
 import { readDependencies } from "../config.ts";
 import { KernelProcess } from "./process.ts";
@@ -48,6 +49,18 @@ export async function ensureEnv(projectDir: string, stop?: AbortSignal): Promise
     .finally(() => creating.delete(venv));
   creating.set(venv, created);
   return created;
+}
+
+/** What made the project's `.venv`, and its Python. Synchronous, as no await may come between a kernel's start and its session. */
+export function describeEnv(projectDir: string): PythonEnv | undefined {
+  let config: string;
+  try {
+    config = readFileSync(join(projectDir, ".venv", "pyvenv.cfg"), "utf8");
+  } catch {
+    return undefined; // the .venv's Python can work without it, so the notebook opens all the same
+  }
+  const python = /^version(?:_info)?\s*=\s*(\d+\.\d+)/m.exec(config)?.[1];
+  return python === undefined ? undefined : { tool: /^uv\s*=/m.test(config) ? "uv" : "venv", python };
 }
 
 /**

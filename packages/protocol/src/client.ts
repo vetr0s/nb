@@ -139,6 +139,12 @@ export type ClientOp = EditOp | InsertOp | MoveOp | DeleteOp | RunOp | Interrupt
 
 // ── server → clients ─────────────────────────────────────────────────────────
 
+/** A project's Python environment: what made it, and its Python, e.g. `3.12`. */
+export interface PythonEnv {
+  readonly tool: "uv" | "venv";
+  readonly python: string;
+}
+
 /**
  * The whole document: sent on connect and after an external change is
  * reparsed. On connect it is followed by the kernel state, then each cell's
@@ -157,6 +163,8 @@ export interface SnapshotBroadcast {
   readonly cells: readonly CellView[];
   /** Counts the snapshots sent for outside changes to the file: 0 at first, 1 more with each, for late joiners too. Edits echo it. */
   readonly version: number;
+  /** Read when the notebook opens. Absent if the environment doesn't say what it is. */
+  readonly env?: PythonEnv;
 }
 
 export interface CellEditedBroadcast {
@@ -204,7 +212,7 @@ export interface RunFinishedBroadcast {
   readonly seq: number;
   readonly status: RunStatus;
   readonly reads: DoneMessage["reads"];
-  /** Why the database lacks a part of this run, and what to do. Never in a replay. */
+  /** Why the database lacks a part of this run, and what to do. */
   readonly unrecorded?: string;
 }
 
@@ -224,7 +232,8 @@ export interface FreshnessBroadcast {
 /**
  * Kernel state. `message` explains a stop, e.g. that in-memory state was lost, or says that a
  * run was not fully recorded. That can come mid-run with an unchanged state, and comes with the
- * `idle` or `dead` that the run ends in. A later run, restart, stop or crash replaces it.
+ * `idle` or `dead` that the run ends in. A later run, restart, stop or crash replaces it, so
+ * with `busy` it is about the run in progress.
  */
 export interface KernelBroadcast {
   readonly type: "kernel";

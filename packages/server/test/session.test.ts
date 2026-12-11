@@ -569,6 +569,7 @@ json.loads = load_slowly`;
         expect(client.got.filter((m) => m.type === "kernel")).toEqual([
           { type: "kernel", state: "busy" },
           { type: "kernel", state: "busy", message: NOT_RECORDED }, // c1
+          { type: "kernel", state: "busy" }, // c2 starts, which has no notice yet
           { type: "kernel", state: "busy", message: NOT_RECORDED }, // c2
           { type: "kernel", state: "idle", message: NOT_RECORDED }, // still shown once c2 is over
         ]);

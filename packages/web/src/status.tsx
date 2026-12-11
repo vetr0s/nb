@@ -70,7 +70,8 @@ export function Status({ store, send, project, theme }: StatusProps) {
       if (command === undefined) return;
       event.preventDefault();
       event.stopPropagation();
-      run(command);
+      // A held ⌘⇧T would flash the page between themes at the key's repeat rate.
+      if (!event.repeat) run(command);
     };
     addEventListener("keydown", onKeyDown, true);
     return () => removeEventListener("keydown", onKeyDown, true);

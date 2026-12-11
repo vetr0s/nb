@@ -2018,11 +2018,12 @@ async function useDialog(view: Bun.WebView): Promise<void> {
 const MOD = process.platform === "darwin" ? 4 : 2;
 const SHIFT = 8;
 
-/** Presses ⌘ and a letter, with Shift if `shift`. Like `pressUndo`, as `view.press` sends no key code. */
-async function pressChord(view: Bun.WebView, letter: string, shift = false): Promise<void> {
+/** Presses ⌘ and a letter, with Shift if `shift`, held for `repeats` auto-repeats. Like `pressUndo`, as `view.press` sends no key code. */
+async function pressChord(view: Bun.WebView, letter: string, shift = false, repeats = 0): Promise<void> {
   const upper = letter.toUpperCase();
   const key = { key: shift ? upper : letter, code: `Key${upper}`, windowsVirtualKeyCode: upper.charCodeAt(0), modifiers: MOD | (shift ? SHIFT : 0) };
   await view.cdp("Input.dispatchKeyEvent", { type: "rawKeyDown", ...key });
+  for (let i = 0; i < repeats; i++) await view.cdp("Input.dispatchKeyEvent", { type: "rawKeyDown", autoRepeat: true, ...key });
   await view.cdp("Input.dispatchKeyEvent", { type: "keyUp", ...key });
 }
 
@@ -2334,7 +2335,10 @@ async function toggleTheme(view: Bun.WebView): Promise<void> {
   await expectTheme(view, system);
 
   await view.click(cellOf("c2"));
-  await pressChord(view, "t", true);
+  // Held: an odd number of repeats, so a switch on each would end on the system's theme.
+  await view.evaluate(`window.repeats = 0, addEventListener("keydown", (event) => void (window.repeats += Number(event.repeat)), true)`);
+  await pressChord(view, "t", true, 3);
+  await expectValue(view, "window.repeats", 3);
   await expectTheme(view, other);
   await expectFocus(view, editorOf("c2"));
   await view.navigate(view.url);

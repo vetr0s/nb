@@ -183,6 +183,7 @@ adding one. Entries are from 2026-12-06 unless dated.
   focus is in the combobox and opening draws no cell.
 - **Theme** (2026-12-11)**:** a ⌘⇧T choice goes in `localStorage`, as it is per browser, and beats the system's for good. It
   is listed without a notebook, as it is the page's. Other open tabs get it on their next load: the item asked for no more.
+  A held shortcut runs once, as a held ⌘⇧T flashed the page and a held ⇧↵ only queued the same run again.
 - **Loop:** it runs on the owner's Mac and merges its own PRs, gated by fresh reviewers and CI. The script owns git
   and GitHub and agents only edit files, so nothing written on a public repo can steer or approve a change.
 

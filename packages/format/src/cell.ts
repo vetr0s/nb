@@ -12,7 +12,7 @@ export type CellKind = "code" | "md";
 export type MdTag = "[md]" | "[markdown]";
 
 /** Marker keys nb understands. Any other key is preserved untouched. */
-export const KNOWN_KEYS = ["pin", "name", "hide", "skip"] as const;
+export const KNOWN_KEYS = ["pin", "pin-size", "name", "hide", "skip"] as const;
 export type KnownKey = (typeof KNOWN_KEYS)[number];
 
 /**
@@ -52,7 +52,7 @@ export function isKnownKey(key: string): key is KnownKey {
 }
 
 /** The first attribute with this key, or undefined. */
-export function getAttr(cell: Cell, key: string): MarkerAttr | undefined {
+export function getAttr(cell: Pick<Cell, "attrs">, key: string): MarkerAttr | undefined {
   return cell.attrs.find((a) => a.key === key);
 }
 

@@ -17,8 +17,8 @@
 import { readFile } from "node:fs/promises";
 import { basename } from "node:path";
 import { exportPy, parse } from "@nb/format";
-import type { BlobHash, CellId, CellView, Output, OutputData } from "@nb/protocol";
-import { cantOpen, errorText, latestRuns, openNotebook, ownLine, write } from "./run.ts";
+import { asTerminal, chomp, errorText, joinStreams, type BlobHash, type CellId, type CellView, type Output, type OutputData } from "@nb/protocol";
+import { cantOpen, latestRuns, openNotebook, ownLine, write } from "./run.ts";
 
 export type ReportFormat = "html" | "md";
 
@@ -165,34 +165,4 @@ function fence(text: string, info: string): string {
   const longest = (text.match(/`+/g) ?? []).reduce((max, run) => Math.max(max, run.length), 0);
   const ticks = "`".repeat(Math.max(3, longest + 1));
   return `${ticks}${info}\n${text}\n${ticks}`;
-}
-
-function chomp(text: string): string {
-  return text.replace(/\n+$/, "");
-}
-
-/** The outputs with each run of stream text as one, as a terminal would show it. */
-function joinStreams(outputs: readonly Output[]): Output[] {
-  const joined: Output[] = [];
-  for (const output of outputs) {
-    const last = joined.at(-1);
-    if (output.kind === "stream" && last?.kind === "stream") joined[joined.length - 1] = { ...last, text: last.text + output.text };
-    else joined.push(output);
-  }
-  return joined;
-}
-
-/** An ANSI CSI sequence, such as an SGR colour: ESC [, parameter bytes, intermediate bytes, a final byte. */
-const CSI = /\u001b\[[0-?]*[ -/]*[@-~]/g;
-
-/** Stream text as a terminal leaves it: each line from its last `\r`, a trailing one aside, and no CSI sequences. */
-function asTerminal(text: string): string {
-  return text
-    .replace(CSI, "")
-    .split("\n")
-    .map((line) => {
-      const kept = line.replace(/\r+$/, "");
-      return kept.slice(kept.lastIndexOf("\r") + 1);
-    })
-    .join("\n");
 }

@@ -4,15 +4,19 @@
 // when its last client leaves, since kernels outlive browser tabs. Only `nb check`
 // gets a second one (`openFresh`). Its database is in memory, so it keeps no outputs there.
 import type { Database } from "bun:sqlite";
+import { existsSync, readFileSync } from "node:fs";
 import { realpath } from "node:fs/promises";
-import { isAbsolute, relative, resolve, sep } from "node:path";
+import { isAbsolute, join, relative, resolve, sep } from "node:path";
+import { parse } from "@nb/format";
 import type { ServerBroadcast } from "@nb/protocol";
-import { readIdleTimeout } from "../config.ts";
+import { BlobStore, blobDir, isMissing } from "../blobs/store.ts";
+import { readIdleTimeout, readKeepVersions } from "../config.ts";
 import { dbPath, openDb } from "../db/db.ts";
-import { knownProjects, openIndex, recordProject } from "../db/projects.ts";
+import { forgetDeleted, knownProjects, openIndex, recordProject } from "../db/projects.ts";
 import { describeEnv, ensureEnv, installPackages, startKernel } from "../kernel/env.ts";
-import { NotebookFile } from "./file.ts";
-import { Session, withoutSession } from "./session.ts";
+import { decode, NotebookFile } from "./file.ts";
+import { RunStore } from "./runs.ts";
+import { cellHash, Session, withoutSession } from "./session.ts";
 
 interface OpenNotebook {
   readonly project: string;
@@ -90,6 +94,41 @@ export class SessionRegistry {
     return knownProjects(this.index);
   }
 
+  /**
+   * `nb gc`: delete a project's old runs and unused blob files, and forget the known projects whose folder is gone.
+   * Resolves to what to tell the user.
+   */
+  async collectGarbage(projectDir: string): Promise<string> {
+    const project = await projectFolder(projectDir);
+    const keep = await readKeepVersions(project);
+    // No await from here on, so that no cell can show a blob that is about to be deleted.
+    const open = this.sessionsOf(project);
+    const shown = new Set(open.flatMap((session) => session.shownRuns()));
+    let runs = 0;
+    let files = 0;
+    cleanUp(join(project, ".nb"), () => {
+      if (!existsSync(dbPath(project))) return; // `openDb` would create one, in which no blob is used
+      const db = openDb(dbPath(project));
+      try {
+        const store = new RunStore(db);
+        for (const notebook of store.notebooks()) {
+          const cells = open.find(({ path }) => path === notebook)?.cellHashes() ?? savedHashes(join(project, notebook));
+          runs += store.prune(notebook, keep, cells, shown);
+        }
+        files = new BlobStore(blobDir(project)).collect(store.blobs());
+      } finally {
+        db.close();
+      }
+    });
+    const removed = `Removed ${count(runs, "old run")} and ${count(files, "unused file")} from ${join(project, ".nb")}.`;
+    const gone = cleanUp(this.index.filename, () => forgetDeleted(this.index));
+    return [removed, ...gone.map((path) => `${path} is gone, so "nb ls" no longer lists it.`)].join("\n");
+  }
+
+  private sessionsOf(project: string): Session[] {
+    return this.started.filter((s) => s.project === project).map(({ session }) => session);
+  }
+
   /** Only logged when it fails, as the list must not keep a notebook from opening. */
   private record(project: string): void {
     try {
@@ -111,6 +150,7 @@ export class SessionRegistry {
     const file = new NotebookFile(notebook);
     const text = await file.read().catch(unreadable(notebook));
     const idleTimeoutMinutes = await readIdleTimeout(project);
+    const keepVersions = await readKeepVersions(project);
     const kernel = await startKernel(project, this.closing.signal);
     // No await before the session listens to the kernel: a failed spawn is reported only once.
     try {
@@ -119,7 +159,8 @@ export class SessionRegistry {
       if (!fresh) for (const other of this.started) if (other.project === project) other.session.checkOtherOpen();
       const env = describeEnv(project);
       const db = openDb(fresh ? ":memory:" : dbPath(project));
-      const session = new Session({ project, path: relative(project, notebook), text, kernel, db, idleTimeoutMinutes, dropOutputs: fresh, env });
+      const others = (): Session[] => this.sessionsOf(project).filter((other) => other !== session);
+      const session = new Session({ project, path: relative(project, notebook), text, kernel, db, idleTimeoutMinutes, keepVersions, dropOutputs: fresh, env, others });
       if (fresh) return session;
       this.started.push({ project, session });
       session.follow(file);
@@ -153,6 +194,29 @@ function projectFolder(path: string): Promise<string> {
   return realpath(path).catch((err: Error) => {
     throw new Error(`The project folder ${path} could not be opened (${err.message}). Check that it exists and that you can read it, then try again.`);
   });
+}
+
+/** Do a part of `nb gc`. `what` is the file or folder that an error names. */
+function cleanUp<T>(what: string, act: () => T): T {
+  try {
+    return act();
+  } catch (err) {
+    throw new Error(`${what} could not be cleaned up (${(err as Error).message}). Fix this, then run "nb gc" again.`);
+  }
+}
+
+/** The hash of each cell in a notebook file. None if the file is gone. */
+function savedHashes(path: string): string[] {
+  try {
+    return parse(decode(readFileSync(path))).cells.map((cell) => cellHash(cell));
+  } catch (err) {
+    if (isMissing(err)) return [];
+    throw new Error(`${path}: ${(err as Error).message}`);
+  }
+}
+
+function count(n: number, what: string): string {
+  return `${n} ${what}${n === 1 ? "" : "s"}`;
 }
 
 function unreadable(path: string): (err: Error) => never {

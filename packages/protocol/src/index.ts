@@ -2,6 +2,7 @@
 // the contract: a message changes here first, then every side in the same change.
 // Kernel messages are NDJSON over fd 3; client messages travel over the server's
 // WebSocket. Binary data never rides in a message, only its sha256 blob hash.
+// The rules for showing outputs as text are here too, as all clients follow them.
 export type {
   BlobHash,
   CompleteReply,
@@ -29,6 +30,7 @@ export type {
 export type {
   CancelOp,
   CellAttr,
+  CellAttrsBroadcast,
   CellDeletedBroadcast,
   CellEditedBroadcast,
   CellId,
@@ -53,6 +55,9 @@ export type {
   OpenFailedBroadcast,
   Output,
   OutputBroadcast,
+  PinOp,
+  PinsBroadcast,
+  PinState,
   PromoteOp,
   PythonEnv,
   RejectedBroadcast,
@@ -71,3 +76,4 @@ export type {
   VarsBroadcast,
 } from "./client.ts";
 export { PROTOCOL_VERSION } from "./client.ts";
+export { asTerminal, chomp, errorText, joinStreams } from "./output.ts";

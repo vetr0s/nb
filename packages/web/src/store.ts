@@ -8,23 +8,26 @@
 // turned into markdown during its run still gets them, without a `runStarted`
 // for a client that joined meanwhile.
 import { batch, signal, type Signal } from "@preact/signals";
-import type {
-  CellId,
-  CellView,
-  InstallBroadcast,
-  KernelBroadcast,
-  Output,
-  PythonEnv,
-  RejectedBroadcast,
-  RunFinishedBroadcast,
-  ScratchEntry,
-  ServerBroadcast,
-  VarInfo,
+import {
+  joinStreams,
+  type CellId,
+  type CellView,
+  type InstallBroadcast,
+  type KernelBroadcast,
+  type Output,
+  type PinState,
+  type PythonEnv,
+  type RejectedBroadcast,
+  type RunFinishedBroadcast,
+  type ScratchEntry,
+  type ServerBroadcast,
+  type VarInfo,
 } from "@nb/protocol";
 
 /** A cell's latest run. */
 export interface Run {
   readonly seq: number;
+  /** Neighbouring pieces of printed text are one. */
   readonly outputs: readonly Output[];
   /** Absent while it runs. */
   readonly finished?: RunFinishedBroadcast;
@@ -38,6 +41,8 @@ export interface Store {
   readonly vars: Signal<ReadonlyMap<CellId, readonly VarInfo[]>>;
   /** Cells that aren't fresh. */
   readonly freshness: Signal<ReadonlyMap<CellId, "stale" | "order">>;
+  /** See `PinsBroadcast` for the pins that it lacks. */
+  readonly pins: Signal<ReadonlyMap<CellId, PinState>>;
   /** Its `message` lacks what a finished run's `unrecorded` says too, unless it is about the run in progress. */
   readonly kernel: Signal<KernelBroadcast | null>;
   readonly conflicts: Signal<ReadonlyMap<CellId, string>>;
@@ -63,6 +68,7 @@ export function createStore(): Store {
     runs: signal(new Map()),
     vars: signal(new Map()),
     freshness: signal(new Map()),
+    pins: signal(new Map()),
     kernel: signal(null),
     conflicts: signal(new Map()),
     saveError: signal(null),
@@ -95,6 +101,9 @@ export function applyBroadcast(store: Store, message: ServerBroadcast): void {
     case "cellEdited":
       store.cells.value = store.cells.value.map((cell) => (cell.id === message.cellId ? { ...cell, source: message.source } : cell));
       return;
+    case "cellAttrs":
+      store.cells.value = store.cells.value.map((cell) => (cell.id === message.cellId ? { ...cell, attrs: message.attrs } : cell));
+      return;
     case "cellInserted":
       store.cells.value = placed(store.cells.value, message.cell, message.after);
       return;
@@ -122,7 +131,9 @@ export function applyBroadcast(store: Store, message: ServerBroadcast): void {
     case "output": {
       const run = store.runs.value.get(message.cellId);
       if (run?.seq !== message.seq) return;
-      store.runs.value = new Map(store.runs.value).set(message.cellId, { ...run, outputs: [...run.outputs, message.output] });
+      // Joined, as copying each of the pieces that a long run printed for every new one would freeze the page.
+      const outputs = joinStreams([...run.outputs, message.output]);
+      store.runs.value = new Map(store.runs.value).set(message.cellId, { ...run, outputs });
       return;
     }
     case "runFinished": {
@@ -147,6 +158,9 @@ export function applyBroadcast(store: Store, message: ServerBroadcast): void {
       store.freshness.value = next;
       return;
     }
+    case "pins":
+      store.pins.value = new Map(message.cells.map(({ cellId, state }) => [cellId, state]));
+      return;
     case "kernel":
       batch(() => {
         store.kernel.value = withoutNotice(message, store.runs.value);

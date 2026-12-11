@@ -638,7 +638,7 @@ finds that is not a bug goes to `IDEAS.md`.
   cell runs `warnings.simplefilter('ignore')`, a later run of `helper.f()` sends no
   warning. The existing tests of cells' warnings still pass. The two-run assertions fail
   without the fix.
-- [ ] `attach-blank-lines` **A blank line inside a block cuts code short in nb attach.**
+- [x] `attach-blank-lines` **A blank line inside a block cuts code short in nb attach.**
   `Entry.add` in packages/cli/src/attach.ts ends an entry with a block at the first
   empty line. The loop in `attachCommand` then runs that entry at once, without looking
   at the next line. Code pasted or piped from a file often has blank lines inside a
@@ -665,6 +665,40 @@ finds that is not a bug goes to `IDEAS.md`.
   one entry. A block, a blank line and a cell marker followed by an indented line stay
   two entries. With the input left open, a `for` block and a blank line run without any
   further input. The first two fail without the fix, and the existing tests still pass.
+- [x] `pin-default-path-taken` **The pin dialog's default path can be another cell's
+  pin.** `firstPath` in packages/web/src/pin.tsx names the file only after the cell's
+  current position among the code cells, such as `figures/cell-2.svg`. It doesn't look
+  at what other cells are pinned to, and `pinProblem` on the server doesn't either. Pin
+  cell 2 with the default, insert a code cell above it, then pin the new cell 2 with the
+  default: both cells write `figures/cell-2.svg`, and each run overwrites the other's
+  output without a word. The default should be a name that no other cell of the notebook
+  is pinned to. Count up from the cell's own number until `cell-N` is free in that
+  folder. A name is taken whatever the extension of the pin, as the format buttons
+  change only the extension. A path that the user types is left alone, even if another
+  cell has it. Pins of other notebooks are out of scope, as the page doesn't know them.
+  deps: none. Accept: Tests of the default path: in a notebook whose third code cell is
+  pinned to `figures/cell-2.svg`, the second cell's default is neither that path nor any
+  other cell's pin. The same holds if that pin is `figures/cell-2.png`, and for
+  `tables/cell-2.csv` with a table. With no pins taken, the second cell still gets
+  `figures/cell-2.svg`.
+- [x] `html-links-leave-output` **A click on a link in an HTML output replaces the
+  output.** The frame in `Html` (packages/web/src/outputs.tsx:154) has
+  `sandbox="allow-scripts"`, and a sandboxed frame may always navigate itself. The click
+  handler that `pageStart` adds (outputs.tsx:228) handles only `#` links. Any other link
+  loads its target inside the frame and destroys the output. A relative link goes to
+  `http://nb.invalid/` and leaves Chrome's error box. A site that refuses framing does
+  the same. Ordinary outputs have such links, such as the OpenStreetMap attribution on a
+  folium map and pandas `to_html(render_links=True)`. A `target="_blank"` link does
+  nothing, which the decisions log allows, as HTML may not open tabs. Links within the
+  page must keep working as they do now. A click on a link to another page must leave
+  the output in place and do nothing, which matches the logged decision. Whether such
+  links should open a tab through `allow-popups` is for the owner to decide and is out
+  of scope. deps: none. Accept: A scene in packages/web/test/scenes.ts shows an HTML
+  output that holds a relative link, a link to `https://example.com/` and a
+  `target="_blank"` link, plus a script that posts a message to the page every 100 ms.
+  After the scene clicks each link, that frame's script is still posting, and the
+  frame's height is unchanged. The existing `#end` link scene still scrolls to its
+  target.
 
 ## Phase 0: Scaffold
 
@@ -835,9 +869,9 @@ Every item here adds or updates its scenes in `packages/web/test/scenes.ts`.
   Accept: a scene types into a cell and the server has the edit.
 - [ ] `markdown-cells` **Markdown cells.** Render in place with `marked`, editable on click.
   deps: document-column, code-editing. Accept: scenes for both states.
-- [ ] `outputs` (spec) **Outputs and toolbar.** Text, images, tables; quiet toolbar always
+- [x] `outputs` (spec) **Outputs and toolbar.** Text, images, tables; quiet toolbar always
   visible. deps: document-column, ui-primitives. Accept: a scene for each output kind.
-- [ ] `sandboxed-html` **Sandboxed HTML.** HTML outputs in an iframe with `sandbox` and no
+- [x] `sandboxed-html` **Sandboxed HTML.** HTML outputs in an iframe with `sandbox` and no
   same-origin access. deps: outputs. Accept: an output script cannot read the token.
 - [x] `mode-line` (spec) **Mode line.** Segments: nb, path, freshness, editor, env, kernel,
   theme. deps: ui-primitives, ws-client. Accept: scene matches `v2Notebook`.
@@ -867,7 +901,7 @@ Every item here adds or updates its scenes in `packages/web/test/scenes.ts`.
 
 ## Phase 5: Batteries v1
 
-- [ ] `pins` (spec) **Pins.** `pin="path"` rewrites the file after every run, including
+- [x] `pins` (spec) **Pins.** `pin="path"` rewrites the file after every run, including
   `nb run`; pin dialog shows the marker change. deps: nb-run, outputs.
   Accept: test of the rewrite, and a scene matches `v2Pins`.
 - [x] `lineage-links` **Lineage links.** Store an `old_hash → new_hash` row in `lineage` when
@@ -885,7 +919,7 @@ Every item here adds or updates its scenes in `packages/web/test/scenes.ts`.
   Accept: test of promoting, and a scene.
 - [x] `nb-attach` **`nb attach <file>`.** REPL on the live kernel; entries land in Scratch.
   deps: server-cmd, scratch. Accept: test that drives it over a pipe.
-- [ ] `nb-gc` **`nb gc` and pruning.** Keep the last N versions per lineage (`[tool.nb]`,
+- [x] `nb-gc` **`nb gc` and pruning.** Keep the last N versions per lineage (`[tool.nb]`,
   default 20). Collect blobs no `output_data` row references and stale `.tmp-*` files
   left by a crashed writer (#75). deps: server-cmd, lineage-links. Accept: test.
 
@@ -936,64 +970,40 @@ Every item here adds or updates its scenes in `packages/web/test/scenes.ts`.
 Review notes. The loop handles a note with the item it is tagged with. It sorts the
 `[standalone]` ones into Bugs and `IDEAS.md`. Keep this section last.
 
-- [outputs] kernel.py:249 Text over 256 KiB arrives as a blob, even text/html. → Resolve
-  blob-backed text (#56).
 - [var-hints] kernel.py:300 `vars` never reports a deleted global. → Decide between a removed
   list and a full snapshot, protocol first (#59).
-- [pins] protocol/src/client.ts:45 No op changes a cell's attributes or kind, and
-  `PinRequest` lacks size and dpi. → Add both (#14).
-- [pins] session.ts `Session.reload` takes a cell's kind and attributes from the file, since
-  clients can only change its source. → Merge them too once an op changes them, with a test.
-- [pins] 0001_schema_v1.ts:78 A `written` pin can have a null `last_written`. → Enforce it in
-  a new migration or in code, with a test (#73).
 - [output-history] 0001_schema_v1.ts:13 `runs` stores a hash, not the source that ran. → Store
   the source in a new migration (#70).
-- [outputs] packages/server/src/server.ts:75 `/api/blobs/<hash>` always answers `application/octet-stream` with `nosniff`, so an `<img src>` that points at an SVG blob won't render. → Fetch the bytes and build an object URL with the mime type from the output message. Keep the endpoint's content type as it is, and cover a blob-backed SVG in a scene.
 - [restart-freshness] session.ts `Session.stopIdleKernel` also loses the kernel and leaves its
   outputs `fresh`. → Give an idle stop the same freshness as a restart or crash, with a test.
-- [outputs] protocol/src/client.ts `InstallOffer` isn't shown. → Show its message under the error
-  with an install button that sends the op from `nb-add`, with a scene.
 - [test-cleanup] packages/format/test/export.test.ts:108 The exported-iris test starts Python with pandas and matplotlib twice within Bun's default 5 s limit, and times out on a busy machine. → Give it a longer timeout.
 - [test-cleanup] kernel/test_kernel.py:50 The 10 s socket timeout also covers a cell's first `import pandas`. The `FileReads` test that runs `import pandas as pd` and `pd.read_csv('b.csv')` timed out once here on uv 3.12, then passed on the next run. The cause is probably a cold import. → Give the tests that import pandas a longer timeout.
 - [file-history] packages/server/src/db/db.ts:26 `.nb` is created 0755 and `nb.db` 0644 under umask 022 (checked by calling `openDb`). Outputs of a 0600 notebook are already stored there. Once `file_history.content` is filled, its full text will be readable by other users too, which undoes this fix. → Create `.nb` as 0700 before storing notebook text, decide what to do with existing `.nb` folders, and test the mode.
 - [test-cleanup] kernel/kernel.py:446 No test notices if `user_code` stops resetting `interruptible` when it raises a held SIGINT. I moved the raise out of the `try` and all 103 kernel tests still passed. With a SIGINT on `result` and another inside `plt.close`, that broken version left both figures open, while the current code closes them. → Add a kernel test with a fake pyplot whose `close` raises SIGINT after a held one stopped the drawing. Assert that every figure is closed, only one `error` is sent and the next run ends as `ok`.
-- [outputs] packages/protocol/src/client.ts:50 `Output.hint` and the `install` broadcast aren't shown in the web app. → Show the hint under the error, show the install state on the offer's button, and add a scene for each.
-- [outputs] packages/protocol/src/client.ts:165,234 The web client renders neither the new `Output.hint` nor the `install` broadcast (`installing`/`installed`/`failed`). Grep finds no consumer in `packages/web/src`. The existing `[outputs]` note covers only `InstallOffer`. → Show the hint under the error, show install progress and its result next to the offer's button, and add a scene for each state.
 - [audit-web] CLAUDE.md:1 CLAUDE.md is now 262 lines, against its own ~170 limit. → Prune it during the audit as planned.
 - [markdown-cells] packages/web/src/fonts/fonts.css:1 Only the upright faces are bundled. Markdown `*emphasis*` rendered by `marked` as `<em>` will get a slanted Inter that the browser fakes. → When markdown cells render, either add the `wght-italic` files from the same tarballs or style `em` without italics, and show it in a scene.
-- [outputs] packages/cli/src/export.ts:189 The web client has no stream output rendering yet, and nothing in `packages/web/src` handles `\r` or ANSI codes. Once it renders streams, a tqdm bar would show every frame in the tab while the report shows only the last one. → When `outputs` renders stream text, apply the same `\r` and CSI rules as `asTerminal`, from one shared place, so the tab and the report match.
 - [var-hints] packages/web/src/store.ts:108 `runStarted` replaces a cell's run but keeps its old `vars`. The kernel sends `vars` only for changed globals (kernel.py:668), so a re-run that changes nothing sends none. The server's new run then has no `vars` and the replay sends none. The result is that a live client shows the earlier run's vars and a client that joins shows nothing. Repro: a store test that applies snapshot, runStarted 1, vars, runStarted 2 ends with vars for c1. A store fed the replay (snapshot, runStarted 2) has none. → Decide whether a cell's hints survive a re-run that reports nothing. Then make the store and the replay agree, with a test.
 - [nb-open] packages/cli/src/new.ts:40 `nb new` ends with "Created <notebook>." and does not say how to open it. → When `nb` opens the web UI, make `nb new` print the next command or open the notebook itself.
 - [nb-open] packages/cli/src/new.ts:40 On success it prints only "Created <notebook>." and doesn't say how to open the notebook. → When `nb-open` lands, end the message with the command that opens it, e.g. `cd <project> && nb`.
 - [output-history] packages/server/src/session/session.ts:929 `lineage` rows can form loops (A→B→A after an undo, or A→A) → Walk them back with a recursive query that uses `UNION`, not `UNION ALL`.
-- [nb-gc] packages/server/src/session/runs.ts:91 A session keeps the `lineage` row id of an edit in progress and rewrites that row, and SQLite can reuse the id of a deleted newest row → When pruning `lineage`, keep recent rows or make its ids AUTOINCREMENT in a migration, so a session can't overwrite another cell's link.
-- [nb-gc] packages/server/src/session/runs.ts:93 A session keeps a `lineage` row id in memory and writes it with INSERT OR REPLACE, but the id isn't AUTOINCREMENT. If `nb gc` deletes that row, SQLite can give its id to another notebook's link, which the next keystroke overwrites → Don't reuse ids, or update only rows that still have the expected notebook and `old_hash`.
 - [output-history] packages/server/src/session/session.ts:932 An undone edit leaves a row with `old_hash` = `new_hash`, and A→B→A leaves a cycle → Walk lineage with UNION, not UNION ALL, and test both cases.
 - [output-history] packages/server/src/session/session.ts:933 No link starts at a blank cell, but links still end at one. All blank cells share a hash, so a new blank cell's history shows the outputs of every cell that was ever emptied. → Show no earlier versions for a blank cell.
 - [output-history] packages/server/src/session/session.ts:578 A late edit that goes into a new cell below gets no link, so that text has no history. The same edit arriving before the outside save is linked. → Link the copy to the version the client edited, or decide that it starts fresh.
 - [output-history] packages/server/src/session/session.ts:932 An undone edit leaves a row with `old_hash` equal to `new_hash`, and undo after a run makes a cycle. A walk with `UNION ALL` would never end. → Walk lineage with `UNION`, as the test's query does, and test a cycle.
-- [nb-gc] packages/server/src/session/runs.ts:93 A session keeps a `lineage` row id in memory and writes it with `INSERT OR REPLACE`. The table has no AUTOINCREMENT, so if gc deletes the newest row, another cell or notebook can get its id, and the next keystroke overwrites that link. → Make gc spare rows of open sessions, or never reuse ids, with a test.
-- [nb-gc] packages/server/src/session/runs.ts:93 `link` moves an open edit's row with `INSERT OR REPLACE` by id, but `lineage.id` is not AUTOINCREMENT, so SQLite reuses the id of a deleted last row. Reproduced: c2 was edited (row 1), all `lineage` rows were deleted as a prune would, another notebook's link was inserted and got id 1, and the next keystroke in c2 replaced that notebook's link. Nothing deletes rows today. → Before pruning `lineage`, make the move an `UPDATE` that inserts a new row if its own is gone, or make the ids AUTOINCREMENT in a new migration. Add a test.
 - [output-history] packages/server/src/session/session.ts:580 The cell made for a late edit gets no link. Reproduced: after an outside `b = 2` → `b = 20`, late edits "late1" and "late2" of c2 stored only `late1 -> late2`, so the new cell has none of c2's history. A conflict copy made by `reload` does have it, as the client's edit was linked before the merge. → Decide whether the late cell shows the original cell's history. If so, link it from the version the client edited.
 - [minibuffer] packages/web/src/ui/use-focus.ts:10 The cleanup always refocuses the earlier element, even if focus has moved on purpose. Reproduced: an option whose `onRun` closes the minibuffer and focuses another input ends with focus back on the opener. Closing a menu while a minibuffer is open also takes focus from the minibuffer's input. A command such as "new cell below" would lose its focus this way. → Restore focus only if it is still inside the closing popover or on `body`. The spec asks for an unconditional return, so change that rule there.
 - [minibuffer] packages/web/src/ui/dialog.tsx:19 If `Dialog` and `Minibuffer` sit in separate components driven by signals, the dialog can mount before the minibuffer unmounts. It then remembers the dying combobox, and Escape leaves focus on `body`. Reproduced with `dlg.value = true; mini.value = false`, and with both in one `batch`. One component holding both states works. → Close the minibuffer before a command opens a dialog, and test where focus ends.
 - [minibuffer] packages/web/src/ui/ui.css:123 A label with no break points doesn't shrink. A 400-character one made the minibuffer 2987px wide in a 1280px window and pushed its hint off screen. → Give the label `min-width: 0` and an ellipsis, with a scene.
-- [pins] packages/web/src/ui/ui.css:218 `.dialog-command` has `overflow-x: auto` in a flex column, so it can shrink to nothing. With a body taller than the window it is 16px high, only its padding, and the command can't be seen. DESIGN.md says the dialog always shows it. → Add `flex-shrink: 0`.
-- [pins] packages/web/src/ui/menu.tsx:25 Escape in a `Menu` inside a `Dialog` closes both (log: `close dmenu`, `close dlg`), as the key isn't cancelled. → Call `preventDefault` and `stopPropagation` on the Escape that `Menu` handles, before a dialog holds a menu.
 - [minibuffer] packages/web/src/ui/use-focus.ts:10 A command that moves focus loses it. In a test page, an `onRun` that closed the minibuffer and focused another input ended with focus back on the opening button. A menu's `onSelect` did the same. → Give focus back only if it is still inside the closing element, so commands like "insert cell" can focus their target.
-- [pins] packages/web/src/ui/dialog.tsx:19 `Dialog` is always a centered modal, but v2Pins places it under the output's `pin…` button. → Let it be placed there, or log the departure in CLAUDE.md, as the scene has to match v2Pins.
 - [minibuffer] packages/web/src/ui/ui.css:127 `v2Minibuffer` shows shortcuts such as ⌘⇧P in JetBrains Mono and word hints such as "inserts code" in Inter. `MinibufferOption.hint` is one string, always drawn in Inter. → Tell shortcuts from word hints and set shortcuts in `--font-code`.
 - [minibuffer] packages/web/src/ui/ui.css:141 In a 360px wide window the `⌘K ›` label wraps onto two lines, as does the hint beside it. → Keep the label on one line and let the input or the hint give way.
 - [minibuffer] packages/web/src/ui/ui.css:61 `.menu` now has `z-index: 1` and `.minibuffer` has none, so a menu left open near the bottom of the window would paint over a minibuffer opened with ⌘K. I read this from the CSS and did not reproduce it. → Close an open menu when the minibuffer opens, or stack the minibuffer above it.
-- [nb-gc] packages/server/src/db/projects.ts:36 `nb ls` keeps listing project folders that have been deleted or moved. → Have `nb gc` remove entries from `index.db` whose folder no longer exists, with a test.
 - [kernel-reads] kernel/kernel.py:388 A cell that writes a file and reads it back is marked stale after every run from the second on (reproduced) → Leave files that the same run first opened with mode `w` or `x` out of `reads`.
 - [audit-web] packages/web/src/ui/ui.css:187 At 420px with `⌁ following editor`, `uv · py3.12` and `busy`, `nb` is cut to 7px in Operandi and the path can't be seen. With `venv · py3.12` both vanish, and the Operandi theme segment ends 7px past the content edge. → Let another segment give way or shorten in a narrow window, so that `nb` and a bit of the path stay.
 - [audit-web] packages/web/src/ui/ui.css:198 `⌁ following editor` stays on after one outside save and takes 130px that never shrinks. At 520px the freshness text is cut mid-word. At 420px with a busy kernel only the `n` of `nb` shows, and path and freshness are gone. With a `venv` environment nothing on the left shows, and `☀ operandi` ends 7px past the content edge. The `mode-line-narrow` scene follows no editor, so it misses this. → Shorten or drop the editor label in a narrow window, and make that scene follow an editor.
 - [audit-web] packages/web/src/ui/mode-line.tsx:16 A cut path loses its end, which is the notebook's file name, and nothing shows the full path. A deep path at 1280px ended in `analysis-of-the-iri…`. → Cut the folders first, or put the full path in a `title`.
 - [audit-web] packages/web/src/app.css:29 The sticky alert can hide the focused cell completely. With the connection lost, I put a one-line cell at y 56.9–102.5, behind the alert at y 56–104. Shift-Tab then focused that cell and nothing scrolled. The alert also floats 56px down with cells above and below it, because Chrome counts the scroller's padding in `top: 0`. → Move the alert out of the scroller, or pin it to the window's top and set a matching `scroll-padding-top` on `.document`.
 - [audit-web] packages/web/src/app.css:31 The "Lost the connection" alert sticks 56px below the top of the window, not at the top, because `.document`'s top padding offsets `top: 0`. Code shows above and below it and is cut off at its edges (`connection-lost-*.png`). AC 11 still holds. → Stick it to the window's top edge, or show it outside the scrolling column.
-- [pins] packages/server/src/session/registry.ts:60 `nb check` runs the cells in a second session, so once pins write files, a check would overwrite them. → Decide whether a fresh session writes pins, with a test.
-- [pins] packages/server/src/session/registry.ts:60 `nb check` runs every cell in a second session that should leave the live one as it was. Pins are rewritten "after every run", so a check would overwrite the user's pinned files, even with output that differs. → Write no pins from a session made by `openFresh`, with a test.
 - [audit-web] packages/web/src/code-cell.tsx:79 Any `keyup` of Tab scrolls to the focused cell, even with Ctrl held. A simulated Ctrl+Tab keyup moved a page that was scrolled to its end from `scrollTop` 3691 to 28. I did not check in a real browser that switching back to the tab sends that keyup. → Ignore the keyup when Ctrl, Alt or Meta is held.
 - [audit-web] packages/web/src/app.css:20 When a notice appears in the echo area, `.document` shrinks and can hide the line being typed. With a failed save, the focused cell spanned y 713–759 and the mode line moved up to y 726. The next key brings the line back. → Keep the focused editor's caret in view when the echo area grows.
 - [audit-web] packages/web/src/code-cell.tsx:55 Opening time grows with the square of the cell count, as all editors mount at once. 400 three-line cells took about 0.7 s, 800 took 2.6 s and 1000 took 5 to 7 s. Typing stayed smooth. → Find what makes each mount slower than the last, or mount the editors off screen later.
@@ -1002,3 +1012,16 @@ Review notes. The loop handles a note with the item it is tagged with. It sorts 
 - [test-cleanup] packages/web/test/scenes.ts:404 `document-column` checks `.cm-editor.cm-focused` once without waiting. The engineer saw this fail a shots run with "not in the page", and says CodeMirror adds the class on a short timer. I did not reproduce it. → Wait for `.cm-editor.cm-focused` before that loop's `expectStyle`.
 - [test-cleanup] packages/cli/src/attach.ts:100 No test notices if the last entry is interrupted and the exit code is still 0: `await run(); return 0;` passes all the attach tests. Two other breaks also pass: line 59 returning true after refused code, and `keep` keeping every message. → Send SIGINT during a piped entry that only the end of the input completes, and expect exit code 1. For line 59, send SIGTERM while a terminal's code is queued.
 - [audit-web] packages/web/src/scratch.tsx:36 An entry can now also go away because its run was dropped from the queue, but `Entry`'s cleanup assumes that it was promoted. If its `promote ↑` has focus, focus moves into the notebook's last cell, where the next key would edit it. I read this in the code and did not run it. → Move focus to that cell only for an entry that was promoted, and fix the comment.
+- [test-cleanup] packages/web/test/scenes.ts:405 The unwaited `.cm-editor.cm-focused` check failed `document-column-operandi` in 2 of 6 shots runs here, the first on unchanged code. → Wait for the class, as the existing note says.
+- [csv-cap] packages/web/src/outputs.tsx:118 A very wide frame shows no values, as only whole rows in the first 256 KiB are drawn. I ran a 100×20,000 float frame: 20,000 headers, no rows, and a 1.3 s freeze. A 2×60,000 frame showed only `… more rows`, without a header. → When capping the CSV, limit its columns too, or show the frame's plain text if no whole row fits.
+- [audit-web] packages/web/src/ui/ui.css:309 `.dialog-command` doesn't wrap, so at 340px a pin with a size shows `writes: # %% pin="figures/cell-3.svg" pin` and the rest is cut off (shots/pin-states-*.png). Typing a size then seems to change nothing, though DESIGN.md says the dialog always shows the file change. → Let the line wrap.
+- [test-cleanup] packages/server/src/session/session.ts:977 No test notices if the condition becomes `if (true)`, which makes a synced pin's chip go stale during every re-run. The comment above it says this must not happen. → Re-run a fresh, synced cell and expect no `pins` broadcast.
+- [test-cleanup] kernel/kernel.py:687 No test notices if `draw_pin` draws outside `user_code()`, where Ctrl-C can't stop it. The present test raises KeyboardInterrupt from a fake `savefig` instead of sending a signal. A real SIGINT does work today: I tried it. → Send SIGINT while the pin is drawn, and expect `interrupted` and the old file.
+- [test-cleanup] packages/web/test/scenes.ts:825 `outputs-images-operandi` failed once in five shots runs, as the button still said `copied` when the 2 s wait ended → Wait longer for the label to change back.
+- [audit-web] packages/web/src/outputs.tsx:147 With only `allow-scripts`, a link in an HTML output replaces the output inside its frame, and `target=_blank` links and downloads do nothing. I inferred this from the sandbox rules and did not reproduce it. → Decide whether to add `allow-popups allow-popups-to-escape-sandbox` with a `<base target="_blank">`.
+- [minibuffer] packages/web/src/outputs.tsx:147 Keys pressed while an HTML output has focus stay in its frame, so ⌘K would not reach the app. Inferred, not reproduced. → Give a keyboard way out, or forward the app's shortcuts from the frame's script.
+- [audit-web] packages/web/src/outputs.tsx:155 In Vivendi, HTML that sets a background but no text color, such as pandas Styler's `highlight_max`, would show white text on yellow. Inferred, not reproduced. → Decide whether HTML outputs follow the theme or always sit on a white page.
+- [minibuffer] packages/web/src/outputs.tsx:147 Keys pressed while an HTML output has the focus go to its frame, so the app's shortcuts won't work after a click in a chart (from reading the code, not tried). → Check ⌘K after a click in an HTML output. Forwarded keys must not let a script in the output run the app's actions.
+- [audit-web] packages/web/src/outputs.tsx:147 A normal link to another site should open inside the frame, in place of the output, and many sites refuse to be framed. Opening tabs is left out on purpose, but losing the output isn't mentioned (from reading the code, not tried). → Decide what a click on an outside link does.
+- [minibuffer] packages/web/src/outputs.tsx:147 Keys pressed while an HTML output has focus go to its own page. Tab does land on the frame (seen in a scene), so ⌘K pressed there won't reach the app. I inferred the ⌘K part, as the minibuffer doesn't exist yet. → Pass the app's shortcuts on from the frame's start script and accept them only from that frame, or log that they don't work there.
+- [audit-web] packages/web/src/outputs.tsx:147 The Inbox note "Decide what a click on an outside link does" is settled by this item → delete it. The `allow-popups` note at the same line remains for the owner.

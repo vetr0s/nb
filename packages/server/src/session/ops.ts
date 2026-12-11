@@ -12,7 +12,7 @@ export function parseOp(text: string): ClientOp | null {
   }
 }
 
-function isOp({ type, cellId, cellIds, entryId, after, kind, source, version, package: name }: Record<string, unknown>): boolean {
+function isOp({ type, cellId, cellIds, entryId, after, kind, source, version, package: name, path, size }: Record<string, unknown>): boolean {
   const hasAfter = after === null || typeof after === "string";
   const known = type as ClientOp["type"];
   switch (known) {
@@ -24,6 +24,8 @@ function isOp({ type, cellId, cellIds, entryId, after, kind, source, version, pa
       return typeof cellId === "string" && hasAfter;
     case "delete":
       return typeof cellId === "string";
+    case "pin":
+      return typeof cellId === "string" && (path === null || typeof path === "string") && (size === null || typeof size === "string");
     case "run":
       return Array.isArray(cellIds) && cellIds.every((id) => typeof id === "string");
     case "install":

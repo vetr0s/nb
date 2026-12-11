@@ -1,6 +1,8 @@
+import { Fragment } from "preact";
 import type { Signal } from "@preact/signals";
 import type { ClientOp } from "@nb/protocol";
 import { Editor } from "./editor.tsx";
+import { Outputs, type Read } from "./outputs.tsx";
 import { ProseCell } from "./prose-cell.tsx";
 import { Scratch } from "./scratch.tsx";
 import { Status, type Theme } from "./status.tsx";
@@ -9,11 +11,12 @@ import type { Store } from "./store.ts";
 interface AppProps {
   readonly store: Store;
   readonly send: (op: ClientOp) => void;
+  readonly read: Read;
   readonly project: string;
   readonly theme: Signal<Theme>;
 }
 
-export function App({ store, send, project, theme }: AppProps) {
+export function App({ store, send, read, project, theme }: AppProps) {
   const closed = store.closed.value;
   const busy = store.path.value === null && closed === null; // until a snapshot, or why none will come
   return (
@@ -29,9 +32,12 @@ export function App({ store, send, project, theme }: AppProps) {
         {closed !== null && <p role="alert">{closed}</p>}
         {store.cells.value.map((cell) =>
           cell.kind === "code" ? (
-            <div key={cell.id} class="cell cell-code">
-              <Editor cell={cell} store={store} send={send} />
-            </div>
+            <Fragment key={cell.id}>
+              <div class="cell cell-code">
+                <Editor cell={cell} store={store} send={send} />
+              </div>
+              <Outputs cellId={cell.id} store={store} send={send} read={read} />
+            </Fragment>
           ) : (
             <ProseCell key={cell.id} cell={cell} store={store} send={send} />
           ),

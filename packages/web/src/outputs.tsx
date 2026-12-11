@@ -1,0 +1,459 @@
+// What a code cell's latest run shows below the cell: printed text, values, images, tables,
+// HTML and errors. HTML can hold scripts, so it runs only in a sandboxed iframe.
+// Their looks are in app.css.
+import { useSignalEffect } from "@preact/signals";
+import type { ComponentChildren, VNode } from "preact";
+import { useEffect, useLayoutEffect, useRef, useState } from "preact/hooks";
+import { asTerminal, chomp, errorText, joinStreams, type CellId, type ClientOp, type InstallOffer, type Output, type OutputData } from "@nb/protocol";
+import { PinButton, PinChip, type PinProps } from "./pin.tsx";
+import type { Run, Store } from "./store.ts";
+import { cellText, markdownOf, tableOf, type Table } from "./table.ts";
+import { Button } from "./ui/button.tsx";
+
+/** Reads an output's data, as a blob of its type. */
+export type Read = (data: OutputData) => Promise<Blob>;
+
+interface OutputsProps {
+  readonly cellId: CellId;
+  readonly store: Store;
+  readonly send: (op: ClientOp) => void;
+  readonly read: Read;
+}
+
+export function Outputs({ cellId, store, send, read }: OutputsProps) {
+  const [run, setRun] = useState<Run>();
+  // This effect waits for the next frame, so a run that prints a lot isn't drawn again for each message.
+  useSignalEffect(() => setRun(store.runs.value.get(cellId)));
+  const outputs = shownOutputs(run?.outputs ?? []);
+  if (run === undefined || outputs.length === 0) return null;
+  const lastImage = outputs.findLastIndex(isImage); // the only one that a pin writes
+  return (
+    <div class="outputs">
+      {outputs.map((output, i) => (
+        <div key={`${run.seq} ${i}`} class="output">
+          {output.kind === "stream" ? (
+            <Printed text={output.text} />
+          ) : output.kind === "error" ? (
+            <Failure error={output} store={store} send={send} />
+          ) : (
+            <Value
+              data={output.data}
+              read={read}
+              pin={isImage(output) && i !== lastImage ? null : { cellId, store, send, formats: pinFormats(output) }}
+            />
+          )}
+        </div>
+      ))}
+    </div>
+  );
+}
+
+/** A run's outputs, without those that show nothing. */
+export function shownOutputs(outputs: readonly Output[]): Output[] {
+  return joinStreams(outputs)
+    .map((output) => (output.kind === "stream" ? { ...output, text: chomp(asTerminal(output.text)) } : output))
+    .filter((output) => {
+      if (output.kind === "error") return true;
+      const shown = output.kind === "stream" ? output : shownData(output.data);
+      return shown !== undefined && shown.text?.trim() !== "";
+    });
+}
+
+/** The types that an output can show as, best first. */
+const TYPES = ["text/csv", "text/html", "image/svg+xml", "image/png", "text/plain"];
+
+/** How the CSV of a frame starts that has only an index: with a line of one name. */
+const NO_COLUMNS = /^("([^"]|"")*"|[^",\n]*)\n/;
+
+/** The one of an output's types that the page shows. */
+export function shownData(data: readonly OutputData[]): OutputData | undefined {
+  return TYPES.flatMap((mime) => data.find((d) => d.mime === mime) ?? []).find((d) => d.mime !== "text/csv" || !NO_COLUMNS.test(d.text ?? ""));
+}
+
+function isImage(output: Output): boolean {
+  return "data" in output && (shownData(output.data)?.mime.startsWith("image/") ?? false);
+}
+
+/** The extensions of the files that a table or an image can be pinned to, best first. */
+function pinFormats({ kind, data }: Extract<Output, { readonly data: unknown }>): string[] {
+  if (shownData(data)?.mime === "text/csv") return ["csv"];
+  if (kind === "display") return ["svg", "png", "pdf"]; // a figure, which can be drawn as any of them
+  return Object.entries({ svg: "image/svg+xml", png: "image/png" }).flatMap(([format, mime]) => (data.some((d) => d.mime === mime) ? format : []));
+}
+
+/** The last 1,000 lines of a text, and how many come before them. */
+export function lastLines(text: string): { text: string; earlier: number } {
+  const lines = text.split("\n");
+  return { text: lines.slice(-1000).join("\n"), earlier: Math.max(0, lines.length - 1000) };
+}
+
+function Printed({ text }: { readonly text: string }) {
+  const { text: shown, earlier } = lastLines(text);
+  return (
+    <>
+      {earlier > 0 && (
+        <p class="output-more">
+          … {count(earlier)} earlier {earlier === 1 ? "line" : "lines"} · nb export shows them all
+        </p>
+      )}
+      <pre class="output-text">{shown}</pre>
+    </>
+  );
+}
+
+function count(number: number): string {
+  return number.toLocaleString("en");
+}
+
+interface ValueProps {
+  readonly data: readonly OutputData[];
+  readonly read: Read;
+  /** Null for an image that a later one keeps from being pinned. */
+  readonly pin: PinProps | null;
+}
+
+/** What shows a value. `pin` can change after its data is here. */
+type Shown = (pin: PinProps | null) => VNode;
+
+/** A value or a figure. It shows once its data is here. */
+function Value({ data, read, pin }: ValueProps) {
+  const [shown, setShown] = useState<Shown | null>(null);
+  useEffect(() => {
+    let gone = false;
+    draw(data, read)
+      .catch((err: Error): Shown => () => <p class="output-advice output-error">{err.message}</p>)
+      .then((drawn) => {
+        if (!gone) setShown(() => drawn);
+      });
+    return () => {
+      gone = true;
+    };
+  }, [data, read]);
+  return shown?.(pin) ?? null;
+}
+
+/** A CSV longer than a message is drawn from this much of it. */
+const CSV_LIMIT = 256 * 1024;
+
+async function draw(data: readonly OutputData[], read: Read): Promise<Shown> {
+  const best = shownData(data)!;
+  const blob = await read(best);
+  if (best.mime === "text/plain") {
+    const text = chomp(await blob.text());
+    return () => <pre class="output-text">{text}</pre>;
+  }
+  if (best.mime === "text/csv") {
+    const csv = await blob.slice(0, CSV_LIMIT).text();
+    const cut = blob.size > CSV_LIMIT;
+    const table = tableOf(csv, cut);
+    const wide = table.header.length === 0; // even its header is longer than the limit
+    if (wide || NO_COLUMNS.test(csv)) return draw(data.filter((d) => d !== best), read);
+    return (pin) => <Frame table={table} cut={cut} read={() => read(best)} pin={pin} />;
+  }
+  if (best.mime === "text/html") {
+    const html = await blob.text();
+    return () => <Html html={html} />;
+  }
+  const plain = data.find((d) => d.mime === "text/plain");
+  const alt = plain === undefined ? "Figure" : await (await read(plain)).text();
+  const src = await dataUrl(blob);
+  return (pin) => <Picture src={src} alt={alt} data={data} read={read} pin={pin} />;
+}
+
+/** HTML, in a page of its own that can't reach this one. */
+function Html({ html }: { readonly html: string }) {
+  const frame = useRef<HTMLIFrameElement>(null);
+  const [height, setHeight] = useState<number>();
+  const [focused, setFocused] = useState(false);
+  // A layout effect, so it listens before the frame's page can start.
+  useLayoutEffect(() => {
+    const hear = ({ source, data }: MessageEvent<unknown>): void => {
+      if (source !== frame.current?.contentWindow) return;
+      if (typeof data === "number") setHeight(data);
+      if (typeof data === "boolean") setFocused(data);
+    };
+    addEventListener("message", hear);
+    return () => removeEventListener("message", hear);
+  }, []);
+  // Never `allow-same-origin`: scripts in the HTML could then use the app, and the token's cookie with it.
+  return (
+    <iframe
+      ref={frame}
+      class={focused ? "output-html output-html-focused" : "output-html"}
+      sandbox="allow-scripts"
+      srcdoc={pageStart() + html}
+      height={height}
+      title="HTML output"
+    />
+  );
+}
+
+/**
+ * What each HTML output's page starts with: a script that keeps it and its frames' pages in place, the app's look, and a
+ * script that tells the app the page's height, as a number, and whether the keyboard's focus is on it, as a boolean.
+ */
+function pageStart(): string {
+  const tokens = getComputedStyle(document.documentElement);
+  const [size, lineHeight, font] = ["--size-prose", "--line-height", "--font-ui"].map((name) => tokens.getPropertyValue(name));
+  // Without a `base`, the page would get the app's, which names the project's folder. This one leads nowhere.
+  return `<!doctype html>
+<base href="http://nb.invalid/">
+<script>{
+  const later = setTimeout, base = document.querySelector("base"), address = base.href;
+  const start = "<!doctype html>" + base.outerHTML + document.currentScript.outerHTML;
+  // A link to a part of the page works only with its real address as the base, and \`//\` addresses only without.
+  // Any other link would load its page in place of the output, so it does nothing.
+  addEventListener("click", (event) => {
+    const link = event.composedPath()[0].closest?.(":any-link");
+    const href = link?.getAttribute("href") ?? link?.getAttributeNS("http://www.w3.org/1999/xlink", "href");
+    if (href === undefined) return;
+    if (!href.startsWith("#")) return event.preventDefault();
+    base.href = "about:srcdoc";
+    later(() => base.href = address);
+  }, true);
+  // A frame's page has an origin of its own, so it can't be reached from here. It starts as this one does instead.
+  new MutationObserver(() => {
+    for (const frame of document.querySelectorAll("iframe[srcdoc]")) if (!frame.srcdoc.startsWith(start)) frame.srcdoc = start + frame.srcdoc;
+  }).observe(document, { childList: true, subtree: true, attributeFilter: ["srcdoc"] });
+}</script>
+<meta name="color-scheme" content="light dark">
+<style>body { margin: 0; font: ${size}/${lineHeight} ${font}; outline: none }</style>
+<script>{
+  // Taken now, as the output's own scripts can give these names to something else.
+  const app = parent, later = setTimeout, styleOf = getComputedStyle;
+  const [frameWidth, frameHeight] = ["innerWidth", "innerHeight"].map((name) => Object.getOwnPropertyDescriptor(window, name).get);
+  const page = document.documentElement;
+  let told = -1, last = {}, settled = {}, resized, due;
+  const tell = () => {
+    if (document.readyState === "loading") return; // too early to tell
+    if (page.offsetWidth === 0) return later(tell, 50); // not laid out yet
+    const { body } = document;
+    const { scrollWidth, scrollHeight, clientWidth, clientHeight } = page;
+    const tall = scrollHeight > clientHeight;
+    // Tab stops at a page that scrolls, so that keys can scroll it.
+    if (tall || scrollWidth > clientWidth) body.tabIndex = 0;
+    else body.removeAttribute("tabindex");
+
+    const frame = frameHeight(), width = frameWidth(); // scrollbars don't change these
+    // With what sticks out of the page, and the sideways scrollbar.
+    const height = Math.max(tall ? scrollHeight : page.offsetHeight, body.scrollHeight) + frame - clientHeight;
+    // All it shows is out of the flow, such as a map that fills the frame, so the frame stays as tall as it is.
+    if (height === 0 && [...body.querySelectorAll("*")].some((element) => /absolute|fixed/.test(styleOf(element).position))) return;
+    // Content can be as tall as a part of its frame. Both would shrink to nothing if each followed the other.
+    const followsFrame = frame !== settled.frame && width === settled.width;
+    if (height > told || (height < last.height && !followsFrame)) {
+      told = height;
+      // A page that is as tall as its frame, and grew just as much, will never fit into it.
+      if (page.offsetHeight !== clientHeight || height - last.height !== frame - last.frame) app.postMessage(height, "*");
+    }
+    last = { height, frame, width };
+    // Until the page's own handlers of a resize have run, what it changes can be the resize's doing.
+    if (frame === resized || width !== settled.width) settled = last;
+  };
+  const sizes = new ResizeObserver(tell);
+  const watch = () => {
+    due = undefined;
+    // A page as tall as its frame doesn't grow with its content.
+    for (const element of [page, ...document.body.children]) sizes.observe(element);
+    tell();
+  };
+  addEventListener("DOMContentLoaded", () => {
+    watch();
+    new MutationObserver(() => due ??= later(watch, 16)).observe(page, { childList: true, subtree: true });
+  });
+  // At once, so that a row the page adds in the same frame doesn't look like the resize's doing.
+  addEventListener("resize", () => {
+    tell();
+    resized = frameHeight();
+  });
+  // Out of view, Chrome observes no sizes, and knows the right one only after these events.
+  for (const event of ["load", "resize"]) addEventListener(event, () => later(tell));
+  for (const event of ["focusin", "focusout"]) {
+    addEventListener(event, () => app.postMessage(event === "focusin" && document.body.matches(":focus-visible"), "*"));
+  }
+}</script>`;
+}
+
+function dataUrl(blob: Blob): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(reader.result as string);
+    reader.onerror = () => reject(reader.error);
+    reader.readAsDataURL(blob);
+  });
+}
+
+interface PictureProps extends ValueProps {
+  readonly src: string;
+  readonly alt: string;
+}
+
+function Picture({ src, alt, data, read, pin }: PictureProps) {
+  const png = data.find((d) => d.mime === "image/png");
+  const svg = data.find((d) => d.mime === "image/svg+xml");
+  const best = (png ?? svg)!; // to copy, as other apps take a PNG
+  return (
+    <>
+      <img class="output-image" src={src} alt={alt} />
+      <Toolbar pin={pin}>
+        <Tool label="copy" done="copied" run={() => copy(read(best), png?.mime ?? "text/plain")} />
+        {png !== undefined && <Tool label="png" run={() => save(read(png), "figure.png")} />}
+        {svg !== undefined && <Tool label="svg" run={() => save(read(svg), "figure.svg")} />}
+      </Toolbar>
+    </>
+  );
+}
+
+interface FrameProps {
+  readonly table: Table;
+  /** Whether `table` is only the start of it. */
+  readonly cut: boolean;
+  /** Reads all of it. */
+  readonly read: () => Promise<Blob>;
+  readonly pin: PinProps | null;
+}
+
+/** A DataFrame. A long one shows only its first rows. */
+function Frame({ table: { header, rows }, cut, read, pin }: FrameProps) {
+  const all = !cut && rows.length <= 60;
+  const markdown = async (): Promise<Blob> => new Blob([markdownOf(tableOf(await (await read()).text(), false))]);
+  return (
+    <>
+      <div class="output-table">
+        <table>
+          <thead>
+            <tr>
+              {header.map((name) => (
+                <th scope="col">{name}</th>
+              ))}
+            </tr>
+          </thead>
+          <tbody>
+            {(all ? rows : rows.slice(0, 10)).map((row) => (
+              <tr>
+                {row.map((value) => (
+                  <td>{cellText(value)}</td>
+                ))}
+              </tr>
+            ))}
+            {!all && (
+              <tr>
+                <td class="output-more" colSpan={header.length}>
+                  {cut ? "… more rows" : `… ${count(rows.length - 10)} more rows`}
+                </td>
+              </tr>
+            )}
+          </tbody>
+        </table>
+      </div>
+      <Toolbar pin={pin}>
+        <Tool label="copy csv" done="copied" run={() => copy(read(), "text/plain")} />
+        <Tool label="copy md" done="copied" run={() => copy(markdown(), "text/plain")} />
+        <Tool label="save" run={() => save(read(), "table.csv")} />
+      </Toolbar>
+    </>
+  );
+}
+
+interface ToolbarProps {
+  readonly pin: PinProps | null;
+  readonly children: ComponentChildren;
+}
+
+function Toolbar({ pin, children }: ToolbarProps) {
+  return (
+    <div class="output-toolbar">
+      {pin !== null && <PinChip {...pin} />}
+      {children}
+      {pin !== null && <PinButton {...pin} />}
+    </div>
+  );
+}
+
+interface ToolProps {
+  readonly label: string;
+  /** What the button reads for 2 s after it worked. */
+  readonly done?: string;
+  readonly run: () => Promise<void>;
+}
+
+/** A button of a toolbar. Why it failed shows below the row. */
+function Tool({ label, done = label, run }: ToolProps) {
+  const [worked, setWorked] = useState(0); // how many times, until 2 s after the last one
+  const [failure, setFailure] = useState<string | null>(null);
+  useEffect(() => {
+    if (worked === 0) return;
+    const timer = setTimeout(() => setWorked(0), 2000);
+    return () => clearTimeout(timer);
+  }, [worked]);
+
+  async function press(): Promise<void> {
+    try {
+      await run();
+      setWorked((times) => times + 1);
+      setFailure(null);
+    } catch (err) {
+      setFailure((err as Error).message);
+    }
+  }
+
+  return (
+    <>
+      <Button variant="quiet" onClick={press}>
+        {worked > 0 ? done : label}
+      </Button>
+      {failure !== null && <p class="output-error">{failure}</p>}
+    </>
+  );
+}
+
+/** Copies a blob as `type`. Safari allows that only in a click's handler, so the clipboard gets a blob still on its way. */
+async function copy(blob: Promise<Blob>, type: string): Promise<void> {
+  const typed = blob.then((b) => b.slice(0, b.size, type));
+  // Both, as the clipboard's error doesn't say why the blob couldn't be read.
+  await Promise.all([typed, navigator.clipboard.write([new ClipboardItem({ [type]: typed })])]);
+}
+
+async function save(blob: Promise<Blob>, name: string): Promise<void> {
+  const link = document.createElement("a");
+  link.href = URL.createObjectURL(await blob);
+  link.download = name;
+  link.click();
+  URL.revokeObjectURL(link.href);
+}
+
+interface FailureProps {
+  readonly error: Extract<Output, { kind: "error" }>;
+  readonly store: Store;
+  readonly send: (op: ClientOp) => void;
+}
+
+function Failure({ error, store, send }: FailureProps) {
+  return (
+    <>
+      <pre class="output-text output-error">{chomp(errorText(error))}</pre>
+      {error.hint !== undefined && <p class="output-advice">{error.hint}</p>}
+      {error.install !== undefined && <Offer offer={error.install} store={store} send={send} />}
+    </>
+  );
+}
+
+interface OfferProps {
+  readonly offer: InstallOffer;
+  readonly store: Store;
+  readonly send: (op: ClientOp) => void;
+}
+
+function Offer({ offer, store, send }: OfferProps) {
+  const install = store.installs.value.get(offer.package);
+  const labels = { installing: `Installing ${offer.package}…`, installed: `Installed ${offer.package}`, failed: `Install ${offer.package}` };
+  const state = install?.state ?? "failed"; // one that failed can be tried again, as one that never started
+  return (
+    <>
+      <p class="output-advice">{(install ?? offer).message}</p>
+      <Button variant="outline" disabled={state !== "failed"} onClick={() => send({ type: "install", package: offer.package })}>
+        {labels[state]}
+      </Button>
+    </>
+  );
+}

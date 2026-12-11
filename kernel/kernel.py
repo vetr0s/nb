@@ -66,6 +66,13 @@ sent as PNG `display` messages and closed. matplotlib uses the Agg backend.
 Binary data, and text over TEXT_INLINE_LIMIT bytes, is written to the blob
 directory (`$NB_BLOB_DIR`, default `.nb/blobs` under the starting directory)
 as `<sha256>`, and the message carries the hash.
+
+Pins: an `execute` with a `pin` writes a file once the run has ended as `ok`.
+The extension says what goes into it: the last figure, the SVG or PNG of the
+cell's value, or the CSV of its DataFrame. The figure is drawn again for it,
+and what that prints is dropped, as drawing it for the page has printed it.
+The path starts at the starting directory. A file that can't be written
+doesn't fail the run: `done` then says why in `pin_error`.
 """
 
 import _thread
@@ -271,7 +278,9 @@ class StreamWriter(io.TextIOBase):
     def write(self, text):
         if not isinstance(text, str):
             raise TypeError(f"write() argument must be str, not {type(text).__name__}")
-        if text:
+        # Not by rebinding sys.stdout and sys.stderr, as a log handler keeps the one it was made with.
+        dropped = self.kernel.drawing_pin and threading.get_ident() == threading.main_thread().ident
+        if text and not dropped:
             if not self.kernel.chan.hold(self.kernel.chan.queue_text, self.kernel, self.name, text):
                 # Output from a background thread after its run ended: keep it off the pipe.
                 getattr(sys, f"__{self.name}__").write(text)
@@ -292,7 +301,9 @@ class BlobStore:
     def put(self, data):
         digest = hashlib.sha256(data).hexdigest()
         target = os.path.join(self.path, digest)
-        if not os.path.exists(target):
+        try:
+            os.utime(target)  # `nb gc` spares new files, as the server may not have recorded this one yet
+        except OSError:
             # `.nb` gets its own step: makedirs applies the mode only to the last folder.
             os.makedirs(os.path.dirname(self.path), mode=0o700, exist_ok=True)
             os.makedirs(self.path, exist_ok=True)
@@ -404,10 +415,15 @@ class ReadTracker:
         return paths
 
 
+class PinError(Exception):
+    """Why a pinned file was not written, and what to do."""
+
+
 class Kernel:
     def __init__(self, chan, blobs):
         self.chan = chan
         self.blobs = blobs
+        self.folder = os.getcwd()  # where pins start, as a cell can change its folder
         # Cells run in a real __main__ module, so pickle, typing and
         # `import __main__` see the cell's names, not the kernel's.
         main = types.ModuleType("__main__")
@@ -423,6 +439,7 @@ class Kernel:
         self.stderr = StreamWriter(self, "stderr")
         self.interruptible = False  # True only while user code runs
         self.held_interrupt = False  # a SIGINT that arrived mid-write or outside user code
+        self.drawing_pin = False  # True while what the main thread prints is dropped
 
     # ── interrupts ───────────────────────────────────────────────────────────
 
@@ -516,7 +533,7 @@ class Kernel:
         sys.stdout, sys.stderr = self.stdout, self.stderr  # an earlier cell may have rebound them
         self.reads.take()  # start the run with an empty list
         self.reads.wrap_pandas()  # in case pandas came in without an import statement
-        status = "ok"
+        status, pin, pin_error, reprs = "ok", msg.get("pin"), None, []
         try:
             try:
                 with self.user_code(first=True):
@@ -525,7 +542,8 @@ class Kernel:
                     value = self.run(code)
                 if value is not None:
                     with self.user_code():  # reprs are user code too
-                        data = self.mime_bundle(value)
+                        reprs = self.mime_bundle(value)
+                        data = [self.output(mime, content) for mime, content in reprs]
                     self.chan.send({"type": "result", "exec_id": exec_id, "data": data})
             except KeyboardInterrupt as e:
                 status = "interrupted"
@@ -533,15 +551,23 @@ class Kernel:
             except BaseException as e:  # SystemExit too: a cell must not end the kernel.
                 status = "error"
                 self.send_error(exec_id, e)
+            if status != "ok":
+                pin = None
             # Figures are sent even after an error. Rendering one can be slow,
             # so an interrupt can land here too.
             try:
-                self.send_figures(exec_id)
+                figure = self.send_figures(exec_id, pin)
+            except PinError as e:
+                pin, pin_error = None, str(e)
             except KeyboardInterrupt as e:
-                status = "interrupted"
+                status, pin = "interrupted", None
                 self.send_error(exec_id, e)
             try:
                 self.send_vars(exec_id)
+                if pin:
+                    self.write_pin(pin, figure, dict(reprs))
+            except PinError as e:
+                pin_error = str(e)
             except KeyboardInterrupt as e:
                 status = "interrupted"
                 self.send_error(exec_id, e)
@@ -549,7 +575,10 @@ class Kernel:
             self.interruptible = False
             flush_streams()
             self.exec_id = None
-            self.chan.send({"type": "done", "exec_id": exec_id, "status": status, "reads": self.reads.take()})
+            done = {"type": "done", "exec_id": exec_id, "status": status, "reads": self.reads.take()}
+            if pin_error is not None and status == "ok":
+                done["pin_error"] = pin_error
+            self.chan.send(done)
 
     def run(self, code):
         """Run a cell in the shared namespace. Returns the last expression's value, else None."""
@@ -573,31 +602,24 @@ class Kernel:
         return None
 
     def send_error(self, exec_id, exc):
-        # The exception is user code: its __str__ or traceback may fail too.
-        try:
-            evalue = str(exc)
-            if not isinstance(evalue, str):
-                raise TypeError("__str__ returned non-string")
-        except Exception as e:
-            evalue = f"<str() failed: {type(e).__name__}>"
         try:
             tb = cell_traceback(exc)
-        except Exception:
+        except Exception:  # user code, as in safe_str
             tb = []
         self.chan.send({"type": "error", "exec_id": exec_id, "ename": type(exc).__name__,
-                        "evalue": evalue, "traceback": tb})
+                        "evalue": safe_str(exc), "traceback": tb})
 
     # ── rich output ──────────────────────────────────────────────────────────
     # Repr methods are user code: one that raises or returns the wrong type is
     # skipped, and text/plain is always there to fall back on.
 
     def mime_bundle(self, value):
-        """Every representation of a value, richest first, text/plain last."""
+        """Every representation of a value as (mime, text or bytes), richest first, text/plain last."""
         data = []
         for mime, method in (("text/html", "_repr_html_"), ("image/svg+xml", "_repr_svg_")):
             text = call_repr(value, method)
             if isinstance(text, str):
-                data.append(self.output(mime, text))
+                data.append((mime, text))
         png = call_repr(value, "_repr_png_")
         if isinstance(png, str):  # IPython allows base64 text
             try:
@@ -605,35 +627,36 @@ class Kernel:
             except ValueError:
                 png = None
         if isinstance(png, bytes):
-            data.append({"mime": "image/png", "blob": self.blobs.put(png)})
+            data.append(("image/png", png))
         if is_dataframe(value):
             try:
                 csv = value.to_csv()
                 if isinstance(csv, str):
-                    data.append(self.output("text/csv", csv))
+                    data.append(("text/csv", csv))
             except Exception:
                 pass
-        data.append(self.output("text/plain", safe_repr(value)))
+        data.append(("text/plain", safe_repr(value)))
         return data
 
-    def output(self, mime, text):
-        """Text inline, or as a blob when it is too big for a message."""
-        raw = text.encode("utf-8", "surrogatepass")
-        if len(raw) > TEXT_INLINE_LIMIT:
+    def output(self, mime, content):
+        """Text inline. Bytes, and text too big for a message, as a blob."""
+        raw = as_bytes(content)
+        if isinstance(content, bytes) or len(raw) > TEXT_INLINE_LIMIT:
             return {"mime": mime, "blob": self.blobs.put(raw)}
-        return {"mime": mime, "text": text}
+        return {"mime": mime, "text": content}
 
-    def send_figures(self, exec_id):
+    def send_figures(self, exec_id, pin):
         """Send each open matplotlib figure as a PNG and close it. Only if the
         cell imported pyplot: the kernel never imports matplotlib itself.
-        Every figure is closed even when an interrupt stops the sending."""
+        Every figure is closed even when an interrupt stops the sending.
+        Returns the last one as `pin` wants it, or None without one."""
         plt = sys.modules.get("matplotlib.pyplot")
         if plt is None:
-            return
+            return None
         try:
             numbers = plt.get_fignums()
         except Exception:
-            return
+            return None
         try:
             for number in numbers:
                 try:
@@ -647,12 +670,56 @@ class Kernel:
                 except Exception as e:
                     # The cell's code ran fine, so this is a warning on stderr, not an error.
                     self.stderr.write(f"Figure {number} could not be rendered: {type(e).__name__}: {e}\n")
+            if pin and numbers and pin_format(pin) in FIGURE_FORMATS:
+                return self.draw_pin(plt, numbers[-1], pin)
+            return None
         finally:
             for number in numbers:
                 try:
                     plt.close(number)
                 except Exception:
                     pass
+
+    # ── pins ─────────────────────────────────────────────────────────────────
+
+    def draw_pin(self, plt, number, pin):
+        """A figure as a pinned file holds it, in bytes."""
+        buf, old_size = io.BytesIO(), None
+        try:
+            self.drawing_pin = True
+            fig = plt.figure(number)
+            try:
+                with self.user_code():
+                    trim = "tight"
+                    if "size" in pin:
+                        # A little more, as matplotlib rounds down and 0.57 * 200 is 113.99999999999999.
+                        inches = [pin["size"][side] / fig.dpi * (1 + 1e-12) for side in ("width", "height")]
+                        old_size = fig.get_size_inches()
+                        fig.set_size_inches(*inches)
+                        trim = fig.bbox_inches  # all of it, also where the user's settings say "tight"
+                    fig.savefig(buf, format=pin_format(pin), dpi=fig.dpi * pin["scale"], bbox_inches=trim)
+            finally:
+                if old_size is not None:
+                    fig.set_size_inches(*old_size)
+        except Exception as e:
+            raise unwritten(pin, e, safe_str(e))
+        finally:
+            self.drawing_pin = False
+        return buf.getvalue()
+
+    def write_pin(self, pin, figure, reprs):
+        """Replace the pinned file with the figure's bytes, or else with one of the value's `reprs`."""
+        kind = pin_format(pin)
+        content = reprs.get(PIN_MIMES.get(kind)) if figure is None else figure
+        if content is None:
+            why, fix = ("doesn't end in a DataFrame", "End it in one") if kind == "csv" \
+                else ("shows no figure", "Show one")
+            raise PinError(f"{pin['path']} was not written, because the cell {why}. {fix}, or change its pin.")
+        try:
+            replace_file(os.path.join(self.folder, pin["path"]), as_bytes(content))
+        except (OSError, ValueError) as e:  # a path with a NUL is a ValueError
+            # The text of an OSError would name the temporary file.
+            raise unwritten(pin, e, getattr(e, "strerror", None) or safe_str(e))
 
     # ── vars ─────────────────────────────────────────────────────────────────
 
@@ -904,6 +971,49 @@ def safe_repr(value):
         return repr(value)
     except Exception as e:
         return f"<repr failed: {type(e).__name__}: {e}>"
+
+
+def as_bytes(content):
+    return content.encode("utf-8", "surrogatepass") if isinstance(content, str) else content
+
+
+FIGURE_FORMATS = ("svg", "png", "pdf")
+PIN_MIMES = {"svg": "image/svg+xml", "png": "image/png", "csv": "text/csv"}
+
+
+def pin_format(pin):
+    return pin["path"].rpartition(".")[2].lower()
+
+
+def unwritten(pin, exc, why):
+    return PinError(f"{pin['path']} was not written ({type(exc).__name__}: {why}). Fix this, then run the cell again.")
+
+
+def replace_file(path, data):
+    """Write a file in one step, so a reader never sees half of it. A link stays a link."""
+    target = os.path.realpath(path)
+    folder = os.path.dirname(target)
+    os.makedirs(folder, exist_ok=True)
+    tmp = os.path.join(folder, f".nb-{os.urandom(8).hex()}.tmp")
+    try:
+        with open(tmp, "xb") as f:  # not tempfile, which makes it private
+            f.write(data)
+        os.replace(tmp, target)
+    except BaseException:
+        with contextlib.suppress(OSError):
+            os.unlink(tmp)
+        raise
+
+
+def safe_str(exc):
+    """The text of an exception, whose __str__ is user code and may fail too."""
+    try:
+        text = str(exc)
+        if not isinstance(text, str):
+            raise TypeError("__str__ returned non-string")
+        return text
+    except Exception as e:
+        return f"<str() failed: {type(e).__name__}>"
 
 
 def cell_traceback(exc):

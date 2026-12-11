@@ -27,6 +27,8 @@ export type CellKind = "code" | "md";
 export interface CellAttr {
   readonly key: string;
   readonly value: string | null;
+  /** How the file spells it, such as `pin='a.svg'`. */
+  readonly raw: string;
 }
 
 export interface CellView {
@@ -159,11 +161,24 @@ export interface PromoteOp {
   readonly entryId: CellId;
 }
 
+/**
+ * Have each run of a code cell write a file, by changing the `pin` and `pin-size` on its marker. Runs nothing.
+ * `path` starts at the project folder, and null removes both. `size` is as a person writes it, e.g. `800x500`.
+ */
+export interface PinOp {
+  readonly type: "pin";
+  readonly cellId: CellId;
+  readonly path: string | null;
+  /** Null: the figure's own size. */
+  readonly size: string | null;
+}
+
 export type ClientOp =
   | EditOp
   | InsertOp
   | MoveOp
   | DeleteOp
+  | PinOp
   | RunOp
   | InterruptOp
   | CancelOp
@@ -184,10 +199,11 @@ export interface PythonEnv {
  * The whole document: sent on connect and after an external change is
  * reparsed. On connect it is followed by the kernel state, then each cell's
  * latest run replayed (runStarted, output..., vars, runFinished), then a
- * `freshness` message listing the non-fresh cells (if any), then a `save`
- * message if the last save failed, then an `install` message for each install
- * that still runs, then a `scratch` message with the entries (if any), so a
- * client that joins late sees what the others see, then `joined`. A replayed
+ * `freshness` message listing the non-fresh cells (if any), then a `pins`
+ * message (if it lists any), then a `save` message if the last save failed,
+ * then an `install` message for each install that still runs, then a `scratch`
+ * message with the entries (if any), so a client that joins late sees what the
+ * others see, then `joined`. A replayed
  * error has its traceback entries joined into one. A markdown cell has no run:
  * one that was code before shows no output. A scratch entry's run isn't replayed.
  */
@@ -207,6 +223,13 @@ export interface CellEditedBroadcast {
   readonly type: "cellEdited";
   readonly cellId: CellId;
   readonly source: string;
+}
+
+/** A cell's marker got other attributes. */
+export interface CellAttrsBroadcast {
+  readonly type: "cellAttrs";
+  readonly cellId: CellId;
+  readonly attrs: readonly CellAttr[];
 }
 
 export interface CellInsertedBroadcast {
@@ -250,6 +273,8 @@ export interface RunFinishedBroadcast {
   readonly reads: DoneMessage["reads"];
   /** Why the database lacks a part of this run, and what to do. */
   readonly unrecorded?: string;
+  /** Why the file that the cell is pinned to was not written, and what to do. Only with `ok`. */
+  readonly pinError?: string;
 }
 
 /** Globals a run set or changed. All cells' are lost, so drop them, when the kernel is neither `idle` nor `busy`. */
@@ -264,6 +289,18 @@ export interface FreshnessBroadcast {
   readonly type: "freshness";
   readonly cells: readonly { readonly cellId: CellId; readonly state: Freshness }[];
 }
+
+/**
+ * The state of each pinned file, sent whole when it changes. synced: it holds what this version of the cell
+ * produced. stale: the cell is stale, its last run didn't write the file, or another version wrote it. A
+ * pinned cell that isn't listed has never tried to write its file, and isn't stale.
+ */
+export interface PinsBroadcast {
+  readonly type: "pins";
+  readonly cells: readonly { readonly cellId: CellId; readonly state: PinState }[];
+}
+
+export type PinState = "synced" | "stale";
 
 /**
  * Kernel state. `message` explains a stop, e.g. that in-memory state was lost, or says that a
@@ -342,6 +379,7 @@ export interface RejectedBroadcast {
 export type ServerBroadcast =
   | SnapshotBroadcast
   | CellEditedBroadcast
+  | CellAttrsBroadcast
   | CellInsertedBroadcast
   | CellMovedBroadcast
   | CellDeletedBroadcast
@@ -350,6 +388,7 @@ export type ServerBroadcast =
   | RunFinishedBroadcast
   | VarsBroadcast
   | FreshnessBroadcast
+  | PinsBroadcast
   | KernelBroadcast
   | ConflictBroadcast
   | SaveBroadcast

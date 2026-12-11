@@ -69,8 +69,8 @@ Syntax highlighting should follow Modus's own mapping for Python.
 │ [sidebar ⌘B]   document column (≤760, centered)│
 │                                                │
 ├────────────────────────────────────────────────┤
-│ mode line: nb · path · freshness · editor · env · kernel · terms · theme │
-│ minibuffer / echo area (⌘K opens completions upward)                     │
+│ mode line: nb · path · freshness · pins · editor · env · kernel · terms · theme │
+│ minibuffer / echo area (⌘K opens completions upward)                            │
 └────────────────────────────────────────────────┘
 ```
 
@@ -84,7 +84,8 @@ Syntax highlighting should follow Modus's own mapping for Python.
 | `Menu` | Popover list. The footer line explains side effects ("inserts a code cell") |
 | `Minibuffer` | Bottom input with completions above. Shows what it's acting on and shortcuts |
 | `ModeLine` | Monospace segments. Left: identity and state. Right: environment |
-| `Dialog` | Pin, export. Always shows the equivalent CLI command or file change |
+| `Field` | A text input below its label |
+| `Dialog` | Pin, export. Always shows the equivalent CLI command or file change. 340px wide (`--dialog-width`), under the button that opened it |
 | `Toast` | Echo-area messages ("re-ran 1 cell · 0.6s"), not floating popups |
 
 ## Cell anatomy
@@ -95,8 +96,11 @@ Syntax highlighting should follow Modus's own mapping for Python.
   it has focus. The source keeps the prose font and gets the focus outline, 4px
   out. It renders again on Esc, or when focus leaves.
 - Output: below the code, no box (figures get a 1px `--border` frame). The
-  toolbar row below it is always visible, in quiet buttons: copy · format(s) ·
-  pin… on the right, and history (‹ v4/6 › compare) plus the pin chip on the left.
+  toolbar row below a figure or a table is always visible, in quiet buttons: copy ·
+  format(s) · pin… on the right, and history (‹ v4/6 › compare) plus the pin chip on
+  the left. Text and HTML have none. HTML is as tall as its content, up to 80% of the
+  window, and scrolls past that. Tab stops at one that scrolls, with a focused cell's
+  outline.
 - Inline variable hint: `--fg-dim` text after the first assignment line,
   for example `df · DataFrame 150×5`.
 - Scratch section: after the last cell, behind a dashed divider, collapsed by

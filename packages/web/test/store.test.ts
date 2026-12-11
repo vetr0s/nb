@@ -2,12 +2,12 @@
 // `type`, so a new broadcast without a case fails the typecheck.
 import { expect, test } from "bun:test";
 import { Signal } from "@preact/signals";
-import { PROTOCOL_VERSION, type CellView, type KernelState, type ScratchEntry, type ServerBroadcast } from "@nb/protocol";
+import { PROTOCOL_VERSION, type CellView, type KernelState, type Output, type ScratchEntry, type ServerBroadcast } from "@nb/protocol";
 import { applyBroadcast, createStore, type Store } from "../src/store.ts";
 
 const C1: CellView = { id: "c1", kind: "code", source: "x = 1\n", attrs: [] };
 const C2: CellView = { id: "c2", kind: "md", source: "Notes\n", attrs: [] };
-const C3: CellView = { id: "c3", kind: "code", source: "print(x)\n", attrs: [{ key: "hide", value: null }] };
+const C3: CellView = { id: "c3", kind: "code", source: "print(x)\n", attrs: [{ key: "hide", value: null, raw: "hide" }] };
 
 /** A store that got a snapshot of `cells`, then `messages`. */
 function storeWith(messages: readonly ServerBroadcast[] = [], cells: readonly CellView[] = [C1, C2, C3]): Store {
@@ -48,6 +48,15 @@ const cases: Record<ServerBroadcast["type"], readonly [string, () => void]> = {
       expect(store.cells.value).toEqual([{ ...C1, source: "x = 2\n" }, C2, C3]);
       expect(store.cells.value[1]).toBe(C2);
       expect(store.cells.value[2]).toBe(C3);
+    },
+  ],
+  cellAttrs: [
+    "cellAttrs replaces one cell's attributes",
+    () => {
+      const attrs = [{ key: "pin", value: "a.svg", raw: 'pin="a.svg"' }];
+      const store = storeWith([{ type: "cellAttrs", cellId: "c3", attrs }]);
+      expect(store.cells.value).toEqual([C1, C2, { ...C3, attrs }]);
+      expect(store.cells.value[0]).toBe(C1);
     },
   ],
   cellInserted: [
@@ -133,6 +142,15 @@ const cases: Record<ServerBroadcast["type"], readonly [string, () => void]> = {
       expect(Object.fromEntries(store.freshness.value)).toEqual({ c3: "order" });
     },
   ],
+  pins: [
+    "pins replaces the states of all pins",
+    () => {
+      const store = storeWith([{ type: "pins", cells: [{ cellId: "c1", state: "stale" }, { cellId: "c3", state: "synced" }] }]);
+      expect(Object.fromEntries(store.pins.value)).toEqual({ c1: "stale", c3: "synced" });
+      applyBroadcast(store, { type: "pins", cells: [{ cellId: "c3", state: "stale" }] });
+      expect(Object.fromEntries(store.pins.value)).toEqual({ c3: "stale" });
+    },
+  ],
   kernel: [
     "kernel keeps its message, and drops all vars unless idle or busy",
     () => {
@@ -216,6 +234,17 @@ const cases: Record<ServerBroadcast["type"], readonly [string, () => void]> = {
 };
 
 for (const [name, check] of Object.values(cases)) test(name, check);
+
+test("neighbouring pieces of printed text are one output", () => {
+  const result: Output = { kind: "result", data: [{ mime: "text/plain", text: "2" }] };
+  const printed = (text: string): Output => ({ kind: "stream", name: "stdout", text });
+  const store = storeWith([started("c1", 7)]);
+  for (const output of [printed("a\n"), printed("b\n"), result, printed("c\n")]) {
+    applyBroadcast(store, { type: "output", cellId: "c1", seq: 7, output });
+  }
+  expect(store.runs.value.get("c1")?.outputs).toEqual([printed("a\nb\n"), result, printed("c\n")]);
+  expect(store.runs.value.get("c1")?.outputs[1]).toBe(result); // a new object would load its data again
+});
 
 test("run messages for a markdown or unknown cell change nothing", () => {
   const store = storeWith();

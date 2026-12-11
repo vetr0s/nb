@@ -1,7 +1,8 @@
 // `nb run <file> [--cell N]`: run a notebook's code cells in its live kernel and
 // print their text outputs. This is one more client of the notebook's session, so
 // the runs are recorded, and open browser tabs show them. If a run could not be fully
-// recorded, a notice on stderr names the cell. The exit code and the cells after it don't change.
+// recorded, or the file its cell is pinned to was not written, a notice on stderr names
+// the cell. The exit code and the cells after it don't change.
 //
 // Cells are requested one at a time. A cell that fails then stops the run, and if
 // this process is killed, the server runs no more than the cell it was asked for.
@@ -17,7 +18,7 @@ import { realpath } from "node:fs/promises";
 import { constants } from "node:os";
 import { dirname, join, relative, resolve } from "node:path";
 import { buffer } from "node:stream/consumers";
-import { PROTOCOL_VERSION, type BlobHash, type CellId, type CellView, type ClientOp, type KernelBroadcast, type Output, type RunOp, type RunStatus, type ScratchOp, type ServerBroadcast, type SnapshotBroadcast } from "@nb/protocol";
+import { PROTOCOL_VERSION, errorText, type BlobHash, type CellId, type CellView, type ClientOp, type KernelBroadcast, type Output, type RunOp, type RunStatus, type ScratchOp, type ServerBroadcast, type SnapshotBroadcast } from "@nb/protocol";
 import { askServer, type ServerInfo } from "@nb/server/state";
 import { startServer } from "./server.ts";
 
@@ -165,8 +166,10 @@ export async function runCode(session: Connection, op: RunOp | ScratchOp, label:
         }
       }
       if (message.type === "runFinished" && message.seq === seq) {
-        // A closed stderr is ignored here, as the exit code tells how the cell ended.
-        if (message.unrecorded !== undefined) await write(process.stderr, `${ownLine(`${label}${message.unrecorded}`)}\n`).catch(() => {});
+        for (const notice of [message.unrecorded, message.pinError]) {
+          // A closed stderr is ignored here, as the exit code tells how the cell ended.
+          if (notice !== undefined) await write(process.stderr, `${ownLine(`${label}${notice}`)}\n`).catch(() => {});
+        }
         if (printError !== undefined) throw printError;
         // The cell can have ended just before the interrupt, or have caught it.
         return interrupted ? "interrupted" : message.status;
@@ -187,11 +190,6 @@ export async function print(output: Output, session: Connection): Promise<void> 
     const plain = output.data.find((d) => d.mime === "text/plain");
     if (plain !== undefined) await write(process.stdout, `${plain.text ?? (await session.blob(plain.blob)).toString()}\n`);
   }
-}
-
-/** The traceback, or the error's type and message when it has none. */
-export function errorText(error: Extract<Output, { kind: "error" }>): string {
-  return error.traceback.join("") || `${error.ename}: ${error.evalue}\n`;
 }
 
 // Waits until the text is written, as `process.exit` drops what isn't. Not with `Bun.write`: on a full

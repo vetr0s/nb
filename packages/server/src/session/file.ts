@@ -212,7 +212,7 @@ async function syncFolder(path: string): Promise<Error | null> {
 }
 
 /** Strict, so saving never replaces bytes that didn't survive decoding. Keeps a byte order mark. */
-function decode(bytes: Uint8Array): string {
+export function decode(bytes: Uint8Array): string {
   try {
     return new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(bytes);
   } catch {

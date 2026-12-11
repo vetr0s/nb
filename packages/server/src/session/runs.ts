@@ -97,6 +97,47 @@ export class RunStore {
   }
 
   /**
+   * Delete a notebook's runs, except the newest `keep` of each lineage and those in `shown`. Returns how many.
+   * A lineage is a version of a cell with all that it was edited from. The links stay, as sessions rewrite theirs.
+   */
+  prune(notebook: string, keep: number, shown: ReadonlySet<number>): number {
+    const runs = this.db.query<{ seq: number; hash: string }, [string]>("SELECT seq, cell_hash AS hash FROM runs WHERE notebook = ?").all(notebook);
+    const links = this.db
+      .query<{ from: string; to: string }, [string]>('SELECT old_hash AS "from", new_hash AS "to" FROM lineage WHERE notebook = ? ORDER BY id DESC')
+      .all(notebook);
+    const runsOf = Map.groupBy(runs, ({ hash }) => hash);
+    const linksTo = Map.groupBy(links, ({ to }) => to);
+    const kept = new Set(shown);
+    const seen = new Set<string>();
+    // The newest link first: what it leads to is the last version of its cell.
+    for (const last of [...links.map(({ to }) => to), ...runsOf.keys()]) {
+      if (seen.has(last)) continue;
+      const versions = new Set([last]);
+      for (const hash of versions) for (const { from } of linksTo.get(hash) ?? []) versions.add(from); // the loop visits these too
+      for (const hash of versions) seen.add(hash);
+      const seqs = [...versions].flatMap((hash) => runsOf.get(hash) ?? []).map(({ seq }) => seq);
+      for (const seq of seqs.sort((a, b) => b - a).slice(0, keep)) kept.add(seq);
+    }
+    const old = runs.filter(({ seq }) => !kept.has(seq));
+    if (old.length === 0) return 0; // without taking the write lock
+    this.db.transaction(() => {
+      for (const { seq } of old) this.db.run("DELETE FROM runs WHERE seq = ?", [seq]);
+    })();
+    return old.length;
+  }
+
+  /** The notebooks that have runs. */
+  notebooks(): string[] {
+    return this.db.query<{ notebook: string }, []>("SELECT DISTINCT notebook FROM runs").all().map(({ notebook }) => notebook);
+  }
+
+  /** The blobs that outputs use. */
+  blobs(): Set<string> {
+    const rows = this.db.query<{ blob: string }, []>("SELECT DISTINCT blob FROM output_data WHERE blob IS NOT NULL").all();
+    return new Set(rows.map(({ blob }) => blob));
+  }
+
+  /**
    * Mark runs still 'running' from an earlier server (it crashed or was
    * killed mid-run) as interrupted, so none stays running forever (#71).
    */

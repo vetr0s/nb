@@ -688,6 +688,13 @@ class RichOutput(KernelTest):
         self.assertEqual(first, second)
         self.assertEqual(os.listdir(self.blob_dir), [first])  # no temp files left either
 
+    def test_a_blob_shown_again_counts_as_new_so_that_nb_gc_leaves_it(self):
+        code = f"class P:\n    def _repr_png_(self): return {PNG!r}\nP()"
+        path = self.blob_dir / self.result(code)[0]["blob"]
+        os.utime(path, (0, 0))
+        self.result(code)
+        self.assertGreater(path.stat().st_mtime, time.time() - 60)
+
     def test_a_missing_nb_folder_is_created_for_its_owner_only(self):
         nb = self.blob_dir.parent
         nb.parent.chmod(0o755)

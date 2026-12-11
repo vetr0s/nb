@@ -69,6 +69,9 @@
 // between two runs of a cell share one link. One that can't be stored is tried again after
 // each operation and outside edit. No link starts or ends at a blank cell: all have one hash.
 //
+// Pruning: each time a client joins, SQLite keeps only the newest runs of each cell's
+// lineage, and the runs that the cells show.
+//
 // Input files: after a run, the session watches the files the cell read
 // (`done.reads`, minus system and cache folders). When one changes, that cell
 // and the code cells below it become stale. Nothing runs. Watches report late, so
@@ -152,6 +155,8 @@ export interface SessionOptions {
   readonly db: Database;
   /** Stop the kernel once it has been idle this long. Absent: never. */
   readonly idleTimeoutMinutes?: number | undefined;
+  /** How many runs of each lineage to keep in the database. Absent: all. */
+  readonly keepVersions?: number | undefined;
   /** Only send outputs to the clients and keep none, so one that joins later gets none. */
   readonly dropOutputs?: boolean;
   /** What clients are told of the project's `.venv`. */
@@ -294,6 +299,7 @@ export class Session {
   private kernelState: KernelState = "idle";
   private kernelMessage: string | undefined;
   private readonly idleTimeoutMinutes: number | undefined;
+  private readonly keepVersions: number | undefined;
   private readonly dropOutputs: boolean;
   private readonly env: PythonEnv | undefined;
   private idleTimer: ReturnType<typeof setTimeout> | undefined;
@@ -321,6 +327,7 @@ export class Session {
     this.runs = new RunStore(options.db);
     this.now = options.now ?? Date.now;
     this.idleTimeoutMinutes = options.idleTimeoutMinutes;
+    this.keepVersions = options.keepVersions;
     this.dropOutputs = options.dropOutputs ?? false;
     this.env = options.env;
     const parsed = parse(options.text);
@@ -580,7 +587,26 @@ export class Session {
     for (const message of this.installing.values()) client.send(message);
     if (this.scratch.length > 0) client.send({ type: "scratch", entries: this.scratch });
     client.send({ type: "joined" });
+    this.pruneRuns();
     return () => this.clients.delete(client);
+  }
+
+  /** The runs whose outputs the cells show. Throws if the database they are in is lost. */
+  shownRuns(): number[] {
+    const lost = this.dbLost();
+    if (lost !== undefined) throw new Error(`Nothing was removed, because ${lost}`);
+    return [...this.runOf.values()].map(({ seq }) => seq);
+  }
+
+  /** Delete the notebook's old runs from SQLite. What can't be deleted stays for the next time. */
+  private pruneRuns(): void {
+    const keep = this.keepVersions;
+    if (keep === undefined || this.dbLost() !== undefined) return;
+    try {
+      withoutWaiting(this.db, () => void this.runs.prune(this.path, keep, new Set(this.shownRuns())));
+    } catch (err) {
+      console.error(`${this.path}: old runs were not removed: ${sentence(err as Error)}`);
+    }
   }
 
   /** The latest run of each code cell, as messages for a joining client. */

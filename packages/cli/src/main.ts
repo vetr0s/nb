@@ -5,6 +5,7 @@ import { addCommand } from "./add.ts";
 import { attachCommand } from "./attach.ts";
 import { checkCommand } from "./check.ts";
 import { exportCommand } from "./export.ts";
+import { gcCommand } from "./gc.ts";
 import { lsCommand } from "./ls.ts";
 import { newCommand } from "./new.ts";
 import { ownLine, runCommand } from "./run.ts";
@@ -19,6 +20,7 @@ const usage = `usage:
   nb export <file> --to py [--no-markdown]      plain script, to stdout
   nb check <file>            clean-room reproducibility check
   nb ls                      known projects, the one opened last first
+  nb gc                      delete old outputs of this project, and forget deleted projects
   nb server start|stop|status`;
 
 /** Run the command line. Resolves to the exit code. */
@@ -63,6 +65,9 @@ async function main(args: string[]): Promise<number> {
     case "ls":
       if (target !== undefined) throw new Error('"nb ls" takes no arguments. Run nb ls.');
       return lsCommand();
+    case "gc":
+      if (target !== undefined) throw new Error('"nb gc" takes no arguments. Run nb gc in the project\'s folder.');
+      return gcCommand();
     default:
       throw new Error(`unknown command "${command}". Run "nb --help" for the list.\n\n${usage}`);
   }

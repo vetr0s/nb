@@ -125,6 +125,9 @@ adding one. Entries are from 2026-12-06 unless dated.
 - **Storage:** tables are STRICT and output data is relational, never JSON (#37). Only the kernel writes blobs. A
   new `.nb` gets mode 0700, as outputs may be private. `lineage` gets one link for a client's edits of a cell
   between two runs (2026-12-10): the text of each keystroke could be another cell's.
+- **Pruning** (2026-12-11)**:** a version is a run, as in `v2History`. `lineage` is never pruned: a session rewrites its
+  rows by id, and a freed id could be reused. Opening a notebook prunes only its runs. Blobs go only on `nb gc`, as the
+  owner of a lost `nb.db` may still restore it, and not for 10 minutes, as the server may not have recorded them yet.
 - A session that loses `nb.db` or its WAL refuses runs until the server restarts (2026-12-07): a new file would
   start run numbers over. nb never deletes a leftover WAL, as it may belong to a session on the new file.
 - A database error never stops a restart or a started run (2026-12-07), so a cell that filled the disk can be killed.
@@ -154,7 +157,8 @@ adding one. Entries are from 2026-12-06 unless dated.
   Memory addresses and run numbers don't count, as each kernel has others. Its runs aren't kept in `nb.db`.
 - `nb new` refuses a taken name, as it may be someone's work (2026-12-09). Opening it is left to `nb-open`.
 - `nb export` shows what a joining tab does (2026-12-08). Raw HTML is left out of md, as renderers strip it.
-- `nb ls` lists each project a notebook was opened in, even a deleted one (2026-12-08): the item asked for no more.
+- `nb ls` lists each project a notebook was opened in (2026-12-08), until `nb gc` finds its folder gone. `nb gc` cleans
+  up only the project it is run in (2026-12-11), as deleting outputs elsewhere would surprise.
 - **Fonts** (2026-12-08)**:** only the upright `wght` faces, as no wireframe uses italics.
 - **Editing** (2026-12-10)**:** an editor shows the server's text only while none of its own edits are on their way, as a
   late echo would undo typing. Tab moves between cells, so nobody gets stuck. Completion is out, as no wireframe has it.

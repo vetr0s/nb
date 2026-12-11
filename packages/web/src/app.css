@@ -131,6 +131,14 @@ body {
   border: 1px solid var(--border);
 }
 
+/* Content as tall as its frame, such as 100vh, would make the frame grow without end. */
+.output-html {
+  display: block;
+  width: 100%;
+  max-height: 80vh;
+  border: 0;
+}
+
 .output-table {
   overflow-x: auto;
 }

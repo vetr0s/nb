@@ -900,7 +900,9 @@ async function showTables(view: Bun.WebView): Promise<void> {
   await expectValue(view, `${shownRows(8)}.length`, 11);
   await expectTexts(view, `${table(8)} > tbody > tr:last-child > .output-more`, ["… 51 more rows"]);
   await expectTexts(view, "#injected", []);
-  await expectTexts(view, ".output-text", ["a report as text", "a frame as text", "a frame as text", "a frame as text"]);
+  await expectTexts(view, ".output-text", []);
+  const frames = ["a report as HTML", "a frame as HTML", "a frame as HTML", "a frame as HTML"];
+  await expectValue(view, `[...document.querySelectorAll("iframe.output-html")].map((frame) => frame.srcdoc.match(/a \\w+ as HTML/)?.[0])`, frames);
 
   const labels = ["copy csv", "copy md", "save"];
   const toolbars = Array.from({ length: 6 }, () => labels);
@@ -930,6 +932,105 @@ async function showTables(view: Bun.WebView): Promise<void> {
   await expectStyle(view, `${nth(10)} .output-table:focus`, { outline: "1.5px solid var(--accent)", "outline-offset": "1.5px" });
   await resize(view, 1280);
   await view.evaluate(SCROLL_TO_START);
+}
+
+// Keeps the lists that the scripts of HTML outputs send to the page.
+const KEEP_TOLD = `window.told = [];
+addEventListener("message", ({ data }) => Array.isArray(data) && window.told.push(data));`;
+
+/** HTML with a script that tries to get at the token, or to use it, and tells the page what came of each try. */
+function nosyHtml(view: Bun.WebView): string {
+  const { host, search } = new URL(view.url);
+  return `<p>A script in this output tried to read</p>
+<script type="module">
+const tries = {
+  "the cookie": () => document.cookie,
+  "the page": () => parent.document.title,
+  "its address": () => parent.location.href,
+  "the server": async () => (await fetch("http://${host}/api/health", { credentials: "include" })).status,
+  "the notebook": () => new Promise((resolve, reject) => {
+    const ws = new WebSocket("ws://${host}/ws${search}&headless=1");
+    ws.onopen = () => resolve("open");
+    ws.onerror = reject;
+  }),
+};
+const found = [];
+for (const [what, look] of Object.entries(tries)) {
+  found.push(String(await Promise.resolve().then(look).catch((err) => err.name ?? err.type)));
+  document.body.append(what + ": " + found.at(-1), document.createElement("br"));
+}
+parent.postMessage(["tries", ...found], "*");
+</script>`;
+}
+
+// What the other HTML outputs hold. The first one tells the page about its look, over and over.
+const HTML = [
+  `<style>table { border-collapse: collapse; } th, td { padding: 0 12px 0 0; } .high { background: #ffe97f; color: #000000; }</style>
+<table>
+<tr><th>species</th><th>petal_length</th></tr>
+<tr><td>setosa</td><td>1.462</td></tr>
+<tr><td>versicolor</td><td>4.260</td></tr>
+<tr><td>virginica</td><td class="high">5.552</td></tr>
+</table>
+<script>
+setInterval(() => {
+  const { color, fontSize } = getComputedStyle(document.body);
+  parent.postMessage(["look", color, fontSize, matchMedia("(prefers-color-scheme: dark)").matches], "*");
+}, 100);
+</script>`,
+  `<svg id="grown" width="760" height="60" style="display: block; background: #0031a9"></svg>
+<script>setTimeout(() => grown.setAttribute("height", 120), 300)</script>`,
+  // Too long for a message, and wider than the column. Its scrollbar takes up room, as it does with a mouse on a Mac.
+  `<!--${"x".repeat(300_000)}--><style>::-webkit-scrollbar { height: 20px }</style><div style="width: 2000px; height: 60px"></div>`,
+  // Always taller than its frame.
+  `<div style="height: 100vh"></div><p>The end</p>`,
+];
+
+/** Shows HTML outputs, and throws if one of them can get at the app. */
+async function showHtml(view: Bun.WebView): Promise<void> {
+  await view.cdp("Page.addScriptToEvaluateOnNewDocument", { source: KEEP_TOLD });
+  const pages = [nosyHtml(view), ...HTML];
+  await Bun.write(join(projectOf(view), "page.py"), `class Page:
+    def __init__(self, n):
+        self.n = n
+
+    def _repr_html_(self):
+        with open(f"{self.n}.html") as file:
+            return file.read()
+`);
+  for (const [i, html] of pages.entries()) await Bun.write(join(projectOf(view), `${i}.html`), html);
+  await runCells(view, "html.nb.py", ...pages.map((_, i) => `${i === 0 ? "from page import Page\n\n" : ""}Page(${i})`));
+
+  const frames = (property: string): string => `[...document.querySelectorAll("iframe.output-html")].map((frame) => ${property})`;
+  await expectValue(view, frames("frame.sandbox.value"), pages.map(() => "allow-scripts"));
+  await expectValue(view, frames("frame.contentDocument"), pages.map(() => null));
+  const tries = `window.told.filter(([what]) => what === "tries")`;
+  const failed = ["tries", "SecurityError", "SecurityError", "SecurityError", "TypeError", "error"];
+  await expectValue(view, tries, [failed]);
+  // Without the sandbox, every try works, though a script never sees the cookie.
+  await view.evaluate(`(() => {
+    const unsafe = document.querySelector("iframe.output-html").cloneNode();
+    unsafe.removeAttribute("sandbox");
+    unsafe.id = "unsafe";
+    document.body.append(unsafe);
+  })()`);
+  await expectValue(view, tries, [failed, ["tries", "", "nb", view.url, "200", "open"]]);
+  await view.evaluate(`document.querySelector("#unsafe").remove()`);
+
+  // The last two start out below the window.
+  await expectValue(view, `${box(nth(8))}.top >= innerHeight`, true);
+  await expectValue(view, frames("frame.clientHeight"), [174, 96, 120, 80, 640], 10_000);
+  await expectGap(view, nth(1), `${nth(2)} iframe`, 12);
+  await expectValue(view, frames("frame.getBoundingClientRect().width"), pages.map(() => 760));
+  const looks = { operandi: ["look", "rgb(0, 0, 0)", "15px", false], vivendi: ["look", "rgb(255, 255, 255)", "15px", true] };
+  const theme = await shownTheme(view);
+  for (const next of [theme === "vivendi" ? "operandi" : "vivendi", theme] as const) {
+    await emulate(view, next);
+    await expectValue(view, `window.told.findLast(([what]) => what === "look")`, looks[next]);
+  }
+  await resize(view, 420);
+  await expectNoSidewaysScroll(view, ".document");
+  await resize(view, 1280);
 }
 
 // Answers each request for a blob as the server does when it is gone. A real refusal would be a console error.
@@ -1266,6 +1367,7 @@ export const SCENES: readonly Scene[] = [
   { name: "outputs-text", steps: showText },
   { name: "outputs-images", steps: showImages },
   { name: "outputs-table", steps: showTables },
+  { name: "outputs-html", steps: showHtml },
   { name: "outputs-error", steps: showErrors },
   { name: "install-offer", steps: showInstalls },
   { name: "open-failed", steps: openFailed },

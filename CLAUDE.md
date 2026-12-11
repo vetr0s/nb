@@ -160,7 +160,9 @@ adding one. Entries are from 2026-12-06 unless dated.
   `following editor` no program, as no message has them. `terms` waits for its own item, and the hints for the minibuffer.
 - **Outputs** (2026-12-11)**:** a table is drawn from the CSV, as HTML may only run in the sandboxed iframe. Images are
   `data:` URLs, as an SVG's object URL opened in a tab of its own would run its scripts as the app. Printed text shows its
-  last 1,000 lines, drawn at most once per frame, as a run can send thousands of messages.
+  last 1,000 lines, drawn at most once per frame, as a run can send thousands of messages. HTML may run scripts and
+  load from the network, as charts need, but not open tabs or download: the item asked for no more. It follows the
+  theme, though some is made for a white page.
 - **Scratch** (2026-12-11)**:** entries live in the session's memory, as the variables they made do. A promoted cell hasn't
   run, as only changed cells run by themselves. "One key" is Enter on `promote ↑`, until there is a minibuffer.
 - **Loop:** it runs on the owner's Mac and merges its own PRs, gated by fresh reviewers and CI. The script owns git

@@ -95,7 +95,8 @@ Syntax highlighting should follow Modus's own mapping for Python.
 - Output: below the code, no box (figures get a 1px `--border` frame). The
   toolbar row below a figure or a table is always visible, in quiet buttons: copy ·
   format(s) · pin… on the right, and history (‹ v4/6 › compare) plus the pin chip on
-  the left. Text has none.
+  the left. Text and HTML have none. HTML is as tall as its content, up to 80% of the
+  window, and scrolls past that.
 - Inline variable hint: `--fg-dim` text after the first assignment line,
   for example `df · DataFrame 150×5`.
 - Scratch section: after the last cell, behind a dashed divider, collapsed by

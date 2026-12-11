@@ -1,9 +1,9 @@
-// What a code cell's latest run shows below the cell: printed text, values, images, tables
-// and errors. HTML isn't shown, as it may run only in a sandboxed iframe.
+// What a code cell's latest run shows below the cell: printed text, values, images, tables,
+// HTML and errors. HTML can hold scripts, so it runs only in a sandboxed iframe.
 // Their looks are in app.css.
 import { useSignalEffect } from "@preact/signals";
 import type { VNode } from "preact";
-import { useEffect, useState } from "preact/hooks";
+import { useEffect, useLayoutEffect, useRef, useState } from "preact/hooks";
 import { asTerminal, chomp, errorText, joinStreams, type CellId, type ClientOp, type InstallOffer, type Output, type OutputData } from "@nb/protocol";
 import type { Run, Store } from "./store.ts";
 import { cellText, markdownOf, tableOf, type Table } from "./table.ts";
@@ -54,7 +54,7 @@ export function shownOutputs(outputs: readonly Output[]): Output[] {
 }
 
 /** The types that an output can show as, best first. */
-const TYPES = ["text/csv", "image/svg+xml", "image/png", "text/plain"];
+const TYPES = ["text/csv", "text/html", "image/svg+xml", "image/png", "text/plain"];
 
 /** How the CSV of a frame starts that has only an index: with a line of one name. */
 const NO_COLUMNS = /^("([^"]|"")*"|[^",\n]*)\n/;
@@ -125,9 +125,43 @@ async function draw(data: readonly OutputData[], read: Read): Promise<VNode> {
     if (wide || NO_COLUMNS.test(csv)) return draw(data.filter((d) => d !== best), read);
     return <Frame table={table} cut={cut} read={() => read(best)} />;
   }
+  if (best.mime === "text/html") return <Html html={await blob.text()} />;
   const plain = data.find((d) => d.mime === "text/plain");
   const alt = plain === undefined ? "Figure" : await (await read(plain)).text();
   return <Picture src={await dataUrl(blob)} alt={alt} data={data} read={read} />;
+}
+
+/** HTML, in a page of its own that can't reach this one. */
+function Html({ html }: { readonly html: string }) {
+  const frame = useRef<HTMLIFrameElement>(null);
+  const [height, setHeight] = useState<number>();
+  // A layout effect, so it listens before the frame's page can start.
+  useLayoutEffect(() => {
+    const hear = ({ source, data }: MessageEvent<unknown>): void => {
+      if (source === frame.current?.contentWindow && typeof data === "number") setHeight(data);
+    };
+    addEventListener("message", hear);
+    return () => removeEventListener("message", hear);
+  }, []);
+  // Never `allow-same-origin`: scripts in the HTML could then use the app, and the token's cookie with it.
+  return <iframe ref={frame} class="output-html" sandbox="allow-scripts" srcdoc={pageStart() + html} height={height} title="HTML output" />;
+}
+
+/** What each HTML output's page starts with: the app's look, and a script that tells the app its height. */
+function pageStart(): string {
+  const tokens = getComputedStyle(document.documentElement);
+  const [size, lineHeight, font] = ["--size-prose", "--line-height", "--font-ui"].map((name) => tokens.getPropertyValue(name));
+  return `<!doctype html>
+<meta name="color-scheme" content="light dark">
+<style>body { margin: 0; font: ${size}/${lineHeight} ${font} }</style>
+<script>{
+  const page = document.documentElement;
+  // With the sideways scrollbar, if there is one.
+  const tell = () => parent.postMessage(page.offsetHeight + innerHeight - page.clientHeight, "*");
+  new ResizeObserver(tell).observe(page);
+  // Out of view, Chrome observes no sizes, and knows the right one only after these events.
+  for (const event of ["load", "resize"]) addEventListener(event, () => setTimeout(tell));
+}</script>`;
 }
 
 function dataUrl(blob: Blob): Promise<string> {

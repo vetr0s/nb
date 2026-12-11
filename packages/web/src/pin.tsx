@@ -140,8 +140,9 @@ function PinDialog({ cellId, store, send, formats, button, onClose }: PinDialogP
 /** Where a cell without a pin is pinned to, unless the user says otherwise: a name that no other cell's pin has. */
 export function firstPath(store: Store, cellId: CellId, format: string): string {
   const code = store.cells.peek().filter(({ kind }) => kind === "code");
-  // As the path of a URL, so that `./figures/cell-2.svg` is the same name.
-  const taken = new Set(code.map((cell) => withoutExtension(new URL(`file:///${getAttr(cell, "pin")?.value ?? ""}`).pathname)));
+  // As the path of a URL, so that `./figures/cell-2.svg` is the same name. A URL keeps `//`, and the server's resolve doesn't.
+  const pins = code.map((cell) => (getAttr(cell, "pin")?.value ?? "").replace(/\/+/g, "/"));
+  const taken = new Set(pins.map((pin) => withoutExtension(new URL(`file:///${pin}`).pathname)));
   const name = `${format === "csv" ? "tables" : "figures"}/cell-`;
   let number = code.findIndex(({ id }) => id === cellId) + 1;
   while (taken.has(`/${name}${number}`)) number++;

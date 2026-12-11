@@ -26,7 +26,7 @@ test("the default path has the cell's number among the code cells", () => {
 });
 
 test("the default path counts up past the names that other cells are pinned to", () => {
-  for (const taken of ["figures/cell-2.svg", "figures/cell-2.png", "figures/cell-2.PDF", "./figures/cell-2.svg", "a/../figures/cell-2.svg"]) {
+  for (const taken of ["figures/cell-2.svg", "figures/cell-2.png", "figures/cell-2.PDF", "./figures/cell-2.svg", "a/../figures/cell-2.svg", "figures//cell-2.svg", "a/..//figures///cell-2.svg"]) {
     expect(secondDefault("svg", undefined, taken)).toBe("figures/cell-3.svg");
   }
   expect(secondDefault("csv", undefined, "tables/cell-2.csv")).toBe("tables/cell-3.csv");

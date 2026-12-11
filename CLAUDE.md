@@ -113,12 +113,12 @@ adding one. Entries are from 2026-12-06 unless dated.
 - **Environments:** uv, else `venv` + pip. Opening a project creates a missing `.venv`, so a fresh clone runs.
   An existing one is the user's, so nb only offers a missing module. `nb add` installs into it and says to list
   the package: pip can't write `pyproject.toml`, and `uv add` writes a `uv.lock`, which pip can't read (2026-12-08).
-- A missing module's package is worded as a guess unless it is in the alias map (2026-12-08): anyone can publish
-  a package under a free name.
+- A missing module's package is worded as a guess unless in the alias map (2026-12-08): anyone can take a free name.
 - **Format:** metadata is only on the marker line, so a notebook is valid Python that works in any editor. A bad
   marker still opens a cell. Jupytext titles and `tags=[...]` aren't parsed (#10, #19).
 - **Protocol:** snake_case for kernel messages, camelCase for clients. Positions are anchored to cell ids, so
   concurrent edits don't shift them. Only the CLI checks `PROTOCOL_VERSION`, as the server serves the web app.
+  Offsets into code are UTF-16 code units, as in JavaScript, and the kernel converts them (2026-12-10).
 - Every kernel request and every cell a client asks to run gets an answer, so nothing waits forever (#15).
 - Changed cells re-run after an outside save only while a client that isn't `headless` is connected (2026-12-07):
   else nobody can stop them, and `nb run` would run them twice. A client that leaves doesn't end its runs, as
@@ -131,6 +131,7 @@ adding one. Entries are from 2026-12-06 unless dated.
 - A database error never stops a restart or a started run (2026-12-07), so a cell that filled the disk can be killed.
 - **Kernel:** forces Agg. Cells import from the project folder, but not through PYTHONPATH: a project's `queue.py`
   would break the kernel (2026-12-07). Unless `idle-timeout-minutes` is set it never stops, as that loses work.
+  `inspect` hides defaults whose repr could run user code, not annotations: the item named only defaults (2026-12-10).
 - **Freshness:** fresh/stale/order markers replace execution counts. Reads during imports or of system folders don't
   count, as config and fonts aren't data. Each run first checks the input files, as watches report late (2026-12-10).
 - **Saving:** edits are saved at once, and an outside edit is merged by cell. Where both changed a cell, or an edit
@@ -151,8 +152,7 @@ adding one. Entries are from 2026-12-06 unless dated.
 - `nb export` shows what a joining tab does (2026-12-08). Of a notebook that isn't open it shows the file, without
   starting a kernel, through `/ws?readonly=1` (2026-12-10). Other clients still start one when they open a notebook.
   Raw HTML is left out of md, as renderers strip it. `hide` drops a cell's code and keeps its outputs, as in the brief.
-- `nb ls` lists each project a notebook was opened in, as the server's `index.db` has it (2026-12-08). Nothing
-  removes a deleted folder: the item asked for no more.
+- `nb ls` lists each project a notebook was opened in, even a deleted one (2026-12-08): the item asked for no more.
 - **Fonts** (2026-12-08)**:** only the upright `wght` faces, as no wireframe uses italics.
 - **Loop:** it runs on the owner's Mac and merges its own PRs, gated by fresh reviewers and CI. The script owns git
   and GitHub and agents only edit files, so nothing written on a public repo can steer or approve a change.

@@ -676,8 +676,9 @@ class Kernel:
         req_id = self.req_id(msg)
         if req_id is None:
             return
-        cursor = msg.get("cursor")
-        at = cursor if isinstance(cursor, int) else 0
+        code, cursor = msg.get("code"), msg.get("cursor")
+        offsets = utf16_offsets(code if isinstance(code, str) else "")
+        at = min(max(cursor, 0), offsets[-1]) if isinstance(cursor, int) else 0
         reply = {"type": "complete_reply", "req_id": req_id, "matches": [], "start": at, "end": at}
         try:
             code, cursor = request_text(msg)
@@ -689,7 +690,7 @@ class Kernel:
             hide_private = not partial.startswith("_")
             names = [n for n in names if isinstance(n, str)]  # user code can put any key in a namespace
             matches = sorted({n for n in names if n.startswith(partial) and not (hide_private and n.startswith("_"))})
-            reply.update(matches=matches, start=cursor - len(partial), end=cursor)
+            reply.update(matches=matches, start=offsets[cursor - len(partial)], end=offsets[cursor])
         except Exception:
             pass
         self.chan.send(reply)
@@ -732,10 +733,16 @@ class Kernel:
 
 
 def request_text(msg):
+    """The request's code, and its cursor as an index into it."""
     code, cursor = msg.get("code"), msg.get("cursor")
-    if not isinstance(code, str) or not isinstance(cursor, int) or not 0 <= cursor <= len(code):
+    if not isinstance(code, str) or not isinstance(cursor, int):
         raise ValueError("bad code or cursor")
-    return code, cursor
+    return code, utf16_offsets(code).index(cursor)  # ValueError outside the code or inside a character
+
+
+def utf16_offsets(code):
+    """The offset in UTF-16 code units of each index into `code`, its end included."""
+    return [0, *itertools.accumulate(2 if ord(c) > 0xFFFF else 1 for c in code)]
 
 
 def is_name_char(c):
@@ -812,9 +819,23 @@ def signature(func, drop_self=False):
         sig = inspect.signature(func, follow_wrapped=False)
     except (TypeError, ValueError):
         return ""
-    if drop_self:
-        sig = sig.replace(parameters=list(sig.parameters.values())[1:])
-    return str(sig)
+    parameters = [p if p.default is p.empty or has_plain_repr(p.default) else p.replace(default=HiddenDefault())
+                  for p in sig.parameters.values()]
+    return str(sig.replace(parameters=parameters[1:] if drop_self else parameters))
+
+
+class HiddenDefault:
+    """Stands in a signature for a default whose repr could run user code."""
+
+    def __repr__(self):
+        return "..."
+
+
+def has_plain_repr(value):
+    """Whether a value is an exact built-in scalar, or a list or tuple of them."""
+    klass = type(value)
+    items = value if klass is list or klass is tuple else (value,)
+    return all(any(type(item) is t for t in SCALARS) for item in items)
 
 
 HIDDEN_VARS = (types.ModuleType, types.FunctionType, types.BuiltinFunctionType, type)

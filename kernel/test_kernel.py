@@ -451,6 +451,13 @@ class Streams(KernelTest):
         self.execute("import warnings\nwarnings.simplefilter('ignore')")
         self.assertEqual(self.printed(self.execute("warnings.warn('old')")), [])
 
+    def test_every_run_shows_its_warnings_after_a_cell_drops_the_warnings_module(self):
+        self.execute("import sys\ndel sys.modules['warnings']")
+        for run in (2, 3):
+            with self.subTest(run=run):
+                self.assertEqual(self.printed(self.execute("import warnings\nwarnings.warn('old')")), [
+                    ("stderr", f"<run-{run}>:2: UserWarning: old\n  warnings.warn('old')\n")])
+
     def test_input_raises_eof_error(self):
         msgs = self.execute("input('Name? ')")
         self.assertEqual(self.printed(msgs), [("stdout", "Name? ")])

@@ -555,7 +555,8 @@ class Kernel:
         """Run a cell in the shared namespace. Returns the last expression's value, else None."""
         self.runs += 1
         # Python forgets which warnings it has shown when the filters change. This counts as a change.
-        with warnings.catch_warnings():
+        # Without module=, it fails once a cell has taken warnings out of sys.modules.
+        with warnings.catch_warnings(module=warnings):
             pass
         filename = f"{RUN_PREFIX}{self.runs}>"
         # Register the source so tracebacks can show the failing line. Split it as linecache

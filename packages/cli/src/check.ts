@@ -88,5 +88,6 @@ function comparable(outputs: readonly Output[]): Output[] {
 }
 
 function steady(text: string): string {
-  return text.replace(/\bat 0x[0-9a-f]+/gi, "at 0x").replace(/<run-\d+>/g, "<run->");
+  // The live text was in SQLite, which stores a lone surrogate as U+FFFD.
+  return text.toWellFormed().replace(/\bat 0x[0-9a-f]+/gi, "at 0x").replace(/<run-\d+>/g, "<run->");
 }

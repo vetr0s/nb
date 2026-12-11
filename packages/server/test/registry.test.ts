@@ -577,3 +577,19 @@ test("a fresh session has its own kernel and leaves the live one, the file and t
   expect(db.query("SELECT seq, status FROM runs").all()).toEqual([{ seq: 1, status: "ok" }]);
   db.close();
 });
+
+test("a fresh session sends outputs but doesn't keep them, as that would be in the server's memory", async () => {
+  writeFileSync(join(project, "demo.nb.py"), "# %%\nprint('x')\n1\n");
+  const { session, close } = await sessions.openFresh(project, "demo.nb.py");
+  const client = new FakeClient();
+  session.join(client);
+  session.apply(client, { type: "run", cellIds: ["c1"] });
+  await client.next(finished);
+  expect(client.types().filter((type) => type === "output")).toHaveLength(2);
+
+  const later = new FakeClient(); // it would be sent what was kept
+  session.join(later);
+  expect(later.types()).toContain("runFinished");
+  expect(later.types()).not.toContain("output");
+  await close();
+});

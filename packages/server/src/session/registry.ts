@@ -2,7 +2,7 @@
 // another spelling or a link finds the same one: a second session would close
 // the first one's live runs and start a second kernel. A session stays open
 // when its last client leaves, since kernels outlive browser tabs. Only `nb check`
-// gets a second one (`openFresh`), which has its database in memory.
+// gets a second one (`openFresh`). Its database is in memory, so it keeps no outputs there.
 import type { Database } from "bun:sqlite";
 import { realpath } from "node:fs/promises";
 import { isAbsolute, relative, resolve, sep } from "node:path";
@@ -118,7 +118,7 @@ export class SessionRegistry {
       // or make new ones where an open session lost its own.
       if (!fresh) for (const other of this.started) if (other.project === project) other.session.checkOtherOpen();
       const db = openDb(fresh ? ":memory:" : dbPath(project));
-      const session = new Session({ project, path: relative(project, notebook), text, kernel, db, idleTimeoutMinutes });
+      const session = new Session({ project, path: relative(project, notebook), text, kernel, db, idleTimeoutMinutes, dropOutputs: fresh });
       if (fresh) return session;
       this.started.push({ project, session });
       session.follow(file);

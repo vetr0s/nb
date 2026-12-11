@@ -30,6 +30,7 @@ test.each<[what: string, a: Output[], b: Output[]]>([
   ["a memory address cut in two", [stdout("<X at 0x10"), stdout("f3>\n")], [stdout("<X at 0x99>\n")]],
   ["the number of a run", [stderr("<run-4>:1: UserWarning: old\n")], [stderr("<run-12>:1: UserWarning: old\n")]],
   ["a figure", [figure("a".repeat(64))], [figure("a".repeat(64))]],
+  ["a lone surrogate, which SQLite replaces", [stdout("x\ud800y\n"), result("\udcff")], [stdout("x\u{fffd}y\n"), result("\u{fffd}")]],
 ])("%s is the same output", (_what, a, b) => {
   expect(sameOutputs(a, b)).toBe(true);
   expect(sameOutputs(b, a)).toBe(true);
@@ -155,6 +156,18 @@ test("a notebook that shows the same in a fresh kernel passes, and the live sess
   expect(await nb("run", path, "--cell", "5")).toEqual({ code: 0, out: "n is 2\n", err: "" });
   expect(readFileSync(path, "utf8")).toBe(text);
 }, 20_000);
+
+test("each cell is compared with its own live run after a cell was added above", async () => {
+  const path = notebook("print('a')", "print('b')");
+  await nb("run", path);
+  notebook("print('new')", "print('a')", "print('b')");
+  await nb("run", path); // the new cell comes first but has the last id, unlike in the fresh session
+  expect(await nb("check", path)).toEqual({
+    code: 0,
+    out: "Cell 1: same output\nCell 2: same output\nCell 3: same output\n3 of 3 code cells match the live session.\n",
+    err: "",
+  });
+}, 15_000);
 
 test("a cell whose output differs fails the check, which goes on to the others", async () => {
   const path = notebook("n = globals().get('n', 0) + 1\nprint(n)", "print('always')", "print('new')");

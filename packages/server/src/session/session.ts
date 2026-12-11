@@ -145,6 +145,8 @@ export interface SessionOptions {
   readonly db: Database;
   /** Stop the kernel once it has been idle this long. Absent: never. */
   readonly idleTimeoutMinutes?: number | undefined;
+  /** Only send outputs to the clients and keep none, so one that joins later gets none. */
+  readonly dropOutputs?: boolean;
   readonly now?: () => number;
 }
 
@@ -282,6 +284,7 @@ export class Session {
   private kernelState: KernelState = "idle";
   private kernelMessage: string | undefined;
   private readonly idleTimeoutMinutes: number | undefined;
+  private readonly dropOutputs: boolean;
   private idleTimer: ReturnType<typeof setTimeout> | undefined;
   /** The run each cell's shown output came from. */
   private readonly runOf = new Map<CellId, StartedRun>();
@@ -307,6 +310,7 @@ export class Session {
     this.runs = new RunStore(options.db);
     this.now = options.now ?? Date.now;
     this.idleTimeoutMinutes = options.idleTimeoutMinutes;
+    this.dropOutputs = options.dropOutputs ?? false;
     const parsed = parse(options.text);
     this.eol = parsed.eol;
     this.cells = parsed.cells.map((cell) => ({ id: this.newId(), cell }));
@@ -827,10 +831,12 @@ export class Session {
   }
 
   private output(run: StartedRun, output: Output): void {
-    this.record(run, () => {
-      this.runs.addOutput(run.seq, run.outputs, output);
-      run.outputs += 1;
-    });
+    if (!this.dropOutputs) {
+      this.record(run, () => {
+        this.runs.addOutput(run.seq, run.outputs, output);
+        run.outputs += 1;
+      });
+    }
     this.broadcast({ type: "output", cellId: run.cellId, seq: run.seq, output: withModuleAdvice(output, this.project, this.path) });
   }
 

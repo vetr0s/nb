@@ -835,7 +835,7 @@ Every item here adds or updates its scenes in `packages/web/test/scenes.ts`.
   Accept: a scene types into a cell and the server has the edit.
 - [ ] `markdown-cells` **Markdown cells.** Render in place with `marked`, editable on click.
   deps: document-column, code-editing. Accept: scenes for both states.
-- [ ] `outputs` (spec) **Outputs and toolbar.** Text, images, tables; quiet toolbar always
+- [x] `outputs` (spec) **Outputs and toolbar.** Text, images, tables; quiet toolbar always
   visible. deps: document-column, ui-primitives. Accept: a scene for each output kind.
 - [ ] `sandboxed-html` **Sandboxed HTML.** HTML outputs in an iframe with `sandbox` and no
   same-origin access. deps: outputs. Accept: an output script cannot read the token.
@@ -936,8 +936,6 @@ Every item here adds or updates its scenes in `packages/web/test/scenes.ts`.
 Review notes. The loop handles a note with the item it is tagged with. It sorts the
 `[standalone]` ones into Bugs and `IDEAS.md`. Keep this section last.
 
-- [outputs] kernel.py:249 Text over 256 KiB arrives as a blob, even text/html. → Resolve
-  blob-backed text (#56).
 - [var-hints] kernel.py:300 `vars` never reports a deleted global. → Decide between a removed
   list and a full snapshot, protocol first (#59).
 - [pins] protocol/src/client.ts:45 No op changes a cell's attributes or kind, and
@@ -948,20 +946,14 @@ Review notes. The loop handles a note with the item it is tagged with. It sorts 
   a new migration or in code, with a test (#73).
 - [output-history] 0001_schema_v1.ts:13 `runs` stores a hash, not the source that ran. → Store
   the source in a new migration (#70).
-- [outputs] packages/server/src/server.ts:75 `/api/blobs/<hash>` always answers `application/octet-stream` with `nosniff`, so an `<img src>` that points at an SVG blob won't render. → Fetch the bytes and build an object URL with the mime type from the output message. Keep the endpoint's content type as it is, and cover a blob-backed SVG in a scene.
 - [restart-freshness] session.ts `Session.stopIdleKernel` also loses the kernel and leaves its
   outputs `fresh`. → Give an idle stop the same freshness as a restart or crash, with a test.
-- [outputs] protocol/src/client.ts `InstallOffer` isn't shown. → Show its message under the error
-  with an install button that sends the op from `nb-add`, with a scene.
 - [test-cleanup] packages/format/test/export.test.ts:108 The exported-iris test starts Python with pandas and matplotlib twice within Bun's default 5 s limit, and times out on a busy machine. → Give it a longer timeout.
 - [test-cleanup] kernel/test_kernel.py:50 The 10 s socket timeout also covers a cell's first `import pandas`. The `FileReads` test that runs `import pandas as pd` and `pd.read_csv('b.csv')` timed out once here on uv 3.12, then passed on the next run. The cause is probably a cold import. → Give the tests that import pandas a longer timeout.
 - [file-history] packages/server/src/db/db.ts:26 `.nb` is created 0755 and `nb.db` 0644 under umask 022 (checked by calling `openDb`). Outputs of a 0600 notebook are already stored there. Once `file_history.content` is filled, its full text will be readable by other users too, which undoes this fix. → Create `.nb` as 0700 before storing notebook text, decide what to do with existing `.nb` folders, and test the mode.
 - [test-cleanup] kernel/kernel.py:446 No test notices if `user_code` stops resetting `interruptible` when it raises a held SIGINT. I moved the raise out of the `try` and all 103 kernel tests still passed. With a SIGINT on `result` and another inside `plt.close`, that broken version left both figures open, while the current code closes them. → Add a kernel test with a fake pyplot whose `close` raises SIGINT after a held one stopped the drawing. Assert that every figure is closed, only one `error` is sent and the next run ends as `ok`.
-- [outputs] packages/protocol/src/client.ts:50 `Output.hint` and the `install` broadcast aren't shown in the web app. → Show the hint under the error, show the install state on the offer's button, and add a scene for each.
-- [outputs] packages/protocol/src/client.ts:165,234 The web client renders neither the new `Output.hint` nor the `install` broadcast (`installing`/`installed`/`failed`). Grep finds no consumer in `packages/web/src`. The existing `[outputs]` note covers only `InstallOffer`. → Show the hint under the error, show install progress and its result next to the offer's button, and add a scene for each state.
 - [audit-web] CLAUDE.md:1 CLAUDE.md is now 262 lines, against its own ~170 limit. → Prune it during the audit as planned.
 - [markdown-cells] packages/web/src/fonts/fonts.css:1 Only the upright faces are bundled. Markdown `*emphasis*` rendered by `marked` as `<em>` will get a slanted Inter that the browser fakes. → When markdown cells render, either add the `wght-italic` files from the same tarballs or style `em` without italics, and show it in a scene.
-- [outputs] packages/cli/src/export.ts:189 The web client has no stream output rendering yet, and nothing in `packages/web/src` handles `\r` or ANSI codes. Once it renders streams, a tqdm bar would show every frame in the tab while the report shows only the last one. → When `outputs` renders stream text, apply the same `\r` and CSI rules as `asTerminal`, from one shared place, so the tab and the report match.
 - [var-hints] packages/web/src/store.ts:108 `runStarted` replaces a cell's run but keeps its old `vars`. The kernel sends `vars` only for changed globals (kernel.py:668), so a re-run that changes nothing sends none. The server's new run then has no `vars` and the replay sends none. The result is that a live client shows the earlier run's vars and a client that joins shows nothing. Repro: a store test that applies snapshot, runStarted 1, vars, runStarted 2 ends with vars for c1. A store fed the replay (snapshot, runStarted 2) has none. → Decide whether a cell's hints survive a re-run that reports nothing. Then make the store and the replay agree, with a test.
 - [nb-open] packages/cli/src/new.ts:40 `nb new` ends with "Created <notebook>." and does not say how to open it. → When `nb` opens the web UI, make `nb new` print the next command or open the notebook itself.
 - [nb-open] packages/cli/src/new.ts:40 On success it prints only "Created <notebook>." and doesn't say how to open the notebook. → When `nb-open` lands, end the message with the command that opens it, e.g. `cd <project> && nb`.
@@ -1002,3 +994,5 @@ Review notes. The loop handles a note with the item it is tagged with. It sorts 
 - [test-cleanup] packages/web/test/scenes.ts:404 `document-column` checks `.cm-editor.cm-focused` once without waiting. The engineer saw this fail a shots run with "not in the page", and says CodeMirror adds the class on a short timer. I did not reproduce it. → Wait for `.cm-editor.cm-focused` before that loop's `expectStyle`.
 - [test-cleanup] packages/cli/src/attach.ts:100 No test notices if the last entry is interrupted and the exit code is still 0: `await run(); return 0;` passes all the attach tests. Two other breaks also pass: line 59 returning true after refused code, and `keep` keeping every message. → Send SIGINT during a piped entry that only the end of the input completes, and expect exit code 1. For line 59, send SIGTERM while a terminal's code is queued.
 - [audit-web] packages/web/src/scratch.tsx:36 An entry can now also go away because its run was dropped from the queue, but `Entry`'s cleanup assumes that it was promoted. If its `promote ↑` has focus, focus moves into the notebook's last cell, where the next key would edit it. I read this in the code and did not run it. → Move focus to that cell only for an entry that was promoted, and fix the comment.
+- [test-cleanup] packages/web/test/scenes.ts:405 The unwaited `.cm-editor.cm-focused` check failed `document-column-operandi` in 2 of 6 shots runs here, the first on unchanged code. → Wait for the class, as the existing note says.
+- [csv-cap] packages/web/src/outputs.tsx:118 A very wide frame shows no values, as only whole rows in the first 256 KiB are drawn. I ran a 100×20,000 float frame: 20,000 headers, no rows, and a 1.3 s freeze. A 2×60,000 frame showed only `… more rows`, without a header. → When capping the CSV, limit its columns too, or show the frame's plain text if no whole row fits.

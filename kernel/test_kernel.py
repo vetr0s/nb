@@ -451,6 +451,12 @@ class CompleteAndInspect(KernelTest):
             self.send({"type": "complete", "req_id": req_id, "code": code, "cursor": len(code)})
             self.assertEqual(self.recv()["matches"], [expected])
 
+    def test_names_that_are_no_strings_are_left_out(self):
+        self.execute("class C: pass\nc = C()\nc.__dict__[2024] = c.alpha = 1\nglobals()[2024] = value_one = 1")
+        for req_id, code, expected in [("n1", "value_", "value_one"), ("n2", "c.al", "alpha")]:
+            self.send({"type": "complete", "req_id": req_id, "code": code, "cursor": len(code)})
+            self.assertEqual(self.recv()["matches"], [expected])
+
     def test_private_names_only_when_asked(self):
         self.execute("class C:\n    _hidden = 1\n    shown = 2\nc = C()")
         self.send({"type": "complete", "req_id": "c8", "code": "c.", "cursor": 2})
@@ -857,6 +863,10 @@ class Vars(KernelTest):
         # repr of an int this long raises ValueError (int max str digits).
         got = self.vars("import sys\nhuge = 10 ** (sys.get_int_max_str_digits() + 1)\nok = 1")
         self.assertEqual(got, {"ok": ("int", "1")})
+
+    def test_a_global_whose_name_is_no_string_does_not_end_the_kernel(self):
+        self.assertEqual(self.vars("globals().update({2024: 'sales'})\nok = 1"), {"ok": ("int", "1")})
+        self.assertEqual(self.vars("after = 2", "e2"), {"after": ("int", "2")})
 
     @unittest.skipUnless(importlib.util.find_spec("numpy"), "numpy is not installed")
     def test_numpy_array_shape_and_dtype(self):

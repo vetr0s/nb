@@ -63,7 +63,20 @@ test("a program that never ends its answer is silent, and doesn't hang the check
   await writeServerInfo(dir, info);
   expect(await findServer(dir)).toEqual({ state: "silent", info });
   await other.stop(true);
-});
+}, 10_000);
+
+test("a server that waits for a locked database before it answers is still running", async () => {
+  const dir = temp();
+  const busy = async (): Promise<Response> => {
+    await Bun.sleep(5000); // SQLite's busy timeout
+    return Response.json({ pid: process.pid });
+  };
+  const server = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch: busy });
+  const info = { port: server.port ?? 0, token: "a", pid: process.pid };
+  await writeServerInfo(dir, info);
+  expect(await findServer(dir)).toEqual({ state: "running", info });
+  await server.stop(true);
+}, 10_000);
 
 test("the state folder follows XDG_STATE_HOME, else ~/.local/state", () => {
   expect(stateDir({ XDG_STATE_HOME: "/x/state" })).toBe("/x/state/nb");

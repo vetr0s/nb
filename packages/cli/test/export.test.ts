@@ -1,7 +1,7 @@
 // `nb export`. Reports are checked against the snapshots in fixtures/export, made from
 // report.nb.py with the outputs below. The command itself runs against its own server.
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { parse } from "@nb/format";
@@ -226,6 +226,20 @@ test("html and md show the outputs the notebook's session has, blob-backed text 
   expect({ code: md.code, err: md.err }).toEqual({ code: 0, err: "" });
   expect(md.out === `# Report\n\n\`\`\`\nout\n\`\`\`\n\n\`\`\`\n${"t".repeat(300_000)}\n\`\`\`\n\n\`\`\`\nhidden\n\`\`\`\n`).toBe(true);
 });
+
+test("a notebook that isn't open is exported without making a .venv or starting a kernel", async () => {
+  const project = join(root, "closed");
+  mkdirSync(project);
+  writeFileSync(join(project, "pyproject.toml"), '[project]\nname = "closed"\nversion = "0"\ndependencies = ["nb-no-such-package"]\n');
+  const path = join(project, "demo.nb.py");
+  writeFileSync(path, "# %% [md]\n# # Report\n\n# %%\nprint('out')\n");
+  expect(await nb("export", path, "--to", "md")).toEqual({
+    code: 0,
+    out: "# Report\n\n```python\nprint('out')\n```\n",
+    err: `nb: 1 code cell has not run in this server, so the report shows no output for them. Run "nb run ${path}" first to include them.\n`,
+  });
+  expect(readdirSync(project).sort()).toEqual(["demo.nb.py", "pyproject.toml"]);
+}, 30_000);
 
 test("a server of an older nb, which never says the replay is over, is reported instead of waited for", async () => {
   const server = Bun.serve({

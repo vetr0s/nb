@@ -53,14 +53,17 @@ export function cantOpen(file: string, err: Error): Error {
   return new Error(`${file} could not be opened (${err.message}). Check the path, then try again.`);
 }
 
-/** Join a notebook's session, which the server opens if it must. The caller closes the connection. */
-export async function openNotebook(file: string): Promise<{ session: Connection; snapshot: SnapshotBroadcast; kernel: KernelBroadcast }> {
+/**
+ * Join a notebook's session, which the server opens if it must. With `onlyRead` it doesn't, and sends the file's
+ * cells instead. The caller closes the connection.
+ */
+export async function openNotebook(file: string, onlyRead = false): Promise<{ session: Connection; snapshot: SnapshotBroadcast; kernel: KernelBroadcast }> {
   const notebook = await realpath(resolve(file)).catch((err: Error) => {
     throw cantOpen(file, err);
   });
   const project = projectOf(dirname(notebook));
   const { info } = await startServer();
-  const session = new Connection(info, project, relative(project, notebook));
+  const session = new Connection(info, project, relative(project, notebook), onlyRead);
   const slow = setTimeout(() => console.error("nb: Opening the notebook. The first time, this installs the project's packages."), SLOW_OPEN_MS);
   try {
     const snapshot = await session.next();
@@ -187,8 +190,8 @@ class Connection {
   private readonly socket: WebSocket;
   private readonly messages: ReadableStreamDefaultReader<ServerBroadcast>;
 
-  constructor(private readonly info: ServerInfo, private readonly project: string, path: string) {
-    const url = `ws://127.0.0.1:${info.port}/ws?${new URLSearchParams({ project, path, headless: "1" })}`;
+  constructor(private readonly info: ServerInfo, private readonly project: string, path: string, onlyRead: boolean) {
+    const url = `ws://127.0.0.1:${info.port}/ws?${new URLSearchParams({ project, path, headless: "1", ...(onlyRead ? { readonly: "1" } : {}) })}`;
     // The DOM's type has no headers. Bun's WebSocket does.
     this.socket = new WebSocket(url, { headers: { authorization: `Bearer ${info.token}` } } as unknown as string[]);
     const messages = new ReadableStream<ServerBroadcast>({

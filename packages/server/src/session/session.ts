@@ -71,7 +71,9 @@
 //
 // Input files: after a run, the session watches the files the cell read
 // (`done.reads`, minus system and cache folders). When one changes, that cell
-// and the code cells below it become stale. Nothing runs.
+// and the code cells below it become stale. Nothing runs. Watches report late, so
+// each run starts with a check: else a cell that reads what the one above has just
+// written would seem to have read it too early.
 //
 // Installs: a client can ask for a package, e.g. the one in an error's offer. All
 // clients hear how it goes, and so does one that joins meanwhile. It goes on when
@@ -738,6 +740,7 @@ export class Session {
       this.refuseQueue(`The cell was not run, because ${lost}`);
       return;
     }
+    this.inputs.check();
     const startedAt = this.now();
     let seq: number;
     try {
@@ -1048,6 +1051,12 @@ export class Session {
   private newCell(kind: Cell["kind"], source: string): DocCell {
     return { id: this.newId(), cell: { kind, source, attrs: [], hasMarker: true }, changedAt: this.clock };
   }
+}
+
+/** What a client that only reads is sent of a notebook that has no session. */
+export function withoutSession(path: string, text: string): ServerBroadcast[] {
+  const cells = parse(text).cells.map((cell, i) => view({ id: `c${i + 1}`, cell }));
+  return [{ type: "snapshot", protocol: PROTOCOL_VERSION, path, cells, version: 0 }, { type: "kernel", state: "stopped" }, { type: "joined" }];
 }
 
 function sentence(error: Error): string {

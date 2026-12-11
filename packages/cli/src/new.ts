@@ -1,7 +1,7 @@
 // `nb new [name]`: a scratch project in ~/nb-scratch/<name>. Its pyproject.toml lists numpy, pandas and
 // matplotlib, and its notebook imports them. The server then creates the .venv, as opening the notebook would,
 // so the first run doesn't wait for it. A ctrl-c ends only this command: a notebook may wait for that .venv too.
-import { mkdir, writeFile } from "node:fs/promises";
+import { mkdir, rm, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { text } from "node:stream/consumers";
@@ -27,8 +27,13 @@ export async function newCommand(name: string | undefined): Promise<number> {
   const notebook = join(project, `${folder}.nb.py`);
   // Not the folder's name: uv leaves out a dependency named like the project, so `nb new pandas` would lack pandas.
   const pyproject = `[project]\nname = "scratch-${folder}"\nversion = "0.1.0"\ndependencies = ["numpy", "pandas", "matplotlib"]\n`;
-  await writeFile(join(project, "pyproject.toml"), pyproject);
-  await writeFile(notebook, serialize({ cells: [{ kind: "code", source: IMPORTS, attrs: [], hasMarker: true }], eol: "\n" }));
+  try {
+    await writeFile(join(project, "pyproject.toml"), pyproject);
+    await writeFile(notebook, serialize({ cells: [{ kind: "code", source: IMPORTS, attrs: [], hasMarker: true }], eol: "\n" }));
+  } catch (err) {
+    await rm(project, { recursive: true }); // this command just made it, and it would keep the name taken
+    cantMake(notebook)(err as Error);
+  }
   console.log(`Creating ${project} with numpy, pandas and matplotlib.`);
   const failed = (reason: string): Error =>
     new Error(`${notebook} was created, but its .venv was not. Run "nb run ${notebook}" or open the notebook to try again.\n${reason}`);
@@ -63,6 +68,6 @@ async function makeFolder(scratch: string, name: string | undefined): Promise<st
 
 function cantMake(path: string): (err: Error) => never {
   return (err) => {
-    throw new Error(`${path} could not be created (${err.message}). Check that you can write there, then try again.`);
+    throw new Error(`${path} could not be created (${err.message}). Check that you can write there and that the path is not too long, then try again.`);
   };
 }

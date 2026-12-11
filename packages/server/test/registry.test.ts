@@ -3,7 +3,7 @@ import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readlinkSync, realpathSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import type { ServerBroadcast } from "@nb/protocol";
+import { PROTOCOL_VERSION, type ServerBroadcast } from "@nb/protocol";
 import { dbPath, openDb } from "../src/db/db.ts";
 import { createServer } from "../src/server.ts";
 import { SessionRegistry } from "../src/session/registry.ts";
@@ -45,9 +45,9 @@ class WsClient extends FakeClient {
   readonly opened: Promise<void>;
   readonly closed: Promise<CloseEvent>;
 
-  constructor(path: string, projectDir = project) {
+  constructor(path: string, projectDir = project, query: Record<string, string> = {}) {
     super();
-    const url = new URL(`/ws?${new URLSearchParams({ project: projectDir, path })}`, server.url);
+    const url = new URL(`/ws?${new URLSearchParams({ project: projectDir, path, ...query })}`, server.url);
     this.ws = new WebSocket(url.href.replace(/^http/, "ws"), { headers: { authorization: "Bearer secret" } } as unknown as string[]);
     this.ws.onmessage = (event) => this.send(JSON.parse(String(event.data)) as ServerBroadcast);
     this.opened = new Promise((resolve) => (this.ws.onopen = () => resolve()));
@@ -200,6 +200,38 @@ test("a notebook that can't be opened says why and closes, and opens once the ca
   }
   writeFileSync(join(project, "new.nb.py"), NOTEBOOK);
   expect(await new WsClient("new.nb.py").see(snapshot)).toMatchObject({ path: "new.nb.py" });
+});
+
+test("a client that only reads starts no session, and joins the one that is open", async () => {
+  const reads = new WsClient("demo.nb.py", project, { readonly: "1" });
+  await reads.closed;
+  expect(reads.got).toEqual([
+    {
+      type: "snapshot",
+      protocol: PROTOCOL_VERSION,
+      path: "demo.nb.py",
+      cells: [
+        { id: "c1", kind: "code", source: "x = 1\n", attrs: [] },
+        { id: "c2", kind: "code", source: "print(x)\n", attrs: [] },
+      ],
+      version: 0,
+    },
+    { type: "kernel", state: "stopped" },
+    { type: "joined" },
+  ]);
+  expect(existsSync(dbPath(project))).toBe(false); // a session would have made it
+  expect(sessions.projects()).toEqual([]);
+
+  const client = new WsClient("demo.nb.py");
+  await client.see(snapshot);
+  client.op({ type: "run", cellIds: ["c1"] });
+  await client.see(finished);
+  const joins = new WsClient("demo.nb.py", project, { readonly: "1" });
+  expect(await joins.see(finished)).toMatchObject({ cellId: "c1", status: "ok" });
+
+  const missing = new WsClient("new.nb.py", project, { readonly: "1" });
+  await missing.closed;
+  expect(missing.got).toEqual([{ type: "openFailed", message: expect.stringContaining("Check that the file exists") }]);
 });
 
 test("a failed start is retried by the next open", async () => {

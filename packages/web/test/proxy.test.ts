@@ -52,7 +52,7 @@ test("through Vite, /ws and /api keep the page's Origin", async () => {
   const first = await new Promise<ServerBroadcast>((resolve) => {
     own.onmessage = (event) => resolve(JSON.parse(String(event.data)));
   });
-  expect(first).toMatchObject({ type: "openFailed", message: expect.stringContaining("/nonexistent could not be read") });
+  expect(first).toMatchObject({ type: "openFailed", message: expect.stringContaining("/nonexistent could not be opened") });
 
   const foreign = socket("http://127.0.0.1:1");
   const seen: string[] = [];

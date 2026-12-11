@@ -5,7 +5,8 @@
 //
 // html and md are reports: prose, code and outputs. They join the notebook's session as
 // one more client, so they show what a tab that joins now shows: each code cell's latest
-// output from this server, as it is, while it runs or after its code was edited. Code
+// output from this server, as it is, while it runs or after its code was edited. A notebook
+// that isn't open has no outputs here, so it isn't opened: that could need the network. Code
 // cells with no run in this server, `skip` aside, are counted on stderr. A cell marked
 // `hide` shows only its outputs, and --hide-code does that for every code cell. An output
 // shows as the first of its types the format lists. Text too long for a message is read
@@ -48,7 +49,7 @@ export async function exportCommand(file: string, to: string | undefined, hideCo
     await write(process.stdout, exportPy(parse(text), { keepMarkdown: !noMarkdown }));
     return 0;
   }
-  const { session, snapshot } = await openNotebook(file);
+  const { session, snapshot } = await openNotebook(file, true);
   try {
     const outputs = new Map<CellId, Output[]>();
     for (let message = await session.next(); message.type !== "joined"; message = await session.next()) {

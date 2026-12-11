@@ -18,14 +18,14 @@ const dark = matchMedia("(prefers-color-scheme: dark)").matches;
 document.documentElement.dataset.theme = dark ? "vivendi" : "operandi";
 
 const COLUMN_ACTIONS = ["Plot histogram", "Plot against column…", "Sort · Filter…"];
-const COMMANDS = [
-  ["Plot histogram of petal_length", "inserts code"],
-  ["Plot petal_length against…", "inserts code"],
-  ["Pin output to file…", "⌘⇧P"],
-  ["Compare output versions", "⌘⇧H"],
-  ["Theme: switch to Modus Vivendi", "⌘⇧T"],
-  ["Follow external editor", "on"],
-] as const;
+const COMMANDS: readonly { label: string; hint?: string; keys?: string }[] = [
+  { label: "Plot histogram of petal_length", hint: "inserts code" },
+  { label: "Plot petal_length against…", hint: "inserts code" },
+  { label: "Pin output to file…", keys: "⌘⇧P" },
+  { label: "Compare output versions", keys: "⌘⇧H" },
+  { label: "Theme: switch to Modus Vivendi", keys: "⌘⇧T" },
+  { label: "Follow external editor", hint: "on" },
+];
 
 function Gallery() {
   const [message, setMessage] = useState("re-ran 1 cell · 0.6s");
@@ -94,10 +94,9 @@ function Gallery() {
           <Minibuffer
             value={query}
             onInput={setQuery}
-            options={COMMANDS.filter(([label]) => label.toLowerCase().includes(query.toLowerCase())).map(([label, hint]) => ({
-              label,
-              hint,
-              onRun: () => setMessage(`ran · ${label}`),
+            options={COMMANDS.filter(({ label }) => label.toLowerCase().includes(query.toLowerCase())).map((command) => ({
+              ...command,
+              onRun: () => setMessage(`ran · ${command.label}`),
             }))}
             onClose={() => {
               setMessage("closed the minibuffer");

@@ -36,7 +36,7 @@ export function App({ store, send, read, project, theme }: AppProps) {
         )}
         {store.scratch.value.length > 0 && <Scratch entries={store.scratch.value} send={send} />}
       </main>
-      <Status store={store} project={project} theme={theme} />
+      <Status store={store} send={send} project={project} theme={theme} />
     </div>
   );
 }

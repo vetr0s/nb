@@ -1,8 +1,16 @@
-// The bottom of the page: the mode line, and below it the echo area, which holds one
-// message per line. What they say comes from plain functions of the store.
+// The bottom of the page: the mode line, and below it the echo area, which holds the hints and
+// one message per line. ⌘K swaps the echo area for the minibuffer, with the mode line inside it.
+// Status owns the minibuffer, so opening it doesn't draw the document again. One keydown listener
+// on the window, in the capture phase so CodeMirror never sees them, runs the app's shortcuts.
+// Every command runs through `run`, which first closes the minibuffer, so the focus it sets stays.
+// What all of it says comes from plain functions of the store, here and in commands.ts.
 import type { ComponentChildren } from "preact";
+import { useLayoutEffect, useRef, useState } from "preact/hooks";
 import type { Signal } from "@preact/signals";
+import type { CellId, ClientOp } from "@nb/protocol";
+import { actingOn, commands, keysOf, matching, type Command } from "./commands.ts";
 import type { Store } from "./store.ts";
+import { Minibuffer } from "./ui/minibuffer.tsx";
 import { ModeLine } from "./ui/mode-line.tsx";
 import { Toast } from "./ui/toast.tsx";
 
@@ -10,25 +18,95 @@ export type Theme = "operandi" | "vivendi";
 
 interface StatusProps {
   readonly store: Store;
+  readonly send: (op: ClientOp) => void;
   /** The project's folder, as the page's URL has it. */
   readonly project: string;
   readonly theme: Signal<Theme>;
 }
 
-export function Status({ store, project, theme }: StatusProps) {
-  const messages = notices(store);
+const MAC = /Mac/.test(navigator.platform);
+
+export function Status({ store, send, project, theme }: StatusProps) {
+  const [open, setOpen] = useState(false);
+  const [query, setQuery] = useState("");
+  const [cellId, setCellId] = useState<CellId | null>(null);
+  const pending = useRef<Command | null>(null);
+  const commandsOf = (id: CellId | null): Command[] => commands(store, send, id, pinOf(id));
+
+  const close = (): void => {
+    setOpen(false);
+    setQuery("");
+  };
+  const run = (command: Command): void => {
+    if (!open) return command.run();
+    pending.current = command;
+    close();
+  };
+  useLayoutEffect(() => {
+    const command = pending.current;
+    pending.current = null;
+    command?.run();
+  }, [open]);
+
+  // Each time it is drawn, so it reads this drawing's `open`.
+  useLayoutEffect(() => {
+    const onKeyDown = (event: KeyboardEvent): void => {
+      const { target } = event;
+      if (event.isComposing || !(target instanceof Element) || target.closest("dialog") !== null) return;
+      const keys = keysOf(event, MAC);
+      if (keys === "⌘K") {
+        event.preventDefault();
+        event.stopPropagation();
+        if (open) return document.querySelector<HTMLElement>(".minibuffer [role=combobox]")?.focus();
+        setCellId(focusedCell());
+        return setOpen(true);
+      }
+      if (target.closest(".minibuffer") !== null) return;
+      const command = commandsOf(focusedCell()).find((c) => c.keys === keys);
+      if (command === undefined) return;
+      event.preventDefault();
+      event.stopPropagation();
+      run(command);
+    };
+    addEventListener("keydown", onKeyDown, true);
+    return () => removeEventListener("keydown", onKeyDown, true);
+  });
+
+  const modeLine = <ModeLine left={leftSegments(store, project)} right={rightSegments(store, theme.value)} />;
+  if (open) {
+    const options = matching(commandsOf(cellId), query).map((command) => ({ ...command, onRun: () => run(command) }));
+    return (
+      <Minibuffer value={query} onInput={setQuery} options={options} onClose={close} actingOn={actingOn(store, cellId)}>
+        {modeLine}
+      </Minibuffer>
+    );
+  }
   return (
     <>
-      <ModeLine left={leftSegments(store, project)} right={rightSegments(store, theme.value)} />
-      {messages.length > 0 && (
-        <div class="echo-area">
-          {messages.map((message) => (
-            <Toast key={message}>{message}</Toast>
-          ))}
-        </div>
-      )}
+      {modeLine}
+      <div class="echo-area">
+        <p class="echo-hints">
+          <span>⌘K commands</span>
+          <span>⇧↵ run</span>
+        </p>
+        {notices(store).map((message) => (
+          <Toast key={message}>{message}</Toast>
+        ))}
+      </div>
     </>
   );
+}
+
+/** The id of the code cell that has focus in its editor or its outputs. */
+function focusedCell(): CellId | null {
+  return document.activeElement?.closest("[data-cell]")?.getAttribute("data-cell") ?? null;
+}
+
+/** What clicks the last `pin…` in a cell's outputs, if they have one. */
+function pinOf(cellId: CellId | null): (() => void) | undefined {
+  const button = (): HTMLElement | undefined =>
+    [...document.querySelectorAll<HTMLElement>(`.outputs[data-cell="${CSS.escape(cellId ?? "")}"] [aria-haspopup=dialog]`)].at(-1);
+  return button() === undefined ? undefined : () => button()?.click();
 }
 
 /** nb, the notebook's path, how many code cells that have run are in each state of freshness, and how many are pinned. */

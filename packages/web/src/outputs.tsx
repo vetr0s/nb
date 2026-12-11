@@ -28,7 +28,7 @@ export function Outputs({ cellId, store, send, read }: OutputsProps) {
   if (run === undefined || outputs.length === 0) return null;
   const lastImage = outputs.findLastIndex(isImage); // the only one that a pin writes
   return (
-    <div class="outputs">
+    <div class="outputs" data-cell={cellId}>
       {outputs.map((output, i) => (
         <div key={`${run.seq} ${i}`} class="output">
           {output.kind === "stream" ? (

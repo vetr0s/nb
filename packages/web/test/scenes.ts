@@ -1124,6 +1124,31 @@ async function showHtml(view: Bun.WebView): Promise<void> {
   await Bun.sleep(300); // until Chrome draws the frames, as it doesn't while they are out of view
 }
 
+// Links that each lead out of the output, 40px apart, and a script that shows the output is still there.
+const LINKS_HTML = `<style>a { display: block; height: 40px; }</style>
+<a href="elsewhere.html">A relative link</a>
+<a href="https://example.com/">A link to another site</a>
+<a href="https://example.com/" target="_blank">A link that opens a tab</a>
+<script>setInterval(() => parent.postMessage(["tick"], "*"), 100)</script>`;
+
+/** Clicks each link of an HTML output that leads to another page, and throws if the output goes. */
+async function clickHtmlLinks(view: Bun.WebView): Promise<void> {
+  await view.cdp("Page.addScriptToEvaluateOnNewDocument", { source: KEEP_TOLD });
+  await Bun.write(join(projectOf(view), "links.html"), LINKS_HTML);
+  await runCells(view, "links.nb.py", `class Links:\n    def _repr_html_(self):\n        with open("links.html") as file:\n            return file.read()\n\nLinks()`);
+  const frame = `document.querySelector("iframe.output-html")`;
+  await expectValue(view, `${frame}?.clientHeight`, 120, 10_000);
+  await Bun.sleep(300); // a click lands on what Chrome drew last, so before this it can miss the frame
+  const { left, top } = await view.evaluate<{ left: number; top: number }>(`${frame}.getBoundingClientRect().toJSON()`);
+  const ticks = `window.told.filter(([what]) => what === "tick").length`;
+  for (const link of [0, 1, 2]) {
+    await view.click(left + 10, top + 20 + 40 * link);
+    await Bun.sleep(500); // a page that replaced the output would be in by now
+    await expectValue(view, `${ticks} > ${await view.evaluate<number>(ticks)}`, true);
+    await expectValue(view, `${frame}.clientHeight`, 120, 0);
+  }
+}
+
 // Answers each request for a blob as the server does when it is gone. A real refusal would be a console error.
 const NO_BLOBS = `{
   const { fetch } = window;
@@ -1712,6 +1737,7 @@ export const SCENES: readonly Scene[] = [
   { name: "outputs-images", steps: showImages },
   { name: "outputs-table", steps: showTables },
   { name: "outputs-html", steps: showHtml },
+  { name: "outputs-html-links", steps: clickHtmlLinks },
   { name: "outputs-error", steps: showErrors },
   { name: "install-offer", steps: showInstalls },
   { name: "pins", steps: showPins },

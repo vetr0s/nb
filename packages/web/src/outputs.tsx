@@ -254,8 +254,11 @@ function pageStart(): string {
     addEventListener(event, () => app.postMessage(event === "focusin" && document.body.matches(":focus-visible"), "*"));
   }
   // A link to a part of the page works only with its real address as the base, and \`//\` addresses only without.
+  // Any other link would load its page in place of the output, so it does nothing.
   addEventListener("click", (event) => {
-    if (!event.composedPath()[0].closest?.('a[href^="#"]')) return;
+    const href = event.composedPath()[0].closest?.("a[href], area[href]")?.getAttribute("href");
+    if (href === undefined) return;
+    if (!href.startsWith("#")) return event.preventDefault();
     base.href = "about:srcdoc";
     later(() => base.href = address);
   }, true);

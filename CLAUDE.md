@@ -164,7 +164,8 @@ adding one. Entries are from 2026-12-06 unless dated.
   `following editor` no program, as no message has them. `terms` waits for its own item, and the hints for the minibuffer.
 - **Outputs** (2026-12-11)**:** a table is drawn from the CSV, as HTML may only run in the sandboxed iframe. Images are
   `data:` URLs, as an SVG's object URL opened in a tab of its own would run its scripts as the app. HTML may run scripts
-  and load from the network, as charts need, but not open tabs or download: the item asked for no more. It follows the
+  and load from the network, as charts need, but not open tabs or download: the item asked for no more. Only its `#`
+  links work. Any other may load a page in place of the output, even a `javascript:` one. It follows the
   theme, though some is made for a white page.
 - **Pins** (2026-12-11)**:** the kernel writes the file, as only it has the figure. `pin-size` is in the figure's own pixels.
   Pinning runs nothing, as a run can take hours. Unchecking `Update on every run` unpins, as a pin is nothing else. A pin

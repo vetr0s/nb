@@ -499,6 +499,47 @@ class CompleteAndInspect(KernelTest):
         self.send({"type": "complete", "req_id": "c4", "code": "x = ", "cursor": 4})
         self.assertEqual(self.recv(), {"type": "complete_reply", "req_id": "c4", "matches": [], "start": 4, "end": 4})
 
+    def test_empty_replies_stay_inside_the_code(self):
+        # The last cursor is between the two units of the emoji.
+        for code, cursor, at in [("x", 99, 1), ("x", -3, 0), (None, 5, 0), ("😀", 99, 2), ("😀", 1, 1)]:
+            self.send({"type": "complete", "req_id": "c12", "code": code, "cursor": cursor})
+            self.assertEqual(self.recv(), {"type": "complete_reply", "req_id": "c12", "matches": [], "start": at, "end": at})
+
+    def test_offsets_count_utf16_units(self):
+        # 😀 and 𠀀 are two units each, as in a JavaScript string, and 世 is one.
+        self.execute("value_one = 1\n𠀀_one = 1\ndef area(w): pass")
+        for code, cursor, expected in [
+            ("'😀'; value_ + 1", 12, (["value_one"], 6, 12)),
+            ("'😀'; value_", 12, (["value_one"], 6, 12)),
+            ("'世'; value_", 11, (["value_one"], 5, 11)),
+            ("x = 𠀀_", 7, (["𠀀_one"], 4, 7)),
+        ]:
+            self.send({"type": "complete", "req_id": "c13", "code": code, "cursor": cursor})
+            reply = self.recv()
+            self.assertEqual((reply["matches"], reply["start"], reply["end"]), expected)
+        self.send({"type": "inspect", "req_id": "i7", "code": "'😀';area(w)", "cursor": 9})
+        self.assertEqual(self.recv()["text"], "area(w)")
+
+    def test_inspect_never_runs_the_repr_of_a_default(self):
+        self.execute(
+            "class Loud:\n    def __repr__(self):\n        print('RAN repr')\n        return 'loud'\n"
+            "class LoudInt(Loud, int): pass\n"
+            "class LoudList(Loud, list): pass\n"
+            "def f(a, b=1, c='x', d=None, e=(8, 6), g=[], h=Loud(), *, i=LoudInt(), j=LoudList(), k=[Loud()], m: int=Loud()): pass\n"
+            "class C:\n    def __init__(self, size=Loud()): pass\n"
+            "    def grow(self, by=Loud()): pass\n"
+            "c = C()"
+        )
+        for code, expected in [
+            ("f", "f(a, b=1, c='x', d=None, e=(8, 6), g=[], h=..., *, i=..., j=..., k=..., m: int = ...)"),
+            ("C", "C(size=...)"),
+            ("c.grow", "C.grow(self, by=...)"),
+        ]:
+            self.send({"type": "inspect", "req_id": "i8", "code": code, "cursor": len(code)})
+            self.assertEqual(self.recv()["text"], expected)
+        self.shutdown()
+        self.assertEqual(self.proc.stdout.read(), b"")  # no repr ran
+
     def test_inspect_never_runs_code(self):
         self.execute("class P:\n    @property\n    def boom(self):\n        print('ran')\n        return 1\np = P()")
         self.send({"type": "inspect", "req_id": "i4", "code": "p.boom()", "cursor": 3})

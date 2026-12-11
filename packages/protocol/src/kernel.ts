@@ -32,7 +32,7 @@ export interface ExecuteRequest {
   readonly pins?: readonly PinRequest[];
 }
 
-/** Completions at `cursor` (a character offset into `code`). */
+/** Completions at `cursor`, an offset into `code` in UTF-16 code units, as in JavaScript strings. */
 export interface CompleteRequest {
   readonly type: "complete";
   readonly req_id: string;
@@ -40,7 +40,7 @@ export interface CompleteRequest {
   readonly cursor: number;
 }
 
-/** Help text for the name at `cursor`. */
+/** Help text for the name at `cursor`, in UTF-16 code units too. */
 export interface InspectRequest {
   readonly type: "inspect";
   readonly req_id: string;
@@ -137,7 +137,10 @@ export interface VarsMessage {
   readonly vars: readonly VarInfo[];
 }
 
-/** Reply to `complete`: `matches` replace `code[start, end)`. Empty when nothing matches or the request failed. */
+/**
+ * Reply to `complete`: `matches` replace `code[start, end)`, in UTF-16 code units and always inside
+ * the code. Empty when nothing matches or the request failed.
+ */
 export interface CompleteReply {
   readonly type: "complete_reply";
   readonly req_id: string;

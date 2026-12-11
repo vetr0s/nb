@@ -749,7 +749,7 @@ Every item here adds or updates its scenes in `packages/web/test/scenes.ts`.
   Accept: one scene shows them all.
 - [ ] `document-column` (spec) (owner) **Document column.** Cells render in order, 28px apart, per
   DESIGN.md cell anatomy. deps: ws-client, fonts. Accept: scene matches `v2Notebook`.
-- [ ] `editor-protocol` **Completion and inspect details.** State that `cursor`/`start`/`end`
+- [x] `editor-protocol` **Completion and inspect details.** State that `cursor`/`start`/`end`
   are UTF-16 code units and convert in the kernel (#30). Clamp `start`/`end` in empty
   replies to the code (#32). Format inspect defaults without running user reprs (#34).
   deps: none. Accept: a test for each, one with an astral character before the cursor.
@@ -924,6 +924,6 @@ Review notes. The loop handles a note with the item it is tagged with. It sorts 
 - [minibuffer] packages/web/src/ui/ui.css:61 `.menu` now has `z-index: 1` and `.minibuffer` has none, so a menu left open near the bottom of the window would paint over a minibuffer opened with ⌘K. I read this from the CSS and did not reproduce it. → Close an open menu when the minibuffer opens, or stack the minibuffer above it.
 - [nb-gc] packages/server/src/db/projects.ts:36 `nb ls` keeps listing project folders that have been deleted or moved. → Have `nb gc` remove entries from `index.db` whose folder no longer exists, with a test.
 - [audit-core] CLAUDE.md is 282 lines against the "~170 lines" rule, and this change adds 4. → Prune it in the audit as that item already plans. Shorten the new `nb ls` entry to a line or two.
-- [standalone] tools/project.sh:36 `project_install` runs only when a worktree is created, so a later merge of main that adds a dependency breaks the offline `bun install --frozen-lockfile` check (line 42) → run `project_install` again after the loop merges main into a branch, before the checks.
-- [standalone] tools/loop.sh:946 `caffeinate -is` can't keep a Mac awake on battery with the lid closed, so tests that run across a sleep time out at random → before running the checks, make loop.sh refuse to start on battery power or with the lid closed (`pmset -g batt`, `ioreg -k AppleClamshellState`). Or rerun the checks when `pmset -g log` shows a sleep while they ran. The owner can also run `sudo pmset -b disablesleep 1` while the loop runs.
-- [standalone] packages/server/src/serve.ts:38 If another program locks `index.db` for more than 5 s, the open fails with SQLITE_BUSY and the log advises updating nb or moving the file away, which is wrong for a lock (from reading the code, not reproduced) → Word the busy case on its own: say another program has the file open, and to restart the server once it closes.
+- [code-editing] kernel/kernel.py:823 `inspect` still runs user code through annotations. `def f(a: loud)` ran `loud.__repr__` on 3.12, and on Python 3.15 `inspect.signature` ran the call in `def f(a: mark())`. → Format annotations without user reprs, and on 3.14 and later ask for them as strings, with a test for each.
+- [code-editing] packages/protocol/src/kernel.ts:36 Nothing can reach `complete` or `inspect`: no client op carries them, the server never sends them, and no open backlog item mentions completion. → Decide whether code editing includes completion and help, and add the ops protocol first, with the offsets in UTF-16 units.
+- [code-editing] kernel/kernel.py:805 `inspect` on many numpy functions gives no usable help. `np.sum` and `np.linspace` show `_ArrayFunctionDispatcher`, as callable instances are described by their class. → Describe numpy's dispatcher by the function it wraps, read statically, before help is shown in the editor.

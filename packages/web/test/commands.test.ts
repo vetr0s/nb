@@ -112,10 +112,11 @@ test("matching ignores case", () => {
   expect(matching(list, "zz")).toEqual([]);
 });
 
+const key = (k: string, mods: { code?: string; metaKey?: boolean; ctrlKey?: boolean; altKey?: boolean; shiftKey?: boolean } = {}) => ({
+  key: k, code: "", metaKey: false, ctrlKey: false, altKey: false, shiftKey: false, ...mods,
+});
+
 test("keys read as the minibuffer shows them", () => {
-  const key = (k: string, mods: { metaKey?: boolean; ctrlKey?: boolean; altKey?: boolean; shiftKey?: boolean } = {}) => ({
-    key: k, metaKey: false, ctrlKey: false, altKey: false, shiftKey: false, ...mods,
-  });
   expect(keysOf(key("k", { metaKey: true }), true)).toBe("⌘K");
   expect(keysOf(key("p", { metaKey: true, shiftKey: true }), true)).toBe("⌘⇧P");
   expect(keysOf(key("P", { metaKey: true, shiftKey: true }), true)).toBe("⌘⇧P");
@@ -125,4 +126,24 @@ test("keys read as the minibuffer shows them", () => {
   expect(keysOf(key("k", { ctrlKey: true }), false)).toBe("⌘K");
   expect(keysOf(key("k", { metaKey: true }), false)).not.toBe("⌘K");
   expect(keysOf(key("Enter", { altKey: true, shiftKey: true }), true)).toBeNull();
+});
+
+test("a character of another script reads as the Latin letter of its key", () => {
+  expect(keysOf(key("л", { code: "KeyK", metaKey: true }), true)).toBe("⌘K");
+  expect(keysOf(key("з", { code: "KeyP", metaKey: true, shiftKey: true }), true)).toBe("⌘⇧P");
+  expect(keysOf(key("З", { code: "KeyP", metaKey: true, shiftKey: true }), true)).toBe("⌘⇧P");
+  expect(keysOf(key("л", { code: "KeyK", ctrlKey: true }), false)).toBe("⌘K");
+  expect(keysOf(key("κ", { code: "KeyK", metaKey: true }), true)).toBe("⌘K");
+  expect(keysOf(key("ל", { code: "KeyK", metaKey: true }), true)).toBe("⌘K");
+  // Arabic (101) types a semicolon, not a letter, on Shift+P.
+  expect(keysOf(key("؛", { code: "KeyP", ctrlKey: true, shiftKey: true }), false)).toBe("⌘⇧P");
+  expect(keysOf(key("х", { code: "BracketLeft", metaKey: true }), true)).toBe("⌘Х");
+});
+
+test("a Latin layout keeps the key it prints", () => {
+  expect(keysOf(key("k", { code: "KeyJ", metaKey: true }), true)).toBe("⌘K");
+  expect(keysOf(key("q", { code: "KeyA", metaKey: true }), true)).toBe("⌘Q");
+  expect(keysOf(key("ğ", { code: "KeyE", metaKey: true }), true)).toBe("⌘Ğ");
+  expect(keysOf(key(";", { code: "KeyZ", metaKey: true }), true)).toBe("⌘;");
+  expect(keysOf(key(",", { code: "KeyM", ctrlKey: true }), false)).toBe("⌘,");
 });

@@ -665,6 +665,22 @@ finds that is not a bug goes to `IDEAS.md`.
   one entry. A block, a blank line and a cell marker followed by an indented line stay
   two entries. With the input left open, a `for` block and a blank line run without any
   further input. The first two fail without the fix, and the existing tests still pass.
+- [ ] `pin-default-path-taken` **The pin dialog's default path can be another cell's
+  pin.** `firstPath` in packages/web/src/pin.tsx names the file only after the cell's
+  current position among the code cells, such as `figures/cell-2.svg`. It doesn't look
+  at what other cells are pinned to, and `pinProblem` on the server doesn't either. Pin
+  cell 2 with the default, insert a code cell above it, then pin the new cell 2 with the
+  default: both cells write `figures/cell-2.svg`, and each run overwrites the other's
+  output without a word. The default should be a name that no other cell of the notebook
+  is pinned to. Count up from the cell's own number until `cell-N` is free in that
+  folder. A name is taken whatever the extension of the pin, as the format buttons
+  change only the extension. A path that the user types is left alone, even if another
+  cell has it. Pins of other notebooks are out of scope, as the page doesn't know them.
+  deps: none. Accept: Tests of the default path: in a notebook whose third code cell is
+  pinned to `figures/cell-2.svg`, the second cell's default is neither that path nor any
+  other cell's pin. The same holds if that pin is `figures/cell-2.png`, and for
+  `tables/cell-2.csv` with a table. With no pins taken, the second cell still gets
+  `figures/cell-2.svg`.
 
 ## Phase 0: Scaffold
 
@@ -867,7 +883,7 @@ Every item here adds or updates its scenes in `packages/web/test/scenes.ts`.
 
 ## Phase 5: Batteries v1
 
-- [ ] `pins` (spec) **Pins.** `pin="path"` rewrites the file after every run, including
+- [x] `pins` (spec) **Pins.** `pin="path"` rewrites the file after every run, including
   `nb run`; pin dialog shows the marker change. deps: nb-run, outputs.
   Accept: test of the rewrite, and a scene matches `v2Pins`.
 - [x] `lineage-links` **Lineage links.** Store an `old_hash → new_hash` row in `lineage` when
@@ -938,12 +954,6 @@ Review notes. The loop handles a note with the item it is tagged with. It sorts 
 
 - [var-hints] kernel.py:300 `vars` never reports a deleted global. → Decide between a removed
   list and a full snapshot, protocol first (#59).
-- [pins] protocol/src/client.ts:45 No op changes a cell's attributes or kind, and
-  `PinRequest` lacks size and dpi. → Add both (#14).
-- [pins] session.ts `Session.reload` takes a cell's kind and attributes from the file, since
-  clients can only change its source. → Merge them too once an op changes them, with a test.
-- [pins] 0001_schema_v1.ts:78 A `written` pin can have a null `last_written`. → Enforce it in
-  a new migration or in code, with a test (#73).
 - [output-history] 0001_schema_v1.ts:13 `runs` stores a hash, not the source that ran. → Store
   the source in a new migration (#70).
 - [restart-freshness] session.ts `Session.stopIdleKernel` also loses the kernel and leaves its
@@ -966,10 +976,7 @@ Review notes. The loop handles a note with the item it is tagged with. It sorts 
 - [minibuffer] packages/web/src/ui/use-focus.ts:10 The cleanup always refocuses the earlier element, even if focus has moved on purpose. Reproduced: an option whose `onRun` closes the minibuffer and focuses another input ends with focus back on the opener. Closing a menu while a minibuffer is open also takes focus from the minibuffer's input. A command such as "new cell below" would lose its focus this way. → Restore focus only if it is still inside the closing popover or on `body`. The spec asks for an unconditional return, so change that rule there.
 - [minibuffer] packages/web/src/ui/dialog.tsx:19 If `Dialog` and `Minibuffer` sit in separate components driven by signals, the dialog can mount before the minibuffer unmounts. It then remembers the dying combobox, and Escape leaves focus on `body`. Reproduced with `dlg.value = true; mini.value = false`, and with both in one `batch`. One component holding both states works. → Close the minibuffer before a command opens a dialog, and test where focus ends.
 - [minibuffer] packages/web/src/ui/ui.css:123 A label with no break points doesn't shrink. A 400-character one made the minibuffer 2987px wide in a 1280px window and pushed its hint off screen. → Give the label `min-width: 0` and an ellipsis, with a scene.
-- [pins] packages/web/src/ui/ui.css:218 `.dialog-command` has `overflow-x: auto` in a flex column, so it can shrink to nothing. With a body taller than the window it is 16px high, only its padding, and the command can't be seen. DESIGN.md says the dialog always shows it. → Add `flex-shrink: 0`.
-- [pins] packages/web/src/ui/menu.tsx:25 Escape in a `Menu` inside a `Dialog` closes both (log: `close dmenu`, `close dlg`), as the key isn't cancelled. → Call `preventDefault` and `stopPropagation` on the Escape that `Menu` handles, before a dialog holds a menu.
 - [minibuffer] packages/web/src/ui/use-focus.ts:10 A command that moves focus loses it. In a test page, an `onRun` that closed the minibuffer and focused another input ended with focus back on the opening button. A menu's `onSelect` did the same. → Give focus back only if it is still inside the closing element, so commands like "insert cell" can focus their target.
-- [pins] packages/web/src/ui/dialog.tsx:19 `Dialog` is always a centered modal, but v2Pins places it under the output's `pin…` button. → Let it be placed there, or log the departure in CLAUDE.md, as the scene has to match v2Pins.
 - [minibuffer] packages/web/src/ui/ui.css:127 `v2Minibuffer` shows shortcuts such as ⌘⇧P in JetBrains Mono and word hints such as "inserts code" in Inter. `MinibufferOption.hint` is one string, always drawn in Inter. → Tell shortcuts from word hints and set shortcuts in `--font-code`.
 - [minibuffer] packages/web/src/ui/ui.css:141 In a 360px wide window the `⌘K ›` label wraps onto two lines, as does the hint beside it. → Keep the label on one line and let the input or the hint give way.
 - [minibuffer] packages/web/src/ui/ui.css:61 `.menu` now has `z-index: 1` and `.minibuffer` has none, so a menu left open near the bottom of the window would paint over a minibuffer opened with ⌘K. I read this from the CSS and did not reproduce it. → Close an open menu when the minibuffer opens, or stack the minibuffer above it.
@@ -979,8 +986,6 @@ Review notes. The loop handles a note with the item it is tagged with. It sorts 
 - [audit-web] packages/web/src/ui/mode-line.tsx:16 A cut path loses its end, which is the notebook's file name, and nothing shows the full path. A deep path at 1280px ended in `analysis-of-the-iri…`. → Cut the folders first, or put the full path in a `title`.
 - [audit-web] packages/web/src/app.css:29 The sticky alert can hide the focused cell completely. With the connection lost, I put a one-line cell at y 56.9–102.5, behind the alert at y 56–104. Shift-Tab then focused that cell and nothing scrolled. The alert also floats 56px down with cells above and below it, because Chrome counts the scroller's padding in `top: 0`. → Move the alert out of the scroller, or pin it to the window's top and set a matching `scroll-padding-top` on `.document`.
 - [audit-web] packages/web/src/app.css:31 The "Lost the connection" alert sticks 56px below the top of the window, not at the top, because `.document`'s top padding offsets `top: 0`. Code shows above and below it and is cut off at its edges (`connection-lost-*.png`). AC 11 still holds. → Stick it to the window's top edge, or show it outside the scrolling column.
-- [pins] packages/server/src/session/registry.ts:60 `nb check` runs the cells in a second session, so once pins write files, a check would overwrite them. → Decide whether a fresh session writes pins, with a test.
-- [pins] packages/server/src/session/registry.ts:60 `nb check` runs every cell in a second session that should leave the live one as it was. Pins are rewritten "after every run", so a check would overwrite the user's pinned files, even with output that differs. → Write no pins from a session made by `openFresh`, with a test.
 - [audit-web] packages/web/src/code-cell.tsx:79 Any `keyup` of Tab scrolls to the focused cell, even with Ctrl held. A simulated Ctrl+Tab keyup moved a page that was scrolled to its end from `scrollTop` 3691 to 28. I did not check in a real browser that switching back to the tab sends that keyup. → Ignore the keyup when Ctrl, Alt or Meta is held.
 - [audit-web] packages/web/src/app.css:20 When a notice appears in the echo area, `.document` shrinks and can hide the line being typed. With a failed save, the focused cell spanned y 713–759 and the mode line moved up to y 726. The next key brings the line back. → Keep the focused editor's caret in view when the echo area grows.
 - [audit-web] packages/web/src/code-cell.tsx:55 Opening time grows with the square of the cell count, as all editors mount at once. 400 three-line cells took about 0.7 s, 800 took 2.6 s and 1000 took 5 to 7 s. Typing stayed smooth. → Find what makes each mount slower than the last, or mount the editors off screen later.
@@ -991,3 +996,7 @@ Review notes. The loop handles a note with the item it is tagged with. It sorts 
 - [audit-web] packages/web/src/scratch.tsx:36 An entry can now also go away because its run was dropped from the queue, but `Entry`'s cleanup assumes that it was promoted. If its `promote ↑` has focus, focus moves into the notebook's last cell, where the next key would edit it. I read this in the code and did not run it. → Move focus to that cell only for an entry that was promoted, and fix the comment.
 - [test-cleanup] packages/web/test/scenes.ts:405 The unwaited `.cm-editor.cm-focused` check failed `document-column-operandi` in 2 of 6 shots runs here, the first on unchanged code. → Wait for the class, as the existing note says.
 - [csv-cap] packages/web/src/outputs.tsx:118 A very wide frame shows no values, as only whole rows in the first 256 KiB are drawn. I ran a 100×20,000 float frame: 20,000 headers, no rows, and a 1.3 s freeze. A 2×60,000 frame showed only `… more rows`, without a header. → When capping the CSV, limit its columns too, or show the frame's plain text if no whole row fits.
+- [audit-web] packages/web/src/ui/ui.css:309 `.dialog-command` doesn't wrap, so at 340px a pin with a size shows `writes: # %% pin="figures/cell-3.svg" pin` and the rest is cut off (shots/pin-states-*.png). Typing a size then seems to change nothing, though DESIGN.md says the dialog always shows the file change. → Let the line wrap.
+- [test-cleanup] packages/server/src/session/session.ts:977 No test notices if the condition becomes `if (true)`, which makes a synced pin's chip go stale during every re-run. The comment above it says this must not happen. → Re-run a fresh, synced cell and expect no `pins` broadcast.
+- [test-cleanup] kernel/kernel.py:687 No test notices if `draw_pin` draws outside `user_code()`, where Ctrl-C can't stop it. The present test raises KeyboardInterrupt from a fake `savefig` instead of sending a signal. A real SIGINT does work today: I tried it. → Send SIGINT while the pin is drawn, and expect `interrupted` and the old file.
+- [test-cleanup] packages/web/test/scenes.ts:825 `outputs-images-operandi` failed once in five shots runs, as the button still said `copied` when the 2 s wait ended → Wait longer for the label to change back.

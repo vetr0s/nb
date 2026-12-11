@@ -591,7 +591,7 @@ finds that is not a bug goes to `IDEAS.md`.
   `\u001b[0m`, and a second cell the stream `ok\n`. For md the report contains exactly
   one "```" fence pair, which holds `ok`. For html it contains exactly one `<pre>`,
   which holds `ok`.
-- [ ] `repeated-cell-warnings` **A Python warning shows only on a cell's first run in a
+- [x] `repeated-cell-warnings` **A Python warning shows only on a cell's first run in a
   kernel.** `Kernel.run` in kernel/kernel.py executes every cell in the one namespace
   `self.ns`. Python records each warning it has shown in that namespace's
   `__warningregistry__`, keyed by text, category and line number, and nothing ever
@@ -609,6 +609,35 @@ finds that is not a bug goes to `IDEAS.md`.
   a loop that gives the same warning three times still sends it once. After a cell runs
   `warnings.simplefilter('ignore')`, a later run sends no warning. The first two
   assertions fail without the fix.
+- [ ] `repeated-module-warnings` **A warning on a module's line shows only once per
+  kernel.** `Kernel.run` in kernel/kernel.py drops `__warningregistry__` only from the
+  cells' namespace `self.ns`. Python keeps one such registry in the globals of every
+  module that a warning is attributed to, and nothing clears the others. So a warning on
+  a module's own line shows only in its first run in a kernel. Reproduced with a project
+  module whose function calls `warnings.warn('own line')`, with `np.mean([])`, and with
+  `plt.title('漢')`, whose warning is attributed to kernel.py as the figure is drawn
+  after the cell. `nb check` compares a fresh kernel, which shows the warning, with a
+  live run that lost it. It reports a different output, and its advice to run `nb run`
+  again can't help. Every run should show these warnings as a first run does. At the
+  start of each run, change the version of the warning filters, which makes Python empty
+  each registry at its next use. An empty `with warnings.catch_warnings(): pass` does
+  that and leaves the filters as they were. Checked on Python 3.12, 3.14 and 3.15. It
+  also replaces the `pop` of the cells' registry. Dropping the registry from the modules
+  in `sys.modules` isn't enough, as it misses kernel.py, which the kernel takes out of
+  there. Update the decisions log in CLAUDE.md, which says that only the cells' warnings
+  are forgotten. Within one run, Python's once-per-location rule and any filters the
+  user set stay as they are. Two things are out of scope: the file and line that a
+  warning names, and warnings given while a module is imported, as a later run doesn't
+  import it again. deps repeated-cell-warnings. deps: none. Accept: Tests in
+  kernel/test_kernel.py drive a real kernel. A project folder has a `helper.py` whose
+  function `f` calls `warnings.warn('own line')`. Running a cell that imports it and
+  calls `helper.f()` twice sends the stderr `UserWarning: own line` in both runs, and a
+  cell that calls it three times in a loop sends it once. A warning attributed to
+  kernel.py is sent in both of two runs of a cell. A stand-in `matplotlib.pyplot` whose
+  figure's `savefig` calls `warnings.warn('drawn', stacklevel=2)` gives one. After a
+  cell runs `warnings.simplefilter('ignore')`, a later run of `helper.f()` sends no
+  warning. The existing tests of cells' warnings still pass. The two-run assertions fail
+  without the fix.
 
 ## Phase 0: Scaffold
 
@@ -943,4 +972,3 @@ Review notes. The loop handles a note with the item it is tagged with. It sorts 
 - [code-editing] packages/web/src/app.css:53 Tab scrolls a cell only just into view, so part of its focus outline is cut off. After tabbing down 400 cells' notebook to `x12`, the cell ended at 772.9px and the mode line started at 772.8px, hiding the outline's bottom edge. Shift-Tab left a cell at 0.3px, hiding its top edge. With the alert showing, Shift-Tab also left a focused cell partly under it. → Add `scroll-padding-block` to `.document`, with room for the alert, and check it in a scene.
 - [pins] packages/server/src/session/registry.ts:60 `nb check` runs the cells in a second session, so once pins write files, a check would overwrite them. → Decide whether a fresh session writes pins, with a test.
 - [pins] packages/server/src/session/registry.ts:60 `nb check` runs every cell in a second session that should leave the live one as it was. Pins are rewritten "after every run", so a check would overwrite the user's pinned files, even with output that differs. → Write no pins from a session made by `openFresh`, with a test.
-- [standalone] packages/cli/src/check.ts:43 A live run that SQLite couldn't fully record is replayed with status `ok` and only the outputs that were stored. If that stored part equals the fresh output, `nb check` calls the cell the same. This needs a failed database write and outputs that differ between runs. I found it by reading and did not reproduce it. Since the merge, the replayed `runFinished` carries `unrecorded`. → Keep `unrecorded` in `LatestRun`, and count such a run as one that can't be compared, with a test.

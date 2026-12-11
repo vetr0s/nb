@@ -722,9 +722,11 @@ async function editProse(view: Bun.WebView): Promise<void> {
   // Tab leaves an editor, and passes rendered cells as it does others, and their links.
   await view.press("Tab", { modifiers: ["Shift"] });
   await expectTexts(view, ".cell-prose:focus > .prose > h1", ["Titles!??"]);
+  const rendered = ["Titles!??\nOne.\nTwo.\nThree.\n", "Below.\n", ""];
+  await expectTexts(view, ".prose", rendered); // a Tab before the editor closes would go into it
   await press(view, "Tab", "Tab", "Tab");
   await expectTexts(view, ".cell-prose:focus", [""]);
-  await expectTexts(view, ".prose", ["Titles!??\nOne.\nTwo.\nThree.\n", "Below.\n", ""]);
+  await expectTexts(view, ".prose", rendered);
   await press(view, "Enter");
   await expectCode(view, open, [""]);
   await view.type("New");

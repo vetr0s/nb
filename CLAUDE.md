@@ -145,8 +145,8 @@ adding one. Entries are from 2026-12-06 unless dated.
 - **CLI:** one server per user, `bun run dev` included. It ignores `.env` and `bunfig.toml`, as all projects share it.
   `nb --help` lists only commands that exist (2026-12-10), so the item that builds one adds its line.
 - `nb attach` (2026-12-11) reads plain lines, as its item doesn't ask for history or arrow keys. It works out itself
-  whether code is complete, as a busy kernel can't answer. It is `headless`, as it wouldn't show a re-run's output. With
-  a script as its input, ctrl-c or refused code ends it: later lines may build on that. A Python error ends nothing.
+  whether code is complete, as a busy kernel can't answer. It is `headless`, as it wouldn't show a re-run's output. Ctrl-c
+  and refused code end a script, but in a terminal only drop the lines typed ahead. A Python error ends nothing.
 - `nb run` uses the live kernel, as a fresh one is `nb check`'s job. A cell that succeeded but was not recorded gets
   a notice and doesn't stop it (2026-12-07). A project is the nearest folder up with a `pyproject.toml` or `.nb/nb.db`.
 - `nb check` fails if a cell has no finished live run (2026-12-10), else exit code 0 could mean that none was compared.

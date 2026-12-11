@@ -5,10 +5,12 @@
 // The end of the input (ctrl-d) ends the command, as do SIGTERM and a closed terminal, which interrupt
 // what runs. In a terminal, ctrl-c only interrupts that, or drops the code typed so far. With other
 // input, such as a script, it ends the command, and so does code that the server refuses to run: the
-// rest may build on it. An error in the code ends nothing.
+// rest may build on it. In a terminal, only the lines typed by then are dropped. An error in the code
+// ends nothing.
 //
 // shortcut: lines are read as they come, without history or arrow keys. Use the terminal mode of
 // node:readline once those are wanted. In that mode, ctrl-c is a key and no signal.
+import { on } from "node:events";
 import { createInterface } from "node:readline";
 import { isMarkerLine } from "@nb/format";
 import { endSignals, openNotebook, ownLine, print, Rejected, runCode } from "./run.ts";
@@ -18,17 +20,27 @@ export async function attachCommand(file: string): Promise<number> {
   const { session, kernel } = await openNotebook(file);
   const input = createInterface({ input: process.stdin });
   const inTerminal = process.stdin.isTTY;
-  const signals = endSignals();
-  let entry = ""; // the lines of an entry that isn't complete
+  // In a terminal, every line is read at once: a ctrl-c after a long paste only arrives once the paste is read.
+  const lines = on(input, "line", { close: ["close"], highWaterMark: inTerminal ? Number.MAX_SAFE_INTEGER : 1024 }) as AsyncIterable<[string]>;
+  const signals = endSignals().filter((signal) => signal !== "SIGINT" || !inTerminal);
+  let entry = new Entry();
   let running = false;
-  let stopped = false; // by a signal
+  let interrupted = false; // by ctrl-c in a terminal
+  let stopped = false; // by another signal
+  let unread = 0; // how many lines were read but not taken from `lines`
+  let dropping = 0; // how many of those to drop
   let kernelState = kernel.state;
 
   const ask = (): void => {
-    if (inTerminal) process.stdout.write(entry === "" ? ">>> " : "... ");
+    if (inTerminal) process.stdout.write(entry.source === "" ? ">>> " : "... ");
   };
-  const dropEntry = (): void => {
-    entry = "";
+  const ctrlC = (): void => {
+    if (running) {
+      interrupted = true;
+      session.send({ type: "cancel" }); // each time, as the code may have caught the interrupt before
+      return;
+    }
+    entry = new Entry();
     process.stdout.write("\n");
     ask();
   };
@@ -39,29 +51,31 @@ export async function attachCommand(file: string): Promise<number> {
 
   /** Run the entry. Resolves to whether to go on. */
   const run = async (): Promise<boolean> => {
-    const source = entry;
-    entry = "";
-    if (source.trim() === "") return true;
+    const { source, hasCode } = entry;
+    entry = new Entry();
+    if (!hasCode) return true;
     const runSource = () => runCode(session, { type: "scratch", source }, "", signals, (output) => print(output, session));
     running = true;
-    process.off("SIGINT", dropEntry);
+    interrupted = false;
     try {
       const status = await runSource().catch((err: unknown) => {
         if (!(err instanceof Rejected) || kernelState !== "dead") throw err;
         session.send({ type: "restart" }); // its variables are gone anyway
         return runSource();
       });
-      if (inTerminal || status !== "interrupted") return !stopped;
-      console.error(ownLine("The code was interrupted. Nothing after it was run."));
-      return false;
+      if (!interrupted && status !== "interrupted") return !stopped;
+      if (!inTerminal) {
+        console.error(ownLine("The code was interrupted. Nothing after it was run."));
+        return false;
+      }
     } catch (err) {
       if (!inTerminal || !(err instanceof Rejected)) throw err;
       console.error(ownLine(err.message));
-      return !stopped;
     } finally {
       running = false;
-      if (inTerminal) process.on("SIGINT", dropEntry);
     }
+    dropping = unread;
+    return !stopped;
   };
 
   session.keep = (message) => {
@@ -76,13 +90,19 @@ export async function attachCommand(file: string): Promise<number> {
     }
     return running; // else nobody reads them until the next entry, and another client's outputs would pile up
   };
+  input.on("line", () => unread++);
   for (const signal of signals) if (signal !== "SIGINT") process.once(signal, stop);
-  if (inTerminal) process.on("SIGINT", dropEntry);
+  if (inTerminal) process.on("SIGINT", ctrlC);
   try {
     ask();
-    for await (const line of input) {
-      entry += isMarkerLine(line) ? "\n" : `${line}\n`;
-      if (!isUnfinished(entry) && !(await run())) return 1;
+    for await (const [line] of lines) {
+      unread--;
+      if (dropping > 0) {
+        dropping--;
+        continue;
+      }
+      const ended = entry.add(isMarkerLine(line) && !entry.isOpen ? "" : line);
+      if (ended && !(await run())) return 1;
       ask();
     }
     if (stopped) return 1;
@@ -96,24 +116,43 @@ export async function attachCommand(file: string): Promise<number> {
 
 /** A string, up to the line's end if it isn't closed there, or a comment. Group 1 opens a triple-quoted one and 2 closes it. */
 const STRING_OR_COMMENT = /("""|''')(?:\\[^]|(?!\1)[^])*(\1)?|(["'])(?:\\[^]|(?!\3)[^\\\n])*\3?|#.*/g;
-const INNER_BRACKETS = /[([{][^()[\]{}]*[)\]}]/g;
+const BLOCK_START = /^(@|(async|class|def|for|if|try|while|with)\b)/;
 
-/**
- * Whether Python needs more lines to run `source`: it ends in a bracket, in a string or after a `\`, or
- * it has a block, which a blank line ends. Wrong code counts as complete, so that Python says what is wrong.
- */
-export function isUnfinished(source: string): boolean {
-  // shortcut: Python 3.12 allows an f-string's own quotes inside its braces, and brackets in there can be misread
-  let code = source.replace(STRING_OR_COMMENT, (text: string, opened?: string, closed?: string) => {
-    if (text.startsWith("#")) return "";
-    const open = opened === undefined ? text.endsWith("\\\n") : closed === undefined;
-    return open ? "(" : "0";
-  });
-  for (let before = ""; before !== code; ) {
-    before = code;
-    code = code.replace(INNER_BRACKETS, "0");
+/** Python code that is read line by line, up to where Python can run it. */
+export class Entry {
+  source = "";
+  /** Whether it is more than comments and blank lines. */
+  hasCode = false;
+  private hasBlock = false;
+  private quote = ""; // of the string that is open
+  private brackets = 0; // that are open
+
+  /** Whether the next line starts in a string or in brackets. */
+  get isOpen(): boolean {
+    return this.quote !== "" || this.brackets > 0;
   }
-  if (/[([{]|\\\n$/.test(code)) return true;
-  const hasBlock = /^(@|(async|class|def|for|if|try|while|with)\b)|:[ \t]*$/m.test(code);
-  return hasBlock && !source.endsWith("\n\n");
+
+  /**
+   * Add a line, without its newline. Returns whether it ends the entry. In a block or after comments, only a
+   * blank line does. Wrong code ends like any other, so that Python says what is wrong.
+   */
+  add(line: string): boolean {
+    const startsOpen = this.isOpen;
+    const start = this.quote === "" ? "" : `${this.quote} `; // an open string is read as one that starts here
+    this.source += `${line}\n`;
+    this.quote = "";
+    // shortcut: Python 3.12 allows an f-string's own quotes inside its braces, and brackets in there can be misread
+    const code = `${start}${line}\n`.replace(STRING_OR_COMMENT, (found: string, triple?: string, closed?: string) => {
+      if (found.startsWith("#")) return "";
+      const open = triple === undefined ? found.endsWith("\\\n") : closed === undefined;
+      if (open) this.quote = triple ?? found.charAt(0);
+      return "0";
+    });
+    for (const [bracket] of code.matchAll(/[()[\]{}]/g)) this.brackets += "([{".includes(bracket) ? 1 : -1;
+    if (code.trim() !== "") this.hasCode = true;
+    if ((!startsOpen && BLOCK_START.test(code)) || (!this.isOpen && /:[ \t]*\n$/.test(code))) this.hasBlock = true;
+    if (this.isOpen || code.endsWith("\\\n")) return false;
+    if (!this.hasCode) return line.trim() === "";
+    return !this.hasBlock || line === "";
+  }
 }

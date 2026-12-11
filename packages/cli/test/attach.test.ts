@@ -7,7 +7,7 @@ import { join, resolve } from "node:path";
 import type { ClientOp, ServerBroadcast } from "@nb/protocol";
 import { readServerInfo } from "@nb/server/state";
 import { FakeClient } from "../../server/test/fixtures/fake-client.ts";
-import { isUnfinished } from "../src/attach.ts";
+import { Entry } from "../src/attach.ts";
 
 const MAIN = join(resolve(import.meta.dir, "../../.."), "packages/cli/src/main.ts");
 const python = Bun.which(process.env.NB_TEST_PYTHON ?? "python3");
@@ -171,6 +171,28 @@ test("the end of the input ends the last entry, and blank lines and cell markers
   expect(await scratch("demo.nb.py")).toEqual(["x = 2\n", "if x == 2:\n    print('two')\n\n", "for i in range(2):\n    print(i)\n"]);
 });
 
+test("comments belong to the code right below them, and are no entry of their own", async () => {
+  const path = notebook("x = 1");
+  const repl = attach(path);
+  repl.type("# load the data\n# in two steps\nx = 1\n# %% [md]\n# # Title\n#\n# Some text.\n# %%\n# a note\n  \nx + 1\n# the end");
+  expect(await repl.end()).toEqual({ code: 0, out: "2\n", err: "" });
+  expect(await scratch("demo.nb.py")).toEqual(["# load the data\n# in two steps\nx = 1\n", "x + 1\n"]);
+});
+
+test("a cell marker in a string or in brackets is part of the code", async () => {
+  const path = notebook("x = 1");
+  const repl = attach(path);
+  repl.type('s = """a\n# %%\nb"""\ns\nlen([\n# %% none\n])\n');
+  expect(await repl.end()).toEqual({ code: 0, out: "'a\\n# %%\\nb'\n0\n", err: "" });
+  expect(await scratch("demo.nb.py")).toEqual(['s = """a\n# %%\nb"""\n', "s\n", "len([\n# %% none\n])\n"]);
+});
+
+test("a string of many lines runs soon", async () => {
+  const repl = attach(notebook("x = 1"));
+  repl.type(`s = """\n${"a line of a long string\n".repeat(20_000)}"""\nlen(s)\n`);
+  expect(await repl.end()).toEqual({ code: 0, out: "480001\n", err: "" });
+});
+
 test("ctrl-c over a pipe interrupts the code, and nothing after it is run", async () => {
   const path = notebook("x = 1");
   const repl = attach(path);
@@ -263,14 +285,39 @@ describe("in a terminal", () => {
     await until(() => repl.out === ">>> ... ");
     repl.child.kill("SIGINT");
     await until(() => repl.out === ">>> ... \n>>> ");
-    repl.type(FOREVER);
+    repl.type(FOREVER + "open('never', 'w').close()\n".repeat(40_000)); // more than is read at once
     await until(() => has("started"));
     repl.child.kill("SIGINT");
     await until(() => repl.out === ">>> ... \n>>> >>> " && repl.err.includes("KeyboardInterrupt"));
     repl.type("1 + 1\n");
     await until(() => repl.out === ">>> ... \n>>> >>> 2\n>>> ");
     expect(await repl.end()).toMatchObject({ code: 0 });
-    expect(await scratch("demo.nb.py")).toEqual([FOREVER, "1 + 1\n"]);
+    expect(await scratch("demo.nb.py")).toEqual([FOREVER, "1 + 1\n"]); // none of the lines typed behind it
+  }, 15_000);
+
+  test("each further ctrl-c interrupts code that caught the one before, and lines typed behind it don't run", async () => {
+    const repl = attachTerminal(notebook("x = 1"));
+    const stubborn = `try:
+    try:
+        open('started', 'w').close()
+        while True: pass
+    except KeyboardInterrupt:
+        open('caught', 'w').close()
+        while True: pass
+except KeyboardInterrupt:
+    print('done')
+
+`;
+    repl.type(`${stubborn}1 + 1\n`);
+    for (const file of ["started", "caught"]) {
+      await until(() => has(file));
+      repl.child.kill("SIGINT");
+    }
+    await until(() => repl.out.endsWith("done\n>>> "));
+    repl.type("2 + 2\n");
+    await until(() => repl.out.endsWith("done\n>>> 4\n>>> "));
+    expect(await repl.end()).toMatchObject({ code: 0, err: "" });
+    expect(await scratch("demo.nb.py")).toEqual([stubborn, "2 + 2\n"]);
   }, 15_000);
 
   test("another client's restart is told at the prompt, and refused code at the next one", async () => {
@@ -285,7 +332,7 @@ describe("in a terminal", () => {
     send({ type: "run", cellIds: ["c1"] });
     await until(() => has("started"));
     const queued = tab.next((m) => m.type === "scratch");
-    repl.type("1\n");
+    repl.type("1\nprint('never')\n");
     await queued;
     send({ type: "interrupt" });
     await until(() => repl.out === ">>> \n>>> >>> ");
@@ -305,21 +352,32 @@ test("a command that can't be run says why", async () => {
   }
 });
 
+/** Whether the last line of `source` ends an entry that starts with the first. */
+function isComplete(source: string): boolean {
+  const entry = new Entry();
+  return source.split("\n").slice(0, -1).map((line) => entry.add(line)).at(-1) === true;
+}
+
 test.each([
   "x = 1\n",
-  "# a (comment:\n",
+  "\n",
+  "  \n",
+  "# a note\n\n",
+  "# a (comment:\nx = 1\n",
   "x = '(' # [\n",
   's = "never closed (\n', // Python says what is wrong
   "x = [1,\n  2]\n",
   "d = {'a':\n  1}\n",
   "x = [\n  i\n  for i in y\n]\n",
+  "x = [\ni\nfor i in y\n]\n",
   '"""doc"""\n',
   "'''it's \"fine\" ('''\n",
   's = """\n\n"""\n',
   "s = 'a\\'b('\n",
   "s = 'a\\\nb'\n",
+  "s = 'a\\\n'' ('\n",
   "x = 1 + \\\n  2\n",
-  "# not a continuation \\\n",
+  "# not a continuation \\\nx = 1\n",
   "f = lambda: 1\n",
   "format = 1\n",
   "y = x[1:\n]\n",
@@ -328,10 +386,11 @@ test.each([
   "if x: y\n\n",
   "@d\ndef f(): pass\n\n",
 ])("Python has all of %j", (source) => {
-  expect(isUnfinished(source)).toBe(false);
+  expect(isComplete(source)).toBe(true);
 });
 
 test.each([
+  "# a note\n",
   "x = [1,\n",
   "f(\n\n",
   "d = {'a': [1, 2],\n",
@@ -351,5 +410,5 @@ test.each([
   "try:\n    x\nexcept E:\n    y\n",
   'def f():\n    """doc\n\n',
 ])("Python would read on after %j", (source) => {
-  expect(isUnfinished(source)).toBe(true);
+  expect(isComplete(source)).toBe(false);
 });

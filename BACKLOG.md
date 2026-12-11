@@ -747,7 +747,7 @@ Every item here adds or updates its scenes in `packages/web/test/scenes.ts`.
 - [x] `ui-primitives` (spec) **UI primitives.** `Button`, `IconButton`, `Chip`, `Menu`,
   `Minibuffer`, `ModeLine`, `Dialog`, `Toast` in `src/ui/`, tokens only. deps: fonts.
   Accept: one scene shows them all.
-- [ ] `document-column` (spec) (owner) **Document column.** Cells render in order, 28px apart, per
+- [x] `document-column` (spec) (owner) **Document column.** Cells render in order, 28px apart, per
   DESIGN.md cell anatomy. deps: ws-client, fonts. Accept: scene matches `v2Notebook`.
 - [x] `editor-protocol` **Completion and inspect details.** State that `cursor`/`start`/`end`
   are UTF-16 code units and convert in the kernel (#30). Clamp `start`/`end` in empty
@@ -864,8 +864,6 @@ Review notes. The loop handles a note with the item it is tagged with. It sorts 
 
 - [outputs] kernel.py:249 Text over 256 KiB arrives as a blob, even text/html. → Resolve
   blob-backed text (#56).
-- [document-column] web/src/app.css:12 The mode line sits under the content, not at the
-  bottom: `#app` has no height, so `.shell`'s 100% has nothing to fill. → Fix it.
 - [var-hints] kernel.py:300 `vars` never reports a deleted global. → Decide between a removed
   list and a full snapshot, protocol first (#59).
 - [pins] protocol/src/client.ts:45 No op changes a cell's attributes or kind, and
@@ -922,3 +920,6 @@ Review notes. The loop handles a note with the item it is tagged with. It sorts 
 - [audit-web] packages/web/src/ui/ui.css:187 At 420px with `⌁ following editor`, `uv · py3.12` and `busy`, `nb` is cut to 7px in Operandi and the path can't be seen. With `venv · py3.12` both vanish, and the Operandi theme segment ends 7px past the content edge. → Let another segment give way or shorten in a narrow window, so that `nb` and a bit of the path stay.
 - [audit-web] packages/web/src/ui/ui.css:198 `⌁ following editor` stays on after one outside save and takes 130px that never shrinks. At 520px the freshness text is cut mid-word. At 420px with a busy kernel only the `n` of `nb` shows, and path and freshness are gone. With a `venv` environment nothing on the left shows, and `☀ operandi` ends 7px past the content edge. The `mode-line-narrow` scene follows no editor, so it misses this. → Shorten or drop the editor label in a narrow window, and make that scene follow an editor.
 - [audit-web] packages/web/src/ui/mode-line.tsx:16 A cut path loses its end, which is the notebook's file name, and nothing shows the full path. A deep path at 1280px ended in `analysis-of-the-iri…`. → Cut the folders first, or put the full path in a `title`.
+- [audit-web] packages/web/src/app.css:29 The sticky alert can hide the focused cell completely. With the connection lost, I put a one-line cell at y 56.9–102.5, behind the alert at y 56–104. Shift-Tab then focused that cell and nothing scrolled. The alert also floats 56px down with cells above and below it, because Chrome counts the scroller's padding in `top: 0`. → Move the alert out of the scroller, or pin it to the window's top and set a matching `scroll-padding-top` on `.document`.
+- [audit-web] packages/web/src/app.css:31 The "Lost the connection" alert sticks 56px below the top of the window, not at the top, because `.document`'s top padding offsets `top: 0`. Code shows above and below it and is cut off at its edges (`connection-lost-*.png`). AC 11 still holds. → Stick it to the window's top edge, or show it outside the scrolling column.
+- [code-editing] packages/web/src/app.css:53 Tab scrolls a cell only just into view, so part of its focus outline is cut off. After tabbing down 400 cells' notebook to `x12`, the cell ended at 772.9px and the mode line started at 772.8px, hiding the outline's bottom edge. Shift-Tab left a cell at 0.3px, hiding its top edge. With the alert showing, Shift-Tab also left a focused cell partly under it. → Add `scroll-padding-block` to `.document`, with room for the alert, and check it in a scene.

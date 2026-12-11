@@ -15,6 +15,17 @@ export function App({ store, project, theme }: AppProps) {
     <div class="shell">
       <main class="document" aria-busy={busy ? "true" : "false"}>
         {closed !== null && <p role="alert">{closed}</p>}
+        {store.cells.value.map((cell) =>
+          cell.kind === "code" ? (
+            <pre key={cell.id} class="cell cell-code" tabIndex={0}>
+              {cell.source}
+            </pre>
+          ) : (
+            <div key={cell.id} class="cell cell-prose">
+              {cell.source}
+            </div>
+          ),
+        )}
       </main>
       <Status store={store} project={project} theme={theme} />
     </div>

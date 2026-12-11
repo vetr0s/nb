@@ -113,7 +113,6 @@ adding one. Entries are from 2026-12-06 unless dated.
 - **Environments:** uv, else `venv` + pip. Opening a project creates a missing `.venv`, so a fresh clone runs.
   An existing one is the user's, so nb only offers a missing module. `nb add` installs into it and says to list
   the package: pip can't write `pyproject.toml`, and `uv add` writes a `uv.lock`, which pip can't read (2026-12-08).
-- A missing module's package is worded as a guess unless in the alias map (2026-12-08): anyone can take a free name.
 - **Format:** metadata is only on the marker line, so a notebook is valid Python that works in any editor. A bad
   marker still opens a cell. Jupytext titles and `tags=[...]` aren't parsed (#10, #19).
 - **Protocol:** snake_case for kernel messages, camelCase for clients. Positions are anchored to cell ids, so
@@ -143,25 +142,26 @@ adding one. Entries are from 2026-12-06 unless dated.
 - **Security:** `?token=` works only on a page load and becomes a cookie, which every 127.0.0.1 port shares. So Origin
   is checked, except on GETs, which must never change state (#108). Blobs are octet-stream, so HTML can't run as a page
   of the app (#57). In dev, Vite proxies to the server and keeps the Origin, so the page has one origin (#110).
-- **CLI:** one server per user, `bun run dev` included. It counts as running only if `/api/health` answers with
-  its pid, and no other pid is signalled (#109). It ignores `.env` and `bunfig.toml`, as all projects share it.
+- **CLI:** one server per user, `bun run dev` included. It ignores `.env` and `bunfig.toml`, as all projects share it.
   `nb --help` lists only commands that exist (2026-12-10), so the item that builds one adds its line.
+- `nb attach` (2026-12-11) reads plain lines, as its item doesn't ask for history or arrow keys. It works out itself
+  whether code is complete, as a busy kernel can't answer. It is `headless`, as it wouldn't show a re-run's output. Ctrl-c
+  and refused code end a script, but in a terminal only drop the lines typed ahead. A Python error ends nothing.
 - `nb run` uses the live kernel, as a fresh one is `nb check`'s job. A cell that succeeded but was not recorded gets
   a notice and doesn't stop it (2026-12-07). A project is the nearest folder up with a `pyproject.toml` or `.nb/nb.db`.
 - `nb check` fails if a cell has no finished live run (2026-12-10), else exit code 0 could mean that none was compared.
   Memory addresses and run numbers don't count, as each kernel has others. Its runs aren't kept in `nb.db`.
-- `nb new` refuses a taken name, as it may be someone's work (2026-12-09). Opening it is left to `nb-open`, so no
-  kernel starts.
-- `nb export` shows what a joining tab does (2026-12-08). Of a notebook that isn't open it shows the file, without
-  starting a kernel (2026-12-10). Raw HTML is left out of md, as renderers strip it.
+- `nb new` refuses a taken name, as it may be someone's work (2026-12-09). Opening it is left to `nb-open`.
+- `nb export` shows what a joining tab does (2026-12-08). Raw HTML is left out of md, as renderers strip it.
 - `nb ls` lists each project a notebook was opened in, even a deleted one (2026-12-08): the item asked for no more.
 - **Fonts** (2026-12-08)**:** only the upright `wght` faces, as no wireframe uses italics.
 - **Editing** (2026-12-10)**:** an editor shows the server's text only while none of its own edits are on their way, as a
   late echo would undo typing. Tab moves between cells, so nobody gets stuck. Completion is out, as no wireframe has it.
 - **Mode line** (2026-12-10)**:** `env` comes from `.venv/pyvenv.cfg`. Unlike in `v2Notebook`, `idle` has no time and
-  `following editor` no program, as no message has them. `terms` waits for `nb attach`, and the hints for the minibuffer.
-- **Scratch** (2026-12-11)**:** entries live in the session's memory, as the variables they made do. A promoted cell
-  hasn't run, as only changed cells run by themselves. "One key" is Enter on `promote ↑`, until there is a minibuffer.
+  `following editor` no program, as no message has them. `terms` waits for its own item, and the hints for the minibuffer.
+- **Scratch** (2026-12-11)**:** entries live in the session's memory, as the variables they made do. Code that was dropped
+  from the queue leaves none, as it never ran. A promoted cell hasn't run, as only changed cells run by themselves. "One
+  key" is Enter on `promote ↑`, until there is a minibuffer.
 - **Loop:** it runs on the owner's Mac and merges its own PRs, gated by fresh reviewers and CI. The script owns git
   and GitHub and agents only edit files, so nothing written on a public repo can steer or approve a change.
 

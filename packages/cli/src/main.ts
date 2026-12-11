@@ -2,6 +2,7 @@
 // the server, starting it if needed; none of them touch kernels, venvs, SQLite or blobs directly.
 import { parseArgs } from "node:util";
 import { addCommand } from "./add.ts";
+import { attachCommand } from "./attach.ts";
 import { checkCommand } from "./check.ts";
 import { exportCommand } from "./export.ts";
 import { lsCommand } from "./ls.ts";
@@ -12,6 +13,7 @@ import { serverCommand } from "./server.ts";
 const usage = `usage:
   nb new [name]              scratch project + notebook
   nb run <file> [--cell N]   headless run; prints text outputs
+  nb attach <file>           REPL on the live kernel; entries land in Scratch
   nb add <pkg...>            install into the project env
   nb export <file> --to html|md [--hide-code]   report with outputs, to stdout
   nb export <file> --to py [--no-markdown]      plain script, to stdout
@@ -46,6 +48,9 @@ async function main(args: string[]): Promise<number> {
     case "run":
       if (target === undefined || rest.length > 0) throw new Error('"nb run" takes one notebook. Run nb run <file> [--cell N].');
       return runCommand(target, values.cell);
+    case "attach":
+      if (target === undefined || rest.length > 0) throw new Error('"nb attach" takes one notebook. Run nb attach <file>.');
+      return attachCommand(target);
     case "add":
       if (target === undefined) throw new Error('"nb add" needs at least one package. Run nb add <pkg...>.');
       return addCommand([target, ...rest]);

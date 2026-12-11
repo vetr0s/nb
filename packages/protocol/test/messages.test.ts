@@ -153,10 +153,8 @@ const broadcasts: Samples<ServerBroadcast> = {
     { type: "install", package: "pyyaml", state: "installed", message: "Installed pyyaml in /p/.venv. Run the cells that need it." },
     { type: "install", package: "pandsa", state: "failed", message: "pandsa could not be installed. Fix the problem below, then try again.\nno such package" },
   ],
-  scratch: [
-    { type: "scratch", entries: [{ id: "c4", source: "df.head()\n", at: 1781190000000 }] },
-    { type: "scratch", entries: [] },
-  ],
+  scratch: [{ type: "scratch", entries: [{ id: "c4", source: "df.head()\n", at: 1781190000000 }] }],
+  scratchRemoved: [{ type: "scratchRemoved", entryId: "c4" }],
   runFinished: [
     { type: "runFinished", cellId: "c1", seq: 7, status: "error", reads: [] },
     { type: "runFinished", cellId: "c1", seq: 8, status: "ok", reads: [], unrecorded: "The cell's run was not fully recorded: disk is full. Fix this, then run the cell again to record it." },
@@ -184,7 +182,7 @@ const broadcasts: Samples<ServerBroadcast> = {
   joined: [{ type: "joined" }],
   rejected: [
     { type: "rejected", op: { type: "edit", cellId: "gone", source: "", version: 1 }, message: "That cell was deleted by another client. Reload to see the current notebook." },
-    { type: "rejected", op: { type: "run", cellIds: ["c2"] }, message: "The cell was not run, because the kernel was restarted first. Run the cell again." },
+    { type: "rejected", op: { type: "run", cellIds: ["c2"] }, message: "The code was not run, because the kernel was restarted first. Run it again." },
   ],
 };
 

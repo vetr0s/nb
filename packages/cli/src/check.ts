@@ -11,7 +11,7 @@
 // (`<run-3>:1:`), and where stream text is split into messages.
 import { matchCells, type MatchCell } from "@nb/format";
 import type { CellId, CellView, Output } from "@nb/protocol";
-import { chooseCells, endSignals, latestRuns, openNotebook, ownLine, print, runCell, write } from "./run.ts";
+import { chooseCells, endSignals, latestRuns, openNotebook, ownLine, print, runCode, write } from "./run.ts";
 
 /** Check the notebook. Resolves to the exit code. */
 export async function checkCommand(file: string): Promise<number> {
@@ -25,7 +25,7 @@ export async function checkCommand(file: string): Promise<number> {
     let same = 0;
     for (const { id, number } of cells) {
       const outputs: Output[] = [];
-      const status = await runCell(session, id, number, signals, async (output) => {
+      const status = await runCode(session, { type: "run", cellIds: [id] }, `Cell ${number}: `, signals, async (output) => {
         outputs.push(output);
         if (output.kind === "error") await print(output, session);
       });

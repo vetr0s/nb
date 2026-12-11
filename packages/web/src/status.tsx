@@ -10,11 +10,10 @@ import type { Signal } from "@preact/signals";
 import type { CellId, ClientOp } from "@nb/protocol";
 import { actingOn, commands, keysOf, matching, type Command } from "./commands.ts";
 import type { Store } from "./store.ts";
+import { themeCommand, type Theme } from "./theme.ts";
 import { Minibuffer } from "./ui/minibuffer.tsx";
 import { ModeLine } from "./ui/mode-line.tsx";
 import { Toast } from "./ui/toast.tsx";
-
-export type Theme = "operandi" | "vivendi";
 
 interface StatusProps {
   readonly store: Store;
@@ -39,7 +38,11 @@ export function Status({ store, send, project, theme, history, compare }: Status
     if (op.type === "run") leaveOutputs(op.cellIds);
     send(op);
   };
-  const commandsOf = (id: CellId | null): Command[] => commands(store, sendOp, id, pinOf(id), id === null ? undefined : () => compare(id));
+  // The theme is the page's, so it switches without a notebook too.
+  const commandsOf = (id: CellId | null): Command[] => [
+    ...commands(store, sendOp, id, pinOf(id), id === null ? undefined : () => compare(id)),
+    themeCommand(theme, localStorage),
+  ];
 
   const close = (): void => {
     setOpen(false);
@@ -74,7 +77,8 @@ export function Status({ store, send, project, theme, history, compare }: Status
       if (command === undefined) return;
       event.preventDefault();
       event.stopPropagation();
-      run(command);
+      // A held ⌘⇧T would flash the page between themes at the key's repeat rate.
+      if (!event.repeat) run(command);
     };
     addEventListener("keydown", onKeyDown, true);
     return () => removeEventListener("keydown", onKeyDown, true);

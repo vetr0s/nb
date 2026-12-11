@@ -910,7 +910,9 @@ async function showTables(view: Bun.WebView): Promise<void> {
   await expectValue(view, `${shownRows(8)}.length`, 11);
   await expectTexts(view, `${table(8)} > tbody > tr:last-child > .output-more`, ["… 51 more rows"]);
   await expectTexts(view, "#injected", []);
-  await expectTexts(view, ".output-text", ["a report as text", "a frame as text", "a frame as text", "a frame as text"]);
+  await expectTexts(view, ".output-text", []);
+  const frames = ["a report as HTML", "a frame as HTML", "a frame as HTML", "a frame as HTML"];
+  await expectValue(view, `[...document.querySelectorAll("iframe.output-html")].map((frame) => frame.srcdoc.match(/a \\w+ as HTML/)?.[0])`, frames);
 
   const labels = ["copy csv", "copy md", "save", "pin…"];
   const toolbars = Array.from({ length: 6 }, () => labels);
@@ -946,6 +948,180 @@ async function showTables(view: Bun.WebView): Promise<void> {
   await expectStyle(view, `${nth(10)} .output-table:focus`, { outline: "1.5px solid var(--accent)", "outline-offset": "1.5px" });
   await resize(view, 1280);
   await view.evaluate(SCROLL_TO_START);
+}
+
+// Keeps the lists that the scripts of HTML outputs send to the page, and counts the heights.
+const KEEP_TOLD = `window.told = [];
+window.heightsTold = 0;
+addEventListener("message", ({ data }) => {
+  if (Array.isArray(data)) window.told.push(data);
+  if (typeof data === "number") window.heightsTold++;
+});`;
+
+/** HTML with a script that tries to get at the token, or to use it, and tells the page what came of each try. */
+function nosyHtml(view: Bun.WebView): string {
+  const { host, search } = new URL(view.url);
+  return `<p>A script in this output tried to read</p>
+<script type="module">
+const tries = {
+  "the cookie": () => document.cookie,
+  "the page": () => parent.document.title,
+  "its address": () => parent.location.href,
+  "the server": async () => (await fetch("http://${host}/api/health", { credentials: "include" })).status,
+  "the notebook": () => new Promise((resolve, reject) => {
+    const ws = new WebSocket("ws://${host}/ws${search}&headless=1");
+    ws.onopen = () => resolve("open");
+    ws.onerror = reject;
+  }),
+};
+const found = [];
+for (const [what, look] of Object.entries(tries)) {
+  found.push(String(await Promise.resolve().then(look).catch((err) => err.name ?? err.type)));
+  document.body.append(what + ": " + found.at(-1), document.createElement("br"));
+}
+parent.postMessage(["tries", ...found], "*");
+</script>`;
+}
+
+// Tells the page the output's address when it scrolls.
+const TELL_SCROLL = `<script>addEventListener("scroll", () => parent.postMessage(["scrolled", location.href], "*"))</script>`;
+
+// It takes up room, as it does with a mouse on a Mac.
+const WIDE_SCROLLBAR = `<style>::-webkit-scrollbar { width: 20px }</style>`;
+
+// What the other HTML outputs hold. The first one tells the page about its look, over and over.
+const HTML = [
+  `<style>table { border-collapse: collapse; } th, td { padding: 0 12px 0 0; } .high { background: #ffe97f; color: #000000; }</style>
+<table>
+<tr><th>species</th><th>petal_length</th></tr>
+<tr><td>setosa</td><td>1.462</td></tr>
+<tr><td>versicolor</td><td>4.260</td></tr>
+<tr><td>virginica</td><td class="high">5.552</td></tr>
+</table>
+<script>
+setInterval(() => {
+  const { color, fontSize } = getComputedStyle(document.body);
+  parent.postMessage(["look", color, fontSize, matchMedia("(prefers-color-scheme: dark)").matches], "*");
+}, 100);
+</script>`,
+  // A page as tall as its frame, which grows with what it holds.
+  `<style>html, body { height: 100%; }</style><svg id="grown" width="760" height="60" style="display: block; background: #0031a9"></svg>
+<script>setTimeout(() => grown.setAttribute("height", 200), 300)</script>`,
+  // Too long for a message, and wider than the column. Its scrollbar takes up room, as it does with a mouse on a Mac.
+  `<!--${"x".repeat(300_000)}--><style>::-webkit-scrollbar { height: 20px }</style><div style="width: 2000px; height: 60px"></div>`,
+  // Always taller than its frame.
+  `<div style="height: 100vh"></div><p>The end</p>${TELL_SCROLL}`,
+  // A link within a long page. The frame's middle is in it.
+  `<a href="#end" style="display: block; height: 2000px">To the end</a><p id="end">The end</p>${TELL_SCROLL}`,
+  // Half as tall as its frame.
+  `<div style="height: 50vh"></div>`,
+  // A page that is at least as tall as its frame, as those of Bokeh and Leaflet are.
+  `<!doctype html><html><head><style>html, body { height: 100%; }</style></head><body>${"A line<br>".repeat(10)}</body></html>`,
+  // Pages that are 0px tall, as all they hold is out of the flow: one that sticks out of its frame, and one that fills it.
+  `<div style="position: absolute; height: 300px">Tall</div>`,
+  `<div style="position: absolute; inset: 0">Full</div>`,
+  // One that really is 0px tall.
+  `<style>p { margin: 0; }</style>`,
+  // It gives the names of what the script at its start uses to something else.
+  `<script>var innerHeight = 360; const parent = null, setTimeout = null;</script><div style="height: 400px"></div>`,
+  // Once their frames fit them, their scrollbars go and they seem shorter: one no longer wraps, and what is out of the
+  // flow in the others no longer sticks out of the frame.
+  `${WIDE_SCROLLBAR}<div style="display: flex; flex-wrap: wrap">${`<div style="width: 380px; height: 60px"></div>`.repeat(10)}</div>`,
+  `${WIDE_SCROLLBAR}<p>Title</p><div style="position: absolute; top: 0; height: 300px">Beside it</div>`,
+  `${WIDE_SCROLLBAR}<div style="height: 200px">A chart</div><div style="position: absolute; top: 160px; height: 92px">Its tooltip</div>`,
+  // Always 20px taller than its frame.
+  `<style>html, body { height: 100%; } body { padding: 10px; }</style><p>Short</p>`,
+  // A page as tall as its frame, whose content a script draws late.
+  `<style>html, body { height: 100%; }</style><div id="root" style="display: contents"></div>
+<script>addEventListener("load", () => setTimeout(() => (root.innerHTML = '<div style="height: 400px"></div>'), 300))</script>`,
+  // Charts that get shorter each time their frame does.
+  `<svg id="chart" style="display: block"></svg>
+<script>const fit = () => chart.setAttribute("height", Math.max(0, innerHeight - 40)); fit(); addEventListener("resize", fit);</script>`,
+  `<div id="chart"></div><script>window.onresize = () => (chart.style.height = innerHeight * 0.8 + "px"); onresize();</script>`,
+];
+const HTML_HEIGHTS = [96, 200, 80, 640, 640, 75, 240, 300, 150, 0, 400, 600, 300, 252, 170, 400, 110, 120];
+
+/** Shows HTML outputs, and throws if one of them can get at the app. */
+async function showHtml(view: Bun.WebView): Promise<void> {
+  await view.cdp("Page.addScriptToEvaluateOnNewDocument", { source: KEEP_TOLD });
+  using library = Bun.serve({
+    hostname: "127.0.0.1",
+    port: 0,
+    fetch: () => new Response(`chart.textContent = "Drawn"; parent.postMessage(["drawn", document.baseURI], "*")`),
+  });
+  // The last one loads a library as older snippets do.
+  const pages = [nosyHtml(view), ...HTML, `<div id="chart"></div><script src="//127.0.0.1:${library.port}/lib.js"></script>`];
+  await Bun.write(join(projectOf(view), "page.py"), `class Page:
+    def __init__(self, n):
+        self.n = n
+
+    def _repr_html_(self):
+        with open(f"{self.n}.html") as file:
+            return file.read()
+`);
+  for (const [i, html] of pages.entries()) await Bun.write(join(projectOf(view), `${i}.html`), html);
+  await runCells(view, "html.nb.py", ...pages.map((_, i) => `${i === 0 ? "from page import Page\n\n" : ""}Page(${i})`));
+
+  const frames = (property: string): string => `[...document.querySelectorAll("iframe.output-html")].map((frame) => ${property})`;
+  await expectValue(view, frames("frame.sandbox.value"), pages.map(() => "allow-scripts"));
+  await expectValue(view, frames("frame.contentDocument"), pages.map(() => null));
+  const tries = `window.told.filter(([what]) => what === "tries")`;
+  const failed = ["tries", "SecurityError", "SecurityError", "SecurityError", "TypeError", "error"];
+  await expectValue(view, tries, [failed]);
+  // Without the sandbox, every try works, though a script never sees the cookie.
+  await view.evaluate(`(() => {
+    const unsafe = document.querySelector("iframe.output-html").cloneNode();
+    unsafe.removeAttribute("sandbox");
+    unsafe.id = "unsafe";
+    document.body.append(unsafe);
+  })()`);
+  await expectValue(view, tries, [failed, ["tries", "", "nb", view.url, "200", "open"]]);
+  await view.evaluate(`document.querySelector("#unsafe").remove()`);
+
+  // From the fourth one on, they start out below the window.
+  await expectValue(view, `${box(nth(8))}.top >= innerHeight`, true);
+  await expectValue(view, frames("frame.clientHeight"), [174, ...HTML_HEIGHTS, 24], 10_000);
+  const heightsTold = await view.evaluate("window.heightsTold");
+  await Bun.sleep(500);
+  await expectValue(view, "window.heightsTold", heightsTold, 0); // and they stay so
+  // It loaded the library, and can't tell where the project is.
+  await expectValue(view, `window.told.find(([what]) => what === "drawn")`, ["drawn", "http://nb.invalid/"]);
+  await expectGap(view, nth(1), `${nth(2)} iframe`, 12);
+  await expectValue(view, frames("frame.getBoundingClientRect().width"), pages.map(() => 760));
+  const looks = { operandi: ["look", "rgb(0, 0, 0)", "15px", false], vivendi: ["look", "rgb(255, 255, 255)", "15px", true] };
+  const theme = await shownTheme(view);
+  for (const next of [theme === "vivendi" ? "operandi" : "vivendi", theme] as const) {
+    await emulate(view, next);
+    await expectValue(view, `window.told.findLast(([what]) => what === "look")`, looks[next]);
+  }
+
+  const scrolls = `window.told.findLast(([what]) => what === "scrolled")`;
+  await view.evaluate(`document.querySelector("${nth(12)} iframe").scrollIntoView({ block: "center" })`);
+  await Bun.sleep(300); // a click lands on what Chrome drew last, so before this it can miss the frame
+  await view.click(`${nth(12)} iframe`);
+  await expectValue(view, scrolls, ["scrolled", "about:srcdoc#end"]);
+
+  const focused = `[...document.querySelector(".document").children].findIndex((child) => child.contains(document.activeElement)) + 1`;
+  // Tab stops only at an output that scrolls: not at the third one, but at the fourth, which is too wide, and the fifth.
+  await view.evaluate(`document.querySelector("${nth(5)} .cm-content").focus()`);
+  for (const stop of [7, 8, 9, 10]) {
+    await press(view, "Tab");
+    await expectValue(view, focused, stop);
+  }
+  // Around the frame, so it isn't over the text.
+  await expectStyle(view, `${nth(10)} iframe`, { outline: "1.5px solid var(--accent)", "outline-offset": "1.5px" });
+  await expectStyle(view, `${nth(8)} iframe`, { "outline-style": "none" });
+  await press(view, "End");
+  await expectValue(view, scrolls, ["scrolled", "about:srcdoc"]);
+  await press(view, "Tab");
+  await expectValue(view, focused, 11);
+  await expectStyle(view, `${nth(10)} iframe`, { "outline-style": "none" });
+
+  await resize(view, 420);
+  await expectNoSidewaysScroll(view, ".document");
+  await resize(view, 1280);
+  await view.evaluate(SCROLL_TO_START);
+  await Bun.sleep(300); // until Chrome draws the frames, as it doesn't while they are out of view
 }
 
 // Answers each request for a blob as the server does when it is gone. A real refusal would be a console error.
@@ -1535,6 +1711,7 @@ export const SCENES: readonly Scene[] = [
   { name: "outputs-text", steps: showText },
   { name: "outputs-images", steps: showImages },
   { name: "outputs-table", steps: showTables },
+  { name: "outputs-html", steps: showHtml },
   { name: "outputs-error", steps: showErrors },
   { name: "install-offer", steps: showInstalls },
   { name: "pins", steps: showPins },

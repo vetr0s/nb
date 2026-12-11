@@ -71,6 +71,7 @@ test("a WebSocket from another origin is refused even with the token", async () 
   });
   expect(res.status).toBe(403);
   expect(await connect({ cookie: "nb_token=secret", origin: "https://evil.example" })).toBe("refused");
+  expect(await connect({ cookie: "nb_token=secret", origin: "null" })).toBe("refused"); // a script in an HTML output
 });
 
 test("a WebSocket from the app's own origin, or a client without an Origin, connects with the token", async () => {

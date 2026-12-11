@@ -163,7 +163,9 @@ adding one. Entries are from 2026-12-06 unless dated.
 - **Mode line** (2026-12-10)**:** `env` comes from `.venv/pyvenv.cfg`. Unlike in `v2Notebook`, `idle` has no time and
   `following editor` no program, as no message has them. `terms` waits for its own item, and the hints for the minibuffer.
 - **Outputs** (2026-12-11)**:** a table is drawn from the CSV, as HTML may only run in the sandboxed iframe. Images are
-  `data:` URLs, as an SVG's object URL opened in a tab of its own would run its scripts as the app.
+  `data:` URLs, as an SVG's object URL opened in a tab of its own would run its scripts as the app. HTML may run scripts
+  and load from the network, as charts need, but not open tabs or download: the item asked for no more. It follows the
+  theme, though some is made for a white page.
 - **Pins** (2026-12-11)**:** the kernel writes the file, as only it has the figure. `pin-size` is in the figure's own pixels.
   Pinning runs nothing, as a run can take hours. Unchecking `Update on every run` unpins, as a pin is nothing else. A pin
   that nb can't write to, such as `a.txt`, counts as stale only once its cell is, as nb never tried to write it. The pins

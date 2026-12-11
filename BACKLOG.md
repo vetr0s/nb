@@ -609,7 +609,7 @@ finds that is not a bug goes to `IDEAS.md`.
   a loop that gives the same warning three times still sends it once. After a cell runs
   `warnings.simplefilter('ignore')`, a later run sends no warning. The first two
   assertions fail without the fix.
-- [ ] `repeated-module-warnings` **A warning on a module's line shows only once per
+- [x] `repeated-module-warnings` **A warning on a module's line shows only once per
   kernel.** `Kernel.run` in kernel/kernel.py drops `__warningregistry__` only from the
   cells' namespace `self.ns`. Python keeps one such registry in the globals of every
   module that a warning is attributed to, and nothing clears the others. So a warning on

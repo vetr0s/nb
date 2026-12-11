@@ -275,10 +275,13 @@ test("a string of many lines runs soon", async () => {
   expect(await repl.end()).toEqual({ code: 0, out: "480001\n", err: "" });
 });
 
-test("ctrl-c over a pipe interrupts the code, and nothing after it is run", async () => {
+test.each([
+  ["the code", FOREVER],
+  ["a block that a blank line ended", `if True:\n    ${FOREVER}\n`],
+])("ctrl-c over a pipe interrupts %s, and nothing after it is run", async (_, source) => {
   const path = notebook("x = 1");
   const repl = attach(path);
-  repl.type(`x = 2\n${FOREVER}x = 3\n`);
+  repl.type(`x = 2\n${source}x = 3\n`);
   await until(() => has("started"));
   repl.child.kill("SIGINT"); // its input is still open
   const { code, out, err } = await repl.ended();

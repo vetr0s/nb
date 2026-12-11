@@ -9,7 +9,7 @@ export function ProseCell({ cell, store, send }: EditorProps) {
   const [editing, setEditing] = useState(false);
   const opened = useRef(false);
   const click = useRef<{ readonly x: number; readonly y: number }>(null);
-  // The cell that focus went to when this one closed, and where that cell was in the window.
+  // The cell or Scratch section that focus went to when this cell closed, and where that was in the window.
   const next = useRef<{ readonly element: Element; readonly top: number }>(null);
   const html = useMemo(() => ({ __html: renderMarkdown(cell.source) }), [cell.source]);
 
@@ -46,7 +46,7 @@ export function ProseCell({ cell, store, send }: EditorProps) {
     setEditing(true);
   };
   const close = (): void => {
-    const element = document.activeElement!.closest(".cell");
+    const element = document.activeElement!.closest(".cell, .scratch");
     next.current = element && { element, top: element.getBoundingClientRect().top };
     setEditing(false);
   };

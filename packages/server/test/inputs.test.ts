@@ -1,11 +1,11 @@
-import { afterEach, describe, expect, test } from "bun:test";
+import { afterEach, describe, expect, spyOn, test } from "bun:test";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import type { ServerBroadcast } from "@nb/protocol";
 import { openDb } from "../src/db/db.ts";
 import { KernelProcess } from "../src/kernel/process.ts";
-import { isWatchable } from "../src/session/inputs.ts";
+import { InputWatcher, isWatchable } from "../src/session/inputs.ts";
 import { Session } from "../src/session/session.ts";
 import { FakeClient } from "./fixtures/fake-client.ts";
 
@@ -116,6 +116,20 @@ describe("input-file staleness", () => {
     writeFileSync(join(dir, "other.csv"), "y\n");
     await Bun.sleep(300);
     expect(client.got).toEqual([]);
+  });
+
+  test("a scratch run leaves nothing behind: no watched file and no kept run", async () => {
+    const { session, client } = setup(NOTEBOOK);
+    await runAll(session, client, ["c2"]);
+    const watched = spyOn(InputWatcher.prototype, "set");
+    cleanups.push(() => watched.mockRestore());
+    const done = client.next(idle);
+    session.apply(client, { type: "scratch", source: "open('other.csv').read()\n" });
+    await done;
+    expect(client.got).toContainEqual(expect.objectContaining({ type: "runFinished", reads: [expect.stringMatching(/other\.csv$/)] }));
+    expect([...(watched.mock.lastCall?.[0] ?? [])]).toEqual([expect.stringMatching(/data\.csv$/)]);
+    expect([...session["readsOf"].keys()]).toEqual(["c2"]);
+    expect([...session["runOf"].keys()]).toEqual(["c2"]);
   });
 
   test("system, cache and config folders are never watched (#61)", () => {

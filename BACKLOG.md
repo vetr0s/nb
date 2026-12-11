@@ -638,6 +638,33 @@ finds that is not a bug goes to `IDEAS.md`.
   cell runs `warnings.simplefilter('ignore')`, a later run of `helper.f()` sends no
   warning. The existing tests of cells' warnings still pass. The two-run assertions fail
   without the fix.
+- [ ] `attach-blank-lines` **A blank line inside a block cuts code short in nb attach.**
+  `Entry.add` in packages/cli/src/attach.ts ends an entry with a block at the first
+  empty line. The loop in `attachCommand` then runs that entry at once, without looking
+  at the next line. Code pasted or piped from a file often has blank lines inside a
+  function or class. A class with a blank line between two methods is split: the first
+  part runs as a cut-off class, the second fails with `IndentationError: unexpected
+  indent`, and code after it runs against the wrong class. Over a pipe the command still
+  exits 0. The file comment says that cells can be pasted from a file. An empty line in
+  a block should end the entry only if the next line doesn't continue the block. After
+  such a line, hold the entry and wait up to 100 ms for the next line that isn't blank.
+  If that line is indented, or starts with `elif`, `else`, `except` or `finally`, add it
+  to the held entry and go on reading. If it is any other line, or a cell marker, run
+  the held entry and start a new one with that line. If no line comes in that time or
+  the input ends, run the held entry, so that someone who types, or a program that
+  writes to the pipe and waits for the output, still gets an answer. Do the same in a
+  terminal, where ctrl-c during the wait drops the held code. Code without a block, and
+  a cell marker outside strings and brackets, end an entry as they do now. Keep the
+  blank lines in the source that is sent. Update the file comment and the comment on
+  `Entry.add`. Out of scope: history, arrow keys and a paste mode. deps: none. Accept:
+  Tests in packages/cli/test/attach.test.ts drive the real command over a pipe. Piping
+  `class A:`, a method `f`, a blank line, a method `g` that returns 2, a blank line and
+  `print(A().g())` in one write prints `2`, with nothing on stderr and exit code 0, and
+  Scratch holds two entries, the whole class and the `print`. `if False:`, ` print(1)`,
+  two blank lines, ` print(2)`, a blank line, `else:`, ` print(3)` prints only `3` from
+  one entry. A block, a blank line and a cell marker followed by an indented line stay
+  two entries. With the input left open, a `for` block and a blank line run without any
+  further input. The first two fail without the fix, and the existing tests still pass.
 
 ## Phase 0: Scaffold
 
@@ -853,10 +880,10 @@ Every item here adds or updates its scenes in `packages/web/test/scenes.ts`.
   palette or `nb history`. deps: minibuffer, server-cmd. Accept: test of a restore.
 - [x] `nb-check` **`nb check`.** Run top to bottom in a fresh kernel and compare output
   hashes with the live session. deps: nb-run. Accept: test.
-- [ ] `scratch` (spec) **Scratch.** Code from `nb attach` lands in a collapsed Scratch
+- [x] `scratch` (spec) **Scratch.** Code from `nb attach` lands in a collapsed Scratch
   section; one key promotes an entry to a real cell. deps: document-column.
   Accept: test of promoting, and a scene.
-- [ ] `nb-attach` **`nb attach <file>`.** REPL on the live kernel; entries land in Scratch.
+- [x] `nb-attach` **`nb attach <file>`.** REPL on the live kernel; entries land in Scratch.
   deps: server-cmd, scratch. Accept: test that drives it over a pipe.
 - [ ] `nb-gc` **`nb gc` and pruning.** Keep the last N versions per lineage (`[tool.nb]`,
   default 20). Collect blobs no `output_data` row references and stale `.tmp-*` files
@@ -970,3 +997,8 @@ Review notes. The loop handles a note with the item it is tagged with. It sorts 
 - [audit-web] packages/web/src/code-cell.tsx:79 Any `keyup` of Tab scrolls to the focused cell, even with Ctrl held. A simulated Ctrl+Tab keyup moved a page that was scrolled to its end from `scrollTop` 3691 to 28. I did not check in a real browser that switching back to the tab sends that keyup. → Ignore the keyup when Ctrl, Alt or Meta is held.
 - [audit-web] packages/web/src/app.css:20 When a notice appears in the echo area, `.document` shrinks and can hide the line being typed. With a failed save, the focused cell spanned y 713–759 and the mode line moved up to y 726. The next key brings the line back. → Keep the focused editor's caret in view when the echo area grows.
 - [audit-web] packages/web/src/code-cell.tsx:55 Opening time grows with the square of the cell count, as all editors mount at once. 400 three-line cells took about 0.7 s, 800 took 2.6 s and 1000 took 5 to 7 s. Typing stayed smooth. → Find what makes each mount slower than the last, or mount the editors off screen later.
+- [input-watch] packages/server/src/session/session.ts:926 `finish` adds the files that a scratch run read to `readsOf` under the entry's id, and nothing removes them, not even promoting. The session watches those files until it closes and stats each one before every run, though no cell can become stale from them. I read this from the code and did not reproduce it. → Leave out ids that aren't cells when refreshing the watch set.
+- [audit-web] packages/web/src/app.css:77 The focus ring on the Scratch line has square corners and no offset, so it touches the triangle and the last letter (seen in a 1280px shot). `Button` has a 4px radius and a 1.5px offset. → Give the summary `--radius-control` and the same `outline-offset`.
+- [test-cleanup] packages/web/test/scenes.ts:404 `document-column` checks `.cm-editor.cm-focused` once without waiting. The engineer saw this fail a shots run with "not in the page", and says CodeMirror adds the class on a short timer. I did not reproduce it. → Wait for `.cm-editor.cm-focused` before that loop's `expectStyle`.
+- [test-cleanup] packages/cli/src/attach.ts:100 No test notices if the last entry is interrupted and the exit code is still 0: `await run(); return 0;` passes all the attach tests. Two other breaks also pass: line 59 returning true after refused code, and `keep` keeping every message. → Send SIGINT during a piped entry that only the end of the input completes, and expect exit code 1. For line 59, send SIGTERM while a terminal's code is queued.
+- [audit-web] packages/web/src/scratch.tsx:36 An entry can now also go away because its run was dropped from the queue, but `Entry`'s cleanup assumes that it was promoted. If its `promote ↑` has focus, focus moves into the notebook's last cell, where the next key would edit it. I read this in the code and did not run it. → Move focus to that cell only for an entry that was promoted, and fix the comment.

@@ -17,7 +17,7 @@ import { realpath } from "node:fs/promises";
 import { constants } from "node:os";
 import { dirname, join, relative, resolve } from "node:path";
 import { buffer } from "node:stream/consumers";
-import { PROTOCOL_VERSION, type BlobHash, type CellId, type CellView, type ClientOp, type KernelBroadcast, type Output, type RunStatus, type ServerBroadcast, type SnapshotBroadcast } from "@nb/protocol";
+import { PROTOCOL_VERSION, type BlobHash, type CellId, type CellView, type ClientOp, type KernelBroadcast, type Output, type RunOp, type RunStatus, type ScratchOp, type ServerBroadcast, type SnapshotBroadcast } from "@nb/protocol";
 import { askServer, type ServerInfo } from "@nb/server/state";
 import { startServer } from "./server.ts";
 
@@ -34,6 +34,9 @@ interface LatestRun {
   status?: RunStatus;
 }
 
+/** The server refused to run code, or dropped it from the queue. */
+export class Rejected extends Error {}
+
 /** Which of stdout and stderr were last left without a newline. Both count, as they can share a terminal. */
 const openLines = new Set<NodeJS.WriteStream>();
 
@@ -44,7 +47,7 @@ export async function runCommand(file: string, cell: string | undefined): Promis
     if (kernel.state === "dead") session.send({ type: "restart" }); // its variables are gone anyway
     const signals = endSignals();
     for (const { id, number } of chooseCells(snapshot.cells, cell)) {
-      const status = await runCell(session, id, number, signals, (output) => print(output, session));
+      const status = await runCode(session, { type: "run", cellIds: [id] }, `Cell ${number}: `, signals, (output) => print(output, session));
       if (status === "ok") continue;
       console.error(ownLine(`Cell ${number} ${status === "error" ? "failed. Fix it, then run it again" : "was interrupted"}. No cell after it was run.`));
       return 1;
@@ -132,8 +135,11 @@ function ignoresHangup(): boolean {
   return action[0] === 1n; // SIG_IGN
 }
 
-/** Run one cell and `show` its outputs. The first of `signals` interrupts it, and the next ends this process. */
-export async function runCell(session: Connection, cellId: CellId, number: number, signals: readonly NodeJS.Signals[], show: (output: Output) => Promise<void>): Promise<RunStatus> {
+/**
+ * Run one cell or one piece of scratch code, and `show` its outputs. `label` starts a notice about it.
+ * The first of `signals` interrupts it, and the next ends this process.
+ */
+export async function runCode(session: Connection, op: RunOp | ScratchOp, label: string, signals: readonly NodeJS.Signals[], show: (output: Output) => Promise<void>): Promise<RunStatus> {
   let interrupted = false;
   const stopListening = (): void => signals.forEach((signal) => process.off(signal, interrupt));
   const interrupt = (): void => {
@@ -144,11 +150,11 @@ export async function runCell(session: Connection, cellId: CellId, number: numbe
   let seq: number | undefined;
   let printError: unknown;
   for (const signal of signals) process.on(signal, interrupt);
-  session.send({ type: "run", cellIds: [cellId] });
+  session.send(op);
   try {
     for (;;) {
       const message = await session.next();
-      if (message.type === "rejected") throw new Error(message.message);
+      if (message.type === "rejected") throw new Rejected(message.message);
       if (message.type === "runStarted" && message.yours) seq = message.seq;
       if (message.type === "output" && message.seq === seq && printError === undefined) {
         try {
@@ -160,7 +166,7 @@ export async function runCell(session: Connection, cellId: CellId, number: numbe
       }
       if (message.type === "runFinished" && message.seq === seq) {
         // A closed stderr is ignored here, as the exit code tells how the cell ended.
-        if (message.unrecorded !== undefined) await write(process.stderr, `${ownLine(`Cell ${number}: ${message.unrecorded}`)}\n`).catch(() => {});
+        if (message.unrecorded !== undefined) await write(process.stderr, `${ownLine(`${label}${message.unrecorded}`)}\n`).catch(() => {});
         if (printError !== undefined) throw printError;
         // The cell can have ended just before the interrupt, or have caught it.
         return interrupted ? "interrupted" : message.status;
@@ -214,6 +220,8 @@ export function ownLine(message: string): string {
 class Connection {
   private readonly socket: WebSocket;
   private readonly messages: ReadableStreamDefaultReader<ServerBroadcast>;
+  /** Sees each message as it arrives. One that it returns false for is dropped, so that it doesn't wait for `next`. */
+  keep: (message: ServerBroadcast) => boolean = () => true;
 
   constructor(private readonly info: ServerInfo, private readonly project: string, path: string, mode: OpenMode | undefined) {
     const url = `ws://127.0.0.1:${info.port}/ws?${new URLSearchParams({ project, path, headless: "1", ...(mode === undefined ? {} : { [mode]: "1" }) })}`;
@@ -221,7 +229,10 @@ class Connection {
     this.socket = new WebSocket(url, { headers: { authorization: `Bearer ${info.token}` } } as unknown as string[]);
     const messages = new ReadableStream<ServerBroadcast>({
       start: (queue) => {
-        this.socket.onmessage = (event) => queue.enqueue(JSON.parse(String(event.data)) as ServerBroadcast);
+        this.socket.onmessage = (event) => {
+          const message = JSON.parse(String(event.data)) as ServerBroadcast;
+          if (this.keep(message)) queue.enqueue(message);
+        };
         this.socket.onclose = () => queue.close();
       },
     });

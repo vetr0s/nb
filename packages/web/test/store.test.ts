@@ -2,7 +2,7 @@
 // `type`, so a new broadcast without a case fails the typecheck.
 import { expect, test } from "bun:test";
 import { Signal } from "@preact/signals";
-import { PROTOCOL_VERSION, type CellView, type KernelState, type ServerBroadcast } from "@nb/protocol";
+import { PROTOCOL_VERSION, type CellView, type KernelState, type ScratchEntry, type ServerBroadcast } from "@nb/protocol";
 import { applyBroadcast, createStore, type Store } from "../src/store.ts";
 
 const C1: CellView = { id: "c1", kind: "code", source: "x = 1\n", attrs: [] };
@@ -23,6 +23,7 @@ function applyAll(store: Store, messages: readonly ServerBroadcast[]): void {
 const ids = (store: Store): string[] => store.cells.value.map((cell) => cell.id);
 const started = (cellId: string, seq: number): ServerBroadcast => ({ type: "runStarted", cellId, seq });
 const VARS = [{ name: "x", type: "int", summary: "1" }];
+const entry = (id: string): ScratchEntry => ({ id, source: "x + 1\n", at: 1781190000000 });
 
 const cases: Record<ServerBroadcast["type"], readonly [string, () => void]> = {
   snapshot: [
@@ -167,6 +168,23 @@ const cases: Record<ServerBroadcast["type"], readonly [string, () => void]> = {
       const store = storeWith([{ type: "install", package: "pyyaml", state: "installing", message: "Installing pyyaml." }, numpy, done]);
       expect(Object.fromEntries(store.installs.value)).toEqual({ pyyaml: done, numpy });
       expect(store.installs.value.get("pyyaml")).toBe(done);
+    },
+  ],
+  scratch: [
+    "scratch adds entries, and a snapshot keeps them",
+    () => {
+      const store = storeWith([{ type: "scratch", entries: [entry("c4"), entry("c5")] }]);
+      applyBroadcast(store, { type: "snapshot", protocol: PROTOCOL_VERSION, path: "demo.nb.py", version: 1, cells: [C1] });
+      expect(store.scratch.value).toEqual([entry("c4"), entry("c5")]);
+      applyBroadcast(store, { type: "scratch", entries: [entry("c6")] });
+      expect(store.scratch.value).toEqual([entry("c4"), entry("c5"), entry("c6")]);
+    },
+  ],
+  scratchRemoved: [
+    "scratchRemoved takes one entry away",
+    () => {
+      const store = storeWith([{ type: "scratch", entries: [entry("c4"), entry("c5")] }, { type: "scratchRemoved", entryId: "c4" }]);
+      expect(store.scratch.value).toEqual([entry("c5")]);
     },
   ],
   openFailed: [

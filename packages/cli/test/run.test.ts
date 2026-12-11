@@ -287,7 +287,7 @@ test("ctrl-c while another client's cell runs takes back the cell, and the other
   const { child, result } = start(["run", path, "--cell", "2"]);
   await Bun.sleep(1000); // long enough to join and queue its run
   child.kill("SIGINT");
-  expect(await result).toEqual({ code: 1, out: "", err: expect.stringContaining("nb: The cell was not run, because it was cancelled first.") });
+  expect(await result).toEqual({ code: 1, out: "", err: expect.stringContaining("nb: The code was not run, because it was cancelled first.") });
   writeFileSync(join(project, "go"), "");
   expect(await nbRun(path, "--cell", "3")).toEqual({ code: 0, out: "well False\n", err: "" });
 });

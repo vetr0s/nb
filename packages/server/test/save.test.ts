@@ -159,6 +159,64 @@ describe("saving", () => {
   });
 });
 
+describe("promoting scratch code", () => {
+  test("a promoted entry becomes the last cell, for every client and in the file", async () => {
+    const { session, client, path, ran } = await setupFile();
+    for (const source of ["d = 4\n", "e = 5\n"]) session.apply(client, { type: "scratch", source });
+    const other = new FakeClient();
+    session.join(other);
+    client.clear();
+    other.clear();
+
+    const promote: ClientOp = { type: "promote", entryId: "c4" };
+    session.apply(client, promote);
+    const saved = `${NOTEBOOK}\n# %%\nd = 4\n`;
+    await fileBecomes(path, saved);
+    for (const { got } of [client, other]) {
+      expect(got).toEqual([
+        { type: "cellInserted", after: "c3", cell: { id: "c6", kind: "code", source: "d = 4\n", attrs: [] } },
+        { type: "scratchRemoved", entryId: "c4" },
+      ]);
+    }
+    expect(ran).toEqual(["d = 4\n"]); // as scratch code
+
+    client.clear();
+    other.clear();
+    session.apply(client, promote);
+    expect(client.got).toEqual([{ type: "rejected", op: promote, message: expect.stringContaining("This scratch entry is gone.") }]);
+    expect(other.got).toEqual([]);
+    await session.close();
+    expect(readFileSync(path, "utf8")).toBe(saved);
+  });
+
+  test("an entry can be promoted into an empty notebook", () => {
+    const { session, client } = setup("");
+    session.apply(client, { type: "scratch", source: "d = 4\n" });
+    client.clear();
+    session.apply(client, { type: "promote", entryId: "c1" });
+    expect(client.got).toEqual([
+      { type: "cellInserted", after: null, cell: { id: "c2", kind: "code", source: "d = 4\n", attrs: [] } },
+      { type: "scratchRemoved", entryId: "c1" },
+    ]);
+  });
+
+  test("an entry with a cell marker in it is not promoted, as no save would work after that", async () => {
+    const { session, client, path, edit } = await setupFile();
+    const source = "d = 4\n# %% c\nc = 3\n";
+    session.apply(client, { type: "scratch", source });
+    client.clear();
+    const promote: ClientOp = { type: "promote", entryId: "c4" };
+    session.apply(client, promote);
+    const message = 'This entry has a line that would start another cell in the file: "# %% c". Run its code again without that line, then promote that entry.';
+    expect(client.got).toEqual([{ type: "rejected", op: promote, message }]);
+    const late = new FakeClient();
+    session.join(late);
+    expect(late.got).toContainEqual({ type: "scratch", entries: [{ id: "c4", source, at: expect.any(Number) }] });
+    edit("c1", "a = 10\n");
+    await fileBecomes(path, NOTEBOOK.replace("a = 1", "a = 10"));
+  });
+});
+
 describe("an outside edit before the client's edit was saved (#89, #95)", () => {
   test("edits to different cells both reach the file, and only the outside one runs", async () => {
     const { client, path, ran, edit } = await setupFile();

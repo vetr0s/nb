@@ -1,6 +1,6 @@
 // The links between the versions of a cell, with which its output history follows it across edits (#94).
 import { Database } from "bun:sqlite";
-import { afterEach, describe, expect, spyOn, test } from "bun:test";
+import { afterEach, describe, expect, spyOn, test, type Mock } from "bun:test";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -59,6 +59,29 @@ function setup({ db = openDb(":memory:"), endsRuns = true, text = NOTEBOOK } = {
   };
 }
 
+/** The same with the database in a file, which another program can lock. */
+function onDisk(options: { endsRuns?: boolean } = {}): Setup & { path: string; whileLocked: (act: () => void) => void } {
+  const dir = mkdtempSync(join(tmpdir(), "nb-lineage-"));
+  cleanups.push(() => rmSync(dir, { recursive: true, force: true }));
+  const path = join(dir, "nb.db");
+  const notebook = setup({ ...options, db: openDb(path) });
+  const other = new Database(path);
+  cleanups.push(() => other.close());
+  const whileLocked = (act: () => void): void => {
+    other.run("BEGIN IMMEDIATE");
+    act();
+    other.run("ROLLBACK");
+  };
+  return { ...notebook, path, whileLocked };
+}
+
+/** What the server logs, kept out of the test's output. */
+function quietLog(): Mock<typeof console.error> {
+  const log = spyOn(console, "error").mockImplementation(() => {});
+  cleanups.push(() => log.mockRestore());
+  return log;
+}
+
 const hash = (source: string, pin?: string): string =>
   cellHash({ kind: "code", source, attrs: pin === undefined ? [] : [{ key: "pin", value: pin, raw: `pin=${pin}` }] });
 
@@ -109,6 +132,22 @@ describe("an outside edit", () => {
     edit("c2", "b = 20\n");
     session.reload(NOTEBOOK.replace("# %%\nb", "# %% pin=b.svg\nb"));
     expect(links(db)).toEqual([[hash("b = 2"), hash("b = 20")], [hash("b = 20"), hash("b = 20", "b.svg")]]);
+  });
+
+  test("that empties a cell links nothing, as blank cells share a hash", () => {
+    const { db, run, outside } = setup();
+    run("c1");
+    outside("a = 1", ""); // re-runs it
+    expect(history(db, "")).toEqual([2]);
+    expect(links(db)).toEqual([]);
+  });
+
+  test("that keeps a cell doesn't end the link of what a client has edited there", () => {
+    const { session, db, edit } = setup();
+    edit("c1", "a = 10\n");
+    session.reload(NOTEBOOK.replace("b = 2", "b = 20")); // the edit of c1 isn't saved yet
+    edit("c1", "a = 100\n");
+    expect(links(db)).toEqual([[hash("a = 1"), hash("a = 100")], [hash("b = 2"), hash("b = 20")]]);
   });
 
   test("links a cell that a client deleted and the edit brings back", () => {
@@ -182,10 +221,23 @@ describe("a client's edit", () => {
     expect(history(db, "new = 1")).toEqual([3]);
   });
 
+  test("that empties a cell is not linked until more is typed there", () => {
+    const { session, client, db, edit, run } = setup();
+    run("c1");
+    run("c2");
+    edit("c1", "a = "); // stored
+    edit("c1", "");
+    session.apply(client, { type: "delete", cellId: "c1" });
+    edit("c2", "\n");
+    session.apply(client, { type: "insert", after: "c3", kind: "code", source: "" });
+    expect(history(db, "")).toEqual([]);
+    edit("c2", "b = 20");
+    expect(history(db, "b = 20")).toEqual([2]);
+  });
+
   test("whose link can't be stored still happens, as does an outside edit", () => {
     const { session, client, db, edit } = setup();
-    const log = spyOn(console, "error").mockImplementation(() => {});
-    cleanups.push(() => log.mockRestore());
+    const log = quietLog();
     db.run("CREATE TRIGGER full BEFORE INSERT ON lineage BEGIN SELECT RAISE(ABORT, 'disk is full'); END");
     client.clear();
     edit("c1", "a = 10\n");
@@ -196,23 +248,60 @@ describe("a client's edit", () => {
   });
 
   test("doesn't wait for a database that another program locked, and the next one links from the same version", () => {
-    const dir = mkdtempSync(join(tmpdir(), "nb-lineage-"));
-    cleanups.push(() => rmSync(dir, { recursive: true, force: true }));
-    const log = spyOn(console, "error").mockImplementation(() => {});
-    cleanups.push(() => log.mockRestore());
-    const path = join(dir, "nb.db");
-    const { db, edit } = setup({ db: openDb(path) });
-    const other = new Database(path);
-    cleanups.push(() => other.close());
-    other.run("BEGIN IMMEDIATE");
-    const start = performance.now();
-    edit("c1", "a = 10");
-    expect(performance.now() - start).toBeLessThan(2500); // a wait takes 5 s
+    const log = quietLog();
+    const { db, edit, whileLocked } = onDisk();
+    whileLocked(() => {
+      const start = performance.now();
+      edit("c1", "a = 10");
+      expect(performance.now() - start).toBeLessThan(2500); // a wait takes 5 s
+    });
     expect(log.mock.calls.flat()).toEqual([expect.stringContaining("locked")]);
-    other.run("ROLLBACK");
     edit("c1", "a = 100");
     expect(links(db)).toEqual([[hash("a = 1"), hash("a = 100")]]);
     expect(db.query("PRAGMA busy_timeout").get()).toEqual({ timeout: 5000 });
+  });
+
+  test("that can't be linked at first is linked when the cell runs", () => {
+    quietLog();
+    const { db, edit, run, whileLocked } = onDisk();
+    run("c1");
+    run("c2");
+    edit("c1", "b = 2"); // the source of c2, and stored
+    whileLocked(() => edit("c1", "x = 49"));
+    run("c1");
+    expect(history(db, "x = 49")).toEqual([1, 3]);
+    expect(history(db, "b = 2")).toEqual([2]);
+  });
+
+  test("that can't be linked when a run of the cell is queued either is linked later", () => {
+    quietLog();
+    const { db, edit, run, whileLocked } = onDisk({ endsRuns: false });
+    run("c1");
+    whileLocked(() => {
+      edit("c2", "b = 20");
+      run("c2");
+    });
+    edit("c2", "b = 200");
+    expect(links(db)).toEqual([[hash("b = 2"), hash("b = 20")], [hash("b = 20"), hash("b = 200")]]);
+  });
+
+  test("that can't be linked at first and is undone stores nothing", () => {
+    quietLog();
+    const { db, edit, whileLocked } = onDisk();
+    whileLocked(() => edit("c1", "a = 10"));
+    edit("c1", "a = 1");
+    expect(links(db)).toEqual([]);
+  });
+
+  test("writes nothing once a file of the database is lost, as that could destroy it", () => {
+    const log = quietLog();
+    const { db, edit, outside, path } = onDisk();
+    const write = spyOn(db, "run");
+    rmSync(`${path}-shm`);
+    edit("c1", "a = 10");
+    outside("b = 2", "b = 20");
+    expect(write).not.toHaveBeenCalled();
+    expect(log).not.toHaveBeenCalled(); // Apple's SQLite refuses a write by itself, which is logged
   });
 });
 

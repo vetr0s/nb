@@ -66,7 +66,8 @@
 //
 // Lineage: SQLite gets a link between the hashes of a cell before and after an edit, so
 // its output history follows it. A client sends an edit per keystroke, so its edits
-// between two runs of a cell share one link.
+// between two runs of a cell share one link. One that can't be stored is tried again after
+// each operation and outside edit. No link starts or ends at a blank cell: all have one hash.
 //
 // Input files: after a run, the session watches the files the cell read
 // (`done.reads`, minus system and cache folders). When one changes, that cell
@@ -157,8 +158,16 @@ interface DocCell {
   fileVersion?: number;
   /** The cell below it that holds late edits. */
   lateCopy?: CellId;
-  /** What clients have edited since it last ran or the file changed it, and the row in `lineage` for that. */
-  editedFrom?: { readonly cell: Cell; link: number | null };
+  /** What clients have edited since it last ran or the file changed it. */
+  edit?: Edit;
+}
+
+/** One edit of a cell, or all that clients made between two of its runs. */
+interface Edit {
+  readonly from: Cell;
+  to: Cell;
+  /** Its row in `lineage`. */
+  row: number | null;
 }
 
 interface QueuedRun {
@@ -209,6 +218,10 @@ function dropFinalNewline(source: string): string {
 
 function sameSource(a: Pick<Cell, "source">, b: Pick<Cell, "source">): boolean {
   return dropFinalNewline(a.source) === dropFinalNewline(b.source);
+}
+
+function isBlank({ source }: Pick<Cell, "source">): boolean {
+  return source.trim() === "";
 }
 
 /** `order`, plus the ids only `other` has, each placed after the one before it there. */
@@ -264,6 +277,8 @@ export class Session {
   private freshness = new Map<CellId, Freshness>();
   /** The newest run seq issued; changes are stamped with it. */
   private clock = 0;
+  /** The edits whose link in SQLite is missing or out of date. */
+  private readonly unlinked = new Set<Edit>();
   /** The files each cell's last finished run read. */
   private readonly readsOf = new Map<CellId, readonly string[]>();
   private readonly inputs = new InputWatcher((path) => this.inputChanged(path));
@@ -470,8 +485,8 @@ export class Session {
       if (match.status !== "kept") {
         merged.changedAt = this.clock;
         const was = mine ?? old;
-        if (was !== undefined) this.link(was.cell, merged.cell);
-        delete merged.editedFrom;
+        if (was !== undefined) this.unlinked.add({ from: was.cell, to: merged.cell, row: null });
+        delete merged.edit;
         if (!keepMine) changed.add(id);
       }
       next.set(id, merged);
@@ -511,6 +526,7 @@ export class Session {
       for (const { id, cell } of rerun) this.queue.push({ cellId: id, code: cell.source, hash: cellHash(cell) });
       this.pump();
     }
+    this.storeLinks();
   }
 
   /** Cell ids in document order. */
@@ -559,6 +575,7 @@ export class Session {
   /** Apply one operation from `from`. */
   apply(from: SessionClient, op: ClientOp): void {
     this.applyOp(from, op);
+    this.storeLinks(); // after a run's start, which waits for a locked database
     this.updateFreshness();
     void this.save();
   }
@@ -584,9 +601,11 @@ export class Session {
           this.broadcast({ type: "conflict", cellId: copy.id, message: EDIT_BELOW });
           return;
         }
-        into.editedFrom ??= { cell: into.cell, link: null };
-        into.cell = { ...into.cell, source: op.source };
-        into.editedFrom.link = this.link(into.editedFrom.cell, into.cell, into.editedFrom.link);
+        const was = into.cell;
+        into.cell = { ...was, source: op.source };
+        into.edit ??= { from: was, to: into.cell, row: null };
+        into.edit.to = into.cell;
+        this.unlinked.add(into.edit);
         into.changedAt = this.clock;
         this.broadcast({ type: "cellEdited", cellId: into.id, source: op.source });
         return;
@@ -621,7 +640,7 @@ export class Session {
           const target = this.find(cellId);
           if (target === undefined) continue;
           this.queue.push({ cellId, code: target.cell.source, hash: cellHash(target.cell), from });
-          delete target.editedFrom;
+          delete target.edit;
         }
         this.pump();
         return;
@@ -925,20 +944,29 @@ export class Session {
 
   // ── helpers ───────────────────────────────────────────────────────────────
 
-  /** Link two versions of an edited cell, so its output history follows it. An edit that goes on moves its row, `id`. */
-  private link(from: Cell, to: Cell, id: number | null = null): number | null {
-    const oldHash = cellHash(from);
-    const newHash = cellHash(to);
-    // An undone edit moves its row back to its start. Blank cells all have one hash, so they would share a history.
-    if ((oldHash === newHash && id === null) || from.source.trim() === "") return id;
-    let row = id;
+  /** Link the versions of edited cells, so their output history follows them. What can't be stored stays for the next time. */
+  private storeLinks(): void {
+    if (this.unlinked.size === 0 || this.dbLost() !== undefined) return;
     try {
       // Waiting for a locked database blocks every notebook, and this runs on each keystroke.
-      withoutWaiting(this.db, () => (row = this.runs.link(id, this.path, oldHash, newHash, this.now())));
+      withoutWaiting(this.db, () => {
+        for (const edit of this.unlinked) {
+          this.storeLink(edit);
+          this.unlinked.delete(edit);
+        }
+      });
     } catch (err) {
       console.error(`${this.path}: an edited cell was not linked to its earlier outputs: ${sentence(err as Error)}`);
     }
-    return row;
+  }
+
+  private storeLink(edit: Edit): void {
+    if (isBlank(edit.from)) return;
+    const oldHash = cellHash(edit.from);
+    // An edit that is undone, or has emptied the cell, moves its row back to its start.
+    const newHash = isBlank(edit.to) ? oldHash : cellHash(edit.to);
+    if (edit.row === null && newHash === oldHash) return;
+    edit.row = this.runs.link(edit.row, this.path, oldHash, newHash, this.now());
   }
 
   /** Recompute freshness and broadcast the cells whose state changed. */

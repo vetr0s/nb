@@ -19,6 +19,13 @@ export type PinWrite =
   | { readonly status: "pending" | "written"; readonly message?: undefined }
   | { readonly status: "failed"; readonly message: string };
 
+/** Which cell was the last to try to write a pinned file, and whether it worked. */
+export interface PinTry {
+  readonly notebook: string;
+  readonly hash: string;
+  readonly written: boolean;
+}
+
 export class RunStore {
   constructor(private readonly db: Database) {}
 
@@ -103,12 +110,12 @@ export class RunStore {
     );
   }
 
-  /** The pinned files that a notebook's runs were the last to write or fail to. */
-  pins(notebook: string): { path: string; hash: string; written: boolean }[] {
-    return this.db
-      .query<{ path: string; hash: string; status: string }, [string]>("SELECT path, cell_hash AS hash, status FROM pins WHERE notebook = ?")
-      .all(notebook)
-      .map(({ path, hash, status }) => ({ path, hash, written: status === "written" }));
+  /** The last try to write each pinned file of the project, by its path. */
+  pins(): Map<string, PinTry> {
+    const rows = this.db
+      .query<{ path: string; notebook: string; hash: string; status: string }, []>("SELECT path, notebook, cell_hash AS hash, status FROM pins")
+      .all();
+    return new Map(rows.map(({ path, notebook, hash, status }) => [path, { notebook, hash, written: status === "written" }]));
   }
 
   /** Record that a cell was edited from one hash to another at that time, in the row `id` or else a new one. Returns the row. */

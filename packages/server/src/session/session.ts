@@ -94,8 +94,9 @@
 // listing the non-fresh cells.
 //
 // Pins: a run of a cell with a `pin` asks the kernel to write that file. SQLite keeps how the
-// last try to write each file went, so the states of the pins outlive the session. Their list
-// is worked out with freshness and at the end of a run, and broadcast when it changes.
+// last try to write each file went, so the states of the pins outlive the session. Another
+// notebook of the project can pin to the same file, so its session is told of each try. The list
+// of the states is worked out with freshness and after each try, and broadcast when it changes.
 import { createHash } from "node:crypto";
 import { SQLiteError, type Database } from "bun:sqlite";
 import { getAttr, isMarkerLine, markerLine, matchCells, parse, parseSize, serialize, withPin, type Cell, type Eol } from "@nb/format";
@@ -125,7 +126,7 @@ import { computeFreshness } from "./freshness.ts";
 import { InputWatcher } from "./inputs.ts";
 import { withModuleAdvice } from "./missing.ts";
 import { pinKey, pinOf, pinProblem, type Pin } from "./pins.ts";
-import { RunStore, type PinWrite } from "./runs.ts";
+import { RunStore, type PinTry, type PinWrite } from "./runs.ts";
 
 /** A connected client: the session only ever sends to it. */
 export interface SessionClient {
@@ -168,6 +169,8 @@ export interface SessionOptions {
   readonly dropOutputs?: boolean;
   /** What clients are told of the project's `.venv`. */
   readonly env?: PythonEnv | undefined;
+  /** The project's other open sessions, whose cells may be pinned to the same files. Absent: none. */
+  readonly others?: () => readonly Session[];
   readonly now?: () => number;
 }
 
@@ -326,8 +329,9 @@ export class Session {
   private readonly runOf = new Map<CellId, StartedRun>();
   /** Freshness as last broadcast; cells not in it are fresh. */
   private freshness = new Map<CellId, Freshness>();
-  /** The last try to write each pinned file, by `pinKey`: the hash of the cell, and whether it worked. */
-  private readonly pinWrites: Map<string, { readonly hash: string; readonly written: boolean }>;
+  private readonly others: () => readonly Session[];
+  /** The last try to write each pinned file of the project, by `pinKey`. */
+  private readonly pinTries: Map<string, PinTry>;
   /** The states of the pins, as last broadcast. */
   private pins: PinsBroadcast["cells"] = [];
   /** The newest run seq issued; changes are stamped with it. */
@@ -358,7 +362,8 @@ export class Session {
     this.cells = parsed.cells.map((cell) => ({ id: this.newId(), cell }));
     this.disk = this.cells.map(({ id, cell }) => ({ id, cell }));
     this.runs.closeStale(this.path);
-    this.pinWrites = new Map(this.runs.pins(this.path).map(({ path, ...write }) => [path, write]));
+    this.others = options.others ?? (() => []);
+    this.pinTries = this.runs.pins();
     this.updatePins();
     this.unsubscribe = [
       this.kernel.onMessage((message) => this.onKernelMessage(message)),
@@ -974,7 +979,16 @@ export class Session {
     this.record(run, () => this.runs.recordPin(key, this.path, hash, write, this.now()));
     // A pin that is `synced` stays so until the run's end, else its chip would flicker.
     const ended = run !== this.active;
-    if (ended || this.freshness.get(run.cellId) === "stale") this.pinWrites.set(key, { hash, written: write.status === "written" });
+    if (!ended && this.freshness.get(run.cellId) !== "stale") return;
+    const last = { notebook: this.path, hash, written: write.status === "written" };
+    this.pinTries.set(key, last);
+    for (const other of this.others()) other.pinTried(key, last);
+  }
+
+  /** Another notebook of the project tried to write a pinned file. */
+  private pinTried(key: string, last: PinTry): void {
+    this.pinTries.set(key, last);
+    this.updatePins();
   }
 
   /** Write part of a run to SQLite. The run goes on if that fails, and the clients are told once. */
@@ -1179,9 +1193,11 @@ export class Session {
       const pin = pinOf(cell);
       if (pin === null) return [];
       const stale = this.freshness.get(id) === "stale";
-      const last = this.pinWrites.get(pinKey(this.project, pin.path));
+      const last = this.pinTries.get(pinKey(this.project, pin.path));
       if (last === undefined && !stale) return [];
-      const synced = !stale && last?.written === true && last.hash === cellHash(cell);
+      // Not only the hash, as a copy of a notebook has cells of the same hash.
+      const mine = last?.notebook === this.path && last.hash === cellHash(cell);
+      const synced = !stale && mine && last.written;
       return [{ cellId: id, state: synced ? "synced" : "stale" }];
     });
     if (Bun.deepEquals(pins, this.pins)) return;

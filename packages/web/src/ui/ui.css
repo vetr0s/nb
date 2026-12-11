@@ -309,11 +309,12 @@
 .dialog-command {
   flex-shrink: 0;
   padding: var(--space-8) var(--space-12);
-  overflow-x: auto;
   border-radius: var(--radius-control);
   background: var(--bg-dim);
   font-family: var(--font-code);
   font-size: var(--size-small);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
 }
 
 .dialog-actions {

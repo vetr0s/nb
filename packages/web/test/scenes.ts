@@ -1186,9 +1186,17 @@ async function showPinStates(view: Bun.WebView): Promise<void> {
   await expectStyle(view, PIN_OR_UNPIN, { "background-color": "transparent", color: "var(--fg-dim)" });
   await press(view, "Enter");
   await expectTexts(view, `${PIN_OR_UNPIN}:disabled`, ["Pin"]);
+  await resize(view, 1280, 480); // so low that the dialog has to move up when its line wraps
   await fill(view, SIZE_FIELD, "640 × 480");
-  const marker = `# %% pin="figures/cell-3.svg" pin-size="640x480"`;
-  await expectTexts(view, ".dialog-command", [`writes: ${marker}`]);
+  const markerOf = (path: string): string => `# %% pin="${path}" pin-size="640x480"`;
+  for (const path of ["figures/cell-3.svg", `figures/${"long".repeat(20)}.svg`, "figures/cell-3.svg"]) {
+    await fill(view, PATH_FIELD, path);
+    await expectTexts(view, ".dialog-command", [`writes: ${markerOf(path)}`]);
+    await expectValue(view, `(({ scrollWidth, clientWidth }) => scrollWidth - clientWidth)(document.querySelector(".dialog-command"))`, 0);
+    await expectDialogPlace(view);
+  }
+  await resize(view, 1280);
+  const marker = markerOf("figures/cell-3.svg");
   await press(view, "Enter");
   await expectInFile(file, `\n${marker}\nplot(2)\n`);
   await expectTexts(view, `${nth(two)} .chip`, ["◆ figures/cell-3.svg · stale"]);
@@ -1496,7 +1504,7 @@ async function useDialog(view: Bun.WebView): Promise<void> {
     width: "var(--dialog-width)",
   });
   await expectStyle(view, ".dialog-command", { "font-family": "var(--font-code)", "background-color": "var(--bg-dim)" });
-  // It scrolls sideways, so a dialog taller than the window could squeeze it to nothing.
+  // A dialog taller than the window must not squeeze it.
   await expectStyle(view, ".dialog-command", { "flex-shrink": "0" });
   await expectValue(view, `getComputedStyle(${dialog}, "::backdrop").backgroundColor`, "rgba(0, 0, 0, 0)");
 

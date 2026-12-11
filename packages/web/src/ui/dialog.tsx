@@ -18,19 +18,18 @@ export function Dialog({ title, command, actions, onClose, under, children }: Di
   const titleId = useId();
   useLayoutEffect(() => {
     const element = dialog.current!;
-    const button = under?.current;
-    const place = (): void => {
-      if (button) placeUnder(element, button);
-    };
-    button?.focus(); // Safari doesn't when it is clicked, and the dialog gives focus back to what had it
+    under?.current?.focus(); // Safari doesn't when it is clicked, and the dialog gives focus back to what had it
     element.showModal();
+    return () => element.close(); // gives focus back
+  }, []);
+  useLayoutEffect(() => {
+    const place = (): void => {
+      if (under?.current) placeUnder(dialog.current!, under.current);
+    };
     place();
     window.addEventListener("resize", place);
-    return () => {
-      window.removeEventListener("resize", place);
-      element.close(); // gives focus back
-    };
-  }, []);
+    return () => window.removeEventListener("resize", place);
+  }); // each time it is drawn, as the command can wrap onto another line
 
   return (
     <dialog ref={dialog} class="dialog" aria-labelledby={titleId} onCancel={onClose}>
@@ -45,7 +44,8 @@ export function Dialog({ title, command, actions, onClose, under, children }: Di
 /** Puts a dialog's top right corner at a button's bottom right one, or as much higher as it takes to fit in the window. */
 function placeUnder(dialog: HTMLDialogElement, button: HTMLElement): void {
   const { right, bottom } = button.getBoundingClientRect();
-  const left = Math.max(0, right - dialog.offsetWidth);
-  const top = Math.max(0, Math.min(bottom, window.innerHeight - dialog.offsetHeight));
+  const { width, height } = dialog.getBoundingClientRect(); // not offsetHeight, which is rounded
+  const left = Math.max(0, right - width);
+  const top = Math.max(0, Math.min(bottom, window.innerHeight - height));
   Object.assign(dialog.style, { inset: `${top}px auto auto ${left}px`, margin: "0" });
 }

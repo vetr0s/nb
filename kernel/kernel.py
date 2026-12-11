@@ -69,7 +69,8 @@ as `<sha256>`, and the message carries the hash.
 
 Pins: an `execute` with a `pin` writes a file once the run has ended as `ok`.
 The extension says what goes into it: the last figure, the SVG or PNG of the
-cell's value, or the CSV of its DataFrame. The figure is drawn again for it.
+cell's value, or the CSV of its DataFrame. The figure is drawn again for it,
+and what that prints is dropped, as drawing it for the page has printed it.
 The path starts at the starting directory. A file that can't be written
 doesn't fail the run: `done` then says why in `pin_error`.
 """
@@ -277,7 +278,9 @@ class StreamWriter(io.TextIOBase):
     def write(self, text):
         if not isinstance(text, str):
             raise TypeError(f"write() argument must be str, not {type(text).__name__}")
-        if text:
+        # Not by rebinding sys.stdout and sys.stderr, as a log handler keeps the one it was made with.
+        dropped = self.kernel.drawing_pin and threading.get_ident() == threading.main_thread().ident
+        if text and not dropped:
             if not self.kernel.chan.hold(self.kernel.chan.queue_text, self.kernel, self.name, text):
                 # Output from a background thread after its run ended: keep it off the pipe.
                 getattr(sys, f"__{self.name}__").write(text)
@@ -436,6 +439,7 @@ class Kernel:
         self.stderr = StreamWriter(self, "stderr")
         self.interruptible = False  # True only while user code runs
         self.held_interrupt = False  # a SIGINT that arrived mid-write or outside user code
+        self.drawing_pin = False  # True while what the main thread prints is dropped
 
     # ── interrupts ───────────────────────────────────────────────────────────
 
@@ -682,6 +686,7 @@ class Kernel:
         """A figure as a pinned file holds it, in bytes."""
         buf, old_size = io.BytesIO(), None
         try:
+            self.drawing_pin = True
             fig = plt.figure(number)
             try:
                 with self.user_code():
@@ -698,6 +703,8 @@ class Kernel:
                     fig.set_size_inches(*old_size)
         except Exception as e:
             raise unwritten(pin, e, safe_str(e))
+        finally:
+            self.drawing_pin = False
         return buf.getvalue()
 
     def write_pin(self, pin, figure, reprs):

@@ -166,7 +166,8 @@ adding one. Entries are from 2026-12-06 unless dated.
   `data:` URLs, as an SVG's object URL opened in a tab of its own would run its scripts as the app.
 - **Pins** (2026-12-11)**:** the kernel writes the file, as only it has the figure. `pin-size` is in the figure's own pixels.
   Pinning runs nothing, as a run can take hours. Unchecking `Update on every run` unpins, as a pin is nothing else. A pin
-  that nb can't write to, such as `a.txt`, counts as stale only once its cell is, as nb never tried to write it.
+  that nb can't write to, such as `a.txt`, counts as stale only once its cell is, as nb never tried to write it. The pins
+  of a renamed notebook are stale until they run, as the cells of a copy have the same hashes.
 - **Scratch** (2026-12-11)**:** entries live in the session's memory, as the variables they made do. A promoted cell hasn't
   run, as only changed cells run by themselves. "One key" is Enter on `promote ↑`, until there is a minibuffer.
 - **Loop:** it runs on the owner's Mac and merges its own PRs, gated by fresh reviewers and CI. The script owns git

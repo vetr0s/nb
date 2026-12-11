@@ -12,6 +12,7 @@ import struct
 import subprocess
 import sys
 import tempfile
+import textwrap
 import time
 import unittest
 from pathlib import Path
@@ -971,6 +972,46 @@ class Pins(KernelTest):
         self.assertEqual(self.read("old.svg"), b"old")
         self.assertEqual(sorted(os.listdir(self.cwd)), ["folder.svg", "old.svg"])
 
+    def test_what_a_figure_prints_is_not_sent_again_when_it_is_pinned(self):
+        self.execute(PYPLOT + textwrap.dedent("""
+            import logging, warnings
+            logging.basicConfig()  # it keeps the sys.stderr of now
+
+            class Loud(Figure):
+                def savefig(self, buf, **kwargs):
+                    print('drawn', flush=True)
+                    warnings.warn('no glyph', stacklevel=2)
+                    logging.warning('no font')
+                    if kwargs['format'] == 'svg' and self.name == 'bad':
+                        raise ValueError('no svg')
+                    super().savefig(buf, **kwargs)
+        """))
+        for name, error in (("good", None), ("bad", "a.svg was not written (ValueError: no svg). "
+                                                    "Fix this, then run the cell again.")):
+            code = f"opened[1] = Loud({name!r})"
+            for size in (None, (800, 500)):
+                with self.subTest(name=name, size=size):
+                    page = self.printed(self.execute(code))
+                    for text in ("drawn", "no glyph\n", "no font"):
+                        self.assertEqual("".join(sent for _, sent in page).count(text), 1, page)
+                    msgs = self.pinned(code, "a.svg", size)
+                    self.assertEqual(msgs[-1].get("pin_error"), error)
+                    self.assertEqual(self.printed(msgs), page)
+
+    def test_what_another_thread_prints_while_a_pin_is_drawn_is_sent(self):
+        self.execute(PYPLOT + textwrap.dedent("""
+            import threading
+
+            class Slow(Figure):
+                def savefig(self, buf, **kwargs):
+                    if kwargs['format'] == 'svg':
+                        thread = threading.Thread(target=print, args=('thread',))
+                        thread.start()
+                        thread.join()
+                    super().savefig(buf, **kwargs)
+        """))
+        self.assertEqual(self.printed(self.pinned("opened[1] = Slow('one')", "a.svg")), [("stdout", "thread\n")])
+
     @unittest.skipUnless(importlib.util.find_spec("matplotlib"), "matplotlib is not installed")
     def test_real_figures(self):
         self.execute("import matplotlib.pyplot as plt\nplt.rcParams['savefig.bbox'] = 'tight'")
@@ -987,6 +1028,18 @@ class Pins(KernelTest):
         self.assertIn(b'width="576pt" height="360pt"', self.read("a.svg")[:500])
         self.assertEqual(self.done(plot, "a.pdf"), ("ok", None))
         self.assertTrue(self.read("a.pdf").startswith(b"%PDF"))
+
+    @unittest.skipUnless(importlib.util.find_spec("matplotlib"), "matplotlib is not installed")
+    def test_what_a_real_figure_warns_is_not_sent_again_when_it_is_pinned(self):
+        self.execute("import matplotlib.pyplot as plt")
+        code = "plt.rcParams['font.family'] = ['Nope Font', 'DejaVu Sans']\n_ = plt.title('漢')"
+        page = self.printed(self.execute(code))
+        for text in ("Nope Font", "missing from"):
+            self.assertIn(text, page[0][1])
+        for path in ("a.svg", "a.png", "a.pdf"):
+            with self.subTest(path=path):
+                self.assertEqual(self.printed(self.pinned(code, path)), page)
+                self.assertGreater(len(self.read(path)), 0)
 
 
 class Vars(KernelTest):

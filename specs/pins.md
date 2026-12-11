@@ -76,7 +76,7 @@ Protocol first.
 
 `packages/server/src/session/ops.ts`: check the fields of `pin`.
 
-`packages/server/src/session/runs.ts`: one method records how the write of a pin went, in the `pins` table. With `written` it always sets `last_written`, which is note #73. A failure keeps the old `last_written`. Another method reads a notebook's rows.
+`packages/server/src/session/runs.ts`: one method records how the write of a pin went, in the `pins` table. With `written` it always sets `last_written`, which is note #73. A failure keeps the old `last_written`. Another method reads all rows, as two notebooks can pin to one file.
 
 `packages/server/src/session/session.ts`:
 - A queued run takes the cell's pin when it takes its code. `execute` sends it, unless `pinProblem` objects or `dropOutputs` is set. A pinned file is an output that is kept, so a session from `openFresh` writes none. Say so at `dropOutputs`.

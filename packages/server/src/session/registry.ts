@@ -102,7 +102,7 @@ export class SessionRegistry {
     const project = await projectFolder(projectDir);
     const keep = await readKeepVersions(project);
     // No await from here on, so that no cell can show a blob that is about to be deleted.
-    const open = this.started.filter((s) => s.project === project).map(({ session }) => session);
+    const open = this.sessionsOf(project);
     const shown = new Set(open.flatMap((session) => session.shownRuns()));
     let runs = 0;
     let files = 0;
@@ -123,6 +123,10 @@ export class SessionRegistry {
     const removed = `Removed ${count(runs, "old run")} and ${count(files, "unused file")} from ${join(project, ".nb")}.`;
     const gone = cleanUp(this.index.filename, () => forgetDeleted(this.index));
     return [removed, ...gone.map((path) => `${path} is gone, so "nb ls" no longer lists it.`)].join("\n");
+  }
+
+  private sessionsOf(project: string): Session[] {
+    return this.started.filter((s) => s.project === project).map(({ session }) => session);
   }
 
   /** Only logged when it fails, as the list must not keep a notebook from opening. */
@@ -155,7 +159,8 @@ export class SessionRegistry {
       if (!fresh) for (const other of this.started) if (other.project === project) other.session.checkOtherOpen();
       const env = describeEnv(project);
       const db = openDb(fresh ? ":memory:" : dbPath(project));
-      const session = new Session({ project, path: relative(project, notebook), text, kernel, db, idleTimeoutMinutes, keepVersions, dropOutputs: fresh, env });
+      const others = (): Session[] => this.sessionsOf(project).filter((other) => other !== session);
+      const session = new Session({ project, path: relative(project, notebook), text, kernel, db, idleTimeoutMinutes, keepVersions, dropOutputs: fresh, env, others });
       if (fresh) return session;
       this.started.push({ project, session });
       session.follow(file);

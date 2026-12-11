@@ -621,6 +621,34 @@ test("a fresh session writes no pinned files", async () => {
   expect(readFileSync(join(project, "figures/a.svg"), "utf8")).toBe("<svg/>");
 });
 
+test("a pin goes stale when another notebook writes its file, and still is after a restart", async () => {
+  // Copies of one notebook, so their cells have the same hash.
+  for (const path of ["a.nb.py", "b.nb.py"]) {
+    writeFileSync(join(project, path), "# %% pin=a.svg\nclass S:\n    def _repr_svg_(self): return '<svg/>'\nS()\n");
+  }
+  const open = async (path: string) => {
+    const session = await sessions.open(project, path);
+    const client = new FakeClient();
+    session.join(client);
+    const run = async (): Promise<void> => {
+      const ended = client.next(finished);
+      session.apply(client, { type: "run", cellIds: ["c1"] });
+      await ended;
+    };
+    return { run, state: () => client.got.findLast((m) => m.type === "pins")?.cells[0]?.state };
+  };
+  const [a, b] = [await open("a.nb.py"), await open("b.nb.py")];
+  await a.run();
+  expect([a.state(), b.state()]).toEqual(["synced", "stale"]);
+  await b.run();
+  expect([a.state(), b.state()]).toEqual(["stale", "synced"]);
+
+  await sessions.close();
+  sessions = new SessionRegistry();
+  const [a2, b2] = [await open("a.nb.py"), await open("b.nb.py")];
+  expect([a2.state(), b2.state()]).toEqual(["stale", "synced"]);
+});
+
 test("a fresh session sends outputs but doesn't keep them, as that would be in the server's memory", async () => {
   writeFileSync(join(project, "demo.nb.py"), "# %%\nprint('x')\n1\n");
   const { session, close } = await sessions.openFresh(project, "demo.nb.py");

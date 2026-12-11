@@ -1989,10 +1989,13 @@ async function useCommands(view: Bun.WebView): Promise<void> {
   await press(view, "Escape");
   await expectTexts(view, ".button:focus", ["pin…"]);
   await expectFocus(view, pinOf("c2"));
-  await pressChord(view, "p", true, "З");
-  await expectValue(view, `document.querySelector("${PATH_FIELD}:focus")?.value`, "figures/cell-2.png");
-  await press(view, "Escape");
-  await expectFocus(view, pinOf("c2"));
+  // Russian types З on Shift+P, and Arabic types the sign ؛.
+  for (const typed of ["З", "؛"]) {
+    await pressChord(view, "p", true, typed);
+    await expectValue(view, `document.querySelector("${PATH_FIELD}:focus")?.value`, "figures/cell-2.png");
+    await press(view, "Escape");
+    await expectFocus(view, pinOf("c2"));
+  }
 
   await view.click(cellOf("c2"));
   await command("pin");

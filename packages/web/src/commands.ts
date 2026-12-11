@@ -52,16 +52,16 @@ export function matching(list: readonly Command[], query: string): Command[] {
 
 type KeyLike = Pick<KeyboardEvent, "key" | "code" | "metaKey" | "ctrlKey" | "altKey" | "shiftKey">;
 
-/** One letter of a script other than Latin, such as `л` on a Russian layout. */
-const NON_LATIN_LETTER = /^(?!\p{Script=Latin})\p{L}$/u;
+/** One character that is neither ASCII nor Latin, such as `л` on a Russian layout or `؛` on an Arabic one. */
+const NON_LATIN = /^[^\p{ASCII}\p{Script=Latin}]$/u;
 
 /**
  * A key event as the minibuffer shows it, such as `⌘⇧P`, where ⌘ is Ctrl unless `mac`. Null with Alt or the other one of Meta and Ctrl.
- * A non-Latin letter on a letter key reads as that key's Latin letter, so ⌘K works on a Russian layout.
+ * A non-Latin character on a letter key reads as that key's Latin letter, so ⌘K works on a Russian layout.
  */
 export function keysOf({ key, code, metaKey, ctrlKey, altKey, shiftKey }: KeyLike, mac: boolean): string | null {
   if (altKey || (mac ? ctrlKey : metaKey)) return null;
-  const typed = NON_LATIN_LETTER.test(key) && /^Key[A-Z]$/.test(code) ? code.slice(3) : key;
+  const typed = NON_LATIN.test(key) && /^Key[A-Z]$/.test(code) ? code.slice(3) : key;
   const name = typed === "Enter" ? "↵" : typed.length === 1 ? typed.toUpperCase() : typed;
   return `${(mac ? metaKey : ctrlKey) ? "⌘" : ""}${shiftKey ? "⇧" : ""}${name}`;
 }

@@ -179,8 +179,8 @@ adding one. Entries are from 2026-12-06 unless dated.
 - **Minibuffer** (2026-12-11)**:** it lists the ops a client sends, plus pin and promote. Copy, save and install stay on
   their buttons, which Tab reaches. A command runs once the minibuffer has closed, so the focus it sets stays. Delete and
   Restart ask nothing, as only a typed choice reaches them. Unlike in v2Minibuffer, the acted-on cell has no outline, as
-  focus is in the combobox and opening draws no cell. A shortcut reads its key's `code` only for a letter of another
-  script, such as `л`. A sign or a Latin letter like `;` or `ğ` reads as typed, as Latin layouts must keep theirs.
+  focus is in the combobox and opening draws no cell. A shortcut reads its key's `code` only for a character that is
+  neither ASCII nor Latin, such as `л` or `؛`. `;` or `ğ` reads as typed, as Latin layouts must keep theirs.
 - **Loop:** it runs on the owner's Mac and merges its own PRs, gated by fresh reviewers and CI. The script owns git
   and GitHub and agents only edit files, so nothing written on a public repo can steer or approve a change.
 

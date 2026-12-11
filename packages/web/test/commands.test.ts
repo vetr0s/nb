@@ -128,13 +128,15 @@ test("keys read as the minibuffer shows them", () => {
   expect(keysOf(key("Enter", { altKey: true, shiftKey: true }), true)).toBeNull();
 });
 
-test("a letter of another script reads as the Latin letter of its key", () => {
+test("a character of another script reads as the Latin letter of its key", () => {
   expect(keysOf(key("л", { code: "KeyK", metaKey: true }), true)).toBe("⌘K");
   expect(keysOf(key("з", { code: "KeyP", metaKey: true, shiftKey: true }), true)).toBe("⌘⇧P");
   expect(keysOf(key("З", { code: "KeyP", metaKey: true, shiftKey: true }), true)).toBe("⌘⇧P");
   expect(keysOf(key("л", { code: "KeyK", ctrlKey: true }), false)).toBe("⌘K");
   expect(keysOf(key("κ", { code: "KeyK", metaKey: true }), true)).toBe("⌘K");
   expect(keysOf(key("ל", { code: "KeyK", metaKey: true }), true)).toBe("⌘K");
+  // Arabic (101) types a semicolon, not a letter, on Shift+P.
+  expect(keysOf(key("؛", { code: "KeyP", ctrlKey: true, shiftKey: true }), false)).toBe("⌘⇧P");
   expect(keysOf(key("х", { code: "BracketLeft", metaKey: true }), true)).toBe("⌘Х");
 });
 

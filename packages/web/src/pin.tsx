@@ -31,6 +31,10 @@ function extensionOf(path: string): string {
   return /[^/]\.([^./]+)$/.exec(path)?.[1]?.toLowerCase() ?? "";
 }
 
+function withoutExtension(path: string): string {
+  return path.replace(/(?<=[^/])\.[^./]+$/, "");
+}
+
 export function PinChip({ cellId, store, formats }: PinProps) {
   const path = getAttr({ attrs: useAttrs(store, cellId) }, "pin")?.value ?? "";
   const state = store.pins.value.get(cellId);
@@ -106,7 +110,7 @@ function PinDialog({ cellId, store, send, formats, button, onClose }: PinDialogP
             <Button
               variant="outline"
               aria-pressed={format === extensionOf(path)}
-              onClick={() => setPath(path.replace(/(?<=[^/])\.[^./]+$/, "") + `.${format}`)}
+              onClick={() => setPath(`${withoutExtension(path)}.${format}`)}
             >
               {format}
             </Button>
@@ -133,9 +137,13 @@ function PinDialog({ cellId, store, send, formats, button, onClose }: PinDialogP
   );
 }
 
-/** Where a cell without a pin is pinned to, unless the user says otherwise. */
-function firstPath(store: Store, cellId: CellId, format: string): string {
+/** Where a cell without a pin is pinned to, unless the user says otherwise: a name that no other cell's pin has. */
+export function firstPath(store: Store, cellId: CellId, format: string): string {
   const code = store.cells.peek().filter(({ kind }) => kind === "code");
-  const name = `cell-${code.findIndex(({ id }) => id === cellId) + 1}.${format}`;
-  return format === "csv" ? `tables/${name}` : `figures/${name}`;
+  // As the path of a URL, so that `./figures/cell-2.svg` is the same name.
+  const taken = new Set(code.map((cell) => withoutExtension(new URL(`file:///${getAttr(cell, "pin")?.value ?? ""}`).pathname)));
+  const name = `${format === "csv" ? "tables" : "figures"}/cell-`;
+  let number = code.findIndex(({ id }) => id === cellId) + 1;
+  while (taken.has(`/${name}${number}`)) number++;
+  return `${name}${number}.${format}`;
 }

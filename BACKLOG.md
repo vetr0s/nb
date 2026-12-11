@@ -681,6 +681,24 @@ finds that is not a bug goes to `IDEAS.md`.
   other cell's pin. The same holds if that pin is `figures/cell-2.png`, and for
   `tables/cell-2.csv` with a table. With no pins taken, the second cell still gets
   `figures/cell-2.svg`.
+- [ ] `html-links-leave-output` **A click on a link in an HTML output replaces the
+  output.** The frame in `Html` (packages/web/src/outputs.tsx:154) has
+  `sandbox="allow-scripts"`, and a sandboxed frame may always navigate itself. The click
+  handler that `pageStart` adds (outputs.tsx:228) handles only `#` links. Any other link
+  loads its target inside the frame and destroys the output. A relative link goes to
+  `http://nb.invalid/` and leaves Chrome's error box. A site that refuses framing does
+  the same. Ordinary outputs have such links, such as the OpenStreetMap attribution on a
+  folium map and pandas `to_html(render_links=True)`. A `target="_blank"` link does
+  nothing, which the decisions log allows, as HTML may not open tabs. Links within the
+  page must keep working as they do now. A click on a link to another page must leave
+  the output in place and do nothing, which matches the logged decision. Whether such
+  links should open a tab through `allow-popups` is for the owner to decide and is out
+  of scope. deps: none. Accept: A scene in packages/web/test/scenes.ts shows an HTML
+  output that holds a relative link, a link to `https://example.com/` and a
+  `target="_blank"` link, plus a script that posts a message to the page every 100 ms.
+  After the scene clicks each link, that frame's script is still posting, and the
+  frame's height is unchanged. The existing `#end` link scene still scrolls to its
+  target.
 
 ## Phase 0: Scaffold
 
@@ -853,7 +871,7 @@ Every item here adds or updates its scenes in `packages/web/test/scenes.ts`.
   deps: document-column, code-editing. Accept: scenes for both states.
 - [x] `outputs` (spec) **Outputs and toolbar.** Text, images, tables; quiet toolbar always
   visible. deps: document-column, ui-primitives. Accept: a scene for each output kind.
-- [ ] `sandboxed-html` **Sandboxed HTML.** HTML outputs in an iframe with `sandbox` and no
+- [x] `sandboxed-html` **Sandboxed HTML.** HTML outputs in an iframe with `sandbox` and no
   same-origin access. deps: outputs. Accept: an output script cannot read the token.
 - [x] `mode-line` (spec) **Mode line.** Segments: nb, path, freshness, editor, env, kernel,
   theme. deps: ui-primitives, ws-client. Accept: scene matches `v2Notebook`.
@@ -1000,3 +1018,14 @@ Review notes. The loop handles a note with the item it is tagged with. It sorts 
 - [test-cleanup] packages/server/src/session/session.ts:977 No test notices if the condition becomes `if (true)`, which makes a synced pin's chip go stale during every re-run. The comment above it says this must not happen. → Re-run a fresh, synced cell and expect no `pins` broadcast.
 - [test-cleanup] kernel/kernel.py:687 No test notices if `draw_pin` draws outside `user_code()`, where Ctrl-C can't stop it. The present test raises KeyboardInterrupt from a fake `savefig` instead of sending a signal. A real SIGINT does work today: I tried it. → Send SIGINT while the pin is drawn, and expect `interrupted` and the old file.
 - [test-cleanup] packages/web/test/scenes.ts:825 `outputs-images-operandi` failed once in five shots runs, as the button still said `copied` when the 2 s wait ended → Wait longer for the label to change back.
+- [audit-web] packages/web/src/outputs.tsx:147 With only `allow-scripts`, a link in an HTML output replaces the output inside its frame, and `target=_blank` links and downloads do nothing. I inferred this from the sandbox rules and did not reproduce it. → Decide whether to add `allow-popups allow-popups-to-escape-sandbox` with a `<base target="_blank">`.
+- [minibuffer] packages/web/src/outputs.tsx:147 Keys pressed while an HTML output has focus stay in its frame, so ⌘K would not reach the app. Inferred, not reproduced. → Give a keyboard way out, or forward the app's shortcuts from the frame's script.
+- [audit-web] packages/web/src/outputs.tsx:155 In Vivendi, HTML that sets a background but no text color, such as pandas Styler's `highlight_max`, would show white text on yellow. Inferred, not reproduced. → Decide whether HTML outputs follow the theme or always sit on a white page.
+- [minibuffer] packages/web/src/outputs.tsx:147 Keys pressed while an HTML output has the focus go to its frame, so the app's shortcuts won't work after a click in a chart (from reading the code, not tried). → Check ⌘K after a click in an HTML output. Forwarded keys must not let a script in the output run the app's actions.
+- [audit-web] packages/web/src/outputs.tsx:147 A normal link to another site should open inside the frame, in place of the output, and many sites refuse to be framed. Opening tabs is left out on purpose, but losing the output isn't mentioned (from reading the code, not tried). → Decide what a click on an outside link does.
+- [minibuffer] packages/web/src/outputs.tsx:147 Keys pressed while an HTML output has focus go to its own page. Tab does land on the frame (seen in a scene), so ⌘K pressed there won't reach the app. I inferred the ⌘K part, as the minibuffer doesn't exist yet. → Pass the app's shortcuts on from the frame's start script and accept them only from that frame, or log that they don't work there.
+- [standalone] packages/web/test/scenes.ts:405 the `.cm-editor.cm-focused` check failed once in `document-column-operandi` and passed on the rerun, likely a focus race → wait for the editor's focus before checking its style.
+- [standalone] CLAUDE.md:1 the file is 185 lines, over its ~170 limit. Main was already at 186 → prune stale decision-log detail.
+- [standalone] packages/web/test/scenes.ts:405 The `.cm-editor.cm-focused` check in `document-column-operandi` failed once, then passed on a rerun. This is the engineer's report, and I did not reproduce it. It is likely a focus race. → Wait until the editor has focus before checking its style.
+- [standalone] CLAUDE.md:1 The file is 188 lines on HEAD, over its ~170 limit. Main was already at 186. This branch adds 2 lines to the Outputs entry. → Prune old detail from the decision log.
+- [standalone] packages/web/src/outputs.tsx:63 A value that has both HTML and an image (`_repr_html_` plus `_repr_png_`) now shows as HTML. HTML gets no `pin…` button, so that value can't be pinned from the UI. The kernel's `write_pin` would still write its PNG or SVG through `reprs`. Matplotlib figures are not affected. → Decide whether such a value should get `pin…` with its image formats. If not, note in specs/pins.md AC 14 that it gets none.

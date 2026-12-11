@@ -12,7 +12,8 @@ test("shown outputs leave out what shows nothing", () => {
   expect(shownOutputs([
     stream("stdout", " \n"),
     stream("stderr", "\r 50%\r \r"),
-    { kind: "display", data: [{ mime: "text/html", text: "<b>1</b>" }] },
+    { kind: "display", data: [{ mime: "application/json", text: "1" }] },
+    { kind: "display", data: [{ mime: "text/html", text: "\n" }] },
     { kind: "result", data: [] },
     { kind: "result", data: [{ mime: "text/plain", text: " " }] },
   ])).toEqual([]);
@@ -31,24 +32,23 @@ test("printed text keeps its last 1,000 lines", () => {
   expect(text).toEndWith("\nline 3000");
 });
 
-test("an output shows as its best type, and never as HTML", () => {
+test("an output shows as its best type", () => {
   const html: OutputData = { mime: "text/html", text: "<b>1</b>" };
   const csv: OutputData = { mime: "text/csv", text: ",a\n0,1\n" };
   const svg: OutputData = { mime: "image/svg+xml", text: "<svg/>" };
   const png: OutputData = { mime: "image/png", blob: "0".repeat(64) };
   const plain: OutputData = { mime: "text/plain", text: "1" };
-  const order = [csv, svg, png, plain];
+  const order = [csv, html, svg, png, plain];
   for (const [i, better] of order.entries()) {
     expect(shownData([better])).toBe(better);
     for (const worse of order.slice(i + 1)) expect(shownData([worse, better])).toBe(better);
   }
-  expect(shownData([html, plain])).toBe(plain);
-  expect(shownData([html])).toBeUndefined();
   expect(shownData([])).toBeUndefined();
 
   const bigCsv: OutputData = { mime: "text/csv", blob: "0".repeat(64) };
   expect(shownData([html, bigCsv, plain])).toBe(bigCsv);
   for (const text of ['""\n', '""\n0\n1\n', "id\n7\n", '"a, ""b"""\n7\n']) {
-    expect(shownData([html, { mime: "text/csv", text }, plain])).toBe(plain);
+    expect(shownData([html, { mime: "text/csv", text }, plain])).toBe(html);
+    expect(shownData([{ mime: "text/csv", text }, plain])).toBe(plain);
   }
 });

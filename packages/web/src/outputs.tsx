@@ -1,9 +1,9 @@
-// What a code cell's latest run shows below the cell: printed text, values, images, tables
-// and errors. HTML isn't shown, as it may run only in a sandboxed iframe.
+// What a code cell's latest run shows below the cell: printed text, values, images, tables,
+// HTML and errors. HTML can hold scripts, so it runs only in a sandboxed iframe.
 // Their looks are in app.css.
 import { useSignalEffect } from "@preact/signals";
 import type { ComponentChildren, VNode } from "preact";
-import { useEffect, useState } from "preact/hooks";
+import { useEffect, useLayoutEffect, useRef, useState } from "preact/hooks";
 import { asTerminal, chomp, errorText, joinStreams, type CellId, type ClientOp, type InstallOffer, type Output, type OutputData } from "@nb/protocol";
 import { PinButton, PinChip, type PinProps } from "./pin.tsx";
 import type { Run, Store } from "./store.ts";
@@ -60,7 +60,7 @@ export function shownOutputs(outputs: readonly Output[]): Output[] {
 }
 
 /** The types that an output can show as, best first. */
-const TYPES = ["text/csv", "image/svg+xml", "image/png", "text/plain"];
+const TYPES = ["text/csv", "text/html", "image/svg+xml", "image/png", "text/plain"];
 
 /** How the CSV of a frame starts that has only an index: with a line of one name. */
 const NO_COLUMNS = /^("([^"]|"")*"|[^",\n]*)\n/;
@@ -150,10 +150,116 @@ async function draw(data: readonly OutputData[], read: Read): Promise<Shown> {
     if (wide || NO_COLUMNS.test(csv)) return draw(data.filter((d) => d !== best), read);
     return (pin) => <Frame table={table} cut={cut} read={() => read(best)} pin={pin} />;
   }
+  if (best.mime === "text/html") {
+    const html = await blob.text();
+    return () => <Html html={html} />;
+  }
   const plain = data.find((d) => d.mime === "text/plain");
   const alt = plain === undefined ? "Figure" : await (await read(plain)).text();
   const src = await dataUrl(blob);
   return (pin) => <Picture src={src} alt={alt} data={data} read={read} pin={pin} />;
+}
+
+/** HTML, in a page of its own that can't reach this one. */
+function Html({ html }: { readonly html: string }) {
+  const frame = useRef<HTMLIFrameElement>(null);
+  const [height, setHeight] = useState<number>();
+  const [focused, setFocused] = useState(false);
+  // A layout effect, so it listens before the frame's page can start.
+  useLayoutEffect(() => {
+    const hear = ({ source, data }: MessageEvent<unknown>): void => {
+      if (source !== frame.current?.contentWindow) return;
+      if (typeof data === "number") setHeight(data);
+      if (typeof data === "boolean") setFocused(data);
+    };
+    addEventListener("message", hear);
+    return () => removeEventListener("message", hear);
+  }, []);
+  // Never `allow-same-origin`: scripts in the HTML could then use the app, and the token's cookie with it.
+  return (
+    <iframe
+      ref={frame}
+      class={focused ? "output-html output-html-focused" : "output-html"}
+      sandbox="allow-scripts"
+      srcdoc={pageStart() + html}
+      height={height}
+      title="HTML output"
+    />
+  );
+}
+
+/**
+ * What each HTML output's page starts with: the app's look, and a script that tells the app the page's
+ * height, as a number, and whether the keyboard's focus is on the page itself, as a boolean.
+ */
+function pageStart(): string {
+  const tokens = getComputedStyle(document.documentElement);
+  const [size, lineHeight, font] = ["--size-prose", "--line-height", "--font-ui"].map((name) => tokens.getPropertyValue(name));
+  // Without a `base`, the page would get the app's, which names the project's folder. This one leads nowhere.
+  return `<!doctype html>
+<base href="http://nb.invalid/">
+<meta name="color-scheme" content="light dark">
+<style>body { margin: 0; font: ${size}/${lineHeight} ${font}; outline: none }</style>
+<script>{
+  // Taken now, as the output's own scripts can give these names to something else.
+  const app = parent, later = setTimeout, styleOf = getComputedStyle;
+  const [frameWidth, frameHeight] = ["innerWidth", "innerHeight"].map((name) => Object.getOwnPropertyDescriptor(window, name).get);
+  const page = document.documentElement, base = document.querySelector("base"), address = base.href;
+  let told = -1, last = {}, settled = {}, resized, due;
+  const tell = () => {
+    if (document.readyState === "loading") return; // too early to tell
+    if (page.offsetWidth === 0) return later(tell, 50); // not laid out yet
+    const { body } = document;
+    const { scrollWidth, scrollHeight, clientWidth, clientHeight } = page;
+    const tall = scrollHeight > clientHeight;
+    // Tab stops at a page that scrolls, so that keys can scroll it.
+    if (tall || scrollWidth > clientWidth) body.tabIndex = 0;
+    else body.removeAttribute("tabindex");
+
+    const frame = frameHeight(), width = frameWidth(); // scrollbars don't change these
+    // With what sticks out of the page, and the sideways scrollbar.
+    const height = Math.max(tall ? scrollHeight : page.offsetHeight, body.scrollHeight) + frame - clientHeight;
+    // All it shows is out of the flow, such as a map that fills the frame, so the frame stays as tall as it is.
+    if (height === 0 && [...body.querySelectorAll("*")].some((element) => /absolute|fixed/.test(styleOf(element).position))) return;
+    // Content can be as tall as a part of its frame. Both would shrink to nothing if each followed the other.
+    const followsFrame = frame !== settled.frame && width === settled.width;
+    if (height > told || (height < last.height && !followsFrame)) {
+      told = height;
+      // A page that is as tall as its frame, and grew just as much, will never fit into it.
+      if (page.offsetHeight !== clientHeight || height - last.height !== frame - last.frame) app.postMessage(height, "*");
+    }
+    last = { height, frame, width };
+    // Until the page's own handlers of a resize have run, what it changes can be the resize's doing.
+    if (frame === resized || width !== settled.width) settled = last;
+  };
+  const sizes = new ResizeObserver(tell);
+  const watch = () => {
+    due = undefined;
+    // A page as tall as its frame doesn't grow with its content.
+    for (const element of [page, ...document.body.children]) sizes.observe(element);
+    tell();
+  };
+  addEventListener("DOMContentLoaded", () => {
+    watch();
+    new MutationObserver(() => due ??= later(watch, 16)).observe(page, { childList: true, subtree: true });
+  });
+  // At once, so that a row the page adds in the same frame doesn't look like the resize's doing.
+  addEventListener("resize", () => {
+    tell();
+    resized = frameHeight();
+  });
+  // Out of view, Chrome observes no sizes, and knows the right one only after these events.
+  for (const event of ["load", "resize"]) addEventListener(event, () => later(tell));
+  for (const event of ["focusin", "focusout"]) {
+    addEventListener(event, () => app.postMessage(event === "focusin" && document.body.matches(":focus-visible"), "*"));
+  }
+  // A link to a part of the page works only with its real address as the base, and \`//\` addresses only without.
+  addEventListener("click", (event) => {
+    if (!event.composedPath()[0].closest?.('a[href^="#"]')) return;
+    base.href = "about:srcdoc";
+    later(() => base.href = address);
+  }, true);
+}</script>`;
 }
 
 function dataUrl(blob: Blob): Promise<string> {

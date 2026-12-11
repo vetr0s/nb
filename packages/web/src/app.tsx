@@ -1,7 +1,14 @@
+import type { Signal } from "@preact/signals";
+import { Status, type Theme } from "./status.tsx";
 import type { Store } from "./store.ts";
-import { ModeLine } from "./ui/mode-line.tsx";
 
-export function App({ store }: { readonly store: Store }) {
+interface AppProps {
+  readonly store: Store;
+  readonly project: string;
+  readonly theme: Signal<Theme>;
+}
+
+export function App({ store, project, theme }: AppProps) {
   const closed = store.closed.value;
   const busy = store.path.value === null && closed === null; // until a snapshot, or why none will come
   return (
@@ -20,7 +27,7 @@ export function App({ store }: { readonly store: Store }) {
           ),
         )}
       </main>
-      <ModeLine left={["nb"]} />
+      <Status store={store} project={project} theme={theme} />
     </div>
   );
 }

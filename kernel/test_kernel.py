@@ -451,6 +451,12 @@ class CompleteAndInspect(KernelTest):
             self.send({"type": "complete", "req_id": req_id, "code": code, "cursor": len(code)})
             self.assertEqual(self.recv()["matches"], [expected])
 
+    def test_names_that_are_no_strings_are_left_out(self):
+        self.execute("class C: pass\nc = C()\nc.__dict__[2024] = c.alpha = 1\nglobals()[2024] = value_one = 1")
+        for req_id, code, expected in [("n1", "value_", "value_one"), ("n2", "c.al", "alpha")]:
+            self.send({"type": "complete", "req_id": req_id, "code": code, "cursor": len(code)})
+            self.assertEqual(self.recv()["matches"], [expected])
+
     def test_private_names_only_when_asked(self):
         self.execute("class C:\n    _hidden = 1\n    shown = 2\nc = C()")
         self.send({"type": "complete", "req_id": "c8", "code": "c.", "cursor": 2})
@@ -498,6 +504,47 @@ class CompleteAndInspect(KernelTest):
         self.assertEqual(self.recv(), {"type": "complete_reply", "req_id": "c3", "matches": [], "start": 0, "end": 0})
         self.send({"type": "complete", "req_id": "c4", "code": "x = ", "cursor": 4})
         self.assertEqual(self.recv(), {"type": "complete_reply", "req_id": "c4", "matches": [], "start": 4, "end": 4})
+
+    def test_empty_replies_stay_inside_the_code(self):
+        # The last cursor is between the two units of the emoji.
+        for code, cursor, at in [("x", 99, 1), ("x", -3, 0), (None, 5, 0), ("😀", 99, 2), ("😀", 1, 1)]:
+            self.send({"type": "complete", "req_id": "c12", "code": code, "cursor": cursor})
+            self.assertEqual(self.recv(), {"type": "complete_reply", "req_id": "c12", "matches": [], "start": at, "end": at})
+
+    def test_offsets_count_utf16_units(self):
+        # 😀 and 𠀀 are two units each, as in a JavaScript string, and 世 is one.
+        self.execute("value_one = 1\n𠀀_one = 1\ndef area(w): pass")
+        for code, cursor, expected in [
+            ("'😀'; value_ + 1", 12, (["value_one"], 6, 12)),
+            ("'😀'; value_", 12, (["value_one"], 6, 12)),
+            ("'世'; value_", 11, (["value_one"], 5, 11)),
+            ("x = 𠀀_", 7, (["𠀀_one"], 4, 7)),
+        ]:
+            self.send({"type": "complete", "req_id": "c13", "code": code, "cursor": cursor})
+            reply = self.recv()
+            self.assertEqual((reply["matches"], reply["start"], reply["end"]), expected)
+        self.send({"type": "inspect", "req_id": "i7", "code": "'😀';area(w)", "cursor": 9})
+        self.assertEqual(self.recv()["text"], "area(w)")
+
+    def test_inspect_never_runs_the_repr_of_a_default(self):
+        self.execute(
+            "class Loud:\n    def __repr__(self):\n        print('RAN repr')\n        return 'loud'\n"
+            "class LoudInt(Loud, int): pass\n"
+            "class LoudList(Loud, list): pass\n"
+            "def f(a, b=1, c='x', d=None, e=(8, 6), g=[], h=Loud(), *, i=LoudInt(), j=LoudList(), k=[Loud()], m: int=Loud()): pass\n"
+            "class C:\n    def __init__(self, size=Loud()): pass\n"
+            "    def grow(self, by=Loud()): pass\n"
+            "c = C()"
+        )
+        for code, expected in [
+            ("f", "f(a, b=1, c='x', d=None, e=(8, 6), g=[], h=..., *, i=..., j=..., k=..., m: int = ...)"),
+            ("C", "C(size=...)"),
+            ("c.grow", "C.grow(self, by=...)"),
+        ]:
+            self.send({"type": "inspect", "req_id": "i8", "code": code, "cursor": len(code)})
+            self.assertEqual(self.recv()["text"], expected)
+        self.shutdown()
+        self.assertEqual(self.proc.stdout.read(), b"")  # no repr ran
 
     def test_inspect_never_runs_code(self):
         self.execute("class P:\n    @property\n    def boom(self):\n        print('ran')\n        return 1\np = P()")
@@ -816,6 +863,10 @@ class Vars(KernelTest):
         # repr of an int this long raises ValueError (int max str digits).
         got = self.vars("import sys\nhuge = 10 ** (sys.get_int_max_str_digits() + 1)\nok = 1")
         self.assertEqual(got, {"ok": ("int", "1")})
+
+    def test_a_global_whose_name_is_no_string_does_not_end_the_kernel(self):
+        self.assertEqual(self.vars("globals().update({2024: 'sales'})\nok = 1"), {"ok": ("int", "1")})
+        self.assertEqual(self.vars("after = 2", "e2"), {"after": ("int", "2")})
 
     @unittest.skipUnless(importlib.util.find_spec("numpy"), "numpy is not installed")
     def test_numpy_array_shape_and_dtype(self):

@@ -148,10 +148,10 @@ test("a failing migration rolls back and leaves the previous version", () => {
   expect(tables(db)).toEqual(["notes"]);
 });
 
-test("a database from a newer nb is refused with a clear message", () => {
-  const db = track(new Database(":memory:"));
-  migrate(db, [one, two]);
-  expect(() => migrate(db, [one])).toThrow(/schema version 2, but this nb only knows up to 1\. Update nb/);
+test("a database from a newer nb is refused with a message that names its file, as there are two kinds", () => {
+  const path = dbPath(project());
+  openDb(path, [one, two]).close();
+  expect(() => openDb(path, [one])).toThrow(`The database ${path} is at schema version 2, but this nb only knows up to 1. Update nb to open it.`);
 });
 
 test("migrations must be numbered 1, 2, 3... in order", () => {

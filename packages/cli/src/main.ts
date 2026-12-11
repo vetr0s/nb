@@ -3,21 +3,19 @@
 import { parseArgs } from "node:util";
 import { addCommand } from "./add.ts";
 import { exportCommand } from "./export.ts";
+import { lsCommand } from "./ls.ts";
 import { newCommand } from "./new.ts";
 import { ownLine, runCommand } from "./run.ts";
 import { serverCommand } from "./server.ts";
 
 const usage = `usage:
-  nb                         open web UI for the current folder
   nb new [name]              scratch project + notebook
-  nb run <file> [--cell N]   headless run; prints text outputs, updates cache and pins
-  nb attach <file>           REPL on the live kernel; entries land in Scratch
+  nb run <file> [--cell N]   headless run; prints text outputs
   nb add <pkg...>            install into the project env
   nb export <file> --to html|md [--hide-code]   report with outputs, to stdout
   nb export <file> --to py [--no-markdown]      plain script, to stdout
-  nb check <file>            clean-room reproducibility check
-  nb history <file>          list or restore saved versions of the file
-  nb ls | nb gc | nb server start|stop|status`;
+  nb ls                      known projects, the one opened last first
+  nb server start|stop|status`;
 
 /** Run the command line. Resolves to the exit code. */
 async function main(args: string[]): Promise<number> {
@@ -52,6 +50,9 @@ async function main(args: string[]): Promise<number> {
     case "export":
       if (target === undefined || rest.length > 0) throw new Error('"nb export" takes one notebook. Run nb export <file> --to html|py|md.');
       return exportCommand(target, values.to, values["hide-code"] === true, values["no-markdown"] === true);
+    case "ls":
+      if (target !== undefined) throw new Error('"nb ls" takes no arguments. Run nb ls.');
+      return lsCommand();
     default:
       throw new Error(`unknown command "${command}". Run "nb --help" for the list.\n\n${usage}`);
   }

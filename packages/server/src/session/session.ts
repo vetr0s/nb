@@ -71,7 +71,9 @@
 //
 // Input files: after a run, the session watches the files the cell read
 // (`done.reads`, minus system and cache folders). When one changes, that cell
-// and the code cells below it become stale. Nothing runs.
+// and the code cells below it become stale. Nothing runs. Watches report late, so
+// each run starts with a check: else a cell that reads what the one above has just
+// written would seem to have read it too early.
 //
 // Installs: a client can ask for a package, e.g. the one in an error's offer. All
 // clients hear how it goes, and so does one that joins meanwhile. It goes on when
@@ -94,6 +96,7 @@ import type {
   KernelRequest,
   KernelState,
   Output,
+  PythonEnv,
   RunFinishedBroadcast,
   RunStatus,
   ServerBroadcast,
@@ -143,6 +146,8 @@ export interface SessionOptions {
   readonly db: Database;
   /** Stop the kernel once it has been idle this long. Absent: never. */
   readonly idleTimeoutMinutes?: number | undefined;
+  /** What clients are told of the project's `.venv`. */
+  readonly env?: PythonEnv | undefined;
   readonly now?: () => number;
 }
 
@@ -201,6 +206,9 @@ const STOP_SERVER = 'Run "nb server stop", then open the notebook again. This st
 const LOST_ADVICE = `${STOP_SERVER} Recent runs may be missing from the database.`;
 const EDIT_BELOW = "The cell above changed in the file before an edit made here was saved. This cell holds the edit. Keep one and delete the other.";
 
+/** Each cell's `cellHash`. It can't go out of date, as a change to a cell makes a new `Cell`. */
+const hashes = new WeakMap<object, string>();
+
 /**
  * A content hash for a cell: everything that changes what a run does. Kind
  * and source, and the `pin` target, since a run writes the pinned file (#50).
@@ -208,8 +216,13 @@ const EDIT_BELOW = "The cell above changed in the file before an edit made here 
  * newline, which saving adds to a source without one.
  */
 export function cellHash(cell: Pick<Cell, "kind" | "source" | "attrs">): string {
-  const pin = cell.attrs.find((a) => a.key === "pin")?.value ?? "";
-  return createHash("sha256").update(`${cell.kind}\n${pin}\n${dropFinalNewline(cell.source)}`).digest("hex");
+  let hash = hashes.get(cell);
+  if (hash === undefined) {
+    const pin = cell.attrs.find((a) => a.key === "pin")?.value ?? "";
+    hash = createHash("sha256").update(`${cell.kind}\n${pin}\n${dropFinalNewline(cell.source)}`).digest("hex");
+    hashes.set(cell, hash);
+  }
+  return hash;
 }
 
 function dropFinalNewline(source: string): string {
@@ -270,6 +283,7 @@ export class Session {
   private kernelState: KernelState = "idle";
   private kernelMessage: string | undefined;
   private readonly idleTimeoutMinutes: number | undefined;
+  private readonly env: PythonEnv | undefined;
   private idleTimer: ReturnType<typeof setTimeout> | undefined;
   /** The run each cell's shown output came from. */
   private readonly runOf = new Map<CellId, StartedRun>();
@@ -295,6 +309,7 @@ export class Session {
     this.runs = new RunStore(options.db);
     this.now = options.now ?? Date.now;
     this.idleTimeoutMinutes = options.idleTimeoutMinutes;
+    this.env = options.env;
     const parsed = parse(options.text);
     this.eol = parsed.eol;
     this.cells = parsed.cells.map((cell) => ({ id: this.newId(), cell }));
@@ -514,7 +529,7 @@ export class Session {
     }
     // A queued run of a changed cell holds code that is no longer in the file.
     this.dropQueued("The cell was not run, because it changed in the file first. Run the cell again.", (run) => changed.has(run.cellId));
-    this.broadcast({ type: "snapshot", protocol: PROTOCOL_VERSION, path: this.path, cells: this.cells.map(view), version: this.version });
+    this.broadcast(this.snapshot());
     for (const message of conflicts) this.broadcast(message);
     void this.save(); // the clients' side of the merge
 
@@ -538,7 +553,7 @@ export class Session {
   join(client: SessionClient): () => void {
     const replay = this.replay(); // first, as it can throw
     this.clients.add(client);
-    client.send({ type: "snapshot", protocol: PROTOCOL_VERSION, path: this.path, cells: this.cells.map(view), version: this.version });
+    client.send(this.snapshot());
     client.send(this.kernelBroadcast());
     for (const message of replay) client.send(message);
     const notFresh = [...this.freshness].map(([cellId, state]) => ({ cellId, state }));
@@ -730,6 +745,7 @@ export class Session {
       this.refuseQueue(`The cell was not run, because ${lost}`);
       return;
     }
+    this.inputs.check();
     const startedAt = this.now();
     let seq: number;
     try {
@@ -742,8 +758,10 @@ export class Session {
     this.queue.shift();
     this.clock = seq;
     this.active = { ...next, seq, execId: `run-${seq}`, startedAt, interruptible: false, heldInterrupt: false, outputs: 0 };
+    const told = this.kernelMessage !== undefined;
     this.kernelMessage = undefined; // a restart or crash notice is old news once a run starts
-    this.setKernelState("busy");
+    if (told && this.kernelState === "busy") this.broadcast(this.kernelBroadcast()); // so is that of the queue's previous run
+    else this.setKernelState("busy");
     this.runOf.set(next.cellId, this.active);
     for (const client of this.clients) {
       client.send({ type: "runStarted", cellId: next.cellId, seq, ...(client === next.from ? { yours: true } : {}) });
@@ -848,12 +866,13 @@ export class Session {
     if (first) this.broadcast(this.kernelBroadcast());
   }
 
-  /** Record the end of a run, then tell the clients. A replay of `finished` leaves `unrecorded` out. */
+  /** Record the end of a run, then tell the clients. A replay repeats `finished`. */
   private reportFinished(run: StartedRun, status: RunStatus, reads: readonly string[]): void {
     this.record(run, () => this.runs.finish(run.seq, status, this.now() - run.startedAt));
     this.noteLoss(run); // SQLite can go on writing to a deleted file
-    run.finished = { type: "runFinished", cellId: run.cellId, seq: run.seq, status, reads };
-    this.broadcast(run.unrecorded === undefined ? run.finished : { ...run.finished, unrecorded: run.unrecorded });
+    const { cellId, seq, unrecorded } = run;
+    run.finished = { type: "runFinished", cellId, seq, status, reads, ...(unrecorded === undefined ? {} : { unrecorded }) };
+    this.broadcast(run.finished);
   }
 
   private finish(run: StartedRun, status: RunStatus, reads: readonly string[]): void {
@@ -1002,6 +1021,11 @@ export class Session {
     this.broadcast(this.kernelBroadcast());
   }
 
+  private snapshot(): ServerBroadcast {
+    const { path, version, env } = this;
+    return { type: "snapshot", protocol: PROTOCOL_VERSION, path, cells: this.cells.map(view), version, ...(env === undefined ? {} : { env }) };
+  }
+
   private kernelBroadcast(): ServerBroadcast {
     return this.kernelMessage === undefined
       ? { type: "kernel", state: this.kernelState }
@@ -1040,6 +1064,12 @@ export class Session {
   private newCell(kind: Cell["kind"], source: string): DocCell {
     return { id: this.newId(), cell: { kind, source, attrs: [], hasMarker: true }, changedAt: this.clock };
   }
+}
+
+/** What a client that only reads is sent of a notebook that has no session. */
+export function withoutSession(path: string, text: string): ServerBroadcast[] {
+  const cells = parse(text).cells.map((cell, i) => view({ id: `c${i + 1}`, cell }));
+  return [{ type: "snapshot", protocol: PROTOCOL_VERSION, path, cells, version: 0 }, { type: "kernel", state: "stopped" }, { type: "joined" }];
 }
 
 function sentence(error: Error): string {

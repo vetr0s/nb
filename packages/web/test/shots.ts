@@ -1,6 +1,7 @@
 // Captures every scene in both themes into shots/. The page talks to a real nb
 // server through Vite's dev proxy, as in `bun run dev`, and opens iris.nb.py from
-// a copy of examples/iris. The copy has no `.nb`, and its `.venv` only runs
+// a copy of examples/iris. Each shot has its own copy, as scenes run and edit cells.
+// The copy has no `.nb`, and its `.venv` passes for one that uv made, but only runs
 // $NB_TEST_PYTHON or python3, so nothing is installed. A console error, page
 // error or sideways scroll fails the run, so this is a check as well as a camera.
 // Run with `bun run shots`.
@@ -11,18 +12,28 @@ import { SessionRegistry } from "@nb/server/registry";
 import { createServer as createNbServer } from "@nb/server/server";
 import { createServer } from "vite";
 import { nbProxy } from "../vite.config.ts";
-import { SCENES, type Scene } from "./scenes.ts";
+import type { Theme } from "../src/status.tsx";
+import { emulate, SCENES, type Scene } from "./scenes.ts";
 
-const THEMES = { operandi: "light", vivendi: "dark" } as const;
-type Theme = keyof typeof THEMES;
 const SIZE = { width: 1280, height: 800 };
 
 const out = join(import.meta.dir, "../../../shots");
 const IRIS = join(import.meta.dir, "../../../examples/iris");
 const problems: string[] = [];
 
-async function shoot(url: string, scene: Scene, theme: Theme): Promise<void> {
+/** Makes a copy of examples/iris for one shot, and returns its folder. */
+function makeProject(name: string): string {
+  const project = join(temp, name, "iris");
+  cpSync(IRIS, project, { recursive: true, filter: (source) => source !== join(IRIS, ".venv") && source !== join(IRIS, ".nb") });
+  mkdirSync(join(project, ".venv", "bin"), { recursive: true });
+  writeFileSync(join(project, ".venv", "bin", "python"), `#!/bin/sh\nexec '${python}' "$@"\n`, { mode: 0o755 });
+  writeFileSync(join(project, ".venv", "pyvenv.cfg"), "uv = 0\nversion_info = 3.12.0\n");
+  return project;
+}
+
+async function shoot(origin: string, scene: Scene, theme: Theme): Promise<void> {
   const name = `${scene.name}-${theme}`;
+  const url = `${origin}/?${new URLSearchParams({ token, project: makeProject(name), path: "iris.nb.py" })}`;
   const report = (text: string): void => void problems.push(`${name}: ${text}`);
   await using view = new Bun.WebView({
     ...SIZE,
@@ -41,9 +52,7 @@ async function shoot(url: string, scene: Scene, theme: Theme): Promise<void> {
   });
   // The window size includes browser chrome, so set the page size itself.
   await view.cdp("Emulation.setDeviceMetricsOverride", { ...SIZE, deviceScaleFactor: 1, mobile: false });
-  await view.cdp("Emulation.setEmulatedMedia", {
-    features: [{ name: "prefers-color-scheme", value: THEMES[theme] }],
-  });
+  await emulate(view, theme);
   await view.navigate(url);
   await scene.steps?.(view);
   // Fonts load when layout first needs them, which can be after the load event.
@@ -66,10 +75,7 @@ const python = Bun.which(Bun.env.NB_TEST_PYTHON ?? "python3");
 if (python === null) throw new Error("python3 was not found. Install Python 3, or set NB_TEST_PYTHON to one, then run bun run shots again.");
 rmSync(out, { recursive: true, force: true });
 mkdirSync(out);
-const project = mkdtempSync(join(tmpdir(), "nb-shots-"));
-cpSync(IRIS, project, { recursive: true, filter: (source) => source !== join(IRIS, ".venv") && source !== join(IRIS, ".nb") });
-mkdirSync(join(project, ".venv", "bin"), { recursive: true });
-writeFileSync(join(project, ".venv", "bin", "python"), `#!/bin/sh\nexec '${python}' "$@"\n`, { mode: 0o755 });
+const temp = mkdtempSync(join(tmpdir(), "nb-shots-"));
 
 const vitePort = unusedPort();
 const token = crypto.randomUUID();
@@ -82,17 +88,16 @@ try {
     server: { host: "127.0.0.1", port: vitePort, strictPort: true, proxy: nbProxy(nb.port ?? 0) },
   });
   await vite.listen();
-  const url = `http://127.0.0.1:${vitePort}/?${new URLSearchParams({ token, project, path: "iris.nb.py" })}`;
   for (const scene of SCENES) {
-    for (const theme of Object.keys(THEMES) as Theme[]) {
-      await shoot(url, scene, theme).catch((error: unknown) => problems.push(`${scene.name}-${theme}: ${error}`));
+    for (const theme of ["operandi", "vivendi"] as const) {
+      await shoot(`http://127.0.0.1:${vitePort}`, scene, theme).catch((error: unknown) => problems.push(`${scene.name}-${theme}: ${error}`));
     }
   }
   await vite.close();
 } finally {
   await nb.stop(true);
   await sessions.close();
-  rmSync(project, { recursive: true, force: true });
+  rmSync(temp, { recursive: true, force: true });
 }
 console.log(`${SCENES.length * 2} shots, ${problems.length} problems`);
 for (const problem of problems) console.error(problem);

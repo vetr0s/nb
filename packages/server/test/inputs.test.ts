@@ -88,6 +88,28 @@ describe("input-file staleness", () => {
     expect(states.get("c1")).toBe("stale");
   });
 
+  test("a cell that reads what the cell above has just written stays fresh, though the watch notices the write late", async () => {
+    const { session, client } = setup("# %%\nopen('clean.csv', 'w').write('1')\n\n# %%\nrows = open('clean.csv').read()\n\n# %%\nrows\n");
+    await runAll(session, client, ["c1", "c2", "c3"]); // from now on clean.csv is watched
+    await runAll(session, client, ["c1", "c2", "c3"]);
+    await Bun.sleep(400);
+    expect(client.got).toEqual([]);
+  });
+
+  test("a write that a run's start noticed still marks the cells that don't run", async () => {
+    const { session, client } = setup("# %%\nopen('data.csv', 'w').write('1')\n\n# %%\nrows = open('data.csv').read()\n\n# %%\nx = 1\n");
+    await runAll(session, client, ["c1", "c2"]);
+    const done = client.next(idle);
+    session.apply(client, { type: "run", cellIds: ["c1", "c3"] });
+    await done;
+    const states = new Map<string, string>();
+    for (const m of client.got) if (m.type === "freshness") for (const c of m.cells) states.set(c.cellId, c.state);
+    expect(states.get("c2")).toBe("stale");
+    client.clear();
+    await Bun.sleep(400);
+    expect(client.got).toEqual([]);
+  });
+
   test("files no cell read don't mark anything", async () => {
     const { session, client, dir } = setup(NOTEBOOK);
     await runAll(session, client, ["c1", "c2", "c3"]);

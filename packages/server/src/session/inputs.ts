@@ -2,7 +2,7 @@
 // the cells that depend on it stale. It never runs anything (core rule 6).
 // Each folder is watched once, not each file: a program that saves by
 // writing a new file and renaming it would silence a watch on the old file.
-import { watch, type FSWatcher } from "node:fs";
+import { statSync, watch, type FSWatcher } from "node:fs";
 import { homedir } from "node:os";
 import { basename, dirname, join, sep } from "node:path";
 
@@ -35,14 +35,18 @@ export function isWatchable(path: string): boolean {
 export class InputWatcher {
   private readonly folders = new Map<string, { watcher: FSWatcher; names: Set<string> }>();
   private readonly timers = new Map<string, ReturnType<typeof setTimeout>>();
+  /** What `lookOf` last gave for each watched file. */
+  private readonly looks = new Map<string, string>();
 
   constructor(private readonly onChange: (path: string) => void) {}
 
   /** Watch exactly these paths (absolute). Ignored folders are skipped. */
-  set(paths: Iterable<string>): void {
+  set(paths: ReadonlySet<string>): void {
+    for (const path of this.looks.keys()) if (!paths.has(path)) this.looks.delete(path);
     const wanted = new Map<string, Set<string>>();
     for (const path of paths) {
       if (!isWatchable(path)) continue;
+      if (!this.looks.has(path)) this.looks.set(path, lookOf(path));
       const folder = dirname(path);
       const names = wanted.get(folder) ?? new Set<string>();
       names.add(basename(path));
@@ -74,6 +78,11 @@ export class InputWatcher {
     }
   }
 
+  /** Report now what the watch would report late: a run must not be blamed for a change made before it. */
+  check(): void {
+    for (const path of this.looks.keys()) this.look(path);
+  }
+
   close(): void {
     for (const { watcher } of this.folders.values()) watcher.close();
     this.folders.clear();
@@ -88,8 +97,26 @@ export class InputWatcher {
       path,
       setTimeout(() => {
         this.timers.delete(path);
-        this.onChange(path);
+        this.look(path);
       }, SETTLE_MS),
     );
+  }
+
+  /** Report a watched file if it changed since the last look. */
+  private look(path: string): void {
+    const [before, now] = [this.looks.get(path), lookOf(path)];
+    if (before === undefined || before === now) return;
+    this.looks.set(path, now);
+    this.onChange(path);
+  }
+}
+
+/** Differs once the file was written, replaced or deleted. */
+function lookOf(path: string): string {
+  try {
+    const { ino, size, mtimeNs } = statSync(path, { bigint: true });
+    return `${ino} ${size} ${mtimeNs}`;
+  } catch {
+    return "missing or unreadable";
   }
 }

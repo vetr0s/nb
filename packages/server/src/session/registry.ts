@@ -2,13 +2,16 @@
 // another spelling or a link finds the same one: a second session would close
 // the first one's live runs and start a second kernel. A session stays open
 // when its last client leaves, since kernels outlive browser tabs.
+import type { Database } from "bun:sqlite";
 import { realpath } from "node:fs/promises";
 import { isAbsolute, relative, resolve, sep } from "node:path";
+import type { ServerBroadcast } from "@nb/protocol";
 import { readIdleTimeout } from "../config.ts";
 import { dbPath, openDb } from "../db/db.ts";
-import { ensureEnv, installPackages, startKernel } from "../kernel/env.ts";
+import { knownProjects, openIndex, recordProject } from "../db/projects.ts";
+import { describeEnv, ensureEnv, installPackages, startKernel } from "../kernel/env.ts";
 import { NotebookFile } from "./file.ts";
-import { Session } from "./session.ts";
+import { Session, withoutSession } from "./session.ts";
 
 interface OpenNotebook {
   readonly project: string;
@@ -23,21 +26,12 @@ export class SessionRegistry {
   /** Aborts when the registry closes, to end an install that a starting session or `nb add` waits for. */
   private readonly closing = new AbortController();
 
+  /** `index` is the index of known projects. The default one is kept in memory only. */
+  constructor(private readonly index: Database = openIndex(":memory:")) {}
+
   /** The session of a notebook, started if there is none. `path` is relative to the project. */
   async open(projectDir: string, path: string): Promise<Session> {
-    if (!isAbsolute(projectDir) || path === "") {
-      throw new Error("Add ?project= with the absolute path of the project folder and &path= with the notebook's path in it.");
-    }
-    const project = await realpath(projectDir).catch(unreadable(projectDir));
-    const wanted = resolve(project, path);
-    const notebook = await realpath(wanted).catch(unreadable(wanted));
-    if (!notebook.startsWith(project + sep)) {
-      throw new Error(`${notebook} is not inside the project ${project}. Open it from the project folder that contains it.`);
-    }
-    // Edits are saved, and saving would add cell markers to a data file.
-    if (!notebook.endsWith(".py")) {
-      throw new Error(`${notebook} is not a notebook. Open a .nb.py file or a plain .py file.`);
-    }
+    const { project, notebook } = await locate(projectDir, path);
     const known = this.notebooks.get(notebook);
     if (known !== undefined) {
       // Its outputs are in the other project's .nb, where this client wouldn't look.
@@ -48,24 +42,47 @@ export class SessionRegistry {
       }
       const session = await known.session;
       await session.checkFile(); // a run asked for just after a save must run what was saved
+      this.record(project);
       return session;
     }
-    const session = this.start(project, notebook);
-    this.notebooks.set(notebook, { project, session });
-    session.catch(() => this.notebooks.delete(notebook)); // the next open tries again
+    const starting = this.start(project, notebook);
+    this.notebooks.set(notebook, { project, session: starting });
+    starting.catch(() => this.notebooks.delete(notebook)); // the next open tries again
+    const session = await starting;
+    this.record(project);
     return session;
+  }
+
+  /** What a client that only reads is sent of a notebook that isn't open, so that no kernel starts. Null if it is open. */
+  async unopened(projectDir: string, path: string): Promise<ServerBroadcast[] | null> {
+    const { project, notebook } = await locate(projectDir, path);
+    if (this.notebooks.has(notebook)) return null;
+    const text = await new NotebookFile(notebook).read().catch(unreadable(notebook));
+    return withoutSession(relative(project, notebook), text);
   }
 
   /** Install packages into a project's environment, which needs no open notebook. Resolves to what to tell the user. */
   async install(projectDir: string, packages: readonly string[], cwd: string, cancel: AbortSignal): Promise<string> {
-    const project = await realpath(projectDir).catch(unreadable(projectDir));
-    return installPackages(project, packages, this.closing.signal, cancel, cwd);
+    return installPackages(await projectFolder(projectDir), packages, this.closing.signal, cancel, cwd);
   }
 
   /** Create a project's environment if it has none, as opening one of its notebooks would. */
   async prepare(projectDir: string): Promise<void> {
-    const project = await realpath(projectDir).catch(unreadable(projectDir));
-    await ensureEnv(project, this.closing.signal);
+    await ensureEnv(await projectFolder(projectDir), this.closing.signal);
+  }
+
+  /** The folders of the known projects, the one opened last first. */
+  projects(): string[] {
+    return knownProjects(this.index);
+  }
+
+  /** Only logged when it fails, as the list must not keep a notebook from opening. */
+  private record(project: string): void {
+    try {
+      recordProject(this.index, project);
+    } catch (err) {
+      console.error(`${project} was not added to ${this.index.filename} (${(err as Error).message}).`);
+    }
   }
 
   /** Close every session, those still starting included. */
@@ -86,7 +103,8 @@ export class SessionRegistry {
       // Nor one between this check and `openDb`, which would use a leftover `nb.db-wal` or `nb.db-shm`,
       // or make new ones where an open session lost its own.
       for (const other of this.started) if (other.project === project) other.session.checkOtherOpen();
-      const session = new Session({ project, path: relative(project, notebook), text, kernel, db: openDb(dbPath(project)), idleTimeoutMinutes });
+      const env = describeEnv(project);
+      const session = new Session({ project, path: relative(project, notebook), text, kernel, db: openDb(dbPath(project)), idleTimeoutMinutes, env });
       this.started.push({ project, session });
       session.follow(file);
       return session;
@@ -95,6 +113,30 @@ export class SessionRegistry {
       throw err;
     }
   }
+}
+
+/** The real paths of a project folder and of a notebook in it, or why the notebook can't be opened. */
+async function locate(projectDir: string, path: string): Promise<{ project: string; notebook: string }> {
+  if (!isAbsolute(projectDir) || path === "") {
+    throw new Error("Add ?project= with the absolute path of the project folder and &path= with the notebook's path in it.");
+  }
+  const project = await projectFolder(projectDir);
+  const wanted = resolve(project, path);
+  const notebook = await realpath(wanted).catch(unreadable(wanted));
+  if (!notebook.startsWith(project + sep)) {
+    throw new Error(`${notebook} is not inside the project ${project}. Open it from the project folder that contains it.`);
+  }
+  // Edits are saved, and saving would add cell markers to a data file.
+  if (!notebook.endsWith(".py")) {
+    throw new Error(`${notebook} is not a notebook. Open a .nb.py file or a plain .py file.`);
+  }
+  return { project, notebook };
+}
+
+function projectFolder(path: string): Promise<string> {
+  return realpath(path).catch((err: Error) => {
+    throw new Error(`The project folder ${path} could not be opened (${err.message}). Check that it exists and that you can read it, then try again.`);
+  });
 }
 
 function unreadable(path: string): (err: Error) => never {

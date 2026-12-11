@@ -31,7 +31,7 @@ Live changes
 `packages/web/src/app.tsx`: after the alert, map `store.cells.value` to the two elements of AC 1. Use `key={cell.id}`, so a cell that moves keeps its element and focus (AC 10). The `pre` gets `tabIndex={0}`. This is a few lines, so it needs no component file.
 
 `packages/web/src/app.css`:
-- `.shell`: `height: 100vh` in place of `100%`.
+- `.shell` stays as it is, as `mode-line` gave `#app` the height that AC 8 needs.
 - `.document`: delete `width`, `max-width`, `margin` and `box-sizing`, so the scrolling area spans the window (AC 9). Keep the padding.
 - `.document > *`: `box-sizing: border-box`, `max-width: var(--column-width)`, `margin-inline: auto` and `overflow-wrap: break-word`. The last one covers prose (AC 5) and a long path in the alert (AC 7).
 - `.cell`: block margins 0. `.cell + .cell`: `margin-top: var(--space-28)`. Keep block layout. In a flex or grid column of fixed height, a `pre` that scrolls sideways shrinks to its padding (AC 7).
@@ -50,11 +50,11 @@ New scene `document-column`, on `iris.nb.py`. It is the shot to compare with v2N
 2. AC 2: for each pair of neighbours, the next cell's top minus the previous one's bottom is 28, within 0.5px.
 3. AC 3: every `.cell` has left 260 and width 760, from `getBoundingClientRect`.
 4. AC 4: `expectStyle` on `.cell-code` for every style listed, with `font-size` before `line-height`. After `document.fonts.ready`, `expectFont(view, ".cell-code", "JetBrains Mono")`.
-5. AC 5: `expectStyle` on `.cell-prose`, with `white-space: pre-wrap`. `expectFont(view, ".cell-prose", "Inter")`. Keep the old `fonts` check that `.mode-line` is in JetBrains Mono.
+5. AC 5: `expectStyle` on `.cell-prose`, with `white-space: pre-wrap`. `expectFont(view, ".cell-prose", "Inter")`. Keep the `fonts` check that the mode line's `nb` is in JetBrains Mono, and the `shell` check of its segments.
 6. AC 8, short notebook: the bottom of `.mode-line` equals `innerHeight`.
 7. AC 6: click the second code cell. `.cell-code:focus` is that cell. Tab moves focus to the third, which reads `fig = df.plot.scatter(…)`. `expectStyle` on `.cell-code:focus` for the outline, and on `.cell-code:not(:focus)` for `outline-style: none`. Leave it focused for the shot, as v2Notebook does.
 
-New helper `openNotebook(view, name, source)`: writes `source` to `<name>-<theme>.nb.py` in the project folder, navigates to it and calls `connected`. The folder is the `project` parameter of `view.url`. The theme is `document.documentElement.dataset.theme`. One file per theme means one server session per shot, so no shot sees another's edits.
+The two scenes below open their notebook with the `openNotebook` helper of `mode-line`. Each shot has a project of its own, so no shot sees another's edits.
 
 New const `LONG`, a notebook with three cells: a markdown cell with one 200-letter word, a code cell with one 200-character line, and a code cell with 60 short lines.
 
@@ -71,7 +71,7 @@ New scene `connection-lost`, on `LONG`. AC 11. Before navigating, wrap `WebSocke
 
 `open-failed`, on a missing file with a 134-character name without hyphens. After the existing checks, AC 7: `.document` has `scrollWidth === clientWidth`. AC 8, empty page: the bottom of `.mode-line` equals `innerHeight`.
 
-Run: `tools/boxed.sh bun run shots` exits 0 and prints `10 shots, 0 problems`. Open `document-column-*.png` and compare the column, the code blocks, the outline and the mode line's place with v2Notebook. `bun run typecheck` and `bun test` pass.
+Run: `tools/boxed.sh bun run shots` exits 0 and prints `16 shots, 0 problems`. Open `document-column-*.png` and compare the column, the code blocks, the outline and the mode line's place with v2Notebook. `bun run typecheck` and `bun test` pass.
 
 ## Out of scope
 - "Scene matches `v2Notebook`" is read as the column, the order and spacing of cells, the code blocks, the focus outline, and the mode line at the bottom. The rest of that wireframe belongs to open items that depend on this one or come after it: `markdown-cells`, `code-editing`, `outputs`, `follow-ui`, `var-hints`, `mode-line`, `minibuffer` and `scratch`.

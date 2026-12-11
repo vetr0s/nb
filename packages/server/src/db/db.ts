@@ -161,7 +161,7 @@ function applyMigrations(db: Database, migrations: readonly Migration[]): void {
   const latest = migrations.length;
   if (current > latest) {
     throw new Error(
-      `This project's database (.nb/nb.db) is at schema version ${current}, but this nb only knows up to ${latest}. Update nb to open it.`,
+      `The database ${db.filename} is at schema version ${current}, but this nb only knows up to ${latest}. Update nb to open it.`,
     );
   }
   for (const m of migrations.slice(current)) {

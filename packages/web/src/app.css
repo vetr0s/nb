@@ -135,6 +135,11 @@ body {
   overflow-x: auto;
 }
 
+.output-table:focus-visible {
+  outline: 1.5px solid var(--accent);
+  outline-offset: 1.5px;
+}
+
 .output-table > table {
   border-collapse: collapse;
 }

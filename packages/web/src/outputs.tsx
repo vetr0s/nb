@@ -1,12 +1,12 @@
 // What a code cell's latest run shows below the cell: printed text, values, images, tables
 // and errors. HTML isn't shown, as it may run only in a sandboxed iframe.
 // Their looks are in app.css.
-import { useComputed } from "@preact/signals";
+import { useSignalEffect } from "@preact/signals";
 import type { VNode } from "preact";
 import { useEffect, useState } from "preact/hooks";
 import { asTerminal, chomp, errorText, joinStreams, type CellId, type ClientOp, type InstallOffer, type Output, type OutputData } from "@nb/protocol";
-import type { Store } from "./store.ts";
-import { cellText, markdownOf, tableOf } from "./table.ts";
+import type { Run, Store } from "./store.ts";
+import { cellText, markdownOf, tableOf, type Table } from "./table.ts";
 import { Button } from "./ui/button.tsx";
 
 /** Reads an output's data, as a blob of its type. */
@@ -20,7 +20,9 @@ interface OutputsProps {
 }
 
 export function Outputs({ cellId, store, send, read }: OutputsProps) {
-  const run = useComputed(() => store.runs.value.get(cellId)).value;
+  const [run, setRun] = useState<Run>();
+  // This effect waits for the next frame, so a run that prints a lot isn't drawn again for each message.
+  useSignalEffect(() => setRun(store.runs.value.get(cellId)));
   const outputs = shownOutputs(run?.outputs ?? []);
   if (run === undefined || outputs.length === 0) return null;
   return (
@@ -117,8 +119,11 @@ async function draw(data: readonly OutputData[], read: Read): Promise<VNode> {
   if (best.mime === "text/plain") return <pre class="output-text">{chomp(await blob.text())}</pre>;
   if (best.mime === "text/csv") {
     const csv = await blob.slice(0, CSV_LIMIT).text();
-    if (NO_COLUMNS.test(csv)) return draw(data.filter((d) => d !== best), read);
-    return <Frame csv={csv} cut={blob.size > CSV_LIMIT} read={() => read(best)} />;
+    const cut = blob.size > CSV_LIMIT;
+    const table = tableOf(csv, cut);
+    const wide = table.header.length === 0; // even its header is longer than the limit
+    if (wide || NO_COLUMNS.test(csv)) return draw(data.filter((d) => d !== best), read);
+    return <Frame table={table} cut={cut} read={() => read(best)} />;
   }
   const plain = data.find((d) => d.mime === "text/plain");
   const alt = plain === undefined ? "Figure" : await (await read(plain)).text();
@@ -156,16 +161,15 @@ function Picture({ src, alt, data, read }: PictureProps) {
 }
 
 interface FrameProps {
-  readonly csv: string;
-  /** Whether `csv` is only the start of it. */
+  readonly table: Table;
+  /** Whether `table` is only the start of it. */
   readonly cut: boolean;
   /** Reads all of it. */
   readonly read: () => Promise<Blob>;
 }
 
 /** A DataFrame. A long one shows only its first rows. */
-function Frame({ csv, cut, read }: FrameProps) {
-  const { header, rows } = tableOf(csv, cut);
+function Frame({ table: { header, rows }, cut, read }: FrameProps) {
   const all = !cut && rows.length <= 60;
   const markdown = async (): Promise<Blob> => new Blob([markdownOf(tableOf(await (await read()).text(), false))]);
   return (

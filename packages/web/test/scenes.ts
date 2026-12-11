@@ -656,6 +656,7 @@ async function runCells(view: Bun.WebView, path: string, ...sources: readonly st
   await openNotebook(view, path, sources.map((source) => `# %%\n${source}\n`).join("\n"));
   await sendOps(view, { type: "run", cellIds: sources.map((_, i) => `c${i + 1}`) });
   await expectModeLine(view, "nb", `iris/${path}`, `● ${sources.length} fresh`, "uv · py3.12", "idle");
+  await view.evaluate("new Promise(requestAnimationFrame)"); // outputs are drawn on the next frame
 }
 
 /** A selector for the nth cell or cell's outputs on the page. */
@@ -708,21 +709,24 @@ async function showText(view: Bun.WebView): Promise<void> {
     `print("loaded 150 rows")\n"a value"`,
     `for n in range(1, 3001):\n    print("line", n)`,
     `class Letters:\n    def __repr__(self):\n        return "w" * 300_000\n\nLetters()`,
+    `for n in range(1, 12_001):\n    print(f"epoch {n}: loss=0.123456 acc=0.98765", flush=True)`, // each line is a message of its own
   );
   // Long texts as their start and length, as an error names them.
   const texts = `[...document.querySelectorAll(".outputs > .output > pre.output-text")].map(({ textContent: text }) =>
     text.length < 50 ? text : [text.slice(0, 10), text.length])`;
   const lines = Array.from({ length: 1000 }, (_, i) => `line ${i + 2001}`).join("\n");
+  const epochs = Array.from({ length: 1000 }, (_, i) => `epoch ${i + 11_001}: loss=0.123456 acc=0.98765`).join("\n");
+  const shown = ["100%\nred", "loaded 150 rows", "'a value'", ["line 2001\n", lines.length], ["wwwwwwwwww", 300_000], ["epoch 1100", epochs.length]];
   for (const reload of [false, true]) {
     if (reload) {
       await view.navigate(view.url);
       await connected(view);
     }
-    await expectValue(view, texts, ["100%\nred", "loaded 150 rows", "'a value'", ["line 2001\n", lines.length], ["wwwwwwwwww", 300_000]]);
-    await expectTexts(view, ".output-more", ["… 2,000 earlier lines · nb export shows them all"]);
+    await expectValue(view, texts, shown, 10_000);
+    await expectTexts(view, ".output-more", [2, 11].map((thousand) => `… ${thousand},000 earlier lines · nb export shows them all`));
     // The second cell's output shows nothing.
     await expectValue(view, `[...document.querySelector(".document").children].map((element) => element.classList[0])`, [
-      "cell", "outputs", "cell", "cell", "outputs", "cell", "outputs", "cell", "outputs",
+      "cell", "outputs", "cell", "cell", "outputs", "cell", "outputs", "cell", "outputs", "cell", "outputs",
     ]);
   }
   await expectToolbars(view);
@@ -874,6 +878,11 @@ async function showTables(view: Bun.WebView): Promise<void> {
     "Report()",
     `read_csv("data/wide.csv")`,
     "from frames import DataFrame\n\nDataFrame('\"\"\\n')",
+    `DataFrame(",n\\n" + "".join(f"{i},{i}\\n" for i in range(60)))`,
+    `DataFrame(",n\\n" + "".join(f"{i},{i}\\n" for i in range(61)))`,
+    // Over 256 KiB: one without columns, and one whose header alone is that long.
+    `DataFrame('""\\n' + "".join(f"{i}\\n" for i in range(60_000)))`,
+    `DataFrame("".join(f",gene_{i}" for i in range(30_000)) + "\\n0" + ",1" * 30_000 + "\\n")`,
   );
   const table = (cell: number): string => `${nth(cell * 2)} table`;
   const shownRows = (cell: number): string =>
@@ -887,11 +896,15 @@ async function showTables(view: Bun.WebView): Promise<void> {
   await expectValue(view, shownRows(2), [["setosa", "1.462"], ["versicolor", "4.26"], ["virginica", "5.552"]]);
   await expectTexts(view, `${table(3)} > tbody > tr:last-child`, ["… more rows"]);
   await expectTexts(view, `${table(3)} > tbody > tr:first-child > td`, [`${"w".repeat(49)}…`]);
+  await expectValue(view, shownRows(7), Array.from({ length: 60 }, (_, i) => [`${i}`]));
+  await expectValue(view, `${shownRows(8)}.length`, 11);
+  await expectTexts(view, `${table(8)} > tbody > tr:last-child > .output-more`, ["… 51 more rows"]);
   await expectTexts(view, "#injected", []);
-  await expectTexts(view, ".output-text", ["a report as text", "a frame as text"]);
+  await expectTexts(view, ".output-text", ["a report as text", "a frame as text", "a frame as text", "a frame as text"]);
 
   const labels = ["copy csv", "copy md", "save"];
-  await expectToolbars(view, labels, labels, labels, labels);
+  const toolbars = Array.from({ length: 6 }, () => labels);
+  await expectToolbars(view, ...toolbars);
   const button = (label: number): string => `.output-toolbar .button:nth-child(${label})`;
   await view.click(button(1));
   await expectTexts(view, `${nth(2)} ${button(1)}`, ["copied"]);
@@ -901,7 +914,7 @@ async function showTables(view: Bun.WebView): Promise<void> {
   await expectKept(view, ["clipboard", "text/plain", iris], ["clipboard", "text/plain", md], ["table.csv", "text/csv", iris]);
   await expectValue(view, "[0, 2].map((i) => window.kept[i][2].length)", [iris.length, iris.length]);
   await expectValue(view, `window.kept[1][2].split("\\n").length`, 152);
-  await expectToolbars(view, labels, labels, labels, labels); // once they stopped saying `copied`
+  await expectToolbars(view, ...toolbars); // once they stopped saying `copied`
 
   const type = { "font-family": "var(--font-code)", "font-size": "var(--size-code)", "text-align": "left" };
   await expectStyle(view, "th", { ...type, "font-weight": "500", "border-bottom": "1px solid var(--border)" });
@@ -911,6 +924,10 @@ async function showTables(view: Bun.WebView): Promise<void> {
   await expectNoSidewaysScroll(view, ".document");
   const wide = `document.querySelector("${nth(10)} .output-table")`;
   await expectValue(view, `${wide}.scrollWidth > ${wide}.clientWidth`, true);
+  await view.evaluate(`document.querySelector("${nth(9)} .cm-content").focus()`);
+  await press(view, "Tab");
+  // Around the table, so it isn't over the text.
+  await expectStyle(view, `${nth(10)} .output-table:focus`, { outline: "1.5px solid var(--accent)", "outline-offset": "1.5px" });
   await resize(view, 1280);
   await view.evaluate(SCROLL_TO_START);
 }

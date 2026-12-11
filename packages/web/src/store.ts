@@ -8,23 +8,25 @@
 // turned into markdown during its run still gets them, without a `runStarted`
 // for a client that joined meanwhile.
 import { batch, signal, type Signal } from "@preact/signals";
-import type {
-  CellId,
-  CellView,
-  InstallBroadcast,
-  KernelBroadcast,
-  Output,
-  PythonEnv,
-  RejectedBroadcast,
-  RunFinishedBroadcast,
-  ScratchEntry,
-  ServerBroadcast,
-  VarInfo,
+import {
+  joinStreams,
+  type CellId,
+  type CellView,
+  type InstallBroadcast,
+  type KernelBroadcast,
+  type Output,
+  type PythonEnv,
+  type RejectedBroadcast,
+  type RunFinishedBroadcast,
+  type ScratchEntry,
+  type ServerBroadcast,
+  type VarInfo,
 } from "@nb/protocol";
 
 /** A cell's latest run. */
 export interface Run {
   readonly seq: number;
+  /** Neighbouring pieces of printed text are one. */
   readonly outputs: readonly Output[];
   /** Absent while it runs. */
   readonly finished?: RunFinishedBroadcast;
@@ -122,7 +124,9 @@ export function applyBroadcast(store: Store, message: ServerBroadcast): void {
     case "output": {
       const run = store.runs.value.get(message.cellId);
       if (run?.seq !== message.seq) return;
-      store.runs.value = new Map(store.runs.value).set(message.cellId, { ...run, outputs: [...run.outputs, message.output] });
+      // Joined, as copying each of the pieces that a long run printed for every new one would freeze the page.
+      const outputs = joinStreams([...run.outputs, message.output]);
+      store.runs.value = new Map(store.runs.value).set(message.cellId, { ...run, outputs });
       return;
     }
     case "runFinished": {

@@ -33,11 +33,11 @@ Live changes
 `packages/web/src/app.css`:
 - `.shell`: `height: 100vh` in place of `100%`.
 - `.document`: delete `width`, `max-width`, `margin` and `box-sizing`, so the scrolling area spans the window (AC 9). Keep the padding.
-- `.document > *`: `box-sizing: border-box`, `max-width: var(--column-width)`, `margin-inline: auto`.
+- `.document > *`: `box-sizing: border-box`, `max-width: var(--column-width)`, `margin-inline: auto` and `overflow-wrap: break-word`. The last one covers prose (AC 5) and a long path in the alert (AC 7).
 - `.cell`: block margins 0. `.cell + .cell`: `margin-top: var(--space-28)`. Keep block layout. In a flex or grid column of fixed height, a `pre` that scrolls sideways shrinks to its padding (AC 7).
 - `.cell-code`: the styles of AC 4, plus `overflow-x: auto`. The 14px comes from DESIGN.md and has no token. `.cell-code:focus`: the outline of AC 6.
-- `.cell-prose`: `white-space: pre-wrap` and `overflow-wrap: break-word`.
-- `.document [role="alert"]`: add `position: sticky`, `top: 0` and `background: var(--bg)` (AC 11).
+- `.cell-prose`: `white-space: pre-wrap`.
+- `.document [role="alert"]`: add `position: sticky`, `top: calc(-1 * var(--space-56))` and `background: var(--bg)` (AC 11). A sticky `top` counts from inside the padding, so `0` would leave cells showing above the alert.
 
 `packages/web/test/scenes.ts`: the scenes in the test plan. Delete `SPECIMEN` and its `shortcut:` comment, as it overwrites the cells. Update the file comment: `long-notebook` and `connection-lost` open notebooks of their own.
 
@@ -64,12 +64,12 @@ New scene `long-notebook`, on `LONG`. Steps, in order:
 2. AC 5: the `.cell-prose` is 760px wide and over one line tall, with `scrollWidth === clientWidth`.
 3. AC 3: set the window to 420×800 with `Emulation.setDeviceMetricsOverride`. Every `.cell` has left 20 and right `.document.clientWidth - 20`. `.document` still has `scrollWidth === clientWidth`. Set it back to 1280×800.
 4. AC 9: send a CDP `mouseWheel` at x 20, y 400 with a positive `deltaY`. `.document.scrollTop` becomes greater than 0.
-5. AC 10: focus the first code cell. Write the file again with a markdown cell `Added above` before the rest. Wait for four `.cell`. The first reads `Added above`. `.cell-code:focus` is still the cell with the long line. A markdown cell runs nothing, so no kernel work starts.
+5. AC 10: focus the first code cell. Write the file again with a code cell `# Added above` before the rest. Wait for four `.cell`. The first reads `# Added above`. `.cell-code:focus` is still the cell with the long line. A markdown cell would not do: without keys, Preact still pairs the `pre` elements by type. The new cell holds only a comment, so running it does no harm.
 6. AC 8, long notebook: scroll `.document` to the end. The bottom of `.mode-line` equals `innerHeight`. The last cell's bottom is 40 above the mode line's top, within 0.5px. The page itself has not scrolled: `document.documentElement.scrollHeight` equals `innerHeight`. Leave it there for the shot.
 
-New scene `connection-lost`, on `LONG`. AC 11. Before navigating, wrap `WebSocket` with CDP `Page.addScriptToEvaluateOnNewDocument`, so the scene can reach the page's `/ws` socket. Vite's own socket must not be mistaken for it. Scroll `.document` to the end, close the socket from the page, and wait for `.document [role=alert]`. Its text starts with `Lost the connection`. Its box lies between the window's top and the mode line's top. `document.elementFromPoint` at its center is the alert. `expectStyle` gives it background `--bg`.
+New scene `connection-lost`, on `LONG`. AC 11. Before navigating, wrap `WebSocket` with CDP `Page.addScriptToEvaluateOnNewDocument`, so the scene can reach the page's `/ws` socket. Vite's own socket must not be mistaken for it. Scroll `.document` to the end, close the socket from the page, and wait for `.document [role=alert]`. Its text starts with `Lost the connection`. Its top is the window's top, and its bottom is above the mode line. `document.elementFromPoint` at its center is the alert. `expectStyle` gives it background `--bg`.
 
-`open-failed`, AC 8, empty page: after the existing checks, the bottom of `.mode-line` equals `innerHeight`.
+`open-failed`, on a missing file with a 134-character name without hyphens. After the existing checks, AC 7: `.document` has `scrollWidth === clientWidth`. AC 8, empty page: the bottom of `.mode-line` equals `innerHeight`.
 
 Run: `tools/boxed.sh bun run shots` exits 0 and prints `10 shots, 0 problems`. Open `document-column-*.png` and compare the column, the code blocks, the outline and the mode line's place with v2Notebook. `bun run typecheck` and `bun test` pass.
 

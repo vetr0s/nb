@@ -23,12 +23,13 @@ body {
   box-sizing: border-box;
   max-width: var(--column-width);
   margin-inline: auto;
+  overflow-wrap: break-word;
 }
 
-/* In view when the notebook is scrolled down, and over the cells. */
+/* In view when the notebook is scrolled down, and over the cells. `top` counts from inside the padding. */
 .document [role="alert"] {
   position: sticky;
-  top: 0;
+  top: calc(-1 * var(--space-56));
   background: var(--bg);
   color: var(--err);
 }
@@ -54,6 +55,5 @@ body {
 }
 
 .cell-prose {
-  overflow-wrap: break-word;
   white-space: pre-wrap;
 }

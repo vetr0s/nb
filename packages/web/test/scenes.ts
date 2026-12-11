@@ -84,12 +84,14 @@ async function connected(view: Bun.WebView): Promise<void> {
 /** Opens a notebook that doesn't exist, and throws unless the page says so in --err. */
 async function openFailed(view: Bun.WebView): Promise<void> {
   const url = new URL(view.url);
-  url.searchParams.set("path", "missing.nb.py");
+  // Without a hyphen, which is all Chrome would break a path at.
+  url.searchParams.set("path", `${"missing_".repeat(16)}.nb.py`);
   await view.navigate(url.href);
   await waitFor(view, `document.querySelector(${JSON.stringify(ALERT)}) !== null`, "an alert");
   const text = await view.evaluate<string>(`document.querySelector(${JSON.stringify(ALERT)}).textContent`);
   if (!text.includes("could not be read")) throw new Error(`the alert says: ${text}`);
   await expectStyle(view, ALERT, { color: "var(--err)" });
+  await expectNoSidewaysScroll(view, ".document");
   await expectModeLineAtBottom(view);
 }
 
@@ -207,9 +209,9 @@ async function showLongNotebook(view: Bun.WebView): Promise<void> {
 
   await view.evaluate(`document.querySelector(".cell-code").focus()`);
   await expectTexts(view, ".cell-code:focus", [LONG_LINE]);
-  await Bun.write(file, `# %% [md]\n# Added above\n\n${LONG}`);
+  await Bun.write(file, `# %%\n# Added above\n\n${LONG}`);
   await waitFor(view, `document.querySelectorAll(".cell").length === 4`, "the cell added on disk");
-  await expectTexts(view, ".cell:nth-child(1)", ["Added above\n"]);
+  await expectTexts(view, ".cell:nth-child(1)", ["# Added above\n"]);
   await expectTexts(view, ".cell-code:focus", [LONG_LINE]);
 
   await view.evaluate(SCROLL_TO_END);
@@ -236,7 +238,7 @@ async function loseConnection(view: Bun.WebView): Promise<void> {
   await view.evaluate("window.nbSocket.close()");
   await waitFor(view, `document.querySelector(${JSON.stringify(ALERT)}) !== null`, "an alert");
   await expectValue(view, `document.querySelector(${JSON.stringify(ALERT)}).textContent.startsWith("Lost the connection")`, true);
-  await expectValue(view, `${box(ALERT)}.top >= 0 && ${box(ALERT)}.bottom <= ${box(".mode-line")}.top`, true);
+  await expectValue(view, `${box(ALERT)}.top === 0 && ${box(ALERT)}.bottom <= ${box(".mode-line")}.top`, true);
   await expectValue(view, `(() => {
     const { x, y, width, height } = ${box(ALERT)};
     return document.elementFromPoint(x + width / 2, y + height / 2)?.role;

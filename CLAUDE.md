@@ -99,9 +99,8 @@ library, router, icon pack, utility belt, date library or ORM.
 - `docs/LOOP.md` explains how the loop picks, reviews and merges items. Working by hand, follow the same
   order and tick the item in the same change.
 - Read the `## Inbox` notes tagged with the item's slug first. They are part of it.
-- Found a bug or follow-up outside the current task? Don't widen the current change.
-- In the loop, leave BACKLOG.md and IDEAS.md alone and report follow-ups in the final message. By hand,
-  add them to the Inbox and delete the notes you handled.
+- Don't widen a change with bugs or follow-ups from outside its task. In the loop, leave BACKLOG.md and IDEAS.md
+  alone and report them in the final message. By hand, add them to the Inbox and delete the notes you handled.
 - A task is done only when its acceptance criterion is met and verified.
 
 ## Decisions log
@@ -150,15 +149,16 @@ adding one. Entries are from 2026-12-06 unless dated.
   a notice and doesn't stop it (2026-12-07). A project is the nearest folder up with a `pyproject.toml` or `.nb/nb.db`.
 - `nb check` fails if a cell has no finished live run (2026-12-10), else exit code 0 could mean that none was compared.
   Memory addresses and run numbers don't count, as each kernel has others. Its runs aren't kept in `nb.db`.
-- `nb new` refuses a taken name, as it may be someone's work (2026-12-09). Opening it is left to `nb-open`, so no
-  kernel starts.
+- `nb new` refuses a taken name, as it may be someone's work (2026-12-09). Opening it is left to `nb-open`.
 - `nb export` shows what a joining tab does (2026-12-08). Of a notebook that isn't open it shows the file, without
   starting a kernel, through `/ws?readonly=1` (2026-12-10). Other clients still start one when they open a notebook.
   Raw HTML is left out of md, as renderers strip it. `hide` drops a cell's code and keeps its outputs, as in the brief.
 - `nb ls` lists each project a notebook was opened in, even a deleted one (2026-12-08): the item asked for no more.
-- **Fonts** (2026-12-08)**:** only the upright `wght` faces, as no wireframe uses italics.
+- **Fonts** (2026-12-11)**:** only the `wght` faces, and italics only of Inter, as prose has emphasis and code doesn't.
 - **Editing** (2026-12-10)**:** an editor shows the server's text only while none of its own edits are on their way, as a
   late echo would undo typing. Tab moves between cells, so nobody gets stuck. Completion is out, as no wireframe has it.
+- **Prose** (2026-12-11)**:** raw HTML shows as text, and only web and mail links work: a script in the app's page could
+  run code. The source is edited in the prose font, until focus leaves, so a click moves little of the text.
 - **Mode line** (2026-12-10)**:** `env` comes from `.venv/pyvenv.cfg`. Unlike in `v2Notebook`, `idle` has no time and
   `following editor` no program, as no message has them. `terms` waits for `nb attach`, and the hints for the minibuffer.
 - **Loop:** it runs on the owner's Mac and merges its own PRs, gated by fresh reviewers and CI. The script owns git

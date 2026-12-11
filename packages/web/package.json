@@ -15,6 +15,7 @@
     "@lezer/highlight": "^1.2.5",
     "@nb/protocol": "workspace:*",
     "@preact/signals": "^2.11.4",
+    "marked": "^18.4.1",
     "preact": "^11.3.0"
   },
   "devDependencies": {

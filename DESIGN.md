@@ -91,7 +91,9 @@ Syntax highlighting should follow Modus's own mapping for Python.
 
 - Code cell: a `--bg-dim` block. When focused, a 1.5px `--accent` outline.
   Status chips sit above it on the right. A fresh cell shows nothing.
-- Prose cell: renders in place and becomes editable on click.
+- Prose cell: renders in place and becomes editable on click, or on Enter when
+  it has focus. The source keeps the prose font and gets the focus outline, 4px
+  out. It renders again on Esc, or when focus leaves.
 - Output: below the code, no box (figures get a 1px `--border` frame). The
   toolbar row below it is always visible, in quiet buttons: copy · format(s) ·
   pin… on the right, and history (‹ v4/6 › compare) plus the pin chip on the left.

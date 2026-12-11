@@ -18,6 +18,13 @@ interface PlatformFont {
   readonly isCustomFont: boolean;
 }
 
+/** Waits for the page's fonts, and lets `expectFont` ask about them. */
+async function watchFonts(view: Bun.WebView): Promise<void> {
+  await view.evaluate("document.fonts.ready.then(() => true)");
+  await view.cdp("DOM.enable");
+  await view.cdp("CSS.enable");
+}
+
 /** Throws unless every glyph in `selector` is drawn by the self-hosted font `family`. */
 async function expectFont(view: Bun.WebView, selector: string, family: string): Promise<void> {
   const { root } = await view.cdp<{ root: { nodeId: number } }>("DOM.getDocument");
@@ -303,7 +310,7 @@ const IRIS_CODE = IRIS.slice(1).map((source) => source.trimEnd());
 async function showColumn(view: Bun.WebView): Promise<void> {
   await connected(view);
   await expectValue(view, eachCell("cell.className"), ["cell cell-prose", ...IRIS_CODE.map(() => "cell cell-code")]);
-  await expectTexts(view, ".document > div.cell.cell-prose", IRIS.slice(0, 1));
+  await expectTexts(view, ".document > div.cell.cell-prose > .prose > *", ["Iris quick look", "Load the sample data and plot petal sizes."]);
   await expectCode(view, ".document > div.cell.cell-code", IRIS_CODE);
   await expectValue(view, `${eachCell("cell.getBoundingClientRect()")}.every((cell, i, cells) =>
     i === 0 || Math.abs(cell.top - cells[i - 1].bottom - 28) <= 0.5)`, true);
@@ -326,14 +333,13 @@ async function showColumn(view: Bun.WebView): Promise<void> {
   await expectCodeColor(view, /"data\/iris\.csv"/, "--accent");
   await expectCodeColor(view, /\bdf\b/, "--fg");
   await expectStyle(view, ".cell-prose", {
-    "background-color": "transparent", color: "var(--fg)", "white-space": "pre-wrap",
+    "background-color": "transparent", color: "var(--fg)",
     "font-family": "var(--font-ui)", "font-size": "var(--size-prose)", "line-height": "var(--line-height)",
   });
-  await view.evaluate("document.fonts.ready.then(() => true)");
-  await view.cdp("DOM.enable");
-  await view.cdp("CSS.enable");
+  await expectStyle(view, ".prose h1", { "font-size": "var(--size-h1)", "font-weight": "600", margin: "0 0 var(--space-8)" });
+  await watchFonts(view);
   await expectFont(view, ".cell-code .cm-line", "JetBrains Mono");
-  await expectFont(view, ".cell-prose", "Inter");
+  await expectFont(view, ".prose > p", "Inter");
   await expectFont(view, ".mode-line-left > :first-child", "JetBrains Mono"); // the font lacks ☀ and ☾
   await expectModeLineAtBottom(view);
   await expectModeLine(view, "nb", "iris/iris.nb.py", "uv · py3.12", "idle");
@@ -556,8 +562,168 @@ async function showEditNotices(view: Bun.WebView): Promise<void> {
   await expectTexts(view, ".toast", [unsaved, refused, conflict]);
 }
 
-// 40 cells of one line, then 8 of six. At the window's edge, only a part of those is in view before Tab gets there.
-const MANY = Array.from({ length: 48 }, (_, i) => `# %%\n${`x${i} = ${i}\n`.repeat(i < 40 ? 1 : 6)}`).join("\n");
+/** A markdown cell, as a notebook file has it. */
+function markdownCell(source: string): string {
+  return `# %% [md]\n${source.split("\n").map((line) => (line === "" ? "#" : `# ${line}`)).join("\n")}\n`;
+}
+
+const SAMPLE = `# Iris *quick* look at \`df\`
+Load the sample data and plot petal sizes. Some *emphasis*, *emphasized \`code\`*, plain \`code\`, **strong**
+and ~~struck~~ text, and [a link](https://example.com).
+
+A second paragraph, with <b onclick="document.title='run'">raw HTML</b> and [a script](javascript:alert(1)).
+<script>document.title = "run"</script>
+
+## Species
+- *Iris setosa*
+- *Iris versicolor*
+  - found in the north
+
+10. first
+11. second
+
+### Sizes
+> Petals are measured at their widest.
+
+| species | petal length | petal width of the flower | count |
+|---|--:|:-:|--:|
+| setosa | 1.462 | 0.246 | 50 |
+| virginica | 5.552 | 2.026 | 50 |
+
+---
+
+\`\`\`python
+df.groupby("species").mean()  # ${"as wide as it gets, ".repeat(6)}
+\`\`\``;
+
+/** Checks what markdown renders as, and that reading it doesn't open its editor. */
+async function showProse(view: Bun.WebView): Promise<void> {
+  await connected(view);
+  const title = await view.evaluate<string>("document.title");
+  // The first cell is empty, and still has a line to click.
+  await openNotebook(view, "prose.nb.py", `# %% [md]\n\n${markdownCell(SAMPLE)}\n# %%\nx = 1\n`);
+  await expectTexts(view, ".prose > h1", ["Iris quick look at df"]);
+  await expectValue(view, `${box(".cell-prose")}.height`, 24);
+
+  for (const [element, size, weight] of [["h1", "h1", "600"], ["h2", "h2", "600"], ["h3", "h3", "600"], ["p", "prose", "400"]] as const) {
+    await expectStyle(view, `.prose ${element}`, { "font-size": `var(--size-${size})`, "font-weight": weight });
+  }
+  await expectStyle(view, ".prose a", { color: "var(--accent)" });
+  await expectStyle(view, ".prose p > code", { "background-color": "var(--bg-dim)", "font-size": "var(--size-code)" });
+  await expectStyle(view, ".prose pre", { "background-color": "var(--bg-dim)", "border-radius": "var(--radius-control)" });
+  await expectStyle(view, ".prose th", { "border-bottom": "1px solid var(--border)", "text-align": "left" });
+  await expectStyle(view, ".prose th:last-child", { "text-align": "-webkit-right" });
+  await watchFonts(view);
+  await expectFont(view, ".prose p > em", "Inter");
+  await expectFont(view, ".prose p > code", "JetBrains Mono");
+  // The browser would slant the upright face if there were no other. JetBrains Mono has no italic one here.
+  await expectValue(view, `[...document.fonts].filter((font) => font.style === "italic" && font.status === "loaded").length`, 1);
+  await expectStyle(view, ".prose em > code", { "font-style": "normal" });
+
+  await expectTexts(view, ".prose :is(script, b)", []);
+  await expectValue(view, "document.title", title);
+  await expectValue(view, `[...document.querySelectorAll(".prose a")].map((link) => [link.href, link.target])`, [["https://example.com/", "_blank"]]);
+
+  const wide = (part: string): string => `((part) => part.scrollWidth > part.clientWidth)(document.querySelector("${part}"))`;
+  await expectValue(view, `[${wide(".prose pre")}, ${wide(".document")}]`, [true, false]);
+  await resize(view, 240);
+  await expectValue(view, `[${wide(".prose table")}, ${wide(".document")}]`, [true, false]);
+  await resize(view, 1280);
+
+  await view.evaluate(`document.addEventListener("click", (event) => event.preventDefault(), { capture: true, once: true })`);
+  await view.click(".prose a");
+  await expectTexts(view, ".cell-prose .cm-content", []);
+  const { x, y } = await view.evaluate<{ x: number; y: number }>(`(({ x, y }) => ({ x, y }))(${box(".prose > p")})`);
+  for (const [type, right] of [["mousePressed", 1], ["mouseMoved", 60], ["mouseReleased", 60]] as const) {
+    await view.cdp("Input.dispatchMouseEvent", { type, x: x + right, y: y + 12, button: "left", buttons: type === "mouseReleased" ? 0 : 1, clickCount: 1 });
+  }
+  await expectValue(view, `getSelection().toString().startsWith("Load")`, true);
+  await expectTexts(view, ".cell-prose .cm-content", []);
+  await expectStyle(view, ".prose p", { color: "var(--fg)", "background-color": "var(--bg-accent)" }, "::selection");
+  await view.evaluate(`(getSelection().removeAllRanges(), document.activeElement.blur())`);
+}
+
+const PROSE = "# Title\n\nOne.\n\nTwo.\n\nThree.";
+// A save tidies the first marker. The second cell moves by more than its height when the first one's editor closes.
+const PROSE_NOTEBOOK = `${markdownCell(PROSE).replace("%% ", "%%   ")}\n${markdownCell("Below.")}\n# %% [md]\n\n# %%\nx = 1\n`;
+
+/** Edits prose on a slow server, by mouse and by keyboard, and leaves an editor open. */
+async function editProse(view: Bun.WebView): Promise<void> {
+  await view.cdp("Page.addScriptToEvaluateOnNewDocument", { source: SLOW_SERVER });
+  const file = join(await openNotebook(view, "prose.nb.py", PROSE_NOTEBOOK), "prose.nb.py");
+  await expectTexts(view, ".cell-prose", ["Title\nOne.\nTwo.\nThree.\n", "Below.\n", ""]);
+  // The editor in use, if there is one.
+  const open = ".cell-prose:focus-within:has(.cm-focused)";
+
+  // A click opens the source in place, with the caret where the click was.
+  await view.click(".prose > h1");
+  await expectCode(view, open, [PROSE]);
+  await expectTexts(view, ".prose", ["Below.\n", ""]);
+  await expectStyle(view, open, { outline: "1.5px solid var(--accent)", "background-color": "transparent" });
+  await expectStyle(view, `${open} .cm-line`, {
+    color: "var(--fg)", "font-family": "var(--font-ui)", "font-size": "var(--size-prose)", "line-height": "var(--line-height)",
+  });
+  await expectValue(view, `[${box(`${open} .cm-line`)}.left, ${box(`${open} .cm-line`)}.width]`, [260, 760]);
+  await expectNoSave(file, PROSE_NOTEBOOK);
+  await view.type("s");
+  await expectInFile(file, "\n# # Titles\n#\n# One.\n");
+
+  // A window that loses focus keeps the editor open. Its blur is like this one.
+  await view.evaluate(`document.activeElement.dispatchEvent(new FocusEvent("focusout", { bubbles: true }))`);
+  await expectTexts(view, ".prose", ["Below.\n", ""]);
+
+  // Keys open and close it, before the server's answers, and lose no letter and no undo.
+  await view.type("!");
+  await press(view, "Escape");
+  await expectTexts(view, ".cell-prose:focus > .prose > h1", ["Titles!"]);
+  await expectStyle(view, ".cell-prose:focus", { outline: "1.5px solid var(--accent)" });
+  await press(view, "Enter");
+  await view.type("?");
+  await press(view, "Escape", "Enter");
+  await view.type("?");
+  const typed = PROSE.replace("Title", "Titles!??");
+  for (const wait of [0, 700]) {
+    await Bun.sleep(wait);
+    await expectCode(view, open, [typed]);
+    await expectInFile(file, "\n# # Titles!??\n#\n# One.\n");
+  }
+  await undoUntil(view, "Titles", false);
+  await expectInFile(file, "\n# # Title\n#\n# One.\n");
+  await undoUntil(view, "Titles!??", true, true);
+
+  // A click on another cell gets there, though that cell moves when this editor closes.
+  await view.click(".cell-prose:nth-child(2)");
+  await expectCode(view, open, ["Below."]);
+  await expectTexts(view, ".prose", ["Titles!??\nOne.\nTwo.\nThree.\n", ""]);
+
+  // Tab leaves an editor, and passes rendered cells as it does others.
+  await view.press("Tab", { modifiers: ["Shift"] });
+  await expectTexts(view, ".cell-prose:focus > .prose > h1", ["Titles!??"]);
+  await press(view, "Tab", "Tab");
+  await expectTexts(view, ".cell-prose:focus", [""]);
+  await expectTexts(view, ".prose", ["Titles!??\nOne.\nTwo.\nThree.\n", "Below.\n", ""]);
+  await press(view, "Enter");
+  await expectCode(view, open, [""]);
+  await view.type("New");
+  await expectInFile(file, "\n# %% [md]\n# New\n");
+
+  // Changes of others show in an editor and in rendered text.
+  await Bun.sleep(700);
+  const outside = (await Bun.file(file).text()).replace("# New", "# *New*").replace("Below.", "**Below**.");
+  await Bun.write(file, outside);
+  await expectCode(view, open, ["*New*"]);
+  await expectTexts(view, ".prose strong", ["Below"]);
+  await expectNoSave(file, outside);
+
+  await view.click(".cell-prose");
+  await expectCode(view, open, [typed]);
+  await expectTexts(view, ".prose em", ["New"]);
+}
+
+// 48 cells: 40 of one line, some of them markdown, then 8 of six. At the window's edge, only a part of those is in
+// view before Tab gets there.
+const MANY = Array.from({ length: 48 }, (_, i) =>
+  i % 7 === 3 ? markdownCell(`Cell ${i}`) : `# %%\n${`x${i} = ${i}\n`.repeat(i < 40 ? 1 : 6)}`).join("\n");
 
 /** Tabs through more cells than fit the window, and back with the connection lost. */
 async function tabThrough(view: Bun.WebView): Promise<void> {
@@ -845,6 +1011,8 @@ export const SCENES: readonly Scene[] = [
   { name: "long-notebook", steps: showLongNotebook },
   { name: "connection-lost", steps: loseConnection },
   { name: "code-editing", steps: editCode },
+  { name: "markdown", steps: showProse },
+  { name: "markdown-editing", steps: editProse },
   { name: "edit-notices", steps: showEditNotices },
   { name: "tab-through", steps: tabThrough },
   { name: "mode-line", steps: showModeLine },

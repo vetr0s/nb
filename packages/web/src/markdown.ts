@@ -1,0 +1,18 @@
+// Markdown as HTML that is safe in the app's own page, where a script could run code as the user. `marked` escapes
+// text, but passes raw HTML through and links to anything.
+import { Marked, Renderer } from "marked";
+
+const marked = new Marked({
+  // Without these, raw HTML is text.
+  tokenizer: { html: () => undefined, tag: () => undefined },
+  renderer: {
+    link(token) {
+      if (!/^(https?:|mailto:)/i.test(token.href)) return this.parser.parseInline(token.tokens);
+      return Renderer.prototype.link.call(this, token).replace("<a ", '<a target="_blank" rel="noreferrer" ');
+    },
+  },
+});
+
+export function renderMarkdown(source: string): string {
+  return marked.parse(source, { async: false });
+}

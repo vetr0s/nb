@@ -1,6 +1,7 @@
 import type { Signal } from "@preact/signals";
 import type { ClientOp } from "@nb/protocol";
-import { CodeCell } from "./code-cell.tsx";
+import { Editor } from "./editor.tsx";
+import { ProseCell } from "./prose-cell.tsx";
 import { Status, type Theme } from "./status.tsx";
 import type { Store } from "./store.ts";
 
@@ -16,15 +17,22 @@ export function App({ store, send, project, theme }: AppProps) {
   const busy = store.path.value === null && closed === null; // until a snapshot, or why none will come
   return (
     <div class="shell">
-      <main class="document" aria-busy={busy ? "true" : "false"}>
+      <main
+        class="document"
+        aria-busy={busy ? "true" : "false"}
+        // Chrome shows only the caret of an editor that Tab reaches. Done on focus, this would move text under a click.
+        onKeyUp={({ key, target }) => {
+          if (key === "Tab") (target as Element).closest(".cell")?.scrollIntoView({ block: "nearest" });
+        }}
+      >
         {closed !== null && <p role="alert">{closed}</p>}
         {store.cells.value.map((cell) =>
           cell.kind === "code" ? (
-            <CodeCell key={cell.id} cell={cell} store={store} send={send} />
-          ) : (
-            <div key={cell.id} class="cell cell-prose">
-              {cell.source}
+            <div key={cell.id} class="cell cell-code">
+              <Editor cell={cell} store={store} send={send} />
             </div>
+          ) : (
+            <ProseCell key={cell.id} cell={cell} store={store} send={send} />
           ),
         )}
       </main>

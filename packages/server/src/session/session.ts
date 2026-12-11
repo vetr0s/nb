@@ -59,7 +59,8 @@
 // that arrives first is merged with that difference (`reload`): a cell changed
 // on one side takes that side's version. A cell changed on both keeps the
 // file's version, the client's goes into a new cell below it, and a `conflict`
-// is broadcast. Nothing of the client's runs because of a merge (#89, #95).
+// is broadcast. Nothing of the client's runs because of a merge (#89, #95). A cell's
+// marker is merged apart from its text. One changed on both sides stays the file's.
 // Each snapshot of an outside edit has a new `version`, and edits echo the last one
 // their client saw. An edit older than the change the file made to its cell is late:
 // it goes into a new cell below, as in a merge, and so do later ones against it.
@@ -68,6 +69,9 @@
 // its output history follows it. A client sends an edit per keystroke, so its edits
 // between two runs of a cell share one link. One that can't be stored is tried again after
 // each operation and outside edit. No link starts or ends at a blank cell: all have one hash.
+//
+// Pruning: each time a client joins, SQLite keeps only the newest runs of each cell's
+// lineage, and the runs that the cells show.
 //
 // Input files: after a run, the session watches the files the cell read
 // (`done.reads`, minus system and cache folders). When one changes, that cell
@@ -88,9 +92,14 @@
 // document and every run start, and only cells whose state changed are
 // broadcast. A joining client gets, after the replay, a `freshness` message
 // listing the non-fresh cells.
+//
+// Pins: a run of a cell with a `pin` asks the kernel to write that file. SQLite keeps how the
+// last try to write each file went, so the states of the pins outlive the session. Another
+// notebook of the project can pin to the same file, so its session is told of each try. The list
+// of the states is worked out with freshness and after each try, and broadcast when it changes.
 import { createHash } from "node:crypto";
 import { SQLiteError, type Database } from "bun:sqlite";
-import { isMarkerLine, matchCells, parse, serialize, type Cell, type Eol } from "@nb/format";
+import { getAttr, isMarkerLine, markerLine, matchCells, parse, parseSize, serialize, withPin, type Cell, type Eol } from "@nb/format";
 import type {
   CellId,
   CellView,
@@ -101,6 +110,7 @@ import type {
   KernelRequest,
   KernelState,
   Output,
+  PinsBroadcast,
   PythonEnv,
   RunFinishedBroadcast,
   RunStatus,
@@ -115,7 +125,8 @@ import type { NotebookFile } from "./file.ts";
 import { computeFreshness } from "./freshness.ts";
 import { InputWatcher } from "./inputs.ts";
 import { withModuleAdvice } from "./missing.ts";
-import { RunStore } from "./runs.ts";
+import { pinKey, pinOf, pinProblem, type Pin } from "./pins.ts";
+import { RunStore, type PinTry, type PinWrite } from "./runs.ts";
 
 /** A connected client: the session only ever sends to it. */
 export interface SessionClient {
@@ -152,10 +163,14 @@ export interface SessionOptions {
   readonly db: Database;
   /** Stop the kernel once it has been idle this long. Absent: never. */
   readonly idleTimeoutMinutes?: number | undefined;
-  /** Only send outputs to the clients and keep none, so one that joins later gets none. */
+  /** How many runs of each lineage to keep in the database. Absent: all. */
+  readonly keepVersions?: number | undefined;
+  /** Only send outputs to the clients and keep none, so one that joins later gets none, and no pinned file is written. */
   readonly dropOutputs?: boolean;
   /** What clients are told of the project's `.venv`. */
   readonly env?: PythonEnv | undefined;
+  /** The project's other open sessions, whose cells may be pinned to the same files. Absent: none. */
+  readonly others?: () => readonly Session[];
   readonly now?: () => number;
 }
 
@@ -179,6 +194,8 @@ interface DocCell {
 interface Edit {
   readonly from: Cell;
   to: Cell;
+  /** When the last of them was made. It may be stored only after the cell has run again. */
+  at: number;
   /** Its row in `lineage`. */
   row: number | null;
 }
@@ -187,11 +204,15 @@ interface QueuedRun {
   readonly cellId: CellId;
   readonly code: string;
   readonly hash: string;
+  readonly pin: Pin | null;
   /** The client that asked for it. Absent for a re-run after an outside save. */
   readonly from?: SessionClient;
 }
 
 interface StartedRun extends QueuedRun {
+  /** The file it is to write. Null also if it can't be, which `pinError` explains. */
+  readonly pin: Pin | null;
+  pinError?: string | undefined;
   readonly seq: number;
   readonly execId: string;
   readonly startedAt: number;
@@ -213,21 +234,27 @@ const DELETED_FIRST = "The cell was not run, because it was deleted first. Add i
 const STOP_SERVER = 'Run "nb server stop", then open the notebook again. This stops all kernels, so their variables are lost.';
 const LOST_ADVICE = `${STOP_SERVER} Recent runs may be missing from the database.`;
 const EDIT_BELOW = "The cell above changed in the file before an edit made here was saved. This cell holds the edit. Keep one and delete the other.";
+/** A pinned figure gets twice its own dpi. */
+const PIN_SCALE = 2;
+const PIN_LOST ="This cell's marker also changed in the file, so its pin was not changed here. Set the pin again if you still want it.";
 
 /** Each cell's `cellHash`. It can't go out of date, as a change to a cell makes a new `Cell`. */
 const hashes = new WeakMap<object, string>();
 
 /**
  * A content hash for a cell: everything that changes what a run does. Kind
- * and source, and the `pin` target, since a run writes the pinned file (#50).
+ * and source, and `pin` and `pin-size`, since a run writes the pinned file (#50).
  * Other attrs (`name`, `hide`, `skip`) don't change a run, nor does a final
  * newline, which saving adds to a source without one.
  */
 export function cellHash(cell: Pick<Cell, "kind" | "source" | "attrs">): string {
   let hash = hashes.get(cell);
   if (hash === undefined) {
-    const pin = cell.attrs.find((a) => a.key === "pin")?.value ?? "";
-    hash = createHash("sha256").update(`${cell.kind}\n${pin}\n${dropFinalNewline(cell.source)}`).digest("hex");
+    const pin = getAttr(cell, "pin")?.value ?? "";
+    const size = getAttr(cell, "pin-size")?.value;
+    // Without a size the hash is the one that databases already hold.
+    const kind = size === undefined ? cell.kind : `${cell.kind} ${size}`;
+    hash = createHash("sha256").update(`${kind}\n${pin}\n${dropFinalNewline(cell.source)}`).digest("hex");
     hashes.set(cell, hash);
   }
   return hash;
@@ -294,6 +321,7 @@ export class Session {
   private kernelState: KernelState = "idle";
   private kernelMessage: string | undefined;
   private readonly idleTimeoutMinutes: number | undefined;
+  private readonly keepVersions: number | undefined;
   private readonly dropOutputs: boolean;
   private readonly env: PythonEnv | undefined;
   private idleTimer: ReturnType<typeof setTimeout> | undefined;
@@ -301,6 +329,11 @@ export class Session {
   private readonly runOf = new Map<CellId, StartedRun>();
   /** Freshness as last broadcast; cells not in it are fresh. */
   private freshness = new Map<CellId, Freshness>();
+  private readonly others: () => readonly Session[];
+  /** The last try to write each pinned file of the project, by `pinKey`. */
+  private readonly pinTries: Map<string, PinTry>;
+  /** The states of the pins, as last broadcast. */
+  private pins: PinsBroadcast["cells"] = [];
   /** The newest run seq issued; changes are stamped with it. */
   private clock = 0;
   /** The edits whose link in SQLite is missing or out of date. */
@@ -321,6 +354,7 @@ export class Session {
     this.runs = new RunStore(options.db);
     this.now = options.now ?? Date.now;
     this.idleTimeoutMinutes = options.idleTimeoutMinutes;
+    this.keepVersions = options.keepVersions;
     this.dropOutputs = options.dropOutputs ?? false;
     this.env = options.env;
     const parsed = parse(options.text);
@@ -328,6 +362,9 @@ export class Session {
     this.cells = parsed.cells.map((cell) => ({ id: this.newId(), cell }));
     this.disk = this.cells.map(({ id, cell }) => ({ id, cell }));
     this.runs.closeStale(this.path);
+    this.others = options.others ?? (() => []);
+    this.pinTries = this.runs.pins();
+    this.updatePins();
     this.unsubscribe = [
       this.kernel.onMessage((message) => this.onKernelMessage(message)),
       this.kernel.onExit((code, signal, error) => this.onKernelExit(code, signal, error)),
@@ -487,9 +524,10 @@ export class Session {
       const old = match.status === "added" ? undefined : before[match.oldIndex];
       const mine = old === undefined ? undefined : next.get(old.id);
       const myEdit = old !== undefined && mine !== undefined && !sameSource(mine.cell, old.cell) ? mine.cell : null;
+      const myMarker = old !== undefined && mine !== undefined && markerLine(mine.cell) !== markerLine(old.cell) ? mine.cell : null;
       if (match.status === "removed") {
         if (mine === undefined) continue; // a client deleted it too
-        if (myEdit !== null) {
+        if (myEdit !== null || myMarker !== null) {
           conflict(mine.id, "This cell was removed from the file before an edit made here was saved, so it was kept. Delete it if you don't need it.");
           continue;
         }
@@ -511,6 +549,10 @@ export class Session {
       fileOrder.push(id);
       const keepMine = myEdit !== null && old !== undefined && sameSource(cell, old.cell);
       const merged: DocCell = { ...mine, id, cell: keepMine ? { ...cell, source: myEdit.source } : cell };
+      if (myMarker !== null && old !== undefined && markerLine(cell) !== markerLine(myMarker)) {
+        if (markerLine(cell) === markerLine(old.cell)) merged.cell = { ...merged.cell, attrs: myMarker.attrs };
+        else conflict(id, PIN_LOST);
+      }
       if (mine !== undefined && !sameSource(merged.cell, mine.cell)) {
         merged.fileVersion = this.version;
         delete merged.lateCopy; // it holds edits against the text before
@@ -518,7 +560,7 @@ export class Session {
       if (match.status !== "kept") {
         merged.changedAt = this.clock;
         const was = mine ?? old;
-        if (was !== undefined) this.unlinked.add({ from: was.cell, to: merged.cell, row: null });
+        if (was !== undefined) this.unlinked.add({ from: was.cell, to: merged.cell, at: this.now(), row: null });
         delete merged.edit;
         if (!keepMine) changed.add(id);
       }
@@ -556,7 +598,7 @@ export class Session {
     const rerun = this.cells.filter((c) => followed && changed.has(c.id) && c.cell.kind === "code");
     // In a new kernel they would miss the variables of the cells above, and replace good outputs with errors.
     if (rerun.length > 0 && this.kernelState !== "dead" && this.kernelState !== "stopped") {
-      for (const { id, cell } of rerun) this.queue.push({ cellId: id, code: cell.source, hash: cellHash(cell) });
+      for (const { id, cell } of rerun) this.queue.push({ cellId: id, code: cell.source, hash: cellHash(cell), pin: pinOf(cell) });
       this.pump();
     }
     this.storeLinks();
@@ -565,6 +607,10 @@ export class Session {
   /** Cell ids in document order. */
   cellIds(): CellId[] {
     return this.cells.map((c) => c.id);
+  }
+
+  cellHashes(): string[] {
+    return this.cells.map(({ cell }) => cellHash(cell));
   }
 
   /** Connect a client: it gets the current state at once. Returns a function that disconnects it. */
@@ -576,11 +622,31 @@ export class Session {
     for (const message of replay) client.send(message);
     const notFresh = [...this.freshness].map(([cellId, state]) => ({ cellId, state }));
     if (notFresh.length > 0) client.send({ type: "freshness", cells: notFresh }); // #78
+    if (this.pins.length > 0) client.send({ type: "pins", cells: this.pins });
     if (this.saveError !== null) client.send({ type: "save", error: this.saveError });
     for (const message of this.installing.values()) client.send(message);
     if (this.scratch.length > 0) client.send({ type: "scratch", entries: this.scratch });
     client.send({ type: "joined" });
+    this.pruneRuns();
     return () => this.clients.delete(client);
+  }
+
+  /** The runs whose outputs the cells show. Throws if the database they are in is lost. */
+  shownRuns(): number[] {
+    const lost = this.dbLost();
+    if (lost !== undefined) throw new Error(`Nothing was removed, because ${lost}`);
+    return [...this.runOf.values()].map(({ seq }) => seq);
+  }
+
+  /** Delete the notebook's old runs from SQLite. What can't be deleted stays for the next time. */
+  private pruneRuns(): void {
+    const keep = this.keepVersions;
+    if (keep === undefined || this.dbLost() !== undefined) return;
+    try {
+      withoutWaiting(this.db, () => void this.runs.prune(this.path, keep, this.cellHashes(), new Set(this.shownRuns())));
+    } catch (err) {
+      console.error(`${this.path}: old runs were not removed: ${sentence(err as Error)}`);
+    }
   }
 
   /** The latest run of each code cell, as messages for a joining client. */
@@ -635,11 +701,7 @@ export class Session {
           this.broadcast({ type: "conflict", cellId: copy.id, message: EDIT_BELOW });
           return;
         }
-        const was = into.cell;
-        into.cell = { ...was, source: op.source };
-        into.edit ??= { from: was, to: into.cell, row: null };
-        into.edit.to = into.cell;
-        this.unlinked.add(into.edit);
+        this.change(into, { source: op.source });
         into.changedAt = this.clock;
         this.broadcast({ type: "cellEdited", cellId: into.id, source: op.source });
         return;
@@ -669,11 +731,18 @@ export class Session {
         this.broadcast({ type: "cellDeleted", cellId: op.cellId });
         return;
       }
+      case "pin": {
+        const target = this.find(op.cellId);
+        if (target === undefined) return;
+        this.change(target, { attrs: withPin(target.cell.attrs, op.path, op.size === null ? null : parseSize(op.size)) });
+        this.broadcast({ type: "cellAttrs", cellId: op.cellId, attrs: target.cell.attrs });
+        return;
+      }
       case "run": {
         for (const cellId of op.cellIds) {
           const target = this.find(cellId);
           if (target === undefined) continue;
-          this.queue.push({ cellId, code: target.cell.source, hash: cellHash(target.cell), from });
+          this.queue.push({ cellId, code: target.cell.source, hash: cellHash(target.cell), pin: pinOf(target.cell), from });
           delete target.edit;
         }
         this.pump();
@@ -704,7 +773,7 @@ export class Session {
         const entry: ScratchEntry = { id, source, at: this.now() };
         this.scratch = [...this.scratch, entry];
         this.broadcast({ type: "scratch", entries: [entry] }); // not the whole list, as a script can add thousands
-        this.queue.push({ cellId: id, code: source, hash: cellHash({ kind: "code", source, attrs: [] }), from });
+        this.queue.push({ cellId: id, code: source, hash: cellHash({ kind: "code", source, attrs: [] }), pin: null, from });
         this.pump();
         return;
       }
@@ -736,6 +805,15 @@ export class Session {
         if (this.find(op.cellId) === undefined) return missing(op.cellId);
         if (op.after === op.cellId) return "A cell can't be moved after itself. Pick another cell, or null for the top.";
         return op.after !== null && this.find(op.after) === undefined ? missing(op.after) : null;
+      case "pin": {
+        const cell = this.find(op.cellId)?.cell;
+        if (cell === undefined) return missing(op.cellId);
+        if (cell.kind !== "code") return `Cell ${op.cellId} is markdown, which has no output to pin. Pin code cells only.`;
+        if (cell.invalidMarker !== undefined) return `The marker of cell ${op.cellId} can't be read, so its pin can't be changed. Fix "${cell.invalidMarker}" in the file first.`;
+        if (op.path === null) return null;
+        if (/[\r\n]/.test(op.path)) return "A pin's path can't have a line break. Remove it, then pin again.";
+        return pinProblem(this.project, op.path, op.size);
+      }
       case "run": {
         if (dead !== null) return dead;
         for (const id of op.cellIds) {
@@ -806,7 +884,10 @@ export class Session {
     }
     this.queue.shift();
     this.clock = seq;
-    this.active = { ...next, seq, execId: `run-${seq}`, startedAt, interruptible: false, heldInterrupt: false, outputs: 0 };
+    const pin = this.dropOutputs ? null : next.pin;
+    const pinError = pin === null ? null : pinProblem(this.project, pin.path, pin.size);
+    const pinned = pinError === null ? { pin } : { pin: null, pinError };
+    this.active = { ...next, ...pinned, seq, execId: `run-${seq}`, startedAt, interruptible: false, heldInterrupt: false, outputs: 0 };
     const told = this.kernelMessage !== undefined;
     this.kernelMessage = undefined; // a restart or crash notice is old news once a run starts
     if (told && this.kernelState === "busy") this.broadcast(this.kernelBroadcast()); // so is that of the queue's previous run
@@ -815,6 +896,7 @@ export class Session {
     for (const client of this.clients) {
       client.send({ type: "runStarted", cellId: next.cellId, seq, ...(client === next.from ? { yours: true } : {}) });
     }
+    this.recordPin(this.active, { status: "pending" }); // in case the server ends before the run
     this.updateFreshness();
     if (this.kernel.ready) this.execute(this.active); // else its `ready` does
   }
@@ -829,7 +911,10 @@ export class Session {
   }
 
   private execute(run: StartedRun): void {
-    this.kernel.send({ type: "execute", exec_id: run.execId, code: run.code });
+    const { pin } = run;
+    const size = parseSize(pin?.size ?? "");
+    const pinned = pin === null ? {} : { pin: { path: pin.path, ...(size === null ? {} : { size }), scale: PIN_SCALE } };
+    this.kernel.send({ type: "execute", exec_id: run.execId, code: run.code, ...pinned });
   }
 
   /** Interrupt the active run: here if the kernel doesn't have its code yet, else once its code can take it. */
@@ -864,6 +949,7 @@ export class Session {
         this.broadcast(run.vars);
         return;
       case "done":
+        run.pinError ??= message.pin_error;
         this.end(run, message.status, message.reads);
         return;
     }
@@ -883,6 +969,26 @@ export class Session {
       });
     }
     this.broadcast({ type: "output", cellId: run.cellId, seq: run.seq, output: withModuleAdvice(output, this.project, this.path) });
+  }
+
+  /** Record how the write of a run's pinned file goes. */
+  private recordPin(run: StartedRun, write: PinWrite): void {
+    const { pin, hash } = run;
+    if (pin === null) return;
+    const key = pinKey(this.project, pin.path);
+    this.record(run, () => this.runs.recordPin(key, this.path, hash, write, this.now()));
+    // A pin that is `synced` stays so until the run's end, else its chip would flicker.
+    const ended = run !== this.active;
+    if (!ended && this.freshness.get(run.cellId) !== "stale") return;
+    const last = { notebook: this.path, hash, written: write.status === "written" };
+    this.pinTries.set(key, last);
+    for (const other of this.others()) other.pinTried(key, last);
+  }
+
+  /** Another notebook of the project tried to write a pinned file. */
+  private pinTried(key: string, last: PinTry): void {
+    this.pinTries.set(key, last);
+    this.updatePins();
   }
 
   /** Write part of a run to SQLite. The run goes on if that fails, and the clients are told once. */
@@ -919,11 +1025,16 @@ export class Session {
 
   /** Record the end of a run, then tell the clients. A replay repeats `finished`. */
   private reportFinished(run: StartedRun, status: RunStatus, reads: readonly string[]): void {
+    const pinError = status === "ok" ? run.pinError : undefined;
     this.record(run, () => this.runs.finish(run.seq, status, this.now() - run.startedAt));
+    if (status !== "ok") this.recordPin(run, { status: "pending" });
+    else this.recordPin(run, pinError === undefined ? { status: "written" } : { status: "failed", message: pinError });
     this.noteLoss(run); // SQLite can go on writing to a deleted file
     const { cellId, seq, unrecorded } = run;
-    run.finished = { type: "runFinished", cellId, seq, status, reads, ...(unrecorded === undefined ? {} : { unrecorded }) };
+    const notices = { ...(unrecorded === undefined ? {} : { unrecorded }), ...(pinError === undefined ? {} : { pinError }) };
+    run.finished = { type: "runFinished", cellId, seq, status, reads, ...notices };
     this.broadcast(run.finished);
+    this.updatePins();
   }
 
   private finish(run: StartedRun, status: RunStatus, reads: readonly string[]): void {
@@ -1014,6 +1125,16 @@ export class Session {
 
   // ── helpers ───────────────────────────────────────────────────────────────
 
+  /** Change a part of a cell for a client. `storeLinks` links the versions. */
+  private change(target: DocCell, part: Pick<Cell, "source"> | Pick<Cell, "attrs">): void {
+    const was = target.cell;
+    target.cell = { ...was, ...part };
+    target.edit ??= { from: was, to: target.cell, at: 0, row: null };
+    target.edit.to = target.cell;
+    target.edit.at = this.now();
+    this.unlinked.add(target.edit);
+  }
+
   /** Link the versions of edited cells, so their output history follows them. What can't be stored stays for the next time. */
   private storeLinks(): void {
     if (this.unlinked.size === 0 || this.dbLost() !== undefined) return;
@@ -1036,7 +1157,7 @@ export class Session {
     // An edit that is undone, or has emptied the cell, moves its row back to its start.
     const newHash = isBlank(edit.to) ? oldHash : cellHash(edit.to);
     if (edit.row === null && newHash === oldHash) return;
-    edit.row = this.runs.link(edit.row, this.path, oldHash, newHash, this.now());
+    edit.row = this.runs.link(edit.row, this.path, oldHash, newHash, edit.at);
   }
 
   /** Recompute freshness and broadcast the cells whose state changed. */
@@ -1063,6 +1184,25 @@ export class Session {
     }
     this.freshness = next;
     if (changes.length > 0) this.broadcast({ type: "freshness", cells: changes });
+    this.updatePins();
+  }
+
+  /** Work out the states of the pins, and broadcast them if one changed. */
+  private updatePins(): void {
+    const pins = this.cells.flatMap(({ id, cell }): PinsBroadcast["cells"] => {
+      const pin = pinOf(cell);
+      if (pin === null) return [];
+      const stale = this.freshness.get(id) === "stale";
+      const last = this.pinTries.get(pinKey(this.project, pin.path));
+      if (last === undefined && !stale) return [];
+      // Not only the hash, as a copy of a notebook has cells of the same hash.
+      const mine = last?.notebook === this.path && last.hash === cellHash(cell);
+      const synced = !stale && mine && last.written;
+      return [{ cellId: id, state: synced ? "synced" : "stale" }];
+    });
+    if (Bun.deepEquals(pins, this.pins)) return;
+    this.pins = pins;
+    this.broadcast({ type: "pins", cells: pins });
   }
 
   private setKernelState(state: KernelState): void {
@@ -1141,5 +1281,5 @@ function withUnrecorded(message: string, run: StartedRun | null): string {
 }
 
 function view({ id, cell }: DocCell): CellView {
-  return { id, kind: cell.kind, source: cell.source, attrs: cell.attrs.map((a) => ({ key: a.key, value: a.value })) };
+  return { id, kind: cell.kind, source: cell.source, attrs: cell.attrs };
 }

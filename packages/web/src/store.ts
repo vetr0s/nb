@@ -15,6 +15,7 @@ import {
   type InstallBroadcast,
   type KernelBroadcast,
   type Output,
+  type PinState,
   type PythonEnv,
   type RejectedBroadcast,
   type RunFinishedBroadcast,
@@ -40,6 +41,8 @@ export interface Store {
   readonly vars: Signal<ReadonlyMap<CellId, readonly VarInfo[]>>;
   /** Cells that aren't fresh. */
   readonly freshness: Signal<ReadonlyMap<CellId, "stale" | "order">>;
+  /** See `PinsBroadcast` for the pins that it lacks. */
+  readonly pins: Signal<ReadonlyMap<CellId, PinState>>;
   /** Its `message` lacks what a finished run's `unrecorded` says too, unless it is about the run in progress. */
   readonly kernel: Signal<KernelBroadcast | null>;
   readonly conflicts: Signal<ReadonlyMap<CellId, string>>;
@@ -65,6 +68,7 @@ export function createStore(): Store {
     runs: signal(new Map()),
     vars: signal(new Map()),
     freshness: signal(new Map()),
+    pins: signal(new Map()),
     kernel: signal(null),
     conflicts: signal(new Map()),
     saveError: signal(null),
@@ -96,6 +100,9 @@ export function applyBroadcast(store: Store, message: ServerBroadcast): void {
     }
     case "cellEdited":
       store.cells.value = store.cells.value.map((cell) => (cell.id === message.cellId ? { ...cell, source: message.source } : cell));
+      return;
+    case "cellAttrs":
+      store.cells.value = store.cells.value.map((cell) => (cell.id === message.cellId ? { ...cell, attrs: message.attrs } : cell));
       return;
     case "cellInserted":
       store.cells.value = placed(store.cells.value, message.cell, message.after);
@@ -151,6 +158,9 @@ export function applyBroadcast(store: Store, message: ServerBroadcast): void {
       store.freshness.value = next;
       return;
     }
+    case "pins":
+      store.pins.value = new Map(message.cells.map(({ cellId, state }) => [cellId, state]));
+      return;
     case "kernel":
       batch(() => {
         store.kernel.value = withoutNotice(message, store.runs.value);

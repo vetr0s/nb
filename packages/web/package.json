@@ -13,6 +13,7 @@
     "@codemirror/state": "^6.7.6",
     "@codemirror/view": "^6.44.3",
     "@lezer/highlight": "^1.2.5",
+    "@nb/format": "workspace:*",
     "@nb/protocol": "workspace:*",
     "@preact/signals": "^2.11.4",
     "preact": "^11.3.0"

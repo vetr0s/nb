@@ -1,9 +1,11 @@
 // The links between the versions of a cell, with which its output history follows it across edits (#94).
 import { Database } from "bun:sqlite";
 import { afterEach, describe, expect, spyOn, test, type Mock } from "bun:test";
+import { createHash } from "node:crypto";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { makeAttr } from "@nb/format";
 import type { KernelMessage, KernelRequest } from "@nb/protocol";
 import { openDb } from "../src/db/db.ts";
 import { Session, cellHash, type SessionKernel } from "../src/session/session.ts";
@@ -170,6 +172,20 @@ describe("a client's edit", () => {
     edit("c1", "a = 1\n");
     edit("c1", "a = 1");
     expect(links(db)).toEqual([]);
+  });
+
+  test("links a cell pinned by a client", () => {
+    const { session, client, db, run } = setup();
+    session.apply(client, { type: "pin", cellId: "c2", path: "b.svg", size: null });
+    session.apply(client, { type: "pin", cellId: "c2", path: "b.svg", size: "8x5" });
+    const sized = cellHash({ kind: "code", source: "b = 2", attrs: [makeAttr("pin", "b.svg"), makeAttr("pin-size", "8x5")] });
+    expect(links(db)).toEqual([[hash("b = 2"), sized]]);
+    run("c2");
+    session.apply(client, { type: "pin", cellId: "c2", path: null, size: null });
+    expect(links(db)).toEqual([[hash("b = 2"), sized], [sized, hash("b = 2")]]);
+    // The hash of a pin without a size is as it was before pins had sizes, else its outputs would be lost.
+    expect(hash("b = 2", "b.svg")).toBe(createHash("sha256").update("code\nb.svg\nb = 2").digest("hex"));
+    expect(hash("b = 2", "b.svg")).not.toBe(sized);
   });
 
   test("that goes on until the cell runs is one link", () => {

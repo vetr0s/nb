@@ -7,7 +7,7 @@ import { applyBroadcast, createStore, type Store } from "../src/store.ts";
 
 const C1: CellView = { id: "c1", kind: "code", source: "x = 1\n", attrs: [] };
 const C2: CellView = { id: "c2", kind: "md", source: "Notes\n", attrs: [] };
-const C3: CellView = { id: "c3", kind: "code", source: "print(x)\n", attrs: [{ key: "hide", value: null }] };
+const C3: CellView = { id: "c3", kind: "code", source: "print(x)\n", attrs: [{ key: "hide", value: null, raw: "hide" }] };
 
 /** A store that got a snapshot of `cells`, then `messages`. */
 function storeWith(messages: readonly ServerBroadcast[] = [], cells: readonly CellView[] = [C1, C2, C3]): Store {
@@ -48,6 +48,15 @@ const cases: Record<ServerBroadcast["type"], readonly [string, () => void]> = {
       expect(store.cells.value).toEqual([{ ...C1, source: "x = 2\n" }, C2, C3]);
       expect(store.cells.value[1]).toBe(C2);
       expect(store.cells.value[2]).toBe(C3);
+    },
+  ],
+  cellAttrs: [
+    "cellAttrs replaces one cell's attributes",
+    () => {
+      const attrs = [{ key: "pin", value: "a.svg", raw: 'pin="a.svg"' }];
+      const store = storeWith([{ type: "cellAttrs", cellId: "c3", attrs }]);
+      expect(store.cells.value).toEqual([C1, C2, { ...C3, attrs }]);
+      expect(store.cells.value[0]).toBe(C1);
     },
   ],
   cellInserted: [
@@ -131,6 +140,15 @@ const cases: Record<ServerBroadcast["type"], readonly [string, () => void]> = {
       expect(Object.fromEntries(store.freshness.value)).toEqual({ c1: "stale", c3: "order" });
       applyBroadcast(store, { type: "freshness", cells: [{ cellId: "c1", state: "fresh" }] });
       expect(Object.fromEntries(store.freshness.value)).toEqual({ c3: "order" });
+    },
+  ],
+  pins: [
+    "pins replaces the states of all pins",
+    () => {
+      const store = storeWith([{ type: "pins", cells: [{ cellId: "c1", state: "stale" }, { cellId: "c3", state: "synced" }] }]);
+      expect(Object.fromEntries(store.pins.value)).toEqual({ c1: "stale", c3: "synced" });
+      applyBroadcast(store, { type: "pins", cells: [{ cellId: "c3", state: "stale" }] });
+      expect(Object.fromEntries(store.pins.value)).toEqual({ c3: "stale" });
     },
   ],
   kernel: [

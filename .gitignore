@@ -4,4 +4,5 @@ dist/
 .venv/
 __pycache__/
 shots/
+examples/iris/figures/
 .loop/

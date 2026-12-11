@@ -157,6 +157,26 @@ test("a notebook that shows the same in a fresh kernel passes, and the live sess
   expect(readFileSync(path, "utf8")).toBe(text);
 }, 20_000);
 
+test("a pinned figure that prints and warns while it is drawn is shown once, and passes", async () => {
+  const path = notebook(` pin=a.svg
+import sys, types, warnings
+class Figure:
+    dpi, bbox_inches = 100, None
+    def savefig(self, buf, format, **kwargs):
+        print("drawn")
+        warnings.warn("no glyph", stacklevel=2)
+        buf.write(format.encode())
+opened = {1: Figure()}
+plt = types.ModuleType("matplotlib.pyplot")
+plt.get_fignums, plt.figure, plt.close = lambda: list(opened), opened.get, opened.pop
+sys.modules["matplotlib.pyplot"] = plt`);
+  const run = await nb("run", path);
+  expect(run).toMatchObject({ code: 0, out: "drawn\n" });
+  expect(run.err.match(/no glyph/g)).toHaveLength(1);
+  expect(readFileSync(join(project, "a.svg"), "utf8")).toBe("svg");
+  expect(await nb("check", path)).toEqual({ code: 0, out: "Cell 1: same output\n1 of 1 code cells match the live session.\n", err: "" });
+}, 15_000);
+
 test("each cell is compared with its own live run after a cell was added above", async () => {
   const path = notebook("print('a')", "print('b')");
   await nb("run", path);

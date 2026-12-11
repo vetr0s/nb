@@ -1,7 +1,10 @@
 import { describe, expect, test } from "bun:test";
 import {
   isMarkerLine,
+  markerLine,
   parseMarker,
+  parseSize,
+  withPin,
   type CellKind,
   type MarkerAttr,
   type MarkerError,
@@ -126,6 +129,7 @@ const malformed: [string, string, number, string][] = [
   ["[md] after an attr", "# %% hide [md]", 10, "not a valid marker attribute"],
   ["pin without value", "# %% pin", 5, '"pin" needs a value'],
   ["pin with empty value", '# %% pin=""', 5, '"pin" needs a value'],
+  ["pin-size without value", "# %% pin=a.svg pin-size", 15, '"pin-size" needs a value'],
   ["name without value", "# %% [md] name", 10, '"name" needs a value'],
   ["hide with value", "# %% hide=true", 5, '"hide" is a flag'],
   ["skip with value", "# %% skip='yes'", 5, '"skip" is a flag'],
@@ -157,6 +161,40 @@ describe("parseMarker: not markers", () => {
     expect(parseMarker(line)).toBeNull();
     expect(isMarkerLine(line)).toBe(false);
   });
+});
+
+test("withPin sets, replaces and removes the pin", () => {
+  const read = parseMarker("# %% hide pin='old.svg' pin-size=1x2 owner=ana pin=second.svg");
+  if (read === null || !read.ok) throw new Error("expected a parsed marker");
+  const pin = attr("pin", "a b.svg", 'pin="a b.svg"');
+  const size = attr("pin-size", "800x500", 'pin-size="800x500"');
+  const others = [attr("hide", null, "hide"), attr("owner", "ana", "owner=ana")];
+  expect(withPin(read.attrs, "a b.svg", null)).toEqual([pin, ...others]);
+  expect(withPin(read.attrs, "a b.svg", { width: 800, height: 500 })).toEqual([pin, size, ...others]);
+  expect(withPin(read.attrs, null, null)).toEqual(others);
+  expect(withPin([], "a b.svg", null)).toEqual([pin]);
+});
+
+test.each([
+  ["800x500", { width: 800, height: 500 }],
+  ["800 × 500", { width: 800, height: 500 }],
+  [" 1x2 ", { width: 1, height: 2 }],
+  ["0x5", null],
+  ["5x0", null],
+  ["800", null],
+  ["800x500x2", null],
+  ["8.5x5", null],
+  ["-1x5", null],
+  ["100000x1", null],
+  ["big", null],
+  ["", null],
+])("parseSize reads a size: %j", (text, size) => {
+  expect(parseSize(text)).toEqual(size);
+});
+
+test("a marker line can be written without the cell's text", () => {
+  const attrs = [attr("pin", "a.svg", "pin='a.svg'"), attr("hide", null, "hide")];
+  expect(markerLine({ kind: "code", attrs })).toBe("# %% pin='a.svg' hide");
 });
 
 test("raw is the exact source slice of each attribute", () => {

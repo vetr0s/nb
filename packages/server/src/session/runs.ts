@@ -1,4 +1,5 @@
-// Runs, their outputs and the links between the versions of a cell, in the project database (schema v1, migration 0001).
+// Runs, their outputs and pinned files, and the links between the versions of a cell, in the project database (schema
+// v1, migration 0001).
 import type { Database } from "bun:sqlite";
 import type { Output, OutputData, RunStatus } from "@nb/protocol";
 
@@ -12,6 +13,18 @@ type OutputRow =
 type DataRow =
   | { readonly mime: string; readonly text: string; readonly blob: null }
   | { readonly mime: string; readonly text: null; readonly blob: string };
+
+/** How the last write of a pinned file went. `message` says why it failed. */
+export type PinWrite =
+  | { readonly status: "pending" | "written"; readonly message?: undefined }
+  | { readonly status: "failed"; readonly message: string };
+
+/** Which cell was the last to try to write a pinned file, and whether it worked. */
+export interface PinTry {
+  readonly notebook: string;
+  readonly hash: string;
+  readonly written: boolean;
+}
 
 export class RunStore {
   constructor(private readonly db: Database) {}
@@ -87,13 +100,79 @@ export class RunStore {
     this.db.run("UPDATE runs SET status = ?, duration_ms = ? WHERE seq = ?", [status, durationMs, seq]);
   }
 
-  /** Record that a cell was edited from one hash to another, in the row `id` or else a new one. Returns the row. */
+  /** Record how the write of a pinned file goes. Until it is `written` again, when it last was stays. */
+  recordPin(path: string, notebook: string, cellHash: string, { status, message }: PinWrite, at: number): void {
+    this.db.run(
+      `INSERT INTO pins (path, notebook, cell_hash, last_written, status, message) VALUES (?, ?, ?, ?, ?, ?)
+       ON CONFLICT (path) DO UPDATE SET notebook = excluded.notebook, cell_hash = excluded.cell_hash,
+         last_written = coalesce(excluded.last_written, last_written), status = excluded.status, message = excluded.message`,
+      [path, notebook, cellHash, status === "written" ? at : null, status, message ?? null],
+    );
+  }
+
+  /** The last try to write each pinned file of the project, by its path. */
+  pins(): Map<string, PinTry> {
+    const rows = this.db
+      .query<{ path: string; notebook: string; hash: string; status: string }, []>("SELECT path, notebook, cell_hash AS hash, status FROM pins")
+      .all();
+    return new Map(rows.map(({ path, notebook, hash, status }) => [path, { notebook, hash, written: status === "written" }]));
+  }
+
+  /** Record that a cell was edited from one hash to another at that time, in the row `id` or else a new one. Returns the row. */
   link(id: number | null, notebook: string, oldHash: string, newHash: string, at: number): number {
     const result = this.db.run(
       "INSERT OR REPLACE INTO lineage (id, notebook, old_hash, new_hash, at) VALUES (?, ?, ?, ?, ?)",
       [id, notebook, oldHash, newHash, at],
     );
     return Number(result.lastInsertRowid);
+  }
+
+  /**
+   * Delete a notebook's runs that have `keep` newer ones in the lineage of every cell that may have made them, except
+   * those in `shown`. Returns how many. `cells` are the hashes in the notebook now.
+   */
+  prune(notebook: string, keep: number, cells: readonly string[], shown: ReadonlySet<number>): number {
+    const runs = this.db
+      .query<{ seq: number; hash: string; at: number }, [string]>(
+        "SELECT seq, cell_hash AS hash, started_at AS at FROM runs WHERE notebook = ? ORDER BY seq DESC",
+      )
+      .all(notebook);
+    // These stay, as sessions rewrite theirs.
+    const links = this.db
+      .query<{ from: string; to: string; at: number }, [string]>(
+        'SELECT old_hash AS "from", new_hash AS "to", at FROM lineage WHERE notebook = ? ORDER BY at DESC, id DESC',
+      )
+      .all(notebook)
+      .values();
+    // Going back in time, the fewest newer runs in the lineage of any cell that may have had this hash.
+    const newer = new Map<string, number>(cells.map((hash) => [hash, 0]));
+    const old: number[] = [];
+    let link = links.next().value;
+    for (const { seq, hash, at } of runs) {
+      // An edit at the same time as a run came first, as the run that an edit leads to can start at once.
+      for (; link !== undefined && link.at > at; link = links.next().value) {
+        newer.set(link.from, Math.min(newer.get(link.from) ?? Infinity, newer.get(link.to) ?? 0));
+      }
+      const count = newer.get(hash) ?? 0; // 0 for a deleted cell or scratch code
+      if (count >= keep && !shown.has(seq)) old.push(seq);
+      newer.set(hash, count + 1);
+    }
+    if (old.length === 0) return 0; // without taking the write lock
+    this.db.transaction(() => {
+      for (const seq of old) this.db.run("DELETE FROM runs WHERE seq = ?", [seq]);
+    })();
+    return old.length;
+  }
+
+  /** The notebooks that have runs. */
+  notebooks(): string[] {
+    return this.db.query<{ notebook: string }, []>("SELECT DISTINCT notebook FROM runs").all().map(({ notebook }) => notebook);
+  }
+
+  /** The blobs that outputs use. */
+  blobs(): Set<string> {
+    const rows = this.db.query<{ blob: string }, []>("SELECT DISTINCT blob FROM output_data WHERE blob IS NOT NULL").all();
+    return new Set(rows.map(({ blob }) => blob));
   }
 
   /**

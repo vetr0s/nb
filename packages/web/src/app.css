@@ -178,6 +178,49 @@ body {
   gap: var(--space-8);
 }
 
+.output-toolbar > .chip {
+  align-self: center;
+  margin-right: auto;
+  overflow-wrap: anywhere;
+}
+
+.pin-formats {
+  display: flex;
+  gap: var(--space-4);
+  font-size: var(--size-code);
+}
+
+.pin-formats > .button {
+  flex: 1;
+}
+
+.pin-size,
+.pin-size > .field,
+.pin-every {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: var(--space-8);
+}
+
+.pin-size {
+  color: var(--fg-dim);
+  font-size: var(--size-small);
+}
+
+.pin-size > .field > input {
+  width: calc(2 * var(--space-56));
+}
+
+.pin-every {
+  font-size: var(--size-code);
+}
+
+.pin-every > input {
+  margin: 0;
+  accent-color: var(--accent);
+}
+
 /* Why a button failed, below all the buttons. */
 .output-toolbar > .output-error {
   order: 1;

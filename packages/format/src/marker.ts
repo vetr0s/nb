@@ -49,6 +49,7 @@ const WS_RE = /[ \t\r\n\f\v]/;
 /** Whether a known key takes a value (`pin`, `name`) or is a bare flag (`hide`, `skip`). */
 const KNOWN_SHAPE: Record<KnownKey, "value" | "flag"> = {
   pin: "value",
+  "pin-size": "value",
   name: "value",
   hide: "flag",
   skip: "flag",
@@ -224,11 +225,28 @@ export function formatAttr(attr: MarkerAttr): string {
   return same ? attr.raw : makeAttr(attr.key, attr.value).raw;
 }
 
-/**
- * A value as nb writes it: bare when that reads back unchanged, otherwise in
- * double quotes with `\` and `"` escaped, the inverse of `readQuoted` (#9).
- */
+/** A value as nb writes it: in double quotes, with `\` and `"` escaped, the inverse of `readQuoted` (#9). */
 function quoteValue(value: string): string {
-  if (/^[^\s"']+$/.test(value)) return value;
   return `"${value.replaceAll("\\", "\\\\").replaceAll('"', '\\"')}"`;
+}
+
+/** The size of a pinned figure, in pixels of its own dpi. */
+export interface PinSize {
+  readonly width: number;
+  readonly height: number;
+}
+
+/** A size as a person writes it, `800x500` or `800 × 500`, or null for anything else. */
+export function parseSize(text: string): PinSize | null {
+  const [, width, height] = /^\s*([1-9]\d{0,4})\s*[x×]\s*([1-9]\d{0,4})\s*$/.exec(text) ?? [];
+  return width === undefined || height === undefined ? null : { width: Number(width), height: Number(height) };
+}
+
+/** A cell's attributes with this pin as their first and only one, or with none if `path` is null. */
+export function withPin(attrs: readonly MarkerAttr[], path: string | null, size: PinSize | null): MarkerAttr[] {
+  const others = attrs.filter(({ key }) => key !== "pin" && key !== "pin-size");
+  if (path === null) return others;
+  const pin = [makeAttr("pin", path)];
+  if (size !== null) pin.push(makeAttr("pin-size", `${size.width}x${size.height}`));
+  return [...pin, ...others];
 }

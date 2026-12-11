@@ -588,6 +588,18 @@ test("a notebook in a subfolder imports the project's modules", async () => {
   expect(await nbRun(path)).toEqual({ code: 0, out: "42\n", err: "" });
 });
 
+test("a run rewrites pinned files, and says when it can't", async () => {
+  const svg = (text: string): string =>
+    ` pin=figures/a.svg\nclass S:\n    def _repr_svg_(self): return '<svg>${text}</svg>'\n    def __repr__(self): return '${text}'\nS()`;
+  const cells = [" pin=b.svg\nprint('no figure', end='')", "print('last')"];
+  const err = "\nnb: Cell 2: b.svg was not written, because the cell shows no figure. Show one, or change its pin.\n";
+  for (const text of ["one", "two"]) {
+    expect(await nbRun(notebook(svg(text), ...cells))).toEqual({ code: 0, out: `${text}\nno figurelast\n`, err });
+    expect(readFileSync(join(project, "figures", "a.svg"), "utf8")).toBe(`<svg>${text}</svg>`);
+  }
+  expect(existsSync(join(project, "b.svg"))).toBe(false);
+});
+
 test("a command that can't be run says why, and runs nothing", async () => {
   const path = notebook("open('ran', 'w').close()", " [md]\n# Notes");
   writeFileSync(join(project, "data.csv"), "a,b\n");
@@ -632,8 +644,10 @@ test.skipIf(!hasDeps)("the iris example runs", async () => {
   const iris = join(root, "iris");
   cpSync(join(REPO, "examples", "iris"), iris, { recursive: true, filter: (path) => !/\/\.(venv|nb)$/.test(path) });
   useTestPython(iris);
+  rmSync(join(iris, "figures"), { recursive: true, force: true });
   const result = await nbRun(join(iris, "iris.nb.py"));
   expect(result).toMatchObject({ code: 0 }); // matplotlib can print about its font cache
   expect(result.out).toMatch(/species.*\nsetosa .*\nversicolor .*\nvirginica .*\n$/);
   expect(readdirSync(join(iris, ".nb", "blobs")).length).toBeGreaterThan(0); // the figure
+  expect(readFileSync(join(iris, "figures", "petal.svg"), "utf8")).toContain("<svg");
 }, 120_000);

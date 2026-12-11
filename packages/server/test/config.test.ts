@@ -2,7 +2,7 @@ import { afterEach, beforeEach, expect, test } from "bun:test";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { readDependencies, readIdleTimeout } from "../src/config.ts";
+import { readDependencies, readIdleTimeout, readKeepVersions } from "../src/config.ts";
 
 let project: string;
 beforeEach(() => {
@@ -35,6 +35,16 @@ test("a value that isn't a usable number of minutes is refused with what to do",
   }
   pyproject("[tool.nb]\nidle-timeout-minutes = 35791\n");
   expect(await readIdleTimeout(project)).toBe(35791);
+});
+
+test("the number of versions to keep is 20, or comes from [tool.nb], and must be a whole number above 0", async () => {
+  expect(await readKeepVersions(project)).toBe(20);
+  pyproject("[tool.nb]\nkeep-versions = 3\n");
+  expect(await readKeepVersions(project)).toBe(3);
+  for (const value of ["0", "-5", "1.5", "nan", "inf", '"30"', "true"]) {
+    pyproject(`[tool.nb]\nkeep-versions = ${value}\n`);
+    await expect(readKeepVersions(project)).rejects.toThrow(/keep-versions in .*pyproject\.toml must be a whole number .*Fix it, or remove it/);
+  }
 });
 
 test("the dependencies come from [project], and must be a list of strings", async () => {

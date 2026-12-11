@@ -30,6 +30,7 @@ export type {
 export type {
   CancelOp,
   CellAttr,
+  CellAttrsBroadcast,
   CellDeletedBroadcast,
   CellEditedBroadcast,
   CellId,
@@ -54,6 +55,9 @@ export type {
   OpenFailedBroadcast,
   Output,
   OutputBroadcast,
+  PinOp,
+  PinsBroadcast,
+  PinState,
   PromoteOp,
   PythonEnv,
   RejectedBroadcast,

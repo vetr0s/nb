@@ -7,7 +7,7 @@ import { join } from "node:path";
 import { PROTOCOL_VERSION, type ClientOp, type KernelState, type ServerBroadcast } from "@nb/protocol";
 import { openDb } from "../src/db/db.ts";
 import { KERNEL_PATH, KernelProcess } from "../src/kernel/process.ts";
-import { Session } from "../src/session/session.ts";
+import { cellHash, Session } from "../src/session/session.ts";
 import { FakeClient } from "./fixtures/fake-client.ts";
 
 const python = process.env.NB_TEST_PYTHON ?? "python3";
@@ -542,6 +542,94 @@ json.loads = load_slowly`;
     a.clear();
     session.apply(a, { type: "run", cellIds: ["c1"] });
     expect(a.got).toEqual([expect.objectContaining({ type: "rejected", message: expect.stringMatching(/stopped unexpectedly.*Restart the kernel/) })]);
+  });
+
+  describe("scratch code", () => {
+    test("runs with the cells' variables, and is no cell", async () => {
+      const { session, a, b, db } = setup();
+      const ran = b.next(finished("c1"));
+      session.apply(a, { type: "run", cellIds: ["c1"] });
+      await ran;
+      const [ids, text] = [session.cellIds(), session.text()];
+      a.clear();
+      b.clear();
+      const before = Date.now();
+      const idle = b.next(kernelIs("idle"));
+      session.apply(a, { type: "scratch", source: "x + 1\n" });
+      const after = Date.now();
+      await idle;
+      for (const client of [a, b]) {
+        expect(client.got.filter((m) => m.type !== "vars")).toEqual([
+          { type: "scratch", entries: [{ id: "c4", source: "x + 1\n", at: expect.any(Number) }] },
+          { type: "kernel", state: "busy" },
+          { type: "runStarted", cellId: "c4", seq: 2, ...(client === a ? { yours: true } : {}) },
+          { type: "output", cellId: "c4", seq: 2, output: { kind: "result", data: [{ mime: "text/plain", text: "2" }] } },
+          { type: "runFinished", cellId: "c4", seq: 2, status: "ok", reads: [] },
+          { type: "kernel", state: "idle" },
+        ]);
+      }
+      const at = a.got.flatMap((m) => (m.type === "scratch" ? m.entries.map((entry) => entry.at) : []))[0];
+      expect(at).toBeGreaterThanOrEqual(before);
+      expect(at).toBeLessThanOrEqual(after);
+      expect(session.cellIds()).toEqual(ids);
+      expect(session.text()).toBe(text);
+      // As a cell's run, so the history of a promoted entry can find it.
+      expect(db.query("SELECT cell_hash FROM runs WHERE seq = 2").get()).toEqual({ cell_hash: cellHash({ kind: "code", source: "x + 1\n", attrs: [] }) });
+    });
+
+    test("waits for the runs already queued", async () => {
+      const { session, a } = setup();
+      const done = a.next(finished("c4"));
+      session.apply(a, { type: "run", cellIds: ["c1", "c3"] });
+      session.apply(a, { type: "scratch", source: "x\n" });
+      await done;
+      expect(a.got.flatMap((m) => (m.type === "runStarted" ? [m.cellId] : []))).toEqual(["c1", "c3", "c4"]);
+    });
+
+    test("a client that joins late gets the scratch entries, also after a restart and an outside edit", async () => {
+      const { session, a } = setup();
+      const early = new FakeClient();
+      session.join(early);
+      expect(early.types()).not.toContain("scratch");
+
+      const done = a.next(finished("c5"));
+      session.apply(a, { type: "scratch", source: "y = 1\n" });
+      session.apply(a, { type: "scratch", source: "y + 1\n" });
+      await done;
+      session.reload(NOTEBOOK.replace("print(x)", "print(x + 1)"));
+      const idle = a.next(kernelIs("idle"));
+      session.apply(a, { type: "restart" });
+      await idle;
+
+      const late = new FakeClient();
+      session.join(late);
+      expect(late.got.slice(-2)).toEqual([
+        {
+          type: "scratch",
+          entries: [
+            { id: "c4", source: "y = 1\n", at: expect.any(Number) },
+            { id: "c5", source: "y + 1\n", at: expect.any(Number) },
+          ],
+        },
+        { type: "joined" },
+      ]);
+      expect(late.got.filter((m) => "cellId" in m && ["c4", "c5"].includes(m.cellId))).toEqual([]);
+    });
+
+    test("a dead kernel refuses scratch code", async () => {
+      const { session, a } = setup("# %%\nimport os\nos._exit(3)\n");
+      const dead = a.next(kernelIs("dead"));
+      session.apply(a, { type: "run", cellIds: ["c1"] });
+      await dead;
+      a.clear();
+      const ops: ClientOp[] = [{ type: "run", cellIds: ["c1"] }, { type: "scratch", source: "1\n" }];
+      for (const op of ops) session.apply(a, op);
+      const message = expect.stringMatching(/stopped unexpectedly.*Restart the kernel/);
+      expect(a.got).toEqual(ops.map((op) => ({ type: "rejected", op, message })));
+      const late = new FakeClient();
+      session.join(late);
+      expect(late.types()).not.toContain("scratch");
+    });
   });
 
   const NOT_RECORDED = "The cell's run was not fully recorded: disk is full. Fix this, then run the cell again to record it.";

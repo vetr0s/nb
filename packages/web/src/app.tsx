@@ -1,6 +1,7 @@
 import type { Signal } from "@preact/signals";
 import type { ClientOp } from "@nb/protocol";
 import { CodeCell } from "./code-cell.tsx";
+import { Scratch } from "./scratch.tsx";
 import { Status, type Theme } from "./status.tsx";
 import type { Store } from "./store.ts";
 
@@ -27,6 +28,7 @@ export function App({ store, send, project, theme }: AppProps) {
             </div>
           ),
         )}
+        {store.scratch.value.length > 0 && <Scratch entries={store.scratch.value} send={send} />}
       </main>
       <Status store={store} project={project} theme={theme} />
     </div>

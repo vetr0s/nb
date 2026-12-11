@@ -91,6 +91,49 @@ body {
   white-space: pre-wrap;
 }
 
+.scratch {
+  margin-top: var(--space-28);
+  padding-top: var(--space-12);
+  border-top: 1px dashed var(--border);
+}
+
+.scratch > summary {
+  width: fit-content;
+  font-size: var(--size-code);
+  font-weight: 500;
+}
+
+.scratch > summary:focus-visible {
+  outline: 1.5px solid var(--accent);
+}
+
+.scratch > summary > span {
+  color: var(--fg-dim);
+  font-weight: 400;
+}
+
+.scratch-entry {
+  display: flex;
+  align-items: baseline;
+  gap: var(--space-12);
+  margin-top: var(--space-8);
+}
+
+.scratch-entry > time,
+.scratch-entry > code {
+  font: var(--size-code) / var(--line-height) var(--font-code);
+}
+
+.scratch-entry > time {
+  color: var(--fg-dim);
+}
+
+.scratch-entry > code {
+  flex: 1;
+  min-width: 0;
+  white-space: pre-wrap;
+}
+
 .echo-area {
   padding: var(--space-4) var(--space-12);
 }

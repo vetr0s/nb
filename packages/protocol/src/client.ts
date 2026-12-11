@@ -376,6 +376,23 @@ export interface RejectedBroadcast {
   readonly message: string;
 }
 
+// ── HTTP ─────────────────────────────────────────────────────────────────────
+
+export const FILE_LIMIT = 1000;
+
+/**
+ * The body of `GET /api/listing?project=<absolute folder>`. `files` holds each entry under the folder that isn't a
+ * folder, as a `/`-separated path relative to it, in a depth-first walk that sorts each folder's entries by code unit.
+ * Names that start with `.`, and `__pycache__`, are left out and never entered. A symbolic link is listed, never
+ * followed. At most `FILE_LIMIT` are listed, and `more` says that some were left out. `dependencies` is
+ * `[project] dependencies` from the folder's `pyproject.toml`, as written and in order, or empty without it.
+ */
+export interface ProjectListing {
+  readonly files: readonly string[];
+  readonly more: boolean;
+  readonly dependencies: readonly string[];
+}
+
 export type ServerBroadcast =
   | SnapshotBroadcast
   | CellEditedBroadcast

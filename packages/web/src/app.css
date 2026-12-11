@@ -17,8 +17,15 @@ body {
   height: 100%;
 }
 
+.workspace {
+  display: flex;
+  flex-grow: 1;
+  min-height: 0;
+}
+
 .document {
   flex-grow: 1;
+  min-width: 0;
   overflow-y: auto;
   padding: var(--space-56) var(--space-20) var(--space-40);
   /* Room for the focus outline of a cell that Tab scrolls to. */
@@ -408,6 +415,89 @@ body {
   flex: 1;
   min-width: 0;
   white-space: pre-wrap;
+}
+
+/* --fg-dim is under 7:1 on --bg-dim, so text here is --fg. */
+.sidebar {
+  flex: 0 0 var(--sidebar-width);
+  box-sizing: border-box;
+  overflow-y: auto;
+  padding: var(--space-16);
+  border-right: 1px solid var(--border);
+  background: var(--bg-dim);
+  color: var(--fg);
+  font: var(--size-code) / var(--line-height) var(--font-ui);
+  overflow-wrap: anywhere;
+}
+
+.sidebar-tabs {
+  display: flex;
+  gap: var(--space-4);
+  margin-bottom: var(--space-12);
+}
+
+.sidebar-tabs > .button {
+  flex: 1;
+}
+
+/* No specificity, so the rules below win. */
+.sidebar :where(ul, p, h2) {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.sidebar-files > li {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: var(--space-8);
+  padding: var(--space-4) var(--space-8);
+}
+
+.sidebar-files > li > .chip {
+  flex: none;
+}
+
+.sidebar-files > [aria-current="true"] {
+  border-radius: var(--radius-chip);
+  background: var(--bg);
+  font-weight: 500;
+}
+
+.sidebar-heading {
+  padding: var(--space-20) var(--space-8) var(--space-4);
+  font-size: var(--size-small);
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+
+.sidebar-pins,
+.sidebar-packages {
+  font-family: var(--font-code);
+  font-size: var(--size-small);
+}
+
+.sidebar-pins > li,
+.sidebar-packages > li,
+.sidebar-note,
+.sidebar-more {
+  padding-inline: var(--space-8);
+}
+
+.sidebar-note,
+.sidebar-more {
+  padding-top: var(--space-8);
+  font-size: var(--size-small);
+}
+
+/* --err on --bg-dim is under 7:1 in Vivendi. */
+.sidebar-error {
+  padding: var(--space-8);
+  border-radius: var(--radius-control);
+  background: var(--bg);
+  color: var(--err);
 }
 
 .echo-area {

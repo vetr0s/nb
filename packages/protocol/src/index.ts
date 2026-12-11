@@ -58,6 +58,7 @@ export type {
   PinOp,
   PinsBroadcast,
   PinState,
+  ProjectListing,
   PromoteOp,
   PythonEnv,
   RejectedBroadcast,
@@ -75,5 +76,5 @@ export type {
   SnapshotBroadcast,
   VarsBroadcast,
 } from "./client.ts";
-export { PROTOCOL_VERSION } from "./client.ts";
+export { FILE_LIMIT, PROTOCOL_VERSION } from "./client.ts";
 export { asTerminal, chomp, errorText, joinStreams } from "./output.ts";

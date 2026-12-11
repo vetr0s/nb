@@ -106,8 +106,11 @@ function attach(path: string, preload: string[] = []): Repl {
   };
 }
 
+/** Preloaded, so that a test can act before the wait for the rest of a block is over. */
+const SLOW_TIMERS = ["--preload", join(import.meta.dir, "fixtures", "slow-timers.ts")];
+
 /** As `attach`, for a command whose input is a terminal. Ctrl-c in one sends SIGINT. */
-const attachTerminal = (path: string): Repl => attach(path, ["--preload", join(import.meta.dir, "fixtures", "terminal.ts")]);
+const attachTerminal = (path: string, preload: string[] = []): Repl => attach(path, ["--preload", join(import.meta.dir, "fixtures", "terminal.ts"), ...preload]);
 
 /** Write a notebook of these cells and return its path. */
 function notebook(...cells: string[]): string {
@@ -170,6 +173,74 @@ test("the end of the input ends the last entry, and blank lines and cell markers
   expect(await repl.end()).toEqual({ code: 0, out: "two\n0\n1\n", err: "" });
   expect(await scratch("demo.nb.py")).toEqual(["x = 2\n", "if x == 2:\n    print('two')\n\n", "for i in range(2):\n    print(i)\n"]);
 });
+
+test("a blank line in a block doesn't split it", async () => {
+  const path = notebook("x = 1");
+  const repl = attach(path);
+  const whole = "class A:\n    def f(self):\n        return 1\n\n    def g(self):\n        return 2\n\n";
+  repl.type(`${whole}print(A().g())\n`);
+  expect(await repl.end()).toEqual({ code: 0, out: "2\n", err: "" });
+  expect(await scratch("demo.nb.py")).toEqual([whole, "print(A().g())\n"]);
+});
+
+test.each([
+  ["else", "if False:\n print(1)\n\n\n print(2)\n\nelse:\n print(3)\n", "3\n"],
+  ["elif", "if False:\n\tprint(1)\n\n  \n\tprint(2)\n\nelif(True):\n\tprint(3)\n", "3\n"],
+  ["except and finally", "try:\n    1 / 0\n\nexcept ZeroDivisionError:\n    print('caught')\n\nfinally:\n    print('done')\n", "caught\ndone\n"],
+])("%s after a blank line goes on with the block", async (_, source, out) => {
+  const path = notebook("x = 1");
+  const repl = attach(path);
+  repl.type(source);
+  expect(await repl.end()).toEqual({ code: 0, out, err: "" });
+  expect(await scratch("demo.nb.py")).toEqual([source]);
+});
+
+test("a line that doesn't go on with the block starts the next entry", async () => {
+  const path = notebook("x = 1");
+  const repl = attach(path);
+  const block = "if True:\n    print(1)\n";
+  repl.type(`${block}\n# %%\n    print(2)\n${block}# %%\n    print(3)\n${block}\n# a note\nelse_x = 4\n${block}\nelse_x\n`);
+  const { code, out, err } = await repl.end();
+  expect({ code, out }).toEqual({ code: 0, out: "1\n1\n1\n1\n4\n" });
+  expect(err.match(/^\w+Error: .*/gm)).toEqual(["IndentationError: unexpected indent", "IndentationError: unexpected indent"]);
+  const ran = `${block}\n`;
+  expect(await scratch("demo.nb.py")).toEqual([ran, "    print(2)\n", ran, "    print(3)\n", ran, "# a note\nelse_x = 4\n", ran, "else_x\n"]);
+});
+
+test("a block that may go on runs soon without any further input, and after more blank lines", async () => {
+  const path = notebook("x = 1");
+  const repl = attach(path);
+  repl.type("for i in range(2):\n    print(i)\n\n");
+  await until(() => repl.out === "0\n1\n");
+  repl.type("if True:\n    print(2)\n\n  \n");
+  await until(() => repl.out === "0\n1\n2\n");
+  repl.type("if True:\n    print(3)\n");
+  await until(() => {
+    repl.type("\n");
+    return repl.out === "0\n1\n2\n3\n";
+  });
+  expect(await repl.end()).toMatchObject({ code: 0, err: "" });
+});
+
+test("a block that may go on runs when the input ends, but not after SIGTERM", async () => {
+  const path = notebook("x = 1");
+  const block = "if True:\n    print('ran')\n\n";
+  const hold = async (): Promise<Repl> => {
+    const repl = attach(path, SLOW_TIMERS);
+    repl.type("1\n");
+    await until(() => repl.out === "1\n");
+    repl.type(block);
+    await Bun.sleep(300); // long enough to read it
+    return repl;
+  };
+  const stopped = await hold();
+  stopped.child.kill("SIGTERM");
+  expect(await stopped.ended()).toEqual({ code: 1, out: "1\n", err: "" });
+  const read = await hold();
+  expect(read.out).toBe("1\n");
+  expect(await Promise.race([read.end(), Bun.sleep(1500)])).toEqual({ code: 0, out: "1\nran\n", err: "" }); // before the wait is over
+  expect(await scratch("demo.nb.py")).toEqual(["1\n", "1\n", block]);
+}, 15_000);
 
 test("comments belong to the code right below them, and are no entry of their own", async () => {
   const path = notebook("x = 1");
@@ -293,6 +364,27 @@ describe("in a terminal", () => {
     await until(() => repl.out === ">>> ... \n>>> >>> 2\n>>> ");
     expect(await repl.end()).toMatchObject({ code: 0 });
     expect(await scratch("demo.nb.py")).toEqual([FOREVER, "1 + 1\n"]); // none of the lines typed behind it
+  }, 15_000);
+
+  test("a block that may go on waits for the rest, and ctrl-c drops it", async () => {
+    const path = notebook("x = 1");
+    const repl = attachTerminal(path, SLOW_TIMERS);
+    repl.type("if True:\n    print(1)\n\n");
+    await Bun.sleep(500); // long enough to start and to read them
+    repl.type("    print(2)\n");
+    await until(() => repl.out === ">>> ... ... ... ");
+    repl.type("\n1 + 2\n");
+    await until(() => repl.out === ">>> ... ... ... 1\n2\n>>> 3\n>>> ");
+    repl.type("if True:\n    print(3)\n\n");
+    await Bun.sleep(300); // long enough to read them
+    expect(repl.out).toEndWith("3\n>>> ... ... ");
+    repl.child.kill("SIGINT");
+    await Bun.sleep(2000); // until the wait is over
+    expect(repl.out).toEndWith("3\n>>> ... ... \n>>> ");
+    repl.type("1 + 1\n");
+    await until(() => repl.out.endsWith("3\n>>> ... ... \n>>> 2\n>>> "));
+    expect(await repl.end()).toMatchObject({ code: 0, err: "" });
+    expect(await scratch("demo.nb.py")).toEqual(["if True:\n    print(1)\n\n    print(2)\n\n", "1 + 2\n", "1 + 1\n"]);
   }, 15_000);
 
   test("each further ctrl-c interrupts code that caught the one before, and lines typed behind it don't run", async () => {

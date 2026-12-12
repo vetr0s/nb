@@ -418,14 +418,15 @@ class ReadTracker:
             given = args[args_before:]
             source = given[0] if given else next((kwargs[k] for k in PANDAS_PATH_KWARGS if k in kwargs), None)
             if source is not None:
-                self.record(source, paths)
+                self.record(source, paths, expand=True)
             return result
 
         tracked._nb_tracked = True
         setattr(owner, name, tracked)
 
-    def record(self, file, paths=None):
+    def record(self, file, paths=None, expand=False):
         """Remember a path read during a run, or written if `paths` is `writes`.
+        `expand` expands a leading ~, as pandas does and `open` doesn't.
         Anything else (a file descriptor, a buffer, a URL, a path that doesn't
         exist, a read during an import in the same thread or under the Python
         installation, a read from a thread after the run ended) is ignored."""
@@ -435,7 +436,7 @@ class ReadTracker:
             path = os.fspath(file)
             if isinstance(path, bytes):
                 path = os.fsdecode(path)
-            path = os.path.abspath(path)
+            path = os.path.abspath(os.path.expanduser(path) if expand else path)
             if os.path.exists(path) and not path.startswith(self.ignored):
                 (self.paths if paths is None else paths)[path] = None
         except Exception:

@@ -86,11 +86,17 @@ async function deadPid(): Promise<number> {
   return child.pid;
 }
 
+/** Free now, and below the ports that Linux and macOS hand out for port 0, so nothing takes it while a start waits. */
 function unusedPort(): number {
-  const probe = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch: () => new Response() });
-  const port = probe.port ?? 0; // gone once it stops
-  void probe.stop(true);
-  return port;
+  for (;;) {
+    const port = 20_000 + Math.floor(Math.random() * 12_000);
+    try {
+      void Bun.serve({ hostname: "127.0.0.1", port, fetch: () => new Response() }).stop(true);
+      return port;
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException).code !== "EADDRINUSE") throw err;
+    }
+  }
 }
 
 const NOT_RUNNING = 'nb server is not running. Start it with "nb server start".\n';
@@ -220,14 +226,21 @@ test("two starts at once beside a recorded server that never answers end with on
   await hung.stop(true);
 }, 60_000);
 
-test("a start that loses the port waits for a winner that is slow to write server.json", async () => {
+test.each([
+  ["write server.json", 1500, 0],
+  ["answer, as a busy one can be", 0, 1000],
+])("a start that loses the port waits for a winner that is slow to %s", async (_, writeAfter, answerAfter) => {
   const pid = bystander();
-  const winner = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch: () => Response.json({ ok: true, pid }) });
+  const answer = async (): Promise<Response> => {
+    await Bun.sleep(answerAfter);
+    return Response.json({ ok: true, pid });
+  };
+  const winner = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch: answer });
   const port = winner.port ?? 0;
   const start = nbServer("start", { port });
   const log = join(state, "server.log");
   while (!existsSync(log) || !readFileSync(log, "utf8").includes("is in use")) await Bun.sleep(10);
-  await Bun.sleep(1500);
+  await Bun.sleep(writeAfter);
   await writeServerInfo(state, { port, token: "new", pid });
   expect(await start).toEqual({ code: 0, out: `nb server is already running on http://127.0.0.1:${port} (pid ${pid}).\n`, err: "" });
   await winner.stop(true);

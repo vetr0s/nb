@@ -29,20 +29,25 @@ interface EntryProps {
 
 function Entry({ entry: { id, source, at }, send }: EntryProps) {
   const row = useRef<HTMLDivElement>(null);
+  const promoted = useRef(false); // else an interrupt dropped its run from the queue
   useLayoutEffect(
     () => () => {
-      if (!row.current?.contains(document.activeElement)) return;
-      const cell = [...document.querySelectorAll(".cell")].at(-1); // it was promoted, so its cell is the last one
+      if (!promoted.current || !row.current?.contains(document.activeElement)) return;
+      const cell = [...document.querySelectorAll(".cell")].at(-1); // a promoted entry's cell is the last one
       cell?.querySelector<HTMLElement>(".cm-content")?.focus();
       cell?.scrollIntoView({ block: "nearest" }); // the focus shows only the caret
     },
     [],
   );
+  const promote = (): void => {
+    promoted.current = true;
+    send({ type: "promote", entryId: id });
+  };
   return (
     <div ref={row} class="scratch-entry">
       <time>{new Date(at).toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" })}</time>
       <code>{source}</code>
-      <Button variant="quiet" onClick={() => send({ type: "promote", entryId: id })}>
+      <Button variant="quiet" onClick={promote}>
         promote ↑
       </Button>
     </div>

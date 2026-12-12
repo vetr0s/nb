@@ -48,6 +48,15 @@ interface OutputListProps {
 
 /** The outputs of one run. */
 export function OutputList({ outputs, store, send, read, cell }: OutputListProps) {
+  const id = cell?.id;
+  // A run of any client replaces them, and focus in them would fall to the page.
+  useLayoutEffect(
+    () => () => {
+      if (id === undefined || document.activeElement?.closest<HTMLElement>(".outputs")?.dataset.cell !== id) return;
+      document.querySelector<HTMLElement>(`.cell-code[data-cell="${CSS.escape(id)}"] .cm-content`)?.focus();
+    },
+    [],
+  );
   const lastImage = outputs.findLastIndex(isImage); // the only one that a pin writes
   return outputs.map((output, i) => (
     <div key={i} class="output">

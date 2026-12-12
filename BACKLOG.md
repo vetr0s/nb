@@ -734,7 +734,7 @@ finds that is not a bug goes to `IDEAS.md`.
   touched no CLI code. A flaky test can block any item in its last round. Find the race
   and fix its cause, in the test or in the CLI. deps: none. Accept: The test passes 50
   runs in a row, with the rest of the suite running beside it.
-- [ ] `hint-same-value` **Report the names a run assigns even when their value is
+- [x] `hint-same-value` **Report the names a run assigns even when their value is
   unchanged.** `send_vars` in kernel/kernel.py:726 reports a global only when its `(id,
   type, summary)` key differs from `self.reported`. The server keeps vars per cell and
   deletes them with the cell (session.ts:741 on delete, session.ts:983 on vars). So when

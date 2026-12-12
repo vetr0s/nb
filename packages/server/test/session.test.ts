@@ -143,6 +143,18 @@ describe("Session with two clients", () => {
     ]);
   });
 
+  test("a cell retyped after its old one was deleted gets the vars it assigns", async () => {
+    const { session, a } = setup("# %%\nx = 1\n");
+    session.apply(a, { type: "run", cellIds: ["c1"] });
+    await a.next(finished("c1"));
+    session.apply(a, { type: "delete", cellId: "c1" });
+    session.apply(a, { type: "insert", after: null, kind: "code", source: "x = 1\n" });
+    a.clear();
+    session.apply(a, { type: "run", cellIds: ["c2"] });
+    await a.next(finished("c2"));
+    expect(a.got).toContainEqual({ type: "vars", cellId: "c2", vars: [{ name: "x", type: "int", summary: "1" }] });
+  });
+
   test("a client that joins late sees the latest run of each cell (#12)", async () => {
     const { session, a } = setup();
     const done = a.next(finished("c3"));

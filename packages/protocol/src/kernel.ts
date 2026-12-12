@@ -137,7 +137,7 @@ export interface VarInfo {
   readonly summary: string;
 }
 
-/** Globals that are new or changed after a run, sent before its `done`. */
+/** Globals that are new or changed after a run, or bound by its top-level `=` statements, sent before its `done`. */
 export interface VarsMessage {
   readonly type: "vars";
   readonly exec_id: ExecId;

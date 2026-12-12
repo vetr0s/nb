@@ -1068,11 +1068,45 @@ class Vars(KernelTest):
     def test_only_new_or_changed_globals_are_reported(self):
         self.vars("a = 1\nb = [1]\nc = 'same'")
         self.assertEqual(self.vars("x = a + 1", "e2"), {"x": ("int", "2")})
-        self.assertEqual(self.vars("b.append(2)\nc = 'same'", "e3"), {"b": ("list", "len 2")})
+        self.assertEqual(self.vars("b.append(2)\nc", "e3"), {"b": ("list", "len 2")})
         self.assertEqual(self.vars("a = 'now a str'", "e4"), {"a": ("str", "'now a str'")})
         self.assertEqual(self.vars("b = [9, 9]", "e5"), {"b": ("list", "len 2")})  # rebound: new object
         msgs = self.execute("a", "e6")
         self.assertNotIn("vars", [m["type"] for m in msgs])
+
+    def test_a_name_a_run_assigns_is_reported_even_with_the_same_value(self):
+        self.vars("x = 1")
+        self.assertEqual(self.vars("x = 1", "e2"), {"x": ("int", "1")})
+
+    def test_every_name_a_top_level_assignment_binds_is_reported(self):
+        code = "a, (b, *c) = 1, (2, 3)\n[d] = [4]\ne: int = 5\nf = g = 6\nh = 7\n_p = 8"
+        self.vars(code)
+        self.assertEqual(self.vars(code.replace("h = 7\n", ""), "e2"), {
+            "a": ("int", "1"), "b": ("int", "2"), "c": ("list", "len 1"), "d": ("int", "4"),
+            "e": ("int", "5"), "f": ("int", "6"), "g": ("int", "6"),
+        })
+
+    def test_a_starred_name_is_reported_when_its_new_list_has_the_old_address(self):
+        self.vars("a, *c = 1, 2")
+        # CPython gives the new list the freed one's address, so its key is unchanged.
+        self.assertEqual(self.vars("del c\na, *c = 1, 2", "e2"), {"a": ("int", "1"), "c": ("list", "len 1")})
+
+    def test_names_bound_any_other_way_keep_the_changed_only_rule(self):
+        self.vars("x = 1\nclass O: pass\no = O()")
+        msgs = self.execute("x += 0\nx: int\no.x = 1\nif True:\n    x = 1\nfor x in [1]: pass\n(x := 1)", "e2")
+        self.assertNotIn("vars", [m["type"] for m in msgs])
+
+    def test_a_run_that_raises_before_its_last_expression_keeps_the_changed_only_rule(self):
+        self.vars("x = 1\ny = 2")
+        msgs = self.execute("x = 1\ny = 3\nraise ValueError\nz = 4", "e2")
+        self.assertEqual([m["type"] for m in msgs], ["error", "vars", "done"])
+        self.assertEqual(msgs[1]["vars"], [{"name": "y", "type": "int", "summary": "3"}])
+
+    def test_assigned_names_are_reported_when_only_the_last_expression_raises(self):
+        self.vars("x = 1")
+        msgs = self.execute("x = 1\n1 / 0", "e2")
+        self.assertEqual([m["type"] for m in msgs], ["error", "vars", "done"])
+        self.assertEqual(msgs[1]["vars"], [{"name": "x", "type": "int", "summary": "1"}])
 
     def test_deleted_globals_are_listed_as_removed_once(self):
         self.vars("a = 1\nb = 2\nc = 3")

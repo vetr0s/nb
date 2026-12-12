@@ -2,7 +2,7 @@
 // the keys, the focus and what reaches the file.
 import { expect, test } from "bun:test";
 import { PROTOCOL_VERSION, type CellView, type ClientOp, type ServerBroadcast } from "@nb/protocol";
-import { actingOn, commands, keysOf, matching, type Command } from "../src/commands.ts";
+import { actingOn, commands, keysOf, matching, savedVersions, type Command } from "../src/commands.ts";
 import { applyBroadcast, createStore, type Store } from "../src/store.ts";
 
 const cell = (id: string, kind: CellView["kind"] = "code"): CellView => ({ id, kind, source: "", attrs: [] });
@@ -92,6 +92,32 @@ test("scratch entries add a promote of the newest", () => {
   expect(labels(listed(store, null).list)).toEqual(["Insert code cell below", "Promote latest scratch entry", "Interrupt kernel", "Restart kernel"]);
   expect(labels(listed(store, "c3").list).slice(-3)).toEqual(["Promote latest scratch entry", "Interrupt kernel", "Restart kernel"]);
   expect(sends(store, null, "Promote latest scratch entry")).toEqual([{ type: "promote", entryId: "s2" }]);
+});
+
+test("the file history command opens the saved versions, newest first, and each restores its own", () => {
+  const store = storeWith({ type: "scratch", entries: [{ id: "s1", source: "a\n", at: 1 }] });
+  let opened = 0;
+  for (const cellId of ["c3", null]) {
+    const list = commands(store, () => {}, cellId, undefined, undefined, () => void opened++);
+    expect(labels(list).slice(-4)).toEqual(["Promote latest scratch entry", "Restore from file history…", "Interrupt kernel", "Restart kernel"]);
+    list.at(-3)!.run();
+  }
+  expect(opened).toBe(2);
+
+  const sent: ClientOp[] = [];
+  expect(savedVersions(store, (op) => sent.push(op))).toEqual([]); // until the server answers
+  const at = (minute: number): number => new Date(2026, 11, 11, 14, minute, 13).getTime(); // labels show local time
+  applyBroadcast(store, { type: "fileHistory", versions: [{ id: 3, at: at(2) }, { id: 7, at: at(3) }] });
+  const versions = savedVersions(store, (op) => sent.push(op));
+  expect(shown(versions)).toEqual([["2026-12-11 14:03:13", undefined, "latest"], ["2026-12-11 14:02:13", undefined, undefined]]);
+  versions[1]!.run();
+  expect(sent).toEqual([{ type: "restore", id: 3 }]);
+
+  applyBroadcast(store, { type: "fileHistory", versions: [] });
+  const none = savedVersions(store, (op) => sent.push(op));
+  expect(shown(none)).toEqual([["No saved versions yet", undefined, "nb keeps one as it saves an edit"]]);
+  none[0]!.run();
+  expect(sent).toHaveLength(1);
 });
 
 test("each command sends its op", () => {

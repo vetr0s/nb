@@ -14,8 +14,16 @@ export interface Command {
 /**
  * What can be done to the notebook and the kernel, for the code cell `cellId` or for none.
  * `pin` opens that cell's pin dialog, and is given only when its outputs have one. `compare` opens its history.
+ * `versions` lists the saved versions of the file.
  */
-export function commands(store: Store, send: (op: ClientOp) => void, cellId: CellId | null, pin?: () => void, compare?: () => void): Command[] {
+export function commands(
+  store: Store,
+  send: (op: ClientOp) => void,
+  cellId: CellId | null,
+  pin?: () => void,
+  compare?: () => void,
+  versions?: () => void,
+): Command[] {
   if (store.path.value === null || store.closed.value !== null) return [];
   const cells = store.cells.value;
   const at = cells.findIndex(({ id, kind }) => id === cellId && kind === "code");
@@ -35,9 +43,22 @@ export function commands(store: Store, send: (op: ClientOp) => void, cellId: Cel
   }
   const entry = store.scratch.value.at(-1);
   if (entry !== undefined) list.push({ label: "Promote latest scratch entry", run: () => send({ type: "promote", entryId: entry.id }) });
+  if (versions !== undefined) list.push({ label: "Restore from file history…", run: versions });
   list.push({ label: "Interrupt kernel", run: () => send({ type: "interrupt" }) });
   list.push({ label: "Restart kernel", hint: "loses variables", run: () => send({ type: "restart" }) });
   return list;
+}
+
+/** The saved versions of the file, newest first, each restoring itself. None until the server answers. */
+export function savedVersions(store: Store, send: (op: ClientOp) => void): Command[] {
+  const answer = store.fileHistory.value;
+  if (answer === null) return [];
+  if (answer.versions.length === 0) return [{ label: "No saved versions yet", hint: "nb keeps one as it saves an edit", run: () => {} }];
+  return [...answer.versions].reverse().map(({ id, at }, i) => ({
+    label: new Date(at).toLocaleString("sv-SE"), // 2026-12-11 14:02:13, in local time
+    ...(i === 0 ? { hint: "latest" } : {}), // a restore keeps two in the same second
+    run: () => send({ type: "restore", id }),
+  }));
 }
 
 /** What the `ACTING ON` line names: `cell 2` for the second code cell. */

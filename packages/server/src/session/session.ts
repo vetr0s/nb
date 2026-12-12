@@ -76,6 +76,12 @@
 // the cell's hash and of every hash that the links lead back to, oldest first. A blank cell gets
 // none, as all blank cells share a hash.
 //
+// File history: SQLite keeps the text of each save. A client saves on each keystroke, so a save less
+// than a minute after the first one of a row replaces that row's text. An outside edit starts a new row,
+// so the version saved before it stays. A `restore` makes the notebook a kept text again, as a client's
+// edits would: cells keep their ids where they match, and nothing runs. It first keeps the text that it
+// replaces, which no save may have had, and the restored text starts a row of its own.
+//
 // Pruning: each time a client joins, SQLite keeps only the newest runs of each cell's
 // lineage, and the runs that the cells show.
 //
@@ -127,7 +133,7 @@ import type {
 import { PROTOCOL_VERSION } from "@nb/protocol";
 import { followLinks, rememberFile, withoutWaiting } from "../db/db.ts";
 import { installPackages } from "../kernel/env.ts";
-import type { NotebookFile } from "./file.ts";
+import { textHash, type NotebookFile } from "./file.ts";
 import { computeFreshness } from "./freshness.ts";
 import { InputWatcher } from "./inputs.ts";
 import { withModuleAdvice } from "./missing.ts";
@@ -245,6 +251,8 @@ const EDIT_BELOW = "The cell above changed in the file before an edit made here 
 /** A pinned figure gets twice its own dpi. */
 const PIN_SCALE = 2;
 const PIN_LOST ="This cell's marker also changed in the file, so its pin was not changed here. Set the pin again if you still want it.";
+/** How long the saves that share a `file_history` row may go on. */
+const VERSION_MS = 60_000;
 
 /** Each cell's `cellHash`. It can't go out of date, as a change to a cell makes a new `Cell`. */
 const hashes = new WeakMap<object, string>();
@@ -312,6 +320,8 @@ export class Session {
   private saved: Promise<void> = Promise.resolve();
   /** Why the last save failed or might not last, as last broadcast. */
   private saveError: string | null = null;
+  /** The `file_history` row that saves go into, since when, and the hash of its text. Null: the next save starts one. */
+  private savedRow: { readonly id: number; readonly since: number; readonly hash: string } | null = null;
   /** Aborts when the session closes, which also ends its installs. */
   private readonly closing = new AbortController();
   /** Set once the session closes. */
@@ -489,8 +499,12 @@ export class Session {
     try {
       while (this.file !== null && this.unsaved()) {
         const cells = this.cells.map(({ id, cell }) => ({ id, cell }));
+        const text = this.text();
         // When false, `reload` has merged an outside edit: save the result.
-        if (await this.file.save(this.text())) this.disk = cells;
+        if (await this.file.save(text)) {
+          this.disk = cells;
+          this.keepVersion(text);
+        }
       }
       const unsynced = this.file?.syncError ?? null;
       this.setSaveError(
@@ -515,6 +529,7 @@ export class Session {
   /** Apply an external change: reparse, match, merge with unsaved edits, broadcast, re-run what changed. */
   reload(text: string): void {
     this.version += 1;
+    this.savedRow = null;
     const parsed = parse(text);
     const before = this.disk;
     const matches = matchCells(
@@ -712,7 +727,7 @@ export class Session {
           this.broadcast({ type: "conflict", cellId: copy.id, message: EDIT_BELOW });
           return;
         }
-        this.change(into, { source: op.source });
+        this.change(into, { ...into.cell, source: op.source });
         into.changedAt = this.clock;
         this.broadcast({ type: "cellEdited", cellId: into.id, source: op.source });
         return;
@@ -745,7 +760,7 @@ export class Session {
       case "pin": {
         const target = this.find(op.cellId);
         if (target === undefined) return;
-        this.change(target, { attrs: withPin(target.cell.attrs, op.path, op.size === null ? null : parseSize(op.size)) });
+        this.change(target, { ...target.cell, attrs: withPin(target.cell.attrs, op.path, op.size === null ? null : parseSize(op.size)) });
         this.broadcast({ type: "cellAttrs", cellId: op.cellId, attrs: target.cell.attrs });
         return;
       }
@@ -814,6 +829,88 @@ export class Session {
         }
         return;
       }
+      case "fileHistory": {
+        const versions = this.readHistory(from, op, () => this.runs.versions(this.path));
+        if (versions !== undefined) from.send({ type: "fileHistory", versions });
+        return;
+      }
+      case "restore": {
+        const text = this.readHistory(from, op, () => this.runs.savedText(this.path, op.id));
+        if (text === null) from.send({ type: "rejected", op, message: `${this.path} has no saved version ${op.id}. Pick one that its file history lists.` });
+        else if (text !== undefined) this.restore(text);
+        return;
+      }
+    }
+  }
+
+  /** What `read` gets from the file history, or undefined once `from` is told why it could not be read. */
+  private readHistory<T>(from: SessionClient, op: ClientOp, read: () => T): T | undefined {
+    try {
+      return read();
+    } catch (err) {
+      const lost = this.dbLost(err);
+      const message = lost === undefined
+        ? `The file history could not be read from .nb/nb.db: ${sentence(err as Error)} Fix this, then try again.`
+        : `The file history could not be read, because ${lost}`;
+      from.send({ type: "rejected", op, message });
+      return undefined;
+    }
+  }
+
+  /** Make the notebook `text`, as edits would. The text that this replaces is kept first, and `text` starts a row. */
+  private restore(text: string): void {
+    this.keepVersion(this.text());
+    this.savedRow = null;
+    const parsed = parse(text);
+    const old = this.cells;
+    const matches = matchCells(
+      old.map(({ cell }) => ({ hash: cellHash(cell), source: cell.source })),
+      parsed.cells.map((cell) => ({ hash: cellHash(cell), source: cell.source })),
+    );
+    const cells: DocCell[] = [];
+    for (const match of matches) {
+      const cell = match.status === "removed" ? undefined : parsed.cells[match.newIndex];
+      if (cell === undefined) continue;
+      const target = match.status === "added" ? undefined : old[match.oldIndex];
+      if (target === undefined) {
+        cells.push({ id: this.newId(), cell, changedAt: this.clock });
+        continue;
+      }
+      if (match.status === "kept") target.cell = cell; // the same run, though `name` or `hide` may differ
+      else {
+        this.change(target, cell);
+        target.changedAt = this.clock;
+      }
+      cells.push(target);
+    }
+    const kept = new Set(cells.map(({ id }) => id));
+    old.forEach(({ id, cell }, index) => {
+      if (kept.has(id)) return;
+      if (cell.kind === "code") for (const below of old.slice(index + 1)) below.orderedAt = this.clock; // markdown holds no state
+      this.dropQueued(DELETED_FIRST, (run) => run.cellId === id);
+      this.runOf.delete(id);
+      this.readsOf.delete(id);
+    });
+    this.cells = cells;
+    this.eol = parsed.eol;
+    this.broadcast(this.snapshot());
+  }
+
+  /** Keep a saved text of the notebook in its file history. One that can't be stored is only logged, as the file has it. */
+  private keepVersion(text: string): void {
+    const hash = textHash(text);
+    const row = this.savedRow;
+    if (row?.hash === hash || this.dbLost() !== undefined) return;
+    const at = this.now();
+    const same = row !== null && at - row.since < VERSION_MS ? row : null;
+    try {
+      // Waiting for a locked database blocks every notebook, and this runs on each keystroke.
+      withoutWaiting(this.db, () => {
+        const id = this.runs.keepVersion(same?.id ?? null, this.path, at, hash, text);
+        this.savedRow = { id, since: same?.since ?? at, hash };
+      });
+    } catch (err) {
+      console.error(`${this.path}: a saved version was not kept in its file history: ${sentence(err as Error)}`);
     }
   }
 
@@ -858,6 +955,11 @@ export class Session {
         if (cell.kind !== "code") return `Cell ${op.cellId} is markdown, which has no outputs. Compare the versions of code cells only.`;
         const lost = this.dbLost();
         return lost === undefined ? null : `The output history could not be read, because ${lost}`;
+      }
+      case "fileHistory":
+      case "restore": {
+        const lost = this.dbLost();
+        return lost === undefined ? null : `The file history could not be read, because ${lost}`;
       }
       case "promote": {
         const entry = this.scratch.find((e) => e.id === op.entryId);
@@ -1159,10 +1261,10 @@ export class Session {
 
   // ── helpers ───────────────────────────────────────────────────────────────
 
-  /** Change a part of a cell for a client. `storeLinks` links the versions. */
-  private change(target: DocCell, part: Pick<Cell, "source"> | Pick<Cell, "attrs">): void {
+  /** Change a cell for a client. `storeLinks` links the versions. */
+  private change(target: DocCell, cell: Cell): void {
     const was = target.cell;
-    target.cell = { ...was, ...part };
+    target.cell = cell;
     target.edit ??= { from: was, to: target.cell, at: 0, row: null };
     target.edit.to = target.cell;
     target.edit.at = this.now();

@@ -6,6 +6,7 @@ import { attachCommand } from "./attach.ts";
 import { checkCommand } from "./check.ts";
 import { exportCommand } from "./export.ts";
 import { gcCommand } from "./gc.ts";
+import { historyCommand } from "./history.ts";
 import { lsCommand } from "./ls.ts";
 import { newCommand } from "./new.ts";
 import { ownLine, runCommand } from "./run.ts";
@@ -19,7 +20,8 @@ const usage = `usage:
   nb export <file> --to html|md [--hide-code]   report with outputs, to stdout
   nb export <file> --to py [--no-markdown]      plain script, to stdout
   nb check <file>            clean-room reproducibility check
-  nb ls                      known projects, the one opened last first
+  nb history <file> [--restore N]   saved versions of the notebook, or restore one
+  nb ls                    known projects, the one opened last first
   nb gc                      delete old outputs of this project, and forget deleted projects
   nb server start|stop|status`;
 
@@ -33,6 +35,7 @@ async function main(args: string[]): Promise<number> {
       to: { type: "string" },
       "hide-code": { type: "boolean" },
       "no-markdown": { type: "boolean" },
+      restore: { type: "string" },
     },
     allowPositionals: true,
   });
@@ -62,6 +65,9 @@ async function main(args: string[]): Promise<number> {
     case "check":
       if (target === undefined || rest.length > 0) throw new Error('"nb check" takes one notebook. Run nb check <file>.');
       return checkCommand(target);
+    case "history":
+      if (target === undefined || rest.length > 0) throw new Error('"nb history" takes one notebook. Run nb history <file> [--restore N].');
+      return historyCommand(target, values.restore);
     case "ls":
       if (target !== undefined) throw new Error('"nb ls" takes no arguments. Run nb ls.');
       return lsCommand();

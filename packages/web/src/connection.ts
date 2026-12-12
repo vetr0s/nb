@@ -26,6 +26,7 @@ export function connect(store: Store, page: URL): WebSocket {
 export function send(store: Store, ws: WebSocket, op: ClientOp): void {
   store.rejected.value = null;
   if (op.type === "history") store.history.value = null;
+  if (op.type === "fileHistory") store.fileHistory.value = null;
   ws.send(JSON.stringify(op));
 }
 

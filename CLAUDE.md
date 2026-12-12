@@ -174,7 +174,7 @@ adding one. Entries are from 2026-12-06 unless dated.
 - **Scratch** (2026-12-11)**:** entries live in the session's memory, as the variables they made do. A promoted cell hasn't
   run, as only changed cells run by themselves. "One key" is Enter on `promote ↑`. The minibuffer promotes only the
   latest entry, so its labels hold no code.
-- **Minibuffer** (2026-12-11)**:** it lists the ops a client sends, plus pin, promote, sidebar and theme. Copy, save and install
+- **Minibuffer** (2026-12-11)**:** it lists the ops a client sends, plus pin, promote, file history, sidebar and theme. Copy, save and install
   stay on their buttons, which Tab reaches. A command runs once the minibuffer has closed, so the focus it sets stays. Delete and
   Restart ask nothing, as only a typed choice reaches them. Unlike in v2Minibuffer, the acted-on cell has no outline, as
   focus is in the combobox and opening draws no cell.
@@ -183,6 +183,10 @@ adding one. Entries are from 2026-12-06 unless dated.
   `‹ v4/6 ›`. `Pin v3 to file…` is out, as a pin writes what the next run makes. Fills are out where `--fg-dim` or `--ok`
   on them would fall below 7:1. A late edit's cell gets the history of the cell it was made in, as a conflict copy does.
   It takes only the document column's place, so a shown sidebar stays on its left: v2History draws none.
+- **File history** (2026-12-11)**:** a version is a minute of saves, as each keystroke is saved, and an outside edit ends one.
+  Outside saves aren't kept, as the item named autosaves, but a restore first keeps the text it replaces. A restore is a
+  client's edit, so it runs nothing. Like outputs, the text is in `nb.db`, so an `.nb` that its owner opened to others
+  shares it too. `nb history` opens the notebook, as `nb run` does, since a restore must reach the notebook's open tabs.
 - **Theme** (2026-12-11)**:** a ⌘⇧T choice goes in `localStorage`, as it is per browser, and beats the system's for good. It
   is listed without a notebook, as it is the page's. Other open tabs get it on their next load: the item asked for no more.
   A held shortcut runs once, as a held ⌘⇧T flashed the page and a held ⇧↵ only queued the same run again.

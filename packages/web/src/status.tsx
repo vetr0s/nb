@@ -42,18 +42,14 @@ export function Status({ store, send, project, theme, sidebar, history, compare 
   /** It lists the saved versions of the file instead of the commands. */
   const [versions, setVersions] = useState(false);
   const pending = useRef<Command | null>(null);
-  const sendOp = (op: ClientOp): void => {
-    if (op.type === "run") leaveOutputs(op.cellIds);
-    send(op);
-  };
   const listVersions = (): void => {
-    sendOp({ type: "fileHistory" });
+    send({ type: "fileHistory" });
     setVersions(true);
     setOpen(true);
   };
   // The sidebar and the theme are the page's, so they work without a notebook too.
   const commandsOf = (id: CellId | null): Command[] => [
-    ...commands(store, sendOp, id, pinOf(id), id === null ? undefined : () => compare(id), listVersions),
+    ...commands(store, send, id, pinOf(id), id === null ? undefined : () => compare(id), listVersions),
     sidebarCommand(sidebar),
     themeCommand(theme, localStorage),
   ];
@@ -102,7 +98,7 @@ export function Status({ store, send, project, theme, sidebar, history, compare 
 
   const modeLine = <ModeLine left={leftSegments(store, project, history)} right={rightSegments(store, theme.value)} />;
   if (open) {
-    const list = versions ? savedVersions(store, sendOp) : [...(column?.commands ?? []), ...commandsOf(cellId)];
+    const list = versions ? savedVersions(store, send) : [...(column?.commands ?? []), ...commandsOf(cellId)];
     const options = matching(list, query).map((command) => ({ ...command, onRun: () => run(command) }));
     const cell = actingOn(store, cellId);
     const target = versions ? (store.path.value ?? undefined) : column === undefined ? cell : `${cell} · column ${column.name}`;
@@ -132,12 +128,6 @@ export function Status({ store, send, project, theme, sidebar, history, compare 
 /** The id of the code cell that has focus in its editor or its outputs. */
 function focusedCell(): CellId | null {
   return document.activeElement?.closest("[data-cell]")?.getAttribute("data-cell") ?? null;
-}
-
-/** Moves focus from the outputs of one of `cellIds` to that cell's editor, as a run replaces them and focus would fall to the page. */
-function leaveOutputs(cellIds: readonly CellId[]): void {
-  const id = document.activeElement?.closest<HTMLElement>(".outputs")?.dataset.cell;
-  if (id !== undefined && cellIds.includes(id)) document.querySelector<HTMLElement>(`.cell-code[data-cell="${CSS.escape(id)}"] .cm-content`)?.focus();
 }
 
 /** What clicks the last `pin…` in a cell's outputs, if they have one. */

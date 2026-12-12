@@ -67,8 +67,9 @@ export function App({ store, send, read, project, theme, list }: AppProps) {
           hidden={history !== null}
           inert={history !== null}
           // Chrome shows only the caret of an editor that Tab reaches. Done on focus, this would move text under a click.
-          onKeyUp={({ key, target }) => {
-            if (key === "Tab") (target as Element).closest(".cell")?.scrollIntoView({ block: "nearest" });
+          onKeyUp={({ key, target, ctrlKey, altKey, metaKey }) => {
+            // With a modifier, it is the keyup of a browser shortcut such as Ctrl+Tab.
+            if (key === "Tab" && !ctrlKey && !altKey && !metaKey) (target as Element).closest(".cell")?.scrollIntoView({ block: "nearest" });
           }}
         >
           {closed !== null && <p role="alert">{closed}</p>}
@@ -85,7 +86,7 @@ export function App({ store, send, read, project, theme, list }: AppProps) {
               <ProseCell key={cell.id} cell={cell} store={store} send={send} />
             ),
           )}
-          {store.scratch.value.length > 0 && <Scratch entries={store.scratch.value} send={send} />}
+          {store.scratch.value.length > 0 && <Scratch store={store} send={send} />}
         </main>
         {history !== null && <History cellId={history.cellId} store={store} send={send} read={read} onClose={() => setHistory(null)} />}
       </div>

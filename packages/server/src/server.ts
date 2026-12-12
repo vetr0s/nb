@@ -15,6 +15,7 @@
 //
 // Any other GET is a file of the built web app, `/` its index.html. The page
 // reads its notebook from `?project=&path=`, as the link that `nb` opens has them.
+// `fetch` serves them, never Bun's HTML routes, which skip the token check.
 import { timingSafeEqual } from "node:crypto";
 import { isAbsolute, resolve, sep } from "node:path";
 import type { Server, ServerWebSocket } from "bun";

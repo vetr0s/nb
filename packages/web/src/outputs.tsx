@@ -48,6 +48,16 @@ interface OutputListProps {
 
 /** The outputs of one run. */
 export function OutputList({ outputs, store, send, read, cell }: OutputListProps) {
+  const id = cell?.id;
+  // A run of any client replaces them, and focus in them would fall to the page.
+  useLayoutEffect(
+    () => () => {
+      if (id === undefined || document.activeElement?.closest<HTMLElement>(".outputs")?.dataset.cell !== id) return;
+      // The outputs were in view and the editor may be above the window, so scrolling to it would move the page.
+      document.querySelector<HTMLElement>(`.cell-code[data-cell="${CSS.escape(id)}"] .cm-content`)?.focus({ preventScroll: true });
+    },
+    [],
+  );
   const lastImage = outputs.findLastIndex(isImage); // the only one that a pin writes
   return outputs.map((output, i) => (
     <div key={i} class="output">
@@ -189,7 +199,8 @@ function Html({ html }: { readonly html: string }) {
   const frame = useRef<HTMLIFrameElement>(null);
   const [height, setHeight] = useState<number>();
   const [focused, setFocused] = useState(false);
-  // A layout effect, so it listens before the frame's page can start.
+  // A layout effect, so it listens before the frame's page can start. It hears no keys to forward to the
+  // app's shortcuts, as the frame's scripts could send those too.
   useLayoutEffect(() => {
     const hear = ({ source, data }: MessageEvent<unknown>): void => {
       if (source !== frame.current?.contentWindow) return;

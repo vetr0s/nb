@@ -34,6 +34,18 @@ test("chained, starred and grouped assignments name every target, and not the va
   expect(hints("नमस्ते = 1", ints("नमस्ते"))).toEqual({ 1: "नमस्ते · int 1" });
 });
 
+test("parenthesized, bracketed and nested unpacking name every target, and not the value", () => {
+  for (const source of ["(a, b) = t", "[a, b] = t", "(a,\n b) = t"]) {
+    expect({ source, hints: hints(source, ints("a", "b")) }).toEqual({ source, hints: { 1: "a · int 1  b · int 2" } });
+  }
+  expect(hints("(a, [b, *c]) = t", ints("a", "b", "c"))).toEqual({ 1: "a · int 1  b · int 2  c · int 3" });
+  expect(hints("(a, b) = (c, d) = t", ints("a", "b", "c", "d"))).toEqual({ 1: "a · int 1  b · int 2  c · int 3  d · int 4" });
+  expect(hints("x = (a, b)", ints("x", "a", "b"))).toEqual({ 1: "x · int 1" });
+  expect(hints("x = y = [a, b]", ints("x", "y", "a", "b"))).toEqual({ 1: "x · int 1  y · int 2" });
+  expect(hints("(x.y, a) = t", ints("x", "y", "a"))).toEqual({ 1: "a · int 3" });
+  expect(hints("[x[i], a] = t", ints("x", "i", "a"))).toEqual({ 1: "a · int 3" });
+});
+
 test("a line inside a string, brackets or a block is not an assignment", () => {
   const config = 'config = """\n[db]\nhost = "x"\n"""\nhost = parse(config)';
   expect(hints(config, ints("config", "host"))).toEqual({ 1: "config · int 1", 5: "host · int 2" });

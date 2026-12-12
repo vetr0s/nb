@@ -1067,6 +1067,16 @@ async function clickProse(view: Bun.WebView): Promise<void> {
     await clickLine(view, y, `> ${quoted[row === 0 ? 0 : row + 1]}`, x);
     await press(view, "Escape");
   }
+  // A click in a code block's bottom padding, below its last row, goes to that row and not to the closing fence.
+  await openNotebook(view, "padding.nb.py", markdownCell(`${paragraphs(30)}\n\n${fence.join("\n")}\n\n- item\n${fence.map((line) => `  ${line}`).join("\n")}`));
+  for (const pre of [".prose > pre", ".prose > ul pre"]) {
+    await view.scrollTo(pre);
+    const [x] = await middleOf(`document.querySelector("${pre} > code").getClientRects()[4]`);
+    const y = await view.evaluate<number>(`${box(pre)}.bottom - parseFloat(getComputedStyle(document.querySelector("${pre}")).paddingBottom) / 2`);
+    await expectValue(view, `document.elementFromPoint(${x}, ${y}).tagName`, "PRE");
+    await clickLine(view, y, code[4], x);
+    await press(view, "Escape");
+  }
 
   // Esc leaves a cell that is taller than the window where it was.
   await openNotebook(view, "esc.nb.py", markdownCell(paragraphs(40)));

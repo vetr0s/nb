@@ -850,7 +850,7 @@ finds that is not a bug goes to `IDEAS.md`.
   a fenced block of `c1 = 1` to `c5 = 1`, then a `>` quote holding the same block,
   clicks the rendered `c1 = 1` and `c5 = 1` in each. Every click opens the editor with
   the caret on that source line, never on a fence line.
-- [ ] `prose-click-code-bottom-padding` **A click in the bottom padding of a markdown
+- [x] `prose-click-code-bottom-padding` **A click in the bottom padding of a markdown
   code block puts the caret on the closing fence.** In `ProseCell`'s click handler
   (packages/web/src/prose-cell.tsx:118), a code row is `floor((y - pre.top - paddingTop)
   / lineHeight)`. A click in the pre's bottom padding (`.prose pre` has

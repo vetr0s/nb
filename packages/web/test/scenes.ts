@@ -982,10 +982,10 @@ function lines(count: number): string {
 
 const SCROLL_TOP = `document.querySelector(".document").scrollTop`;
 
-/** Clicks rendered text at this height in the window, and throws unless typing goes into its source line, or into `line`. */
-async function clickLine(view: Bun.WebView, y: number, line?: string): Promise<void> {
-  line ??= await view.evaluate<string>(`document.caretPositionFromPoint(270, ${y}).offsetNode.textContent.trim()`);
-  await view.click(270, y);
+/** Clicks rendered text at this point in the window, and throws unless typing goes into its source line, or into `line`. */
+async function clickLine(view: Bun.WebView, y: number, line?: string, x = 270): Promise<void> {
+  line ??= await view.evaluate<string>(`document.caretPositionFromPoint(${x}, ${y}).offsetNode.textContent.trim()`);
+  await view.click(x, y);
   await view.type("!");
   await expectValue(view, `[...document.querySelectorAll(".cm-line")].map((line) => line.textContent.trim()).filter((line) => line.includes("!")).map((line) => line.replace("!", "").replace(/^- /, ""))`, [line]);
   await press(view, "Backspace");
@@ -1028,6 +1028,23 @@ async function clickProse(view: Bun.WebView): Promise<void> {
     await clickLine(view, await view.evaluate<number>(`${rect}.top + ${rect}.height * ${part}`), code[row]);
     await press(view, "Escape");
   }
+
+  // A click in a table keeps its row, though rows are taller than lines and the `|---|` line shows no row.
+  const table = ["| name | value |", "|---|---|", ...Array.from({ length: 12 }, (_, i) => `| row ${i + 1} | ${i + 1} |`)];
+  await openNotebook(view, "table.nb.py", markdownCell(`${paragraphs(30)}\n\n${table.join("\n")}`));
+  for (const [row, part] of [[1, 0.1], [1, 0.9], [4, 0.5], [12, 0.1], [12, 0.9], [0, 0.1], [0, 0.9]] as const) {
+    await view.scrollTo(".prose > table");
+    const rect = `document.querySelector(".prose > table").rows[${row}].getBoundingClientRect()`;
+    await clickLine(view, await view.evaluate<number>(`${rect}.top + ${rect}.height * ${part}`), table[row === 0 ? 0 : row + 1]);
+    await press(view, "Escape");
+  }
+  // The table is as wide as the cell, so a click right of its rows is on no row, but it is level with one.
+  await view.scrollTo(".prose > table");
+  const fifth = `document.querySelector(".prose > table").rows[5].getBoundingClientRect()`;
+  const [right, middle] = await view.evaluate<[number, number]>(`[${box(".prose > table")}.right - 12, ${fifth}.top + ${fifth}.height / 2]`);
+  await expectValue(view, `document.elementFromPoint(${right}, ${middle}).tagName`, "TABLE");
+  await clickLine(view, middle, table[6], right);
+  await press(view, "Escape");
 
   // Esc leaves a cell that is taller than the window where it was.
   await openNotebook(view, "esc.nb.py", markdownCell(paragraphs(40)));

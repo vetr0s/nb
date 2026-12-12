@@ -19,7 +19,8 @@ function cells(rows: Row[]): FreshnessCell[] {
 }
 
 const u = undefined;
-const table: [string, Row[], Freshness[]][] = [
+// The fourth entry, if any, is when the kernel was last lost.
+const table: [string, Row[], Freshness[], number?][] = [
   ["nothing ran yet: nothing to show", [["a", "code", "h1"], ["b", "code", "h2"]], ["fresh", "fresh"]],
   ["ran top to bottom", [["a", "code", "h1", 1], ["b", "code", "h2", 2]], ["fresh", "fresh"]],
   ["edited since its run: stale, and order below", [["a", "code", "h1-new", 1, "h1", 2], ["b", "code", "h2", 2]], ["stale", "order"]],
@@ -38,12 +39,16 @@ const table: [string, Row[], Freshness[]][] = [
   ["cells that ran after the input changed stay fresh", [["a", "code", "h1", 3, u, u, u, 2], ["b", "code", "h2", 4]], ["fresh", "fresh"]],
   ["an input change below doesn't reach up", [["a", "code", "h1", 1], ["b", "code", "h2", 2, u, u, u, 2]], ["fresh", "stale"]],
   ["a deletion before it ran doesn't matter", [["a", "code", "h1", 1], ["c", "code", "h3", 4, u, u, 3]], ["fresh", "fresh"]],
+  ["the kernel was lost after its runs: order, the first cell too", [["a", "code", "h1", 1], ["m", "md", "hm"], ["b", "code", "h2", 2]], ["order", "fresh", "order"], 2],
+  ["a run after the kernel was lost is fresh, as in a fresh session", [["a", "code", "h1", 1], ["b", "code", "h2", 3]], ["order", "fresh"], 2],
+  ["stale wins over a lost kernel", [["a", "code", "h1-new", 1, "h1"]], ["stale"], 1],
+  ["a cell with no output stays fresh when the kernel is lost", [["a", "code", "h1"]], ["fresh"], 1],
 ];
 
 describe("freshness rules", () => {
-  for (const [name, rows, expected] of table) {
+  for (const [name, rows, expected, kernelLostAt] of table) {
     test(name, () => {
-      const states = computeFreshness(cells(rows));
+      const states = computeFreshness(cells(rows), kernelLostAt);
       expect(rows.map(([id]) => states.get(id))).toEqual(expected);
     });
   }

@@ -42,7 +42,8 @@
 // never waits for a run that won't come.
 //
 // Idle shutdown: a kernel that has run nothing for the project's idle timeout
-// is `stopped`. Outputs stay, and the next run or restart starts a new kernel.
+// is `stopped`. Outputs stay, marked `order` as after a restart or crash, and the
+// next run or restart starts a new kernel.
 //
 // Follow mode: `follow(file)` watches the notebook file. When another program
 // changes it, the session reparses it, matches the new cells to the old ones
@@ -105,9 +106,9 @@
 // with an id of its own, and runs nothing.
 //
 // Freshness (see freshness.ts) is recomputed after every change to the
-// document and every run start, and only cells whose state changed are
-// broadcast. A joining client gets, after the replay, a `freshness` message
-// listing the non-fresh cells.
+// document, every run start and every lost kernel, and only cells whose
+// state changed are broadcast. A joining client gets, after the replay, a
+// `freshness` message listing the non-fresh cells.
 //
 // Pins: a run of a cell with a `pin` asks the kernel to write that file. SQLite keeps how the
 // last try to write each file went, so the states of the pins outlive the session. Another
@@ -365,6 +366,8 @@ export class Session {
   private pins: PinsBroadcast["cells"] = [];
   /** The newest run seq issued; changes are stamped with it. */
   private clock = 0;
+  /** The clock when the kernel was last restarted, crashed or stopped when idle. */
+  private kernelLostAt = -Infinity;
   /** The edits whose link in SQLite is missing or out of date. */
   private readonly unlinked = new Set<Edit>();
   /** The files each cell's last finished run read. */
@@ -1255,10 +1258,10 @@ export class Session {
     this.restarting = true;
     // A stopped kernel's queue is what starts it.
     if (this.kernelState !== "stopped") this.dropQueued("The code was not run, because the kernel was restarted first. Run it again.");
-    this.dropVars();
     this.setKernelState("starting");
     const run = this.active;
     if (run !== null) this.finish(run, "interrupted", []); // its done will never come
+    this.kernelGone();
     const failure = await this.kernel
       .restart()
       .catch((err: Error) => `The kernel restart failed: ${sentence(err)} Fix this, then restart the kernel.`);
@@ -1277,7 +1280,6 @@ export class Session {
   private onKernelExit(code: number | null, signal: NodeJS.Signals | null, error?: string): void {
     const died = error ?? "The kernel stopped unexpectedly, so in-memory state was lost. Restart the kernel to run cells again.";
     this.dropQueued(died);
-    this.dropVars();
     const run = this.active;
     if (run !== null) {
       this.output(run, {
@@ -1289,6 +1291,7 @@ export class Session {
       this.active = null;
       this.reportFinished(run, "error", []);
     }
+    this.kernelGone();
     this.kernelMessage = withUnrecorded(died, run);
     this.setKernelState("dead");
   }
@@ -1302,15 +1305,17 @@ export class Session {
   }
 
   private stopIdleKernel(minutes: number): void {
-    this.dropVars();
+    this.kernelGone();
     this.kernelMessage = `The kernel was stopped after ${minutes} min idle, so in-memory state was lost. Run the cells you need again to rebuild it.`;
     this.setKernelState("stopped");
     void this.kernel.stop();
   }
 
-  /** Forget the variables of a kernel that is gone. */
-  private dropVars(): void {
+  /** Forget the variables of a kernel that is gone, and mark the outputs it made `order`. */
+  private kernelGone(): void {
     for (const run of this.runOf.values()) delete run.vars;
+    this.kernelLostAt = this.clock;
+    this.updateFreshness();
   }
 
   /** A watched input file changed: mark the cells that read it, never run them. The cell whose run may have changed it is judged at the run's end. */
@@ -1377,6 +1382,7 @@ export class Session {
           ...(inputsChangedAt === undefined ? {} : { inputsChangedAt }),
         };
       }),
+      this.kernelLostAt,
     );
     const changes: { cellId: CellId; state: Freshness }[] = [];
     const next = new Map<CellId, Freshness>();

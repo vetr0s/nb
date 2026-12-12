@@ -192,10 +192,11 @@ describe("follow mode", () => {
     const dead = client.next((m) => m.type === "kernel" && m.state === "dead");
     session.apply(client, { type: "run", cellIds: ["c2"] });
     await dead;
+    expect(client.got).toContainEqual({ type: "freshness", cells: [{ cellId: "c1", state: "order" }, { cellId: "c2", state: "order" }] }); // #101
     client.clear();
     session.reload("# %%\nx = 2\n\n# %%\nimport os\nos._exit(1)\n");
     expect(started(client)).toEqual([]);
-    expect(client.got).toContainEqual({ type: "freshness", cells: [{ cellId: "c1", state: "stale" }, { cellId: "c2", state: "order" }] });
+    expect(client.got).toContainEqual({ type: "freshness", cells: [{ cellId: "c1", state: "stale" }] });
   });
 
   test("with no client or only headless ones, a changed cell shows as stale and doesn't run", async () => {

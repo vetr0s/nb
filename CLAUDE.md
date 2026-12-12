@@ -129,6 +129,7 @@ One line per decision that the code and its comments can't show, with its reason
   first read has no watch. A replaced folder is watched anew as a run starts, as on macOS its parent's watch gets every
   event below it. Chips read `◆ stale` or `◆ order` and take a row above the cell, as in v2Notebook, so a cell's first
   edit moves it down a row. v2Editor's re-run lines are out, as no message says which runs an outside save started.
+  A restart, crash or idle stop marks all outputs `order`, as their state is gone. A run after it is judged as on open.
 - **Saving:** edits are saved at once, and an outside edit is merged by cell. Where both changed a cell, the file's
   version stays and the client's goes in a new cell below (#89, #95). A save never opens a private notebook to others.
 - **Sessions:** one per notebook real path. A notebook outside its project, or open in another, is refused (#79).

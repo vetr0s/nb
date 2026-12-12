@@ -56,13 +56,15 @@ function isAlive(pid: number | undefined): boolean {
 }
 
 describe("idle shutdown", () => {
-  test("an idle kernel stops, clients are told the state was lost, and outputs stay", async () => {
+  test("an idle kernel stops, clients are told the state was lost, and outputs stay, marked order (#101)", async () => {
     const { session, client, kernel, run } = setup();
     const stopped = client.next(kernelIs("stopped"));
     run("c1", "c2");
     expect(await stopped).toEqual(STOPPED);
     await until(() => !isAlive(kernel.pid));
     expect(states(client)).toEqual(["busy", "idle", "stopped"]); // not also reported as a crash
+    const order: ServerBroadcast = { type: "freshness", cells: [{ cellId: "c1", state: "order" }, { cellId: "c2", state: "order" }] };
+    expect(client.got.filter((m) => m.type === "freshness")).toEqual([order]);
 
     const late = new FakeClient();
     session.join(late);
@@ -73,6 +75,7 @@ describe("idle shutdown", () => {
       { type: "runStarted", cellId: "c2", seq: 2, source: "print(x)\n" },
       { type: "output", cellId: "c2", seq: 2, output: { kind: "stream", name: "stdout", text: "1\n" } },
       { type: "runFinished", cellId: "c2", seq: 2, status: "ok", reads: [] },
+      order,
       { type: "joined" },
     ]);
   });

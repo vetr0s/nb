@@ -4,7 +4,7 @@
 import { useSignalEffect } from "@preact/signals";
 import type { ComponentChildren, VNode } from "preact";
 import { useEffect, useLayoutEffect, useRef, useState } from "preact/hooks";
-import { asTerminal, chomp, errorText, joinStreams, type CellId, type ClientOp, type InstallOffer, type Output, type OutputData } from "@nb/protocol";
+import { asTerminal, chomp, CSV_ROWS, errorText, joinStreams, type CellId, type ClientOp, type InstallOffer, type Output, type OutputData } from "@nb/protocol";
 import { ColumnHead, ColumnMenu, useColumns, type TableCell } from "./columns.tsx";
 import { PinButton, PinChip, type PinProps } from "./pin.tsx";
 import type { Run, Store } from "./store.ts";
@@ -180,9 +180,10 @@ async function draw(data: readonly OutputData[], read: Read): Promise<Shown> {
     const csv = await blob.slice(0, CSV_LIMIT).text();
     const cut = blob.size > CSV_LIMIT;
     const table = tableOf(csv, cut);
-    const wide = table.header.length === 0; // even its header is longer than the limit
-    if (wide || NO_COLUMNS.test(csv)) return draw(data.filter((d) => d !== best), read);
-    return (pin, compare, cell) => <Frame table={table} cut={cut} read={() => read(best)} pin={pin} compare={compare} cell={cell} />;
+    const rowless = cut && table.rows.length === 0; // not even its first row is within the limit
+    if (rowless || NO_COLUMNS.test(csv)) return draw(data.filter((d) => d !== best), read);
+    const start = cut || table.rows.length > CSV_ROWS;
+    return (pin, compare, cell) => <Frame table={table} cut={start} read={() => read(best)} pin={pin} compare={compare} cell={cell} />;
   }
   if (best.mime === "text/html") {
     const html = await blob.text();
@@ -376,7 +377,7 @@ function Frame({ table, cut, read, pin, compare, cell }: FrameProps) {
             {!all && (
               <tr>
                 <td class="output-more" colSpan={header.length}>
-                  {cut ? "… more rows" : `… ${count(rows.length - 10)} more rows`}
+                  {cut ? "… more rows · a .csv pin writes them all" : `… ${count(rows.length - 10)} more rows`}
                 </td>
               </tr>
             )}

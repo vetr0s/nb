@@ -67,17 +67,17 @@ for built-in scalars and strings, and nothing for other objects. A reported
 global that was deleted, or can no longer be shown, is listed in `removed`.
 
 Rich output: a cell's value is sent as every representation it offers
-(`_repr_html_`, `_repr_svg_`, `_repr_png_`, CSV for a pandas DataFrame, and
-always text/plain), and matplotlib figures still open at the end of a run are
-sent as PNG `display` messages and closed. matplotlib uses the Agg backend.
+(`_repr_html_`, `_repr_svg_`, `_repr_png_`, CSV of a pandas DataFrame's first
+rows, and always text/plain), and matplotlib figures still open at the end of a
+run are sent as PNG `display` messages and closed. matplotlib uses the Agg backend.
 Binary data, and text over TEXT_INLINE_LIMIT bytes, is written to the blob
 directory (`$NB_BLOB_DIR`, default `.nb/blobs` under the starting directory)
 as `<sha256>`, and the message carries the hash.
 
 Pins: an `execute` with a `pin` writes a file once the run has ended as `ok`.
 The extension says what goes into it: the last figure, the SVG or PNG of the
-cell's value, or the CSV of its DataFrame. The figure is drawn again for it,
-and what that prints is dropped, as drawing it for the page has printed it.
+cell's value, or the CSV of all of its DataFrame. The figure is drawn again for
+it, and what that prints is dropped, as drawing it for the page has printed it.
 The path starts at the starting directory. A file that can't be written
 doesn't fail the run: `done` then says why in `pin_error`.
 """
@@ -114,6 +114,8 @@ RUN_PREFIX = "<run-"
 # This file, as its frames name it, so tracebacks can leave them out.
 KERNEL_FILE = inspect.currentframe().f_code.co_filename
 TEXT_INLINE_LIMIT = 256 * 1024
+# A frame's CSV has its first CSV_ROWS rows, and one more if it has more, so the page can tell. Wider frames get none.
+CSV_ROWS, CSV_COLUMNS = 1000, 100  # as in packages/protocol
 SUMMARY_LIMIT = 60
 STREAM_DELAY = 0.05  # seconds a write may wait for others to join its message
 STREAM_LIMIT = 64 * 1024  # characters that are sent without waiting
@@ -570,7 +572,7 @@ class Kernel:
         self.reads.take()  # start the run with empty lists
         self.reads.wrap_pandas()  # in case pandas came in without an import statement
         self.assigned = set()
-        status, pin, pin_error, reprs = "ok", msg.get("pin"), None, []
+        status, pin, pin_error, value, reprs = "ok", msg.get("pin"), None, None, []
         try:
             try:
                 with self.user_code(first=True):
@@ -602,7 +604,7 @@ class Kernel:
             try:
                 self.send_vars(exec_id)
                 if pin:
-                    self.write_pin(pin, figure, dict(reprs))
+                    self.write_pin(pin, figure, value, dict(reprs))
             except PinError as e:
                 pin_error = str(e)
             except KeyboardInterrupt as e:
@@ -671,9 +673,10 @@ class Kernel:
             data.append(("image/png", png))
         if is_dataframe(value):
             try:
-                csv = value.to_csv()
-                if isinstance(csv, str):
-                    data.append(("text/csv", csv))
+                if value.shape[1] <= CSV_COLUMNS:  # a wider table can't be read, and pandas' HTML shortens it
+                    csv = value.iloc[:CSV_ROWS + 1].to_csv()
+                    if isinstance(csv, str):
+                        data.append(("text/csv", csv))
             except Exception:
                 pass
         data.append(("text/plain", safe_repr(value)))
@@ -748,10 +751,17 @@ class Kernel:
             self.drawing_pin = False
         return buf.getvalue()
 
-    def write_pin(self, pin, figure, reprs):
-        """Replace the pinned file with the figure's bytes, or else with one of the value's `reprs`."""
+    def write_pin(self, pin, figure, value, reprs):
+        """Replace the pinned file with the figure's bytes, or else with all of the value's CSV or one of its `reprs`."""
         kind = pin_format(pin)
         content = reprs.get(PIN_MIMES.get(kind)) if figure is None else figure
+        if figure is None and kind == "csv" and is_dataframe(value):
+            try:
+                with self.user_code():  # all of a long frame can take a while
+                    csv = value.to_csv()
+            except Exception as e:
+                raise unwritten(pin, e, safe_str(e))
+            content = csv if isinstance(csv, str) else None
         if content is None:
             why, fix = ("doesn't end in a DataFrame", "End it in one") if kind == "csv" \
                 else ("shows no figure", "Show one")
@@ -1042,7 +1052,7 @@ def as_bytes(content):
 
 
 FIGURE_FORMATS = ("svg", "png", "pdf")
-PIN_MIMES = {"svg": "image/svg+xml", "png": "image/png", "csv": "text/csv"}
+PIN_MIMES = {"svg": "image/svg+xml", "png": "image/png"}
 
 
 def pin_format(pin):

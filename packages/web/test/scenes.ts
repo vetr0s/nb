@@ -320,6 +320,38 @@ async function showUnrecorded(view: Bun.WebView): Promise<void> {
   await expectTexts(view, ".mode-line + .echo-area > .toast", [notice]);
 }
 
+// Stands in for the browser's notifications, which a headless page can't show: grants them when asked, and records them.
+const FAKE_NOTIFICATIONS = `window.nbAsked = 0;
+window.nbNotices = [];
+window.Notification = class {
+  static permission = "default";
+  static requestPermission() {
+    window.nbAsked++;
+    this.permission = "granted";
+    return Promise.resolve("granted");
+  }
+  constructor(title, { body }) {
+    window.nbNotices.push([title, body]);
+  }
+  close() {}
+};`;
+
+/** Runs a cell by ⇧↵, and throws unless that asked for permission and the end of the run notified, as the page looked away and 30 s seemed to pass. */
+async function notifyLongRun(view: Bun.WebView): Promise<void> {
+  await view.cdp("Page.addScriptToEvaluateOnNewDocument", { source: FAKE_NOTIFICATIONS });
+  await openNotebook(view, "slow.nb.py", "# %%\nimport time\nprint('started', flush=True)\ntime.sleep(2)\n");
+  await view.evaluate(`document.querySelector(${JSON.stringify(editorOf("c1"))}).focus()`);
+  await pressShiftEnter(view);
+  await expectValue(view, "window.nbAsked", 1);
+  await expectTexts(view, OUTPUT_TEXTS, ["started"]); // so the page has seen the run start
+  await view.evaluate(`(() => {
+    const now = performance.now.bind(performance);
+    performance.now = () => now() + 30_000;
+    document.hasFocus = () => false;
+  })()`);
+  await expectValue(view, "window.nbNotices", [["Cell 1 finished", "slow.nb.py"]], 10_000);
+}
+
 /** Promotes a scratch entry by keyboard, then one of three by mouse, and leaves the section open with two. */
 async function showScratch(view: Bun.WebView): Promise<void> {
   const project = await openNotebook(view, "scratch.nb.py", "# %%\nx = 1\n");
@@ -3156,6 +3188,7 @@ export const SCENES: readonly Scene[] = [
   { name: "sidebar-files", steps: showFilesTab },
   { name: "sidebar-packages", steps: showPackagesTab },
   { name: "unrecorded", steps: showUnrecorded },
+  { name: "long-run-notice", steps: notifyLongRun },
   { name: "scratch", steps: showScratch },
   { name: "outputs-text", steps: showText },
   { name: "outputs-images", steps: showImages },

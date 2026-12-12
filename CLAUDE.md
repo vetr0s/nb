@@ -209,6 +209,10 @@ adding one. Entries are from 2026-12-06 unless dated.
   ⌘B moves focus in and back, as Tab moves by cell. A file that two cells pin is stale if either pin is. A file whose
   pins have no state gets no chip, as it may be an input that nb never touched. A pin that never wrote is stale once
   its cell is.
+- **Long-run notice** (2026-12-11)**:** a run that this page asked for notifies once it ends after 30 s or more, unless the
+  page has focus, as a notice to someone looking is noise. Each cell's run counts alone, as in the protocol. Permission is
+  asked once, with the page's first run, as browsers ask only after a key or click. The brief's CLI bell isn't built: the item
+  named only the browser.
 - **Loop:** it runs on the owner's Mac and merges its own PRs, gated by fresh reviewers and CI. The script owns git
   and GitHub and agents only edit files, so nothing written on a public repo can steer or approve a change.
 

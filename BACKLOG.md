@@ -865,7 +865,7 @@ finds that is not a bug goes to `IDEAS.md`.
   to `c5 = 1`, and the same block nested under `- item`, clicks inside each `pre`'s
   bottom padding, below the rendered `c5 = 1`. Each time the editor opens with its caret
   on the source line holding `c5 = 1`, not on the closing fence.
-- [ ] `prose-click-below-nested-block` **A click on list or quote text below a nested
+- [x] `prose-click-below-nested-block` **A click on list or quote text below a nested
   code block lands a line early.** `clickedAt` in packages/web/src/prose-cell.tsx:35
   maps a click with `row === null` by its height below the top-level block, added to the
   top of that block's first source line. In a list or quote that holds a fenced code

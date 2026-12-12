@@ -19,14 +19,15 @@ export function renderMarkdown(source: string): string {
 
 /**
  * The span of `source` that the `index`th top-level element of `renderMarkdown(source)` comes from, without its last
- * newlines, and `top`, where the first shown line of its `part`th part starts. Part 0 is the element, then come the
- * code blocks and tables inside it in the order they are shown. A code fence shows no row.
+ * newlines, `top`, where the first shown line of its `part`th part starts, and `after`, where the element's first line
+ * below that part that shows a row starts, else the line below that part. Part 0 is the element, then come the code
+ * blocks and tables inside it in the order they are shown. A code fence shows no row.
  */
 export function blockSpan(
   source: string,
   index: number,
   part = 0,
-): { readonly from: number; readonly top: number; readonly to: number } | undefined {
+): { readonly from: number; readonly top: number; readonly after: number; readonly to: number } | undefined {
   let from = 0;
   for (const token of marked.lexer(source)) {
     // These two render nothing.
@@ -35,9 +36,16 @@ export function blockSpan(
       if (found === undefined) return undefined;
       const [shown, line] = found;
       const fenced = shown.type === "code" && shown.codeBlockStyle !== "indented";
-      let top = from;
-      for (let skip = line + Number(fenced); skip > 0 && source.includes("\n", top); skip--) top = source.indexOf("\n", top) + 1;
-      return { from, top, to: from + token.raw.replace(/\n+$/, "").length };
+      const start = (lines: number): number => {
+        let at = from;
+        for (let skip = lines; skip > 0 && source.includes("\n", at); skip--) at = source.indexOf("\n", at) + 1;
+        return at;
+      };
+      const trimmed = (raw: string): string => raw.replace(/\n+$/, "");
+      const to = from + trimmed(token.raw).length;
+      const below = start(line + trimmed(shown.raw).split("\n").length);
+      // A blank line, or one of only `>`, shows no row either.
+      return { from, top: start(line + Number(fenced)), after: below + /^(?:[ \t>]*\n)*/.exec(source.slice(below, to))![0].length, to };
     }
     from += token.raw.length;
   }

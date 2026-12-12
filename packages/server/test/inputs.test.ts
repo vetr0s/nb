@@ -151,6 +151,19 @@ describe("input-file staleness", () => {
     });
   });
 
+  test("a cell that rewrites the file it reads through a rename stays fresh, run after run", async () => {
+    const { session, client } = setup("# %%\nimport os\nold = open('data.csv').read()\nopen('data.tmp', 'w').write(old + 'a')\nos.replace('data.tmp', 'data.csv')\n");
+    for (let run = 0; run < 3; run++) {
+      const done = client.next(idle);
+      session.apply(client, { type: "run", cellIds: ["c1"] }); // from the second, the watch sees the rename
+      await done;
+    }
+    await Bun.sleep(400); // the watch's late reports
+    expect(client.got).toContainEqual(expect.objectContaining({ type: "runFinished", reads: [expect.stringMatching(/data\.csv$/)] }));
+    const stale = client.got.flatMap((m) => (m.type === "freshness" ? m.cells.filter(({ state }) => state === "stale") : []));
+    expect(stale).toEqual([]);
+  });
+
   test("a quick cell's write of a file that the cell above read marks that cell stale, though it writes in the millisecond it starts", async () => {
     const { session, client } = setup("# %%\nback = open('data.csv').read()\n\n# %%\nopen('data.csv', 'a').write('y')\n");
     for (let run = 0; run < 12; run++) {

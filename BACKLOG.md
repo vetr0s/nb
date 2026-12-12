@@ -728,13 +728,13 @@ finds that is not a bug goes to `IDEAS.md`.
   `pin="data/iris.csv"` and a listing that holds `data/iris.csv`. With an empty
   `store.pins` the row has no chip. With `synced` for that cell it shows `pinned`, and
   with `stale` it shows `stale`.
-- [ ] `flaky-two-starts` **A CLI server test fails at random.** "two starts at once
+- [x] `flaky-two-starts` **A CLI server test fails at random.** "two starts at once
   beside a recorded server that never answers end with one new server" in
   packages/cli/test/server.test.ts:210 failed CI on #169 after 13.2 s, in a change that
   touched no CLI code. A flaky test can block any item in its last round. Find the race
   and fix its cause, in the test or in the CLI. deps: none. Accept: The test passes 50
   runs in a row, with the rest of the suite running beside it.
-- [ ] `hint-same-value` **Report the names a run assigns even when their value is
+- [x] `hint-same-value` **Report the names a run assigns even when their value is
   unchanged.** `send_vars` in kernel/kernel.py:726 reports a global only when its `(id,
   type, summary)` key differs from `self.reported`. The server keeps vars per cell and
   deletes them with the cell (session.ts:741 on delete, session.ts:983 on vars). So when

@@ -65,10 +65,13 @@ export async function startServer(): Promise<{ info: ServerInfo; started: boolea
   closeSync(log);
   child.unref();
 
+  const old = before.state === "silent" ? before.info.token : undefined;
   let deadline = Date.now() + START_TIMEOUT_MS;
   child.once("exit", () => (deadline = Math.min(deadline, Date.now() + LOST_RACE_MS)));
   while (Date.now() < deadline) {
-    const found = await findServer(dir, START_ANSWER_MS);
+    let found = await findServer(dir, START_ANSWER_MS);
+    // A new server gets a full look. A busy one answers late, and ours may have lost the port to it.
+    if (found.state === "silent" && found.info.token !== old) found = await findServer(dir);
     if (found.state === "running") return { info: found.info, started: found.info.pid === child.pid };
     await Bun.sleep(POLL_MS);
   }

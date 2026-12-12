@@ -680,7 +680,7 @@ async function showVarHints(view: Bun.WebView): Promise<void> {
   await view.press("Home", { modifiers: ["Shift"] });
   await expectValue(view, "getSelection().toString()", hints("")[0]![0]);
 
-  // The third cell's re-run reports nothing, as no value changed, and the fourth deletes `b`.
+  // The third cell's re-run reports the same values, so its hints stay, and the fourth deletes `b`.
   await sendOps(view, { type: "run", cellIds: ["c3", "c4"] });
   await expectModeLine(view, "nb", "iris/hints.nb.py", "● 4 fresh", "uv · py3.12", "idle");
   await expectValue(view, HINTS, hints(""));

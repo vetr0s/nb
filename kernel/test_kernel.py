@@ -103,6 +103,10 @@ class KernelTest(unittest.TestCase):
         self.send({"type": "shutdown"})
         self.assertEqual(self.proc.wait(timeout=5), 0)
 
+    def allow_cold_import(self):
+        """Wait longer for each message, as a first `import pandas` can take over 10 s on a busy machine."""
+        self.chan.settimeout(60)
+
 
 class Execute(KernelTest):
     def test_namespace_persists_between_runs(self):
@@ -756,6 +760,7 @@ class RichOutput(KernelTest):
 
     @unittest.skipUnless(importlib.util.find_spec("pandas"), "pandas is not installed")
     def test_real_dataframe(self):
+        self.allow_cold_import()
         data = self.result("import pandas as pd\npd.DataFrame({'a': [1, 2]})")
         self.assertEqual([d["mime"] for d in data], ["text/html", "text/csv", "text/plain"])
         self.assertEqual(data[1]["text"], ",a\n0,1\n1,2\n")
@@ -919,13 +924,22 @@ class Pins(KernelTest):
         self.assertEqual(self.value("fig.size"), (6.4, 4.8))
 
     def test_a_run_that_fails_leaves_the_pin_alone(self):
-        self.execute(PYPLOT)
+        self.execute(PYPLOT + textwrap.dedent("""
+            import signal
+
+            class Signalled(Figure):
+                def savefig(self, buf, **kwargs):
+                    if kwargs["format"] != "png":
+                        signal.raise_signal(signal.SIGINT)  # as ctrl-c does while the pin is drawn
+                    super().savefig(buf, **kwargs)
+        """))
         (self.cwd / "a.svg").write_bytes(b"old")
         for code, status in (
             ("opened[1] = Figure('new')\n1 / 0", "error"),
             ("opened[1] = Figure('new')\nraise KeyboardInterrupt", "interrupted"),
             ("opened[1] = Failing(KeyboardInterrupt())", "interrupted"),
             ("1 / 0", "error"),
+            ("opened[1] = Signalled('new')", "interrupted"),
         ):
             with self.subTest(code=code):
                 self.assertEqual(self.done(code, "a.svg"), (status, None))
@@ -1205,6 +1219,7 @@ class Vars(KernelTest):
 
     @unittest.skipUnless(importlib.util.find_spec("pandas"), "pandas is not installed")
     def test_pandas_shapes(self):
+        self.allow_cold_import()
         got = self.vars("import pandas as pd\ndf = pd.DataFrame({'a': [1, 2], 'b': [3.0, 4.0]})\ns = df['b']")
         self.assertEqual(got, {"df": ("DataFrame", "2×2"), "s": ("Series", "2 float64")})
 
@@ -1421,6 +1436,7 @@ class FileReads(KernelTest):
 
     @unittest.skipUnless(importlib.util.find_spec("pandas"), "pandas is not installed")
     def test_real_pandas_read_csv(self):
+        self.allow_cold_import()
         self.assertEqual(self.reads("import pandas as pd\ndf = pd.read_csv('b.csv')"), [self.path("b.csv")])
 
 
@@ -1592,8 +1608,9 @@ class Interrupt(KernelTest):
         msgs = self.execute("x", "after")
         self.assertEqual(msgs[0]["data"], [{"mime": "text/plain", "text": "1"}])
 
-    def sigint_after(self, message, figures):
-        """Run a cell that leaves fake figures open, with one SIGINT right after `message` is written.
+    def sigint_after(self, message, figures, closing=False):
+        """Run a cell that leaves fake figures open, with one SIGINT right after `message` is written,
+        and if `closing`, another as each figure is closed.
         Returns its messages without `vars`, then the figures drawn and those left open."""
         self.execute(
             "import os, signal, sys, time, types\n"
@@ -1603,8 +1620,11 @@ class Interrupt(KernelTest):
             "        drawn.append(self.number)\n"
             "        time.sleep(0.1)\n"
             "drawn, opened, armed = [], {}, []\n"
+            "def close(number):\n"
+            "    opened.pop(number)\n"
+            f"    if {closing}: signal.raise_signal(signal.SIGINT)\n"
             "plt = types.ModuleType('matplotlib.pyplot')\n"
-            "plt.get_fignums, plt.figure, plt.close = lambda: list(opened), opened.get, opened.pop\n"
+            "plt.get_fignums, plt.figure, plt.close = lambda: list(opened), opened.get, close\n"
             "sys.modules['matplotlib.pyplot'] = plt\n"
             "def write_then_sigint(fd, data, write=os.write):\n"
             "    sent = write(fd, data)\n"
@@ -1634,6 +1654,12 @@ class Interrupt(KernelTest):
         self.assertEqual([m["type"] for m in msgs], ["result", "display", "error", "done"])
         self.assertEqual((msgs[2]["ename"], msgs[3]["status"]), ("KeyboardInterrupt", "interrupted"))
         self.assertEqual(state, ["[1]", "[]"])
+
+    def test_sigints_while_figures_are_closed_after_one_stopped_the_drawing_leave_none_open(self):
+        msgs, state = self.sigint_after("result", figures=2, closing=True)
+        self.assertEqual([m["type"] for m in msgs], ["result", "error", "done"])
+        self.assertEqual((msgs[1]["ename"], msgs[2]["status"]), ("KeyboardInterrupt", "interrupted"))
+        self.assertEqual(state, ["[]", "[]"])
 
     def test_a_sigint_after_the_last_user_code_of_a_run_has_no_effect(self):
         msgs, _ = self.sigint_after("result", figures=0)

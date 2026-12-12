@@ -329,6 +329,7 @@ describe("InputWatcher", () => {
     expect(changes).toEqual([path, path]);
   });
 
+  // Only Linux can catch a missing re-arm. A macOS folder watch follows the path, so the old watch sees the new folder too.
   test("a replaced folder is watched again once a run starts (#105)", async () => {
     const { dir, changes, inputs } = watcher();
     const path = join(dir, "sub", "data.csv");

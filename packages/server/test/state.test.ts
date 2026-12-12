@@ -1,5 +1,5 @@
 import { afterEach, expect, test } from "bun:test";
-import { existsSync, mkdtempSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdtempSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { findServer, readServerInfo, removeServerInfo, stateDir, writeServerInfo } from "../src/state.ts";
@@ -23,14 +23,17 @@ test("server.json holds port, token and pid, readable by the owner only", async 
   expect(statSync(dir).mode & 0o777).toBe(0o700);
 });
 
-test("rewriting narrows a file that was left world-readable", async () => {
+test("rewriting narrows a file that was left world-readable, also its temp file (#111)", async () => {
   const dir = temp();
   await writeServerInfo(dir, { port: 1, token: "a", pid: 1 });
-  const { chmodSync } = await import("node:fs");
   chmodSync(join(dir, "server.json"), 0o644);
+  const left = join(dir, `server.json.${process.pid}.tmp`); // as a crash before the rename leaves it
+  writeFileSync(left, "");
+  chmodSync(left, 0o644);
   await writeServerInfo(dir, { port: 2, token: "b", pid: 2 });
   expect(statSync(join(dir, "server.json")).mode & 0o777).toBe(0o600);
   expect(await readServerInfo(dir)).toEqual({ port: 2, token: "b", pid: 2 });
+  expect(existsSync(left)).toBe(false); // else the write used another temp name and the case above went untested
 });
 
 test("missing, broken or incomplete files read as no server", async () => {

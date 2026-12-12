@@ -242,6 +242,65 @@ async function showNarrowModeLine(view: Bun.WebView): Promise<void> {
   await expectValue(view, animation, "none");
 }
 
+/** follow.nb.py, with `a = ${a}` in its first code cell. */
+function followNotebook(a: number): string {
+  return `${markdownCell("# Follow")}\n# %%\na = ${a}\na\n\n# %%\nb = a + 1\nb\n\n# %%\nc = b + 1\nc\n`;
+}
+
+const CHIPS = `[...document.querySelectorAll(".cell-code > .chip")].map((chip) => [chip.parentElement.dataset.cell, chip.textContent])`;
+const CHILDREN = `[...document.querySelectorAll(".document > *")].map((child) => child.className)`;
+const OUTPUT_TEXTS = ".outputs .output-text";
+
+/** Saves follow.nb.py on disk while the page shows it, runs the cells that go out of order, and leaves c3 out of order and c4 stale. */
+async function followFile(view: Bun.WebView): Promise<void> {
+  const file = join(await openNotebook(view, "follow.nb.py", followNotebook(1)), "follow.nb.py");
+  await sendOps(view, { type: "run", cellIds: ["c2", "c3", "c4"] });
+  await expectModeLine(view, "nb", "iris/follow.nb.py", "● 3 fresh", "uv · py3.12", "idle");
+  await expectTexts(view, OUTPUT_TEXTS, ["1", "2", "3"]);
+  await expectValue(view, CHIPS, []);
+  const children = await view.evaluate<string[]>(CHILDREN);
+
+  await view.evaluate(`document.querySelector(${JSON.stringify(editorOf("c4"))}).focus()`);
+  await view.evaluate("window.sameLoad = true");
+  await Bun.write(file, followNotebook(10));
+  await expectModeLine(view, "nb", "iris/follow.nb.py", "● 1 fresh ◆ 2 order", "⌁ following editor", "uv · py3.12", "idle");
+  await expectCode(view, cellOf("c2"), ["a = 10\na"]);
+  await expectTexts(view, OUTPUT_TEXTS, ["10", "2", "3"]);
+  await expectValue(view, "window.sameLoad", true);
+  await expectFocus(view, editorOf("c4"));
+
+  await expectValue(view, CHIPS, [["c3", "◆ order"], ["c4", "◆ order"]]);
+  await expectStyle(view, `${cellOf("c3")} > .chip-order`, {
+    color: "var(--keyword)",
+    "background-color": "var(--bg-keyword)",
+    "font-family": "var(--font-ui)",
+    "font-size": "var(--size-small)",
+    "border-radius": "var(--radius-chip)",
+  });
+  await expectValue(view, CHILDREN, children);
+  const chip = `${cellOf("c3")} > .chip`;
+  await expectGap(view, `.outputs[data-cell="c2"]`, chip, 28);
+  await expectGap(view, chip, cellOf("c3"), 4);
+  await expectValue(view, `Math.abs(${box(chip)}.right - ${box(cellOf("c3"))}.right) <= 0.5`, true);
+
+  await sendOps(view, { type: "run", cellIds: ["c3", "c4"] });
+  await expectModeLine(view, "nb", "iris/follow.nb.py", "● 3 fresh", "⌁ following editor", "uv · py3.12", "idle");
+  await expectTexts(view, OUTPUT_TEXTS, ["10", "11", "12"]);
+  await expectValue(view, CHIPS, []);
+
+  await Bun.write(file, followNotebook(20));
+  await expectModeLine(view, "nb", "iris/follow.nb.py", "● 1 fresh ◆ 2 order", "⌁ following editor", "uv · py3.12", "idle");
+  await expectTexts(view, OUTPUT_TEXTS, ["20", "11", "12"]);
+  await expectValue(view, CHIPS, [["c3", "◆ order"], ["c4", "◆ order"]]);
+
+  await expectFocus(view, editorOf("c4"));
+  await press(view, "End");
+  await view.type(" + 1");
+  await expectModeLine(view, "nb", "iris/follow.nb.py", "● 1 fresh ◆ 1 stale ◆ 1 order", "⌁ following editor", "uv · py3.12", "idle");
+  await expectValue(view, CHIPS, [["c3", "◆ order"], ["c4", "◆ stale"]]);
+  await expectStyle(view, `${cellOf("c4")} > .chip-stale`, { color: "var(--warn)", "background-color": "var(--bg-warn)" });
+}
+
 /** Runs two cells, of which only the first one's output can't be recorded, and leaves the notice of that. */
 async function showUnrecorded(view: Bun.WebView): Promise<void> {
   const project = await openNotebook(view, "two.nb.py", "# %%\nprint('one')\n\n# %%\nprint('two')\n");
@@ -475,10 +534,16 @@ const KEEP_SOCKET = `window.WebSocket = class extends WebSocket {
   }
 };`;
 
-/** Loses the connection at the end of a long notebook, and throws unless the alert is in view. */
+/** Loses the connection at the end of a long notebook with a stale first cell, and throws unless the alert is in view. */
 async function loseConnection(view: Bun.WebView): Promise<void> {
   await view.cdp("Page.addScriptToEvaluateOnNewDocument", { source: KEEP_SOCKET });
-  await openNotebook(view, "long.nb.py", LONG);
+  await openNotebook(view, "long.nb.py", `# %%\na = 1\na\n\n${LONG}`);
+  await sendOps(view, { type: "run", cellIds: ["c1"] });
+  await expectTexts(view, OUTPUT_TEXTS, ["1"]);
+  await view.evaluate(`document.querySelector(${JSON.stringify(editorOf("c1"))}).focus()`);
+  await press(view, "End");
+  await view.type("0");
+  await expectValue(view, CHIPS, [["c1", "◆ stale"]]);
   await view.evaluate(SCROLL_TO_END);
   await expectValue(view, `document.querySelector(".document").scrollTop > 0`, true);
   await view.evaluate("window.nbSocket.close()");
@@ -490,6 +555,9 @@ async function loseConnection(view: Bun.WebView): Promise<void> {
     return document.elementFromPoint(x + width / 2, y + height / 2)?.role;
   })()`, "alert");
   await expectStyle(view, ALERT, { "background-color": "var(--bg)" });
+  await view.evaluate(`document.querySelector(".document").scrollTop = 0`);
+  await expectGap(view, ALERT, `${cellOf("c1")} > .chip`, 28);
+  await view.evaluate(SCROLL_TO_END);
 
   await view.click(640, 400);
   const text = `document.querySelector(".cell-code:focus-within [aria-readonly=true]").textContent`;
@@ -2795,6 +2863,7 @@ export const SCENES: readonly Scene[] = [
   { name: "tab-through", steps: tabThrough },
   { name: "mode-line", steps: showModeLine },
   { name: "mode-line-narrow", steps: showNarrowModeLine },
+  { name: "follow-mode", steps: followFile },
   { name: "minibuffer", steps: showMinibuffer },
   { name: "commands", steps: useCommands },
   { name: "theme-toggle", steps: toggleTheme },

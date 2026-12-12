@@ -11,11 +11,15 @@
 //   happened to a code cell above it (input changes mark the cells below too).
 // - order: a code cell above it ran after it (a higher seq), or was changed
 //   (edited, inserted, added by an outside edit) at or after its run, or a
-//   cell above it was deleted at or after its run (`orderedAt`).
+//   cell above it was deleted at or after its run (`orderedAt`), or the kernel
+//   was lost at or after its run (`kernelLostAt`): restarted, crashed or
+//   stopped when idle. The state that output came from is gone, so the first
+//   cell's output is marked too.
 // - fresh: neither, or the cell has no output (nothing to show).
 // stale wins over order. Markdown cells are always fresh and never mark
 // others. Cells as loaded from the file carry no change stamp, so opening a
-// notebook and running one cell doesn't mark it.
+// notebook and running one cell doesn't mark it. A run after a lost kernel is
+// judged the same way: cells above it that haven't run since don't mark it.
 import type { CellId, Freshness } from "@nb/protocol";
 
 export interface FreshnessCell {
@@ -33,7 +37,8 @@ export interface FreshnessCell {
   readonly inputsChangedAt?: number;
 }
 
-export function computeFreshness(cells: readonly FreshnessCell[]): Map<CellId, Freshness> {
+/** `kernelLostAt` is when the kernel was last lost; leave it out if it never was. */
+export function computeFreshness(cells: readonly FreshnessCell[], kernelLostAt = -Infinity): Map<CellId, Freshness> {
   const states = new Map<CellId, Freshness>();
   let latestRunAbove = -Infinity; // highest run seq of the code cells above
   let latestChangeAbove = -Infinity; // latest change stamp of the code cells above
@@ -49,7 +54,10 @@ export function computeFreshness(cells: readonly FreshnessCell[]): Map<CellId, F
     else if (run.hash !== cell.hash || latestInputChange >= run.seq) states.set(cell.id, "stale");
     else {
       const newer =
-        latestRunAbove > run.seq || latestChangeAbove >= run.seq || (cell.orderedAt ?? -Infinity) >= run.seq;
+        latestRunAbove > run.seq ||
+        latestChangeAbove >= run.seq ||
+        (cell.orderedAt ?? -Infinity) >= run.seq ||
+        kernelLostAt >= run.seq;
       states.set(cell.id, newer ? "order" : "fresh");
     }
     if (run !== undefined) latestRunAbove = Math.max(latestRunAbove, run.seq);

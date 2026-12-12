@@ -171,12 +171,13 @@ describe("replay to a client that joins late", () => {
       const over = client.next((m) => m.type === "kernel" && m.state === (failure === undefined ? "idle" : "dead"));
       session.apply(client, { type: "restart" });
       const kept = [started("c1", 1), printed("c1", 1, "one"), finished("c1", 1)];
-      expect(replay(session)).toEqual(kept); // while it restarts
+      const order: ServerBroadcast = { type: "freshness", cells: [{ cellId: "c1", state: "order" }] }; // #101
+      expect(replay(session)).toEqual([...kept, order]); // while it restarts
       await over;
-      expect(replay(session)).toEqual(kept);
+      expect(replay(session)).toEqual([...kept, order]);
       if (failure !== undefined) return;
       run("c2", 2, "two");
-      expect(replay(session)).toEqual([...kept, started("c2", 2), printed("c2", 2, "two"), vars("c2"), finished("c2", 2)]);
+      expect(replay(session)).toEqual([...kept, started("c2", 2), printed("c2", 2, "two"), vars("c2"), finished("c2", 2), order]);
     });
   }
 
@@ -243,6 +244,7 @@ describe("replay to a client that joins late", () => {
       started("c2", 2),
       { type: "output", cellId: "c2", seq: 2, output: { kind: "error", ename: "KernelDied", evalue: expect.any(String), traceback: [] } },
       { type: "runFinished", cellId: "c2", seq: 2, status: "error", reads: [] },
+      { type: "freshness", cells: [{ cellId: "c1", state: "order" }, { cellId: "c2", state: "order" }] }, // #101
     ]);
   });
 
@@ -254,7 +256,11 @@ describe("replay to a client that joins late", () => {
     session.apply(client, { type: "restart" });
     await idle;
     const unrecorded = "The end of the stopped cell's run could not be recorded: disk is full. Fix this before you run cells.";
-    expect(replay(session)).toEqual([started("c1", 1), { type: "runFinished", cellId: "c1", seq: 1, status: "interrupted", reads: [], unrecorded }]);
+    expect(replay(session)).toEqual([
+      started("c1", 1),
+      { type: "runFinished", cellId: "c1", seq: 1, status: "interrupted", reads: [], unrecorded },
+      { type: "freshness", cells: [{ cellId: "c1", state: "order" }] }, // #101
+    ]);
   });
 
   test("a replay says which run was not fully recorded, after a later run that was", () => {

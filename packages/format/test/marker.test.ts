@@ -16,7 +16,10 @@ function attr(key: string, value: string | null, raw: string): MarkerAttr {
   return { key, value, raw };
 }
 
-type Ok = { kind: CellKind; attrs: MarkerAttr[]; mdTag?: "[markdown]" };
+type Ok = { kind: CellKind; attrs: MarkerAttr[]; mdTag?: "[markdown]"; title?: string };
+
+const hide = attr("hide", null, "hide");
+const skip = attr("skip", null, "skip");
 
 const valid: [string, string, Ok][] = [
   // forms
@@ -32,8 +35,43 @@ const valid: [string, string, Ok][] = [
     "# %% [markdown] name=intro hide",
     { kind: "md", attrs: [attr("name", "intro", "name=intro"), attr("hide", null, "hide")], mdTag: "[markdown]" },
   ],
-  // A Jupytext title of plain words reads as unknown flags (#19).
-  ["Jupytext title of plain words", "# %% Load data", { kind: "code", attrs: [attr("Load", null, "Load"), attr("data", null, "data")] }],
+  // A Jupytext title is the text before the tag or the first key=value, kept as written (#46).
+  ["Jupytext title", "# %% Load data", { kind: "code", attrs: [], title: "Load data" }],
+  ["title with punctuation", "# %% Load data: step 1", { kind: "code", attrs: [], title: "Load data: step 1" }],
+  ["title keeps its quotes and inner spacing", `# %%  Load  "iris"\tdata `, { kind: "code", attrs: [], title: 'Load  "iris"\tdata' }],
+  ["title before [markdown]", "# %% Intro [markdown]", { kind: "md", attrs: [], mdTag: "[markdown]", title: "Intro" }],
+  [
+    "title before [md] and attrs",
+    "# %% Step 1: load [md] name=intro hide",
+    { kind: "md", attrs: [attr("name", "intro", "name=intro"), hide], title: "Step 1: load" },
+  ],
+  [
+    "title ends at the first key=value",
+    '# %% Load the data pin="a b.svg" hide',
+    { kind: "code", attrs: [attr("pin", "a b.svg", 'pin="a b.svg"'), hide], title: "Load the data" },
+  ],
+  // nb's keys inside a title don't count (#47), but at its end they do, where nb writes flags.
+  ["flag word inside a title", "# %% skip setup", { kind: "code", attrs: [], title: "skip setup" }],
+  ["value key inside a title", "# %% pin the figure", { kind: "code", attrs: [], title: "pin the figure" }],
+  ["flags after a title", "# %% Load data hide skip", { kind: "code", attrs: [hide, skip], title: "Load data" }],
+  // Jupytext options hold JSON, with spaces and quotes inside its brackets (#46).
+  ["Jupytext tags option", '# %% tags=["a", "b"]', { kind: "code", attrs: [attr("tags", '["a", "b"]', 'tags=["a", "b"]')] }],
+  [
+    "Jupytext dict option on markdown",
+    '# %% [markdown] slideshow={"slide_type": "slide"}',
+    { kind: "md", attrs: [attr("slideshow", '{"slide_type": "slide"}', 'slideshow={"slide_type": "slide"}')], mdTag: "[markdown]" },
+  ],
+  [
+    "brackets inside quotes in an option",
+    `# %% tags=["a]", 'b}'] hide`,
+    { kind: "code", attrs: [attr("tags", `["a]", 'b}']`, `tags=["a]", 'b}']`), hide] },
+  ],
+  ["nested option", '# %% meta={"a": [1, {"b": "c d"}]}', { kind: "code", attrs: [attr("meta", '{"a": [1, {"b": "c d"}]}', 'meta={"a": [1, {"b": "c d"}]}')] }],
+  [
+    "a bracket that isn't the whole value is bare",
+    "# %% pin=[a].svg note=[b",
+    { kind: "code", attrs: [attr("pin", "[a].svg", "pin=[a].svg"), attr("note", "[b", "note=[b")] },
+  ],
   ["bare flag", "# %% skip", { kind: "code", attrs: [attr("skip", null, "skip")] }],
   ["bare value", "# %% name=load", { kind: "code", attrs: [attr("name", "load", "name=load")] }],
   [
@@ -88,7 +126,8 @@ const valid: [string, string, Ok][] = [
       ],
     },
   ],
-  ["unknown flag", "# %% draft", { kind: "code", attrs: [attr("draft", null, "draft")] }],
+  ["unknown flag", "# %% [md] draft", { kind: "md", attrs: [attr("draft", null, "draft")] }],
+  ["an unknown first word starts a title, as in Jupytext", "# %% draft", { kind: "code", attrs: [], title: "draft" }],
   ["repeated key kept twice", "# %% name=a name=b", {
     kind: "code",
     attrs: [attr("name", "a", "name=a"), attr("name", "b", "name=b")],
@@ -121,13 +160,14 @@ const malformed: [string, string, number, string][] = [
   ["unknown cell type", "# %% [mdx]", 5, 'Unknown cell type "[mdx]"'],
   ["[markdown] glued to an attr", "# %% [markdown]hide", 5, 'Unknown cell type "[markdown]hide"'],
   ["[markdown] after an attr", "# %% hide [markdown]", 10, "not a valid marker attribute"],
-  // Jupytext titles with punctuation and `[...]` options aren't nb attributes (#19).
-  ["Jupytext title with punctuation", "# %% Load data: step 1", 14, "Separate marker attributes"],
-  ["Jupytext tags option", '# %% tags=["a", "b"]', 11, "Stray quote"],
-  ["Jupytext title before [markdown]", "# %% Intro [markdown]", 11, "not a valid marker attribute"],
+  ["[markdown] after a title's flag", "# %% Intro hide [markdown]", 16, "not a valid marker attribute"],
+  ["unknown cell type after a title", "# %% Load [raw]", 10, 'Unknown cell type "[raw]"'],
+  ["bad key after a title", "# %% Is a.b=1", 9, "Separate marker attributes"],
+  ["unclosed bracket in an option", '# %% tags=["a", "b"', 11, "Stray quote"],
   ["[md] glued to an attr", "# %% [md]hide", 5, "Unknown cell type"],
   ["[md] after an attr", "# %% hide [md]", 10, "not a valid marker attribute"],
   ["pin without value", "# %% pin", 5, '"pin" needs a value'],
+  ["pin without value after a title", "# %% Load data pin", 15, '"pin" needs a value'],
   ["pin with empty value", '# %% pin=""', 5, '"pin" needs a value'],
   ["pin-size without value", "# %% pin=a.svg pin-size", 15, '"pin-size" needs a value'],
   ["name without value", "# %% [md] name", 10, '"name" needs a value'],
@@ -195,6 +235,7 @@ test.each([
 test("a marker line can be written without the cell's text", () => {
   const attrs = [attr("pin", "a.svg", "pin='a.svg'"), attr("hide", null, "hide")];
   expect(markerLine({ kind: "code", attrs })).toBe("# %% pin='a.svg' hide");
+  expect(markerLine({ kind: "md", attrs, mdTag: "[markdown]", title: "Step 1: plot" })).toBe("# %% Step 1: plot [markdown] pin='a.svg' hide");
 });
 
 test("raw is the exact source slice of each attribute", () => {

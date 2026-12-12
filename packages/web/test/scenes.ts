@@ -1925,8 +1925,9 @@ async function showPins(view: Bun.WebView): Promise<void> {
   await Bun.write(join(projectOf(view), "pictures.py"), PICTURES);
   await Bun.write(join(projectOf(view), "plots.py"), PLOTS);
   await Bun.write(join(projectOf(view), "frames.py"), FRAMES);
+  const title = "Step 1: plot"; // a Jupytext title, which the marker keeps before the pin
   const cells = [
-    "# %%\nfrom plots import plot\n\nplot()\n",
+    `# %% ${title}\nfrom plots import plot\n\nplot()\n`,
     `# %% pin="figures/sepal-hist.png"\nplot()\n`,
     `# %% pin="tables/summary.csv"\n${csv(MEANS)}`,
   ];
@@ -1945,7 +1946,7 @@ async function showPins(view: Bun.WebView): Promise<void> {
 
   await view.click(pinButton(2));
   const parts = `[...document.querySelector("${DIALOG}").children].map((part) => part.textContent)`;
-  const line = "writes: # %% pin=";
+  const line = `writes: # %% ${title} pin=`;
   await expectValue(view, parts, [
     "Pin output to a file", "Path in project", "svgpngpdf", "Sizepx · 2× dpi", "Update on every run", `${line}"figures/cell-1.svg"`, "CancelPin",
   ]);
@@ -1967,13 +1968,13 @@ async function showPins(view: Bun.WebView): Promise<void> {
     if (path === "") await press(view, "Backspace");
     await expectTexts(view, pressed, formats);
     await expectTexts(view, `${PIN_OR_UNPIN}:enabled`, formats.length > 0 ? ["Pin"] : []);
-    await expectTexts(view, ".dialog-command", [path === "" ? "writes: # %%" : `${line}"${path}"`]);
+    await expectTexts(view, ".dialog-command", [path === "" ? `writes: # %% ${title}` : `${line}"${path}"`]);
   }
 
   await press(view, "Enter");
   await expectTexts(view, "dialog", []);
   await expectTexts(view, ".button:focus", ["pin…"]);
-  await expectInFile(join(project, "pins.nb.py"), `# %% pin="figures/petal.svg"\n${cells[0]!.slice("# %%\n".length)}`);
+  await expectInFile(join(project, "pins.nb.py"), `# %% ${title} pin="figures/petal.svg"\n${cells[0]!.slice(`# %% ${title}\n`.length)}`);
   await expectTexts(view, chip(2), ["◆ figures/petal.svg · stale"]);
   await expectPins("● 2 fresh ◆ 1 stale", "⌖ 3 pins · 1 stale");
   const petal = join(project, "figures/petal.svg");

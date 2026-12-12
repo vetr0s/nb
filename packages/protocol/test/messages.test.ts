@@ -110,6 +110,7 @@ const broadcasts: Samples<ServerBroadcast> = {
           id: "c2",
           kind: "code",
           source: "df.plot()\n",
+          title: "Plot petals",
           attrs: [
             { key: "pin", value: "figures/petal.svg", raw: 'pin="figures/petal.svg"' },
             { key: "hide", value: null, raw: "hide" },

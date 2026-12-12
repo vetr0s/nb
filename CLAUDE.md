@@ -113,7 +113,10 @@ adding one. Entries are from 2026-12-06 unless dated.
   An existing one is the user's, so nb only offers a missing module. `nb add` installs into it and says to list
   the package: pip can't write `pyproject.toml`, and `uv add` writes a `uv.lock`, which pip can't read (2026-12-08).
 - **Format:** metadata is only on the marker line, so a notebook is valid Python that works in any editor. A bad
-  marker still opens a cell. Jupytext titles and `tags=[...]` aren't parsed (#10, #19).
+  marker still opens a cell. A title is Jupytext's (2026-12-11): the words before the tag or the first word with `=`,
+  so `# %% draft` is one too. nb's keys at its end still count, as unpinning `# %% Load pin=a.svg hide` writes
+  `# %% Load hide`. Words after the tag stay attributes, as `# %% [markdown] hide` is nb's flag. Jupytext's bare
+  `{...}` metadata isn't read, as Jupytext writes `key=value`. Clients get the title only for the pin dialog's line.
 - **Protocol:** snake_case for kernel messages, camelCase for clients. Positions are anchored to cell ids, so
   concurrent edits don't shift them. Only the CLI checks `PROTOCOL_VERSION`, as the server serves the web app.
   Offsets into code are UTF-16 code units, as in JavaScript, and the kernel converts them (2026-12-10).

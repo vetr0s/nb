@@ -675,7 +675,7 @@ async function showVarHints(view: Bun.WebView): Promise<void> {
     ["n: int = 3", "n · int 4"],
   ];
   await expectValue(view, HINTS, hints("  b · str 'two'"));
-  await expectStyle(view, ".var-hint", { color: "var(--fg-dim)", "margin-left": "var(--space-40)", "font-family": "var(--font-code)", "font-size": "var(--size-code)" });
+  await expectStyle(view, ".var-hint", { color: "var(--fg)", "margin-left": "var(--space-40)", "font-family": "var(--font-code)", "font-size": "var(--size-small)" });
   await view.click(".var-hint");
   await view.press("Home", { modifiers: ["Shift"] });
   await expectValue(view, "getSelection().toString()", hints("")[0]![0]);

@@ -115,9 +115,10 @@ body {
   padding: 0 14px;
 }
 
+/* Quiet by size, as --fg-dim is under 7:1 on --bg-dim. */
 .cell-code .var-hint {
   margin-left: var(--space-40);
-  color: var(--fg-dim);
+  font-size: var(--size-small);
 }
 
 .cell-prose {

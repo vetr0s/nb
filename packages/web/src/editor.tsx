@@ -69,7 +69,7 @@ class Hint extends WidgetType {
 /** Hints of `vars` at the end of the lines that first assign them, kept there as the text changes. */
 function hintsOf(vars: readonly VarInfo[]): Extension {
   return EditorView.decorations.compute(["doc"], ({ doc }) =>
-    Decoration.set([...hintLines(doc.toJSON(), vars)].map(([line, text]) => Decoration.widget({ widget: new Hint(text), side: 1 }).range(doc.line(line).to))),
+    Decoration.set([...hintLines(doc.toString(), vars)].map(([line, text]) => Decoration.widget({ widget: new Hint(text), side: 1 }).range(doc.line(line).to))),
   );
 }
 

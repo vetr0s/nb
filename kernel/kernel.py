@@ -417,6 +417,8 @@ class ReadTracker:
             result = func(*args, **kwargs)
             given = args[args_before:]
             source = given[0] if given else next((kwargs[k] for k in PANDAS_PATH_KWARGS if k in kwargs), None)
+            if isinstance(source, (str, os.PathLike)):  # pandas expands ~, but `open` doesn't
+                source = os.path.expanduser(os.fspath(source))
             if source is not None:
                 self.record(source, paths)
             return result

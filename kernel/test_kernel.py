@@ -1308,6 +1308,7 @@ class FileReads(KernelTest):
 
     def fake_pandas(self):
         # A stand-in whose readers never open the file, so only the wrapper can record it.
+        # Its writers expand ~ and skip `open`, as pandas 3 and pyarrow do.
         self.execute(
             "import sys, types\n"
             "fake = types.ModuleType('pandas')\n"
@@ -1315,9 +1316,10 @@ class FileReads(KernelTest):
             "def read_parquet(path, **kw): return 'frame'\n"
             "def read_sql(sql, con): return 'frame'\n"
             "fake.read_csv, fake.read_parquet, fake.read_sql = read_csv, read_parquet, read_sql\n"
+            "def create(path): os.close(os.open(os.path.expanduser(path), os.O_CREAT | os.O_WRONLY))\n"
             "class DataFrame:\n"
-            "    def to_parquet(self, path, **kw): os.close(os.open(path, os.O_CREAT | os.O_WRONLY))\n"
-            "    def to_hdf(self, path_or_buf, key, **kw): os.close(os.open(path_or_buf, os.O_CREAT | os.O_WRONLY))\n"
+            "    def to_parquet(self, path, **kw): create(path)\n"
+            "    def to_hdf(self, path_or_buf, key, **kw): create(path_or_buf)\n"
             "fake.DataFrame = DataFrame\n"
             "sys.modules['pandas'] = fake", "fake")
 
@@ -1338,6 +1340,25 @@ class FileReads(KernelTest):
             "pd.DataFrame().to_parquet('out.parquet')\n"
             "pd.DataFrame().to_hdf(path_or_buf='out.h5', key='k')")
         self.assertEqual(msgs[-1]["writes"], [self.path("out.parquet"), self.path("out.h5")])
+
+    def test_pandas_paths_that_start_with_a_tilde_are_expanded(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        home = Path(tmp.name).resolve()
+        for name in ("d.parquet", "e.csv"):
+            (home / name).write_text("x")
+        self.fake_pandas()
+        msgs = self.execute(
+            f"os.environ['HOME'] = {str(home)!r}\n"
+            "import pathlib\n"
+            "import pandas as pd\n"
+            "pd.read_parquet('~/d.parquet')\n"
+            "pd.read_csv(pathlib.Path('~/e.csv'))\n"
+            "with open('a.txt') as f: pd.read_csv(f)\n"
+            "pd.DataFrame().to_parquet('~/out.parquet')")
+        self.assertEqual(msgs[-1]["status"], "ok", msgs)
+        self.assertEqual(msgs[-1]["reads"], [str(home / "d.parquet"), str(home / "e.csv"), self.path("a.txt")])
+        self.assertEqual(msgs[-1]["writes"], [str(home / "out.parquet")])
 
     def test_from_import_and_importlib_get_wrapped_readers(self):
         self.fake_pandas()

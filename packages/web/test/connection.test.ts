@@ -65,8 +65,10 @@ test("applies each message in order", async () => {
     send(ws, kernel);
   });
   const store = createStore();
-  connect(store, page);
+  const heard: [string, string | null][] = [];
+  connect(store, page, (message) => heard.push([message.type, store.path.value]));
   while (store.kernel.value === null) await Bun.sleep(5);
+  expect(heard).toEqual([["snapshot", "a.nb.py"], ["cellEdited", "a.nb.py"], ["kernel", "a.nb.py"]]);
   expect(store.path.value).toBe("a.nb.py");
   expect(store.cells.value).toEqual([{ id: "c1", kind: "code", source: "x = 1\n", attrs: [] }]);
   expect(store.kernel.value).toEqual(kernel);

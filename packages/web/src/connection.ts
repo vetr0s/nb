@@ -9,13 +9,17 @@ import { applyBroadcast, type Store } from "./store.ts";
 const NO_SERVER = "Could not connect to the nb server. Start it if it isn't running, then open the link it prints, which carries the token this page needs.";
 const LOST = "Lost the connection to the nb server. Reload the page to reconnect. If the server restarted, open the new link it prints.";
 
-/** Open the socket for the notebook named in `page`'s `project` and `path`. */
-export function connect(store: Store, page: URL): WebSocket {
+/** Open the socket for the notebook named in `page`'s `project` and `path`. `heard` gets each message after the store. */
+export function connect(store: Store, page: URL, heard: (message: ServerBroadcast) => void = () => {}): WebSocket {
   const query = new URLSearchParams({ project: page.searchParams.get("project") ?? "", path: page.searchParams.get("path") ?? "" });
   const url = new URL(`/ws?${query}`, page);
   url.protocol = "ws:"; // the server listens on 127.0.0.1 only, without TLS
   const ws = new WebSocket(url);
-  ws.addEventListener("message", (event) => applyBroadcast(store, JSON.parse(String(event.data)) as ServerBroadcast));
+  ws.addEventListener("message", (event) => {
+    const message = JSON.parse(String(event.data)) as ServerBroadcast;
+    applyBroadcast(store, message);
+    heard(message);
+  });
   ws.addEventListener("close", () => {
     store.closed.value ??= store.path.value === null ? NO_SERVER : LOST; // openFailed already said why
   });

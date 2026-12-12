@@ -5,7 +5,7 @@
 //
 // Migrations run with foreign keys off, so a step can rebuild a table the
 // way SQLite documents (create new, copy, drop old, rename). Each step ends
-// with `PRAGMA foreign_key_check`; any violation rolls the step back.
+// with `PRAGMA foreign_key_check`; a violation that wasn't there before rolls the step back.
 import type { Migration } from "../db.ts";
 import { migration as schemaV1 } from "./0001_schema_v1.ts";
 import { migration as runSource } from "./0002_run_source.ts";

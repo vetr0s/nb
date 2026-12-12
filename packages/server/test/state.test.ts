@@ -33,6 +33,7 @@ test("rewriting narrows a file that was left world-readable, also its temp file 
   await writeServerInfo(dir, { port: 2, token: "b", pid: 2 });
   expect(statSync(join(dir, "server.json")).mode & 0o777).toBe(0o600);
   expect(await readServerInfo(dir)).toEqual({ port: 2, token: "b", pid: 2 });
+  expect(existsSync(left)).toBe(false); // else the write used another temp name and the case above went untested
 });
 
 test("missing, broken or incomplete files read as no server", async () => {

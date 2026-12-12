@@ -226,7 +226,7 @@ describe("property: generated notebooks", () => {
   const codeLines = ["x = 1", "", "    pass", "# comment", "#%%", "# %%%", "    # %% indented", "s = 'a b'", "é😀", "a\rb", "# %% oops"];
   const mdLines = ["# Title", "", "text", "  - item", "%%time", "%% oops", "#", "# %% x", "é😀"];
   const invalidMarkers = ["# %% pin=", "# %% [mdx]", "# %% hide=1"];
-  const titles = ["Load data", "Step 1: clean", "skip setup", 'Plot "iris", then save'];
+  const titles = ["Load data", "Step 1: clean", "skip setup", 'Plot "iris", then save', "Where to pin"];
 
   function source(random: () => number, lines: string[], last: boolean): string {
     const count = Math.floor(random() * 4);

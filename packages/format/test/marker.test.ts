@@ -50,10 +50,22 @@ const valid: [string, string, Ok][] = [
     '# %% Load the data pin="a b.svg" hide',
     { kind: "code", attrs: [attr("pin", "a b.svg", 'pin="a b.svg"'), hide], title: "Load the data" },
   ],
-  // nb's keys inside a title don't count (#47), but at its end they do, where nb writes flags.
+  // A title runs up to a tag, as attributes follow it, so nb's keys before one are words (#46).
+  ["flag before [markdown]", "# %% Intro hide [markdown]", { kind: "md", attrs: [], mdTag: "[markdown]", title: "Intro hide" }],
+  ["skip before [md]", "# %% Rows to skip [md] hide", { kind: "md", attrs: [hide], title: "Rows to skip" }],
+  ["name before [markdown]", "# %% Choose a name [markdown]", { kind: "md", attrs: [], mdTag: "[markdown]", title: "Choose a name" }],
+  ["pin before [markdown]", "# %% Where to pin [markdown]", { kind: "md", attrs: [], mdTag: "[markdown]", title: "Where to pin" }],
+  // nb's keys inside a title don't count (#47). At its end flags do, where nb writes them, but a bare value key can't.
   ["flag word inside a title", "# %% skip setup", { kind: "code", attrs: [], title: "skip setup" }],
   ["value key inside a title", "# %% pin the figure", { kind: "code", attrs: [], title: "pin the figure" }],
   ["flags after a title", "# %% Load data hide skip", { kind: "code", attrs: [hide, skip], title: "Load data" }],
+  ["bare pin ending a title", "# %% Load data pin", { kind: "code", attrs: [], title: "Load data pin" }],
+  ["bare pin ending a title before a flag", "# %% Load data pin hide", { kind: "code", attrs: [hide], title: "Load data pin" }],
+  [
+    "bare name ending a title before a pin",
+    '# %% Choose a name pin="a.svg"',
+    { kind: "code", attrs: [attr("pin", "a.svg", 'pin="a.svg"')], title: "Choose a name" },
+  ],
   // Jupytext options hold JSON, with spaces and quotes inside its brackets (#46).
   ["Jupytext tags option", '# %% tags=["a", "b"]', { kind: "code", attrs: [attr("tags", '["a", "b"]', 'tags=["a", "b"]')] }],
   [
@@ -160,14 +172,14 @@ const malformed: [string, string, number, string][] = [
   ["unknown cell type", "# %% [mdx]", 5, 'Unknown cell type "[mdx]"'],
   ["[markdown] glued to an attr", "# %% [markdown]hide", 5, 'Unknown cell type "[markdown]hide"'],
   ["[markdown] after an attr", "# %% hide [markdown]", 10, "not a valid marker attribute"],
-  ["[markdown] after a title's flag", "# %% Intro hide [markdown]", 16, "not a valid marker attribute"],
   ["unknown cell type after a title", "# %% Load [raw]", 10, 'Unknown cell type "[raw]"'],
   ["bad key after a title", "# %% Is a.b=1", 9, "Separate marker attributes"],
   ["unclosed bracket in an option", '# %% tags=["a", "b"', 11, "Stray quote"],
   ["[md] glued to an attr", "# %% [md]hide", 5, "Unknown cell type"],
   ["[md] after an attr", "# %% hide [md]", 10, "not a valid marker attribute"],
   ["pin without value", "# %% pin", 5, '"pin" needs a value'],
-  ["pin without value after a title", "# %% Load data pin", 15, '"pin" needs a value'],
+  ["pin without value after a flag", "# %% hide pin", 10, '"pin" needs a value'],
+  ["[md] after flags", "# %% hide skip [md]", 15, "not a valid marker attribute"],
   ["pin with empty value", '# %% pin=""', 5, '"pin" needs a value'],
   ["pin-size without value", "# %% pin=a.svg pin-size", 15, '"pin-size" needs a value'],
   ["name without value", "# %% [md] name", 10, '"name" needs a value'],

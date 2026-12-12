@@ -114,8 +114,10 @@ adding one. Entries are from 2026-12-06 unless dated.
   the package: pip can't write `pyproject.toml`, and `uv add` writes a `uv.lock`, which pip can't read (2026-12-08).
 - **Format:** metadata is only on the marker line, so a notebook is valid Python that works in any editor. A bad
   marker still opens a cell. A title is Jupytext's (2026-12-11): the words before the tag or the first word with `=`,
-  so `# %% draft` is one too. nb's keys at its end still count, as unpinning `# %% Load pin=a.svg hide` writes
-  `# %% Load hide`. Words after the tag stay attributes, as `# %% [markdown] hide` is nb's flag. Jupytext's bare
+  so `# %% draft` is one too. Without a tag, nb's flags at its end still count, as unpinning `# %% Load pin=a.svg hide`
+  writes `# %% Load hide`. A bare `pin` or `name` there is a word, as it can't be an attribute. Keys alone stay
+  attributes, so `# %% hide [md]` is an error, as Jupytext's title `hide` would drop the flag silently (2026-12-12).
+  Words after the tag stay attributes, as `# %% [markdown] hide` is nb's flag. Jupytext's bare
   `{...}` metadata isn't read, as Jupytext writes `key=value`. Clients get the title only for the pin dialog's line.
 - **Protocol:** snake_case for kernel messages, camelCase for clients. Positions are anchored to cell ids, so
   concurrent edits don't shift them. Only the CLI checks `PROTOCOL_VERSION`, as the server serves the web app.

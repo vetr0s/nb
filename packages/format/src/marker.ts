@@ -2,7 +2,7 @@
 //
 // Grammar (docs/brief.md, "Marker grammar"):
 //   marker  = "# %%" [ws title] [ws tag] { ws attr } [ws]
-//   title   = words up to the tag or the first word with "=", not ending in a known key
+//   title   = words up to the tag or the first word with "=", with a word that isn't a known key
 //   tag     = "[md]" | "[markdown]"   (Jupytext's spelling, an alias)
 //   attr    = key [ "=" value ]
 //   key     = letter or "_", then letters, digits, "_" or "-"
@@ -16,10 +16,12 @@
 // is an ordinary comment, so this returns null for it.
 //
 // The title is Jupytext's (`# %% Load data [markdown]`), kept as written (#46).
-// nb's keys at its end count, as nb writes flags after a title and `# %% pin`
-// is a missing value, but inside it they don't, so `# %% skip setup` is a
-// title (#47). Jupytext's options hold JSON (`tags=["a", "b"]`), which is why
-// a value may be bracketed.
+// Keys alone are attributes, as `# %% pin` is a missing value and `# %% hide [md]`
+// a misplaced tag. Inside a title they are words, so `# %% skip setup` is a title
+// (#47). A title runs up to a tag, as attributes follow it. Without a tag, nb's
+// flags at its end are attributes, as nb writes them after a title. A bare `pin`
+// or `name` there is a title word, as it can't be an attribute. Jupytext's options
+// hold JSON (`tags=["a", "b"]`), which is why a value may be bracketed.
 
 import { isKnownKey, type CellKind, type KnownKey, type MarkerAttr, type MdTag } from "./cell.ts";
 
@@ -99,14 +101,17 @@ export function parseMarker(line: string): MarkerResult | null {
   return { ok: true, kind, attrs, ...(mdTag === undefined ? {} : { mdTag }), ...(title === "" ? {} : { title }) };
 }
 
-/** Where the title that starts at `start` ends: before the tag, the first word with "=" and nb's keys at its end. */
+/** Where the title that starts at `start` ends: at the tag, else before the first word with "=" and the flags at its end. */
 function titleEnd(line: string, start: number): number {
   let end = start;
-  for (let i = start; i < line.length && line[i] !== "["; ) {
+  let words = start;
+  for (let i = start; i < line.length; ) {
+    if (line[i] === "[") return end === start ? start : words;
     const next = tokenEnd(line, i);
     const word = line.slice(i, next);
     if (word.includes("=")) break;
-    if (!isKnownKey(word)) end = next;
+    if (!isKnownKey(word) || (end > start && KNOWN_SHAPE[word] === "value")) end = next;
+    words = next;
     i = skipWs(line, next);
   }
   return end;

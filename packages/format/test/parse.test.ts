@@ -150,6 +150,25 @@ describe("Jupytext titles and options (#46, #47)", () => {
       { ...code("x = 1\n"), title: "skip setup" },
     ]);
   });
+
+  test("a markdown title that ends in one of nb's keys stays markdown", () => {
+    for (const title of ["Rows to skip", "Data to hide", "Choose a name", "Where to pin", "Choose a name hide"]) {
+      for (const tag of ["[markdown]", "[md]"]) {
+        const result = parse(`# %% ${title} ${tag}\n# a\n`);
+        expect(result.errors).toEqual([]);
+        expect(result.cells).toMatchObject([{ kind: "md", source: "a\n", attrs: [], title }]);
+      }
+    }
+  });
+
+  test("a code title that ends in a bare value key keeps it", () => {
+    const result = parse("# %% Choose a name\nx = 1\n\n# %% Where to pin hide\ny = 2\n");
+    expect(result.errors).toEqual([]);
+    expect(result.cells).toEqual([
+      { ...code("x = 1\n"), title: "Choose a name" },
+      { ...code("y = 2\n", [{ key: "hide", value: null, raw: "hide" }]), title: "Where to pin" },
+    ]);
+  });
 });
 
 describe("malformed markers", () => {

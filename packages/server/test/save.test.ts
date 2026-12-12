@@ -97,6 +97,15 @@ describe("saving", () => {
     await fileBecomes(path, `\uFEFF${NOTEBOOK.replace("b = 2", "b = 20")}`);
   });
 
+  test("a byte order mark that an outside edit adds stays through the next save (#25)", async () => {
+    const { client, path, edit } = await setupFile();
+    const merged = client.next((m) => m.type === "snapshot");
+    writeFileSync(path, `\uFEFF${NOTEBOOK}`);
+    await merged;
+    edit("c2", "b = 20\n", 1);
+    await fileBecomes(path, `\uFEFF${NOTEBOOK.replace("b = 2", "b = 20")}`);
+  });
+
   test("a Jupytext title reaches clients, and a pin keeps it (#46)", () => {
     const { session, client } = setup("# %% Load data: step 1\na = 1\n");
     const late = new FakeClient();

@@ -292,6 +292,17 @@ test.each([
   expect(await nb("run", path)).toEqual({ code: 0, out: "2\n", err: "" });
 }, 15_000);
 
+test("ctrl-c over a pipe interrupts the entry that the end of the input completes, and the command fails", async () => {
+  const repl = attach(notebook("x = 1"));
+  repl.type(`if True:\n    ${FOREVER}`); // no blank line ends the block
+  void repl.child.stdin.end();
+  await until(() => has("started"));
+  repl.child.kill("SIGINT");
+  const { code, out, err } = await repl.ended();
+  expect({ code, out }).toEqual({ code: 1, out: "" });
+  expect(err).toEndWith("nb: The code was interrupted. Nothing after it was run.\n");
+}, 15_000);
+
 test.each(["SIGTERM", "SIGHUP"] as const)("%s ends the command, and the code that it runs", async (signal) => {
   const path = notebook("x = 1");
   for (const start of [attach, attachTerminal]) {
@@ -445,6 +456,22 @@ except KeyboardInterrupt:
     repl.type("1 + 1\n");
     const refused = "nb: The code was not run, because the notebook was interrupted first. Run it again.\n";
     expect(await repl.end()).toEqual({ code: 0, out: ">>> \n>>> >>> 2\n>>> \n", err: notice + refused });
+  }, 15_000);
+
+  test("SIGTERM while code waits for another client's run ends the command, with no prompt after the refusal", async () => {
+    const path = notebook(FOREVER.trim());
+    const repl = attachTerminal(path);
+    await until(() => repl.out === ">>> ");
+    const { tab, send } = await openTab("demo.nb.py");
+    send({ type: "run", cellIds: ["c1"] });
+    await until(() => has("started"));
+    const queued = tab.next((m) => m.type === "scratch");
+    repl.type("1\n");
+    await queued;
+    repl.child.kill("SIGTERM");
+    const refused = "nb: The code was not run, because it was cancelled first. Run it again if you need it.\n";
+    expect(await repl.ended()).toEqual({ code: 1, out: ">>> ", err: refused });
+    send({ type: "interrupt" });
   }, 15_000);
 });
 

@@ -1019,6 +1019,16 @@ async function clickProse(view: Bun.WebView): Promise<void> {
   await clickLine(view, await view.evaluate<number>(`${box(".prose li:nth-child(15)")}.top + 12`), "item 15");
   await press(view, "Escape");
 
+  // A click in a fenced code block keeps its line, though the fence above it shows no row.
+  const code = Array.from({ length: 5 }, (_, i) => `c${i + 1} = 1`);
+  await openNotebook(view, "fence.nb.py", markdownCell(`${paragraphs(30)}\n\n\`\`\`\n${code.join("\n")}\n\`\`\``));
+  for (const row of [4, 0]) {
+    await view.scrollTo(".prose > pre");
+    const rect = `document.querySelector(".prose > pre > code").getClientRects()[${row}]`;
+    await clickLine(view, await view.evaluate<number>(`${rect}.top + ${rect}.height / 2`), code[row]);
+    await press(view, "Escape");
+  }
+
   // Esc leaves a cell that is taller than the window where it was.
   await openNotebook(view, "esc.nb.py", markdownCell(paragraphs(40)));
   await view.click(".prose > p");

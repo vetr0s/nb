@@ -18,6 +18,12 @@ test("an element that markdown renders at the top level is found in the source b
   expect(renderMarkdown("[x]: https://example.com\n\n\n\nOne.")).toBe("<p>One.</p>\n");
 });
 
+test("a block's shown lines start after a code fence, which shows no row", () => {
+  const source = "One.\n\n```py\nc1 = 1\n```\n\n~~~\n~~~\n\n    indented\n\n```";
+  const shown = ["One.", "c1 = 1\n```", "~~~", "    indented", "```"];
+  expect(shown.map((_, index) => blockSpan(source, index)!).map(({ top, to }) => source.slice(top, to))).toEqual(shown);
+});
+
 test("raw HTML shows as text", () => {
   const sources = [
     "<script>alert(1)</script>",

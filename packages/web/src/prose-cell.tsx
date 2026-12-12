@@ -11,13 +11,13 @@ interface Click {
   readonly block: number;
 }
 
-/** Where a click goes in the source: its height below the block, measured from the block's source, kept inside it. */
+/** Where a click goes in the source: its height below the block, measured from the block's first shown line, kept inside it. */
 function clickedAt(view: EditorView, { x, y, block }: Click): number {
   const span = blockSpan(view.state.doc.toString(), block);
   if (span === undefined) return 0;
   // The source has blank lines and markup, so a long cell's source lines are lower than the text they render.
   view.lineBlockAtHeight(0); // measures the lines, which `lineBlockAt` doesn't
-  const at = view.posAtCoords({ x, y: view.documentTop + view.lineBlockAt(span.from).top + y }, false);
+  const at = view.posAtCoords({ x, y: view.documentTop + view.lineBlockAt(span.top).top + y }, false);
   return Math.min(Math.max(at, span.from), span.to);
 }
 

@@ -776,7 +776,7 @@ finds that is not a bug goes to `IDEAS.md`.
   df.plot.scatter(x="petal_length", y="petal_width")`, and no histogram or scatter
   output contains `fig`. A kernel unittest runs `fig = 1`, then a cell `_ = object()`,
   and the vars report doesn't name `_` and doesn't change `fig`.
-- [ ] `pandas-tilde-paths` **Record pandas reads and writes of paths that start with
+- [x] `pandas-tilde-paths` **Record pandas reads and writes of paths that start with
   ~.** `wrap_pandas_function` in kernel/kernel.py passes the path argument straight to
   `record`, which runs `os.path.abspath` without `os.path.expanduser`. So
   `pd.read_parquet('~/d.parquet')` and `df.to_parquet('~/d.parquet')` resolve to

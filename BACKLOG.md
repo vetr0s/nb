@@ -793,7 +793,7 @@ finds that is not a bug goes to `IDEAS.md`.
   holds `d.parquet`, a cell running `pd.read_parquet('~/d.parquet')` reports that file's
   absolute path in `reads`, and `pd.DataFrame().to_parquet('~/out.parquet')` reports
   `<HOME>/out.parquet` in `writes`.
-- [ ] `prose-click-caret` **A click in long markdown puts the caret paragraphs too
+- [x] `prose-click-caret` **A click in long markdown puts the caret paragraphs too
   early.** `ProseCell` in packages/web/src/prose-cell.tsx:26 opens the editor and places
   the caret with `view.posAtCoords(click.current)`, using the click's screen
   coordinates. The source has blank lines and markup, so it is taller than the rendered
@@ -807,6 +807,18 @@ finds that is not a bug goes to `IDEAS.md`.
   scene renders a markdown cell of 30 one-line paragraphs separated by blank lines and
   clicks the rendered paragraph 24. The editor opens with its caret on the source line
   of paragraph 24. A click on paragraph 1 still puts the caret on the first line.
+- [ ] `prose-click-fence-line` **A click in a fenced code block in markdown puts the
+  caret one line early.** `clickedAt` in packages/web/src/prose-cell.tsx:15 measures the
+  click's height below the rendered block and adds it to the top of the block's first
+  source line (`view.lineBlockAt(span.from).top`). For a fenced code block that first
+  line is the opening fence. The fence renders no row in the `pre`, so every click lands
+  one source line above the clicked line. Clicking the rendered `c5 = 1` puts the caret
+  in `c4 = 1`. When the block's token is a fenced `code` token, measure from the line
+  after the fence. Keep the result inside the block's span as now. deps: none. Accept: A
+  scene with a markdown cell of 30 one-line paragraphs followed by a fenced code block
+  of lines `c1 = 1` to `c5 = 1` clicks the rendered `c5 = 1`. The editor opens with its
+  caret on the source line `c5 = 1`. A click on the rendered `c1 = 1` puts the caret on
+  the source line `c1 = 1`, not on the fence.
 
 ## Phase 0: Scaffold
 
@@ -1096,5 +1108,3 @@ Review notes. The loop handles a note with the item it is tagged with. It sorts 
 - [test-cleanup] BACKLOG.md:1019 and BACKLOG.md:1022 These two notes ask for the `.cm-focused` wait. This change adds it at `scenes.ts:409`, and the merge kept it. → Delete both notes when this merges. Don't do the work again.
 - [test-cleanup] packages/web/test/shots.ts:60 `while (view.url.includes("token=") || view.loading)` has no deadline. A token page that never moves on hangs the shots run instead of failing it. → Bound the wait and fail with a message naming the scene.
 - [test-cleanup] packages/server/test/inputs.test.ts "a replaced folder is watched again once a run starts" I removed the re-arm line from `check` and this test still passes on macOS, where a folder watch follows the path. It can fail only on Linux CI (ubuntu-latest). → Make it fail on both platforms, or say in the test that only Linux can catch it.
-- [standalone] CLAUDE.md:143 and CLAUDE.md:161 are 121 and 122 characters wide, past the 120 columns the rest of the file keeps. Both lines came from this branch. → Rewrap both lines, and cut 3 lines somewhere to bring the file back to 170.
-- [standalone] CLAUDE.md:143, CLAUDE.md:161 These lines are 121 and 122 characters wide, past the 120 columns the rest of the file keeps. Both already stood at fca9f2a, which was approved. The file is now 173 lines, against its "~170". That is down from main's 245. → Rewrap both lines and cut 3 lines from the decisions log.

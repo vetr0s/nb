@@ -141,7 +141,8 @@ One line per decision that the code and its comments can't show, with its reason
 - **Editing:** an editor shows the server's text only while none of its own edits are on their way, as a late echo would
   undo typing. Tab moves between cells, so nobody gets stuck. Completion is out, as no wireframe has it.
 - **Hints:** `--fg` at size 12 after the first top-level `=` binding the name, as `--fg-dim` is under 7:1 on `--bg-dim`.
-- **Prose:** raw HTML shows as text and only web and mail links work, as a script in the app's page could run code.
+- **Prose:** raw HTML shows as text and only web and mail links work, as a script in the app's page could run code. A
+  click keeps its height below its block, in its source, so it keeps its line. One in a gap goes to the nearer block.
 - **Mode line:** `env` is read from `.venv/pyvenv.cfg`. Unlike v2Notebook, `idle` shows no time and `following editor` no
   program, as no message has them. `terms` waits for its own item.
 - **Outputs:** a table is drawn from the CSV, as HTML runs only in the sandboxed iframe. Images are `data:` URLs, as an

@@ -16,3 +16,14 @@ const marked = new Marked({
 export function renderMarkdown(source: string): string {
   return marked.parse(source, { async: false });
 }
+
+/** The span of `source` that the `index`th top-level element of `renderMarkdown(source)` comes from, without its last newlines. */
+export function blockSpan(source: string, index: number): { readonly from: number; readonly to: number } | undefined {
+  let from = 0;
+  for (const token of marked.lexer(source)) {
+    // These two render nothing.
+    if (token.type !== "space" && token.type !== "def" && index-- === 0) return { from, to: from + token.raw.replace(/\n+$/, "").length };
+    from += token.raw.length;
+  }
+  return undefined;
+}

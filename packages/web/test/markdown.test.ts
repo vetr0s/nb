@@ -1,11 +1,21 @@
 // What a markdown cell's source renders as. It goes into the app's own page, so a notebook's text must never be code there.
 import { expect, test } from "bun:test";
-import { renderMarkdown } from "../src/markdown.ts";
+import { blockSpan, renderMarkdown } from "../src/markdown.ts";
 
 test("markdown renders as HTML", () => {
   expect(renderMarkdown("# Iris *quick* look\nPetal\nsizes.\n")).toBe("<h1>Iris <em>quick</em> look</h1>\n<p>Petal\nsizes.</p>\n");
   expect(renderMarkdown("|a|\n|-|\n|1|\n")).toContain("<td>1</td>");
   expect(renderMarkdown("")).toBe("");
+});
+
+test("an element that markdown renders at the top level is found in the source by its place", () => {
+  const source = "\n# Title\n\nOne\ntwo.  \n\n[x]: https://example.com\n\n- a\n\n- b\n\n<i>\n\n| a |\n|-|\n| 1 |\n\n```\ncode\n```\n";
+  const blocks = ["# Title", "One\ntwo.  ", "- a\n\n- b", "<i>", "| a |\n|-|\n| 1 |", "```\ncode\n```", undefined];
+  expect(blocks.map((_, index) => blockSpan(source, index)).map((span) => span && source.slice(span.from, span.to))).toEqual(blocks);
+  expect(blockSpan(source, -1)).toBeUndefined();
+  expect(blockSpan("", 0)).toBeUndefined();
+  // A link definition and blank lines render no element, so they have no place.
+  expect(renderMarkdown("[x]: https://example.com\n\n\n\nOne.")).toBe("<p>One.</p>\n");
 });
 
 test("raw HTML shows as text", () => {

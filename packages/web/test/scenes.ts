@@ -1272,7 +1272,8 @@ async function showTables(view: Bun.WebView): Promise<void> {
   await Bun.write(join(data, "numbered.csv"), iris);
   await Bun.write(join(data, "means.csv"), "species,petal_length\nsetosa,1.462\nversicolor,4.26\nvirginica,5.552\n");
   await Bun.write(join(data, "large.csv"), `,word\n${Array.from({ length: 300 }, (_, i) => `${i},${"w".repeat(1000)}\n`).join("")}`);
-  await Bun.write(join(data, "wide.csv"), `,${letters}\n0,${letters}\n`);
+  // An index of its own, so no column has a menu and the table itself is where Tab stops.
+  await Bun.write(join(data, "wide.csv"), `,${letters}\nw,${letters}\n`);
   await runCells(
     view,
     "tables.nb.py",
@@ -1291,7 +1292,7 @@ async function showTables(view: Bun.WebView): Promise<void> {
   const table = (cell: number): string => `${nth(cell * 2)} table`;
   const shownRows = (cell: number): string =>
     `[...document.querySelectorAll("${table(cell)} > tbody > tr")].map((row) => [...row.children].map((value) => value.textContent))`;
-  await expectTexts(view, `${table(1)} > thead th`, ["sepal_length", "sepal_width", "petal_length", "petal_width", "species"]);
+  await expectTexts(view, `${table(1)} > thead th`, ["sepal_length ▾", "sepal_width ▾", "petal_length ▾", "petal_width ▾", "species ▾"]);
   await expectValue(view, `${shownRows(1)}.length`, 11);
   await expectValue(view, `${shownRows(1)}[0]`, ["5.006", "3.5", "1.4", "0.2", "<b>setosa</b>"]);
   await expectTexts(view, `${table(1)} > tbody > tr:last-child > .output-more`, ["… 140 more rows"]);
@@ -1342,6 +1343,194 @@ async function showTables(view: Bun.WebView): Promise<void> {
   await expectStyle(view, `${nth(10)} .output-table:focus`, { outline: "1.5px solid var(--accent)", "outline-offset": "1.5px" });
   await resize(view, 1280);
   await view.evaluate(SCROLL_TO_START);
+}
+
+const IRIS_NAMES = ["sepal_length", "sepal_width", "petal_length", "petal_width", "species"];
+const COLUMN_MENU = ".output > .column-menu > .menu";
+const MENU_ITEMS = `${COLUMN_MENU} > [role=menu] > [role=menuitem]`;
+const HISTOGRAM = 'fig = df["petal_length"].plot.hist()';
+const SCATTER = 'fig = df.plot.scatter(x="petal_length", y="petal_width")';
+
+/** The button of the nth column of cell c1's table. */
+function columnButton(n: number): string {
+  return `.outputs[data-cell="c1"] th:nth-child(${n}) > .button`;
+}
+
+/** Runs a notebook of these cells: iris as a frame whose index counts its rows, then a frame with an index of its own. */
+async function openColumns(view: Bun.WebView, ...cells: readonly string[]): Promise<void> {
+  const project = projectOf(view);
+  const [, ...rows] = (await Bun.file(join(project, "data", "iris.csv")).text()).trim().split("\n");
+  await Bun.write(join(project, "frames.py"), FRAMES);
+  await Bun.write(join(project, "data", "numbered.csv"), `,${IRIS_NAMES.join(",")}\n${rows.map((row, i) => `${i},${row}\n`).join("")}`);
+  await Bun.write(join(project, "data", "means.csv"), MEANS);
+  await runCells(view, "columns.nb.py", ...cells);
+  await expectTexts(view, ".outputs th:first-child", ["sepal_length ▾", "species"]); // a table is drawn once its CSV is read
+}
+
+const COLUMN_CELLS = ['from frames import read_csv\n\ndf = read_csv("data/numbered.csv")\ndf', 'read_csv("data/means.csv")'] as const;
+
+/** Inserts histograms and scatter plots from a table's column menus and from the minibuffer, and leaves the menu of petal_length open. */
+async function useColumnActions(view: Bun.WebView): Promise<void> {
+  await view.cdp("Page.addScriptToEvaluateOnNewDocument", { source: KEEP_SOCKET });
+  const cells = COLUMN_CELLS;
+  await openColumns(view, ...cells);
+  await view.evaluate(KEEP_SENT);
+  const file = join(projectOf(view), "columns.nb.py");
+  const petal = columnButton(3);
+
+  // Only the columns of a frame without an index of its own are all its columns.
+  await expectTexts(view, '.outputs[data-cell="c1"] th > .button[aria-haspopup=menu][aria-expanded=false]', IRIS_NAMES.map((name) => `${name} ▾`));
+  await expectTexts(view, '.outputs[data-cell="c2"] th', ["species", "petal_length"]);
+  await expectTexts(view, '.outputs[data-cell="c2"] th .button', []);
+  await expectStyle(view, petal, {
+    color: "var(--fg)", "background-color": "transparent", "font-family": "var(--font-code)", "font-size": "var(--size-code)", "font-weight": "500",
+  });
+  await expectStyle(view, `${petal} > span[aria-hidden=true]`, { visibility: "hidden" });
+  // The table box has room for a focus outline, and the table stays in line with the cell.
+  await expectValue(view, `Math.abs(${box('.outputs[data-cell="c1"] table')}.left - ${box(cellOf("c1"))}.left) <= 0.5`, true);
+  await expectStyle(view, '.outputs[data-cell="c1"] .output-table', { padding: "var(--space-4)" });
+
+  await view.click(petal);
+  await expectTexts(view, `${petal}[aria-expanded=true]:focus`, []); // focus is on the first item
+  await expectTexts(view, `${petal}[aria-expanded=true]`, ["petal_length ▾"]);
+  await expectTexts(view, MENU_ITEMS, ["Plot histogram", "Plot against column…"]);
+  await expectTexts(view, `${COLUMN_MENU} > [role=menu][aria-label="Column actions"] + .menu-footer`, ["Each action inserts a code cell below"]);
+  await expectTexts(view, `${MENU_ITEMS}:focus`, ["Plot histogram"]);
+  await expectStyle(view, petal, { "background-color": "var(--bg-accent)" });
+  await expectStyle(view, `${petal} > span`, { visibility: "visible" });
+  await expectStyle(view, COLUMN_MENU, { "font-family": "var(--font-ui)", "font-weight": "400" });
+  await expectValue(view, `(() => {
+    const button = ${box(petal)}, menu = ${box(COLUMN_MENU)};
+    return [Math.abs(menu.top - button.bottom) <= 0.5, Math.abs(menu.left - button.left) <= 0.5];
+  })()`, [true, true]);
+  await press(view, "Enter");
+  await expectValue(view, "window.sent.at(-1)", { type: "insert", after: "c1", kind: "code", source: HISTOGRAM });
+  await expectCode(view, ".document > .cell-code", [cells[0], HISTOGRAM, cells[1]]);
+  await expectInFile(file, `\n# %%\n${HISTOGRAM}\n`);
+  await expectTexts(view, COLUMN_MENU, []);
+  await expectFocus(view, petal);
+
+  // By keyboard alone. The second menu lists the other columns.
+  await press(view, "Enter");
+  await expectTexts(view, `${MENU_ITEMS}:focus`, ["Plot histogram"]);
+  await press(view, "ArrowDown", "Enter");
+  await expectTexts(view, `${COLUMN_MENU} > [role=menu][aria-label="Plot petal_length against"] > [role=menuitem]`, ["sepal_length", "sepal_width", "petal_width", "species"]);
+  await expectTexts(view, `${MENU_ITEMS}:focus`, ["sepal_length"]);
+  await expectTexts(view, `${COLUMN_MENU} > .menu-footer`, ["Each action inserts a code cell below"]);
+  await press(view, "ArrowDown", "ArrowDown", "Enter");
+  await expectValue(view, "window.sent.at(-1)", { type: "insert", after: "c1", kind: "code", source: SCATTER });
+  await expectCode(view, ".document > .cell-code", [cells[0], SCATTER, HISTOGRAM, cells[1]]);
+  await expectInFile(file, `\n# %%\n${SCATTER}\n\n# %%\n${HISTOGRAM}\n`);
+  await expectFocus(view, petal);
+  await expectValue(view, `window.sent.filter(({ type }) => type !== "insert")`, []); // nothing runs by itself
+  await expectValue(view, KERNEL_STATE, "idle");
+
+  // Esc, the button again, a click elsewhere and another column's button close it.
+  await press(view, "Enter", "Escape");
+  await expectTexts(view, COLUMN_MENU, []);
+  await expectFocus(view, petal);
+  await view.click(petal);
+  await view.click(petal);
+  await expectTexts(view, COLUMN_MENU, []);
+  await expectTexts(view, `${petal}[aria-expanded=false]`, ["petal_length ▾"]);
+  await view.click(petal);
+  await view.click(cellOf("c2"));
+  await expectTexts(view, COLUMN_MENU, []);
+  await expectValue(view, `document.querySelector(${JSON.stringify(cellOf("c2"))}).contains(document.activeElement)`, true);
+  await view.click(petal);
+  await view.click(columnButton(5));
+  await expectTexts(view, '.outputs[data-cell="c1"] th > .button[aria-expanded=true]', ["species ▾"]);
+  await expectTexts(view, MENU_ITEMS, ["Plot against column…"]); // a column of text has no histogram
+  await expectTexts(view, `${MENU_ITEMS}:focus`, ["Plot against column…"]);
+  await press(view, "Escape");
+  const sent = await view.evaluate<number>("window.sent.length");
+
+  // In a narrow window, Tab scrolls the table to a column, and its menu stays in the column.
+  await resize(view, 420);
+  await view.evaluate(`document.querySelector(${JSON.stringify(editorOf("c1"))}).focus()`);
+  for (let n = 1; n <= 5; n++) {
+    await press(view, "Tab");
+    await expectFocus(view, columnButton(n));
+  }
+  await expectValue(view, `document.querySelector('.outputs[data-cell="c1"] .output-table').scrollLeft > 0`, true);
+  await press(view, "Enter");
+  await expectTexts(view, MENU_ITEMS, ["Plot against column…"]);
+  await expectNoSidewaysScroll(view, ".document");
+  await expectValue(view, `${box(COLUMN_MENU)}.right <= ${box('.outputs[data-cell="c1"] .output')}.right + 0.5`, true);
+  await press(view, "Escape");
+  await expectValue(view, "window.sent.length", sent);
+  await resize(view, 1280);
+  await view.evaluate(`document.querySelector('.outputs[data-cell="c1"] .output-table').scrollLeft = 0`);
+
+  // The minibuffer lists the actions of the column whose button has focus, and they insert the same code.
+  const options = `[...document.querySelectorAll(".minibuffer [role=option]")].slice(0, 3).map((option) => option.textContent)`;
+  const focus = (selector: string): Promise<unknown> => view.evaluate(`document.querySelector(${JSON.stringify(selector)}).focus()`);
+  await focus(petal);
+  await pressChord(view, "k");
+  await expectTexts(view, ".minibuffer-acting-on", ["ACTING ON · cell 1 · column petal_length"]);
+  await expectValue(view, options, ["Plot histogram of petal_lengthinserts code", "Plot petal_length against…inserts code", "Run cell⇧↵"]);
+  await press(view, "Enter");
+  await expectValue(view, "window.sent.at(-1)", { type: "insert", after: "c1", kind: "code", source: HISTOGRAM });
+  await expectTexts(view, ".minibuffer", []);
+  await expectFocus(view, petal);
+  await pressChord(view, "k");
+  await view.type("against");
+  await press(view, "Enter");
+  await expectTexts(view, `${COLUMN_MENU} > [role=menu][aria-label="Plot petal_length against"] > [role=menuitem]`, ["sepal_length", "sepal_width", "petal_width", "species"]);
+  await expectTexts(view, `${MENU_ITEMS}:focus`, ["sepal_length"]);
+  await press(view, "Enter");
+  const against = 'fig = df.plot.scatter(x="petal_length", y="sepal_length")';
+  await expectValue(view, "window.sent.at(-1)", { type: "insert", after: "c1", kind: "code", source: against });
+  await expectCode(view, ".document > .cell-code", [cells[0], against, HISTOGRAM, SCATTER, HISTOGRAM, cells[1]]);
+  await expectFocus(view, petal);
+  await focus(columnButton(5));
+  await pressChord(view, "k");
+  await expectTexts(view, ".minibuffer-acting-on", ["ACTING ON · cell 1 · column species"]);
+  await expectValue(view, options, ["Plot species against…inserts code", "Run cell⇧↵", "Insert code cell below"]);
+  await press(view, "Escape");
+  await expectFocus(view, columnButton(5));
+  await focus(editorOf("c1"));
+  await pressChord(view, "k");
+  await expectTexts(view, ".minibuffer-acting-on", ["ACTING ON · cell 1"]);
+  await expectValue(view, `${options}[0]`, "Run cell⇧↵");
+  await press(view, "Escape");
+
+  // The code is that of the run that drew the table, also once an edit gives the cell another frame, and after a reload.
+  const edited = `${cells[0]}.describe()`;
+  await sendOps(view, { type: "edit", cellId: "c1", source: edited, version: 0 });
+  await expectCode(view, cellOf("c1"), [edited]);
+  for (const reload of [false, true]) {
+    if (reload) {
+      await view.navigate(view.url);
+      await connected(view);
+      await view.evaluate(KEEP_SENT);
+      await expectCode(view, cellOf("c1"), [edited]);
+    }
+    await expectTexts(view, petal, ["petal_length ▾"]);
+    await view.click(petal);
+    await press(view, "Enter");
+    await expectValue(view, "window.sent.at(-1)", { type: "insert", after: "c1", kind: "code", source: HISTOGRAM });
+  }
+  await sendOps(view, { type: "edit", cellId: "c1", source: cells[0], version: 0 });
+  await expectCode(view, ".document > .cell-code", [cells[0], HISTOGRAM, HISTOGRAM, against, HISTOGRAM, SCATTER, HISTOGRAM, cells[1]]);
+  await expectValue(view, `window.sent.filter(({ type }) => type !== "insert")`, []);
+
+  await view.evaluate(SCROLL_TO_START);
+  await view.click(petal);
+  await expectTexts(view, `${MENU_ITEMS}:focus`, ["Plot histogram"]);
+}
+
+/** The minibuffer, opened on the button of petal_length, as in v2Minibuffer. */
+async function showColumnCommands(view: Bun.WebView): Promise<void> {
+  await openColumns(view, ...COLUMN_CELLS);
+  await view.evaluate(`document.querySelector(${JSON.stringify(columnButton(3))}).focus()`);
+  await pressChord(view, "k");
+  await expectTexts(view, ".minibuffer-acting-on", ["ACTING ON · cell 1 · column petal_length"]);
+  await expectTexts(view, OPTION_LABELS, [
+    "Plot histogram of petal_length", "Plot petal_length against…", "Run cell", "Insert code cell below", "Delete cell", "Move cell down",
+    "Pin output to file…", "Compare output versions", "Restore from file history…", "Interrupt kernel", "Restart kernel", "Show sidebar",
+    SWITCH_FROM[await shownTheme(view)],
+  ]);
 }
 
 // Keeps the lists that the scripts of HTML outputs send to the page, and counts the heights.
@@ -2971,6 +3160,8 @@ export const SCENES: readonly Scene[] = [
   { name: "outputs-text", steps: showText },
   { name: "outputs-images", steps: showImages },
   { name: "outputs-table", steps: showTables },
+  { name: "column-actions", steps: useColumnActions },
+  { name: "column-commands", steps: showColumnCommands },
   { name: "outputs-html", steps: showHtml },
   { name: "outputs-html-links", steps: clickHtmlLinks },
   { name: "outputs-error", steps: showErrors },

@@ -13,7 +13,7 @@ const CELLS = [cell("c1"), cell("c2", "md"), cell("c3"), cell("c4")];
 const snapshot = (version = 0, env?: PythonEnv, cells = CELLS): ServerBroadcast => ({
   type: "snapshot", protocol: PROTOCOL_VERSION, path: "notes/a.nb.py", version, cells, ...(env === undefined ? {} : { env }),
 });
-const started = (cellId: string, seq: number): ServerBroadcast => ({ type: "runStarted", cellId, seq });
+const started = (cellId: string, seq: number): ServerBroadcast => ({ type: "runStarted", cellId, seq, source: "" });
 const finished = (cellId: string, seq: number, unrecorded?: string): ServerBroadcast => ({
   type: "runFinished", cellId, seq, status: "ok", reads: [], ...(unrecorded === undefined ? {} : { unrecorded }),
 });

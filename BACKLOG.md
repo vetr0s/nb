@@ -761,6 +761,21 @@ finds that is not a bug goes to `IDEAS.md`.
   (b, c)) = t` counts too. deps: none. Accept: hints.test.ts cases: `(a, b) = t`, `[a,
   b] = t` and `(a,\n b) = t` each give line 1 a hint for both `a` and `b`, and `x = (a,
   b)` gives no hint for `a` or `b`.
+- [ ] `column-plot-binding` **A column's plot code overwrites fig with an Axes.**
+  `histogram` and `scatter` in packages/web/src/columns.tsx:58-64 write `fig =
+  <frame>....plot.hist()` and `fig = <frame>.plot.scatter(...)`. Both pandas calls
+  return a matplotlib Axes, not a Figure. Running the inserted cell rebinds any `fig`
+  the user already has, such as one from `fig, ax = plt.subplots()`, so a later
+  `fig.savefig(...)` fails. The var hint also reads `fig · Axes`. The binding exists
+  only so the kernel doesn't print the Axes repr, since kernel.py:597 shows the value of
+  a last expression. Bind the result to `_` instead. send_vars in kernel.py:730 already
+  hides names that start with `_`, so the cell shows its figure, adds no hint, and
+  leaves user names alone. Update the expected strings in
+  packages/web/test/columns.test.ts and the scene. deps: none. Accept: columns.test.ts
+  expects `_ = df["petal_length"].plot.hist()` and `_ =
+  df.plot.scatter(x="petal_length", y="petal_width")`, and no histogram or scatter
+  output contains `fig`. A kernel unittest runs `fig = 1`, then a cell `_ = object()`,
+  and the vars report doesn't name `_` and doesn't change `fig`.
 
 ## Phase 0: Scaffold
 
@@ -947,7 +962,7 @@ Every item here adds or updates its scenes in `packages/web/test/scenes.ts`.
   chips. deps: document-column, ui-primitives. Accept: a scene edits the file on disk.
 - [x] `var-hints` **Inline var hints.** `--fg-dim` hint after the first assignment line.
   deps: code-editing. Accept: scene.
-- [ ] `column-actions` **Column actions.** Table column menu inserts a code cell (core
+- [x] `column-actions` **Column actions.** Table column menu inserts a code cell (core
   rule 5). deps: outputs. Accept: a scene inserts one.
 - [ ] `long-run-notice` **Long-run notification.** Browser Notification when a long run
   finishes. deps: ws-client. Accept: test.
@@ -1086,3 +1101,6 @@ Review notes. The loop handles a note with the item it is tagged with. It sorts 
 - [audit-web] packages/web/src/app.css:99 The cell you are typing in drops 22px on your first keystroke, because its new `◆ stale` chip adds that margin above it. v2Notebook also puts the chip in the flow, so this matches the wireframe. Nobody has checked how it feels in a long notebook scrolled to that cell. → Try it in the audit with a scrolled notebook. If the jump is jarring, decide whether the chip should take room only when the cell isn't focused, or keep its space at all times.
 - [audit-web] packages/web/src/app.css:99 The first key typed in a fresh cell adds the chip's margin, so the cell and its caret move down about 23px. A run then moves it back up. An outside save does the same to every cell below the change. Reproduced at 1280px with the page scrolled to the top: c3's top moved 23.19px after one key. v2Notebook also gives only chipped cells a chip row, so this matches the wireframe. → Decide whether to keep the chip row's space on cells that ran, or log the shift as accepted.
 - [audit-web] packages/web/src/app.tsx:98 A screen reader announces the chip as plain "order" or "stale" before the editor. Nothing ties the chip to the cell, and the bare word means little. I did not test this with a screen reader. → Give the chip a full label such as "out of order", or link it to the editor with aria-describedby.
+- [audit-web] packages/web/src/outputs.tsx:361 Each column of a table with menus is a Tab stop, so tabbing through a notebook passes every header of every frame (a 40-column frame adds 40 stops). → Give the header row one Tab stop and move between columns with the arrow keys.
+- [audit-web] CLAUDE.md:178 v2Minibuffer shows `ACTING ON · cell 2 · column petal_length` with `Plot histogram of petal_length` and `Plot petal_length against…`. This change leaves those actions out of the minibuffer, and the CLAUDE.md decision entry says so. The UI rule says every action is reachable from the minibuffer. → List the column actions in the minibuffer when focus is on a column's button, or confirm the departure in the audit.
+- [audit-web] packages/web/src/ui/minibuffer.tsx:68 v2Minibuffer draws `Plot` in bold in both column actions. No option bolds anything, and DESIGN.md doesn't say why the wireframe does. → Decide what the bold means, such as the matched text or the verb, and either do it or log it as a departure.

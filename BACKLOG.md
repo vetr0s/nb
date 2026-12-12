@@ -834,7 +834,7 @@ finds that is not a bug goes to `IDEAS.md`.
   clicks the first body row, then the last. Each time the editor opens with its caret on
   that row's source line. A click on the header row puts the caret on the header line,
   never on the `|---|` line.
-- [ ] `prose-click-nested-fence` **A click in a fenced code block inside a list item or
+- [x] `prose-click-nested-fence` **A click in a fenced code block inside a list item or
   blockquote puts the caret one line early.** `blockSpan` in
   packages/web/src/markdown.ts moves `top` past the fence only for a top-level `code`
   token. `ProseCell` in packages/web/src/prose-cell.tsx counts rows only when the
@@ -850,6 +850,37 @@ finds that is not a bug goes to `IDEAS.md`.
   a fenced block of `c1 = 1` to `c5 = 1`, then a `>` quote holding the same block,
   clicks the rendered `c1 = 1` and `c5 = 1` in each. Every click opens the editor with
   the caret on that source line, never on a fence line.
+- [ ] `prose-click-code-bottom-padding` **A click in the bottom padding of a markdown
+  code block puts the caret on the closing fence.** In `ProseCell`'s click handler
+  (packages/web/src/prose-cell.tsx:118), a code row is `floor((y - pre.top - paddingTop)
+  / lineHeight)`. A click in the pre's bottom padding (`.prose pre` has
+  `var(--space-12)` padding) gives a row equal to the number of code rows, one past the
+  last. `clickedAt` (prose-cell.tsx:37) caps the line only at `doc.lineAt(span.to)`, the
+  end of the whole top-level block. For a top-level fence that is the closing fence
+  line. For a fence nested in a list or quote it is somewhere below it, so the row lands
+  on the closing fence too. A reviewer reproduced it under `- item` and got the caret on
+  " ```". Cap the row at the part's last code line, so a click below the last row lands
+  on the last row, for top-level and nested blocks alike. deps: none. Accept: A scene
+  with a markdown cell of 30 one-line paragraphs, a top-level fenced block of `c1 = 1`
+  to `c5 = 1`, and the same block nested under `- item`, clicks inside each `pre`'s
+  bottom padding, below the rendered `c5 = 1`. Each time the editor opens with its caret
+  on the source line holding `c5 = 1`, not on the closing fence.
+- [ ] `prose-click-below-nested-block` **A click on list or quote text below a nested
+  code block lands a line early.** `clickedAt` in packages/web/src/prose-cell.tsx:35
+  maps a click with `row === null` by its height below the top-level block, added to the
+  top of that block's first source line. In a list or quote that holds a fenced code
+  block, the source has two fence lines that show no row, and rendered code rows are
+  21.6px against 24px source lines, plus the pre's 12px padding and 8px margin. For `-
+  item`, a fence of 5 lines, then `- after`, `- after` renders at 164px but its source
+  line starts at 192px, so a click in the middle of `after` lands on the closing fence.
+  The drift adds up with each nested block or table above. Map a click on text inside a
+  list or quote from the nearest nested `pre` or `table` above it: its height below that
+  part's bottom, added to the source line after that part's last line. Keep the result
+  inside the block's span. deps: none. Accept: A scene with a markdown cell of 30
+  one-line paragraphs, then `- item`, a nested fenced block of `c1 = 1` to `c5 = 1` and
+  `- after`, then a `>` quote holding the same fenced block followed by `> after`,
+  clicks the rendered `after` in the list and in the quote. Each time the editor opens
+  with its caret on that `after` source line.
 
 ## Phase 0: Scaffold
 
@@ -1124,6 +1155,3 @@ Review notes. The loop handles a note with the item it is tagged with. It sorts 
 - [restart-freshness] session.ts `Session.stopIdleKernel` also loses the kernel and leaves its
   outputs `fresh`. → Give an idle stop the same freshness as a restart or crash, with a test.
 - [csv-cap] packages/web/src/outputs.tsx:118 A very wide frame shows no values, as only whole rows in the first 256 KiB are drawn. I ran a 100×20,000 float frame: 20,000 headers, no rows, and a 1.3 s freeze. A 2×60,000 frame showed only `… more rows`, without a header. → When capping the CSV, limit its columns too, or show the frame's plain text if no whole row fits.
-- [prose-click-nested-fence] packages/web/src/prose-cell.tsx:114 A table inside a list item or blockquote is still mapped by height from the list's first line, so it drifts the way top-level tables did. → When that item adds the nested `pre` lookup, count rows for a nested `table` the same way.
-- [prose-click-nested-fence] packages/web/src/prose-cell.tsx:114 Only a top-level table is mapped by row (`element instanceof HTMLTableElement` on a `.prose` child). A table inside a blockquote or list item still uses the height of the outer block, so it drifts the same way this item describes → when nested fences are fixed, map nested tables by row in the same pass.
-- [prose-click-nested-fence] packages/web/src/prose-cell.tsx:114 A table inside a list item or blockquote is still mapped by height from the list's first line. Only a top-level `table` takes the row branch, so the old 32px-row drift and the hidden `|---|` line come back there. → While fixing the nested `pre`, also look for the clicked `tr` in a nested `table` and map it by row the same way.

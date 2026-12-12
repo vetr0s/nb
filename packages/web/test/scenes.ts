@@ -1046,6 +1046,28 @@ async function clickProse(view: Bun.WebView): Promise<void> {
   await clickLine(view, middle, table[6], right);
   await press(view, "Escape");
 
+  // A code block or table inside a list item or quote keeps its line too, though the block's first line is above it.
+  // The list and quote indent them, so each click is in the middle of the row.
+  const fence = ["```", ...code.slice(0, 5), "```"];
+  const quoted = table.slice(0, 8);
+  const quote = (lines: readonly string[]): string => lines.map((line) => `> ${line}`).join("\n");
+  await openNotebook(view, "nested.nb.py", markdownCell(`${paragraphs(30)}\n\n- item\n${fence.map((line) => `  ${line}`).join("\n")}\n\n${quote(fence)}\n\n${quote(quoted)}`));
+  const middleOf = (rect: string): Promise<[number, number]> => view.evaluate(`[${rect}.left + ${rect}.width / 2, ${rect}.top + ${rect}.height / 2]`);
+  for (const [pre, prefix] of [[".prose > ul pre", ""], [".prose > blockquote pre", "> "]] as const) {
+    for (const row of [0, 4]) {
+      await view.scrollTo(pre);
+      const [x, y] = await middleOf(`document.querySelector("${pre} > code").getClientRects()[${row}]`);
+      await clickLine(view, y, `${prefix}${code[row]}`, x);
+      await press(view, "Escape");
+    }
+  }
+  for (const row of [1, 6, 0]) {
+    await view.scrollTo(".prose > blockquote table");
+    const [x, y] = await middleOf(`document.querySelector(".prose > blockquote table").rows[${row}].getBoundingClientRect()`);
+    await clickLine(view, y, `> ${quoted[row === 0 ? 0 : row + 1]}`, x);
+    await press(view, "Escape");
+  }
+
   // Esc leaves a cell that is taller than the window where it was.
   await openNotebook(view, "esc.nb.py", markdownCell(paragraphs(40)));
   await view.click(".prose > p");

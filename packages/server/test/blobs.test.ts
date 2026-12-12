@@ -51,13 +51,13 @@ describe("BlobStore", () => {
     }
   });
 
-  test("has() reports a failure other than a missing file instead of hiding it", async () => {
+  // Root ignores permissions, so it can't make the failure.
+  test.skipIf(process.getuid?.() === 0)("has() reports a failure other than a missing file instead of hiding it", async () => {
     const blobs = store();
     mkdirSync(blobs.dir, { recursive: true });
     writeFileSync(blobs.path(ABC), "abc");
     chmodSync(blobs.dir, 0o000);
     try {
-      if (process.getuid?.() === 0) return; // root ignores permissions
       await expect(blobs.has(ABC)).rejects.toThrow();
     } finally {
       chmodSync(blobs.dir, 0o755);

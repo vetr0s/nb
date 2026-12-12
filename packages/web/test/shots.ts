@@ -57,7 +57,11 @@ async function shoot(origin: string, scene: Scene, theme: Theme): Promise<void> 
   await view.cdp("Storage.clearDataForOrigin", { origin, storageTypes: "local_storage" });
   await view.navigate(url);
   // The token's page moves on by itself, after its own load.
-  while (view.url.includes("token=") || view.loading) await Bun.sleep(10);
+  const deadline = performance.now() + 10_000;
+  while (view.url.includes("token=") || view.loading) {
+    if (performance.now() > deadline) throw new Error("the page with the token didn't move on to the notebook within 10 s");
+    await Bun.sleep(10);
+  }
   await scene.steps?.(view);
   // Fonts load when layout first needs them, which can be after the load event.
   await view.evaluate("(document.body.offsetHeight, document.fonts.ready.then(() => true))");

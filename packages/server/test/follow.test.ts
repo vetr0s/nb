@@ -40,6 +40,18 @@ function started(client: FakeClient): string[] {
 
 const idle = (m: ServerBroadcast): boolean => m.type === "kernel" && m.state === "idle";
 
+/** Resolves once the watcher has read the file after now. A check waits for saves, so it reads what they wrote. */
+function nextCheck(file: NotebookFile): Promise<void> {
+  const checkOnce = file["checkOnce"].bind(file);
+  return new Promise((resolve) => {
+    file["checkOnce"] = async () => {
+      await checkOnce();
+      file["checkOnce"] = checkOnce;
+      resolve();
+    };
+  });
+}
+
 /** Run the given cells to completion, then forget what the client saw. */
 async function runFirst(session: Session, client: FakeClient, cellIds: string[]): Promise<void> {
   const done = client.next(idle);
@@ -145,8 +157,9 @@ describe("follow mode", () => {
     await file.read();
     session.follow(file);
     session.apply(client, { type: "edit", cellId: "c1", source: "a = 10\n", version: 0 });
+    const checked = nextCheck(file);
     await file.save(session.text());
-    await Bun.sleep(300);
+    await checked;
     expect(client.types()).toEqual(["cellEdited"]); // no reload of our own save
     const done = client.next(idle);
     writeFileSync(path, session.text().replace("print(b)", "print(b * 2)"));

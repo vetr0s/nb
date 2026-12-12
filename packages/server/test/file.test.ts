@@ -182,19 +182,29 @@ describe("NotebookFile", () => {
     expect(changes).toEqual([]);
   });
 
-  test("fast back-to-back saves are never reported as outside edits", async () => {
+  test("fast back-to-back saves are never reported as outside edits, even by checks made during them (#90)", async () => {
     const { path, file, changes } = setup();
     await file.read();
     file.watch((text) => changes.push(text));
-    for (let i = 0; i < 30; i++) {
+    let burst = true;
+    // The watcher waits for quiet, so it seldom checks during a save. These do, and one is always running when a save starts.
+    const checks = (async () => {
+      for (; burst; await Bun.sleep(0)) void file.check();
+    })();
+    for (let i = 0; i < 60; i++) {
       void file.save(`v${i}\n`);
-      await Bun.sleep(i % 4 === 0 ? 0 : (i * 7) % 60);
+      await Bun.sleep(i % 4 === 0 ? 0 : (i * 7) % 30);
     }
     await file.save("last\n");
+    burst = false;
+    await checks;
     await settle();
     expect(changes).toEqual([]);
     expect(readFileSync(path, "utf8")).toBe("last\n");
-  });
+    writeFileSync(path, "theirs\n"); // the checks asked for during saves left the watcher working
+    await reported(changes, 1);
+    expect(changes).toEqual(["theirs\n"]);
+  }, 10_000);
 
   test("an outside write after our saves is still reported", async () => {
     const { path, file, changes } = setup();

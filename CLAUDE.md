@@ -166,6 +166,7 @@ One line per decision that the code and its comments can't show, with its reason
   v2Pins' tree. ⌘B moves focus in and back. A file is stale if any pin of it is, and has no chip if no pin has a state.
 - **Long-run notice:** a run this page asked for notifies if it ends after 30 s or more while the page lacks focus.
   Permission is asked with the first run, as browsers ask only after a key or click. The CLI bell isn't built.
+- **Tests:** one that only Linux can fail says so. None sees `nb attach` keep every message, as only memory shows it.
 - **Loop:** it runs on the owner's Mac and merges its own PRs, gated by fresh reviewers and CI. The script owns git
   and GitHub and agents only edit files, so nothing written on a public repo can steer or approve a change.
 

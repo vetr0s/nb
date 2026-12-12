@@ -320,6 +320,17 @@ describe("the state of a pin", () => {
     expect(told(client)).toBe("");
   });
 
+  test("that is synced stays so while its fresh cell runs again", () => {
+    const { session, client, kernel, run } = setup(PINNED);
+    run("c1");
+    expect(told(client)).toBe("c1 synced");
+    client.clear();
+    session.apply(client, { type: "run", cellIds: ["c1"] });
+    expect(client.got.filter(isPins)).toEqual([]);
+    kernel.end();
+    expect(client.got.filter(isPins)).toEqual([]);
+  });
+
   test("that is synced goes stale with the files its cell read, and stays so until a run has written it again", () => {
     const { session, client, kernel, run } = setup(PINNED);
     const dir = mkdtempSync(join(tmpdir(), "nb-pins-"));

@@ -58,9 +58,9 @@ async function expectValue(view: Bun.WebView, expression: string, expected: unkn
   }
 }
 
-/** Throws unless the elements that match `selector` have exactly these texts, in order. */
-async function expectTexts(view: Bun.WebView, selector: string, texts: readonly string[]): Promise<void> {
-  await expectValue(view, `[...document.querySelectorAll(${JSON.stringify(selector)})].map((element) => element.textContent)`, texts);
+/** Throws unless the elements that match `selector` have exactly these texts, in order, within `ms`. */
+async function expectTexts(view: Bun.WebView, selector: string, texts: readonly string[], ms?: number): Promise<void> {
+  await expectValue(view, `[...document.querySelectorAll(${JSON.stringify(selector)})].map((element) => element.textContent)`, texts, ms);
 }
 
 /** Throws unless the editors in the elements that match `selector` show exactly these texts, in order, besides their variable hints. */
@@ -1348,7 +1348,7 @@ async function showImages(view: Bun.WebView): Promise<void> {
   await scrollAndClick(view, button(4, 2));
   await expectKept(view, ...kept, ["clipboard", "text/plain", small]);
   await expectTexts(view, button(4, 2), ["copied"]);
-  await expectTexts(view, button(4, 2), ["copy"]);
+  await expectTexts(view, button(4, 2), ["copy"], 4_000); // its 2 s can start after `copied` was seen
 
   // They can only be pinned as what they are, at their own size.
   const formats: readonly (readonly string[])[] = [["png"], ["svg", "png"], ["png"], ["svg"]];

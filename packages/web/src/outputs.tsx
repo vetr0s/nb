@@ -53,7 +53,8 @@ export function OutputList({ outputs, store, send, read, cell }: OutputListProps
   useLayoutEffect(
     () => () => {
       if (id === undefined || document.activeElement?.closest<HTMLElement>(".outputs")?.dataset.cell !== id) return;
-      document.querySelector<HTMLElement>(`.cell-code[data-cell="${CSS.escape(id)}"] .cm-content`)?.focus();
+      // The outputs were in view and the editor may be above the window, so scrolling to it would move the page.
+      document.querySelector<HTMLElement>(`.cell-code[data-cell="${CSS.escape(id)}"] .cm-content`)?.focus({ preventScroll: true });
     },
     [],
   );
@@ -198,7 +199,8 @@ function Html({ html }: { readonly html: string }) {
   const frame = useRef<HTMLIFrameElement>(null);
   const [height, setHeight] = useState<number>();
   const [focused, setFocused] = useState(false);
-  // A layout effect, so it listens before the frame's page can start.
+  // A layout effect, so it listens before the frame's page can start. It hears no keys to forward to the
+  // app's shortcuts, as the frame's scripts could send those too.
   useLayoutEffect(() => {
     const hear = ({ source, data }: MessageEvent<unknown>): void => {
       if (source !== frame.current?.contentWindow) return;

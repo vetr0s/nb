@@ -353,7 +353,7 @@ async function notifyLongRun(view: Bun.WebView): Promise<void> {
   await expectValue(view, "window.nbNotices", [["Cell 1 finished", "slow.nb.py"]], 10_000);
 }
 
-/** Promotes a scratch entry by keyboard, then one of three by mouse, and leaves the section open with two. */
+/** Promotes a scratch entry by keyboard, then one of three by mouse, then drops one, and leaves the section open with three. */
 async function showScratch(view: Bun.WebView): Promise<void> {
   const project = await openNotebook(view, "scratch.nb.py", "# %%\nx = 1\n");
   await expectCode(view, ".cell", ["x = 1"]);
@@ -2716,12 +2716,19 @@ async function useCommands(view: Bun.WebView): Promise<void> {
   await waitFor(view, `!window.focused.isConnected && document.querySelector(${JSON.stringify(pinOf("c2"))}) !== null`, "cell 2's new outputs");
   await expectValue(view, KERNEL_STATE, "idle", 10_000);
   await expectFocus(view, editorOf("c2"));
-  // So does another client's run.
+  // So does another client's run, and the page stays where it was, though cell 2's editor is out of sight.
+  // The padding keeps the run's empty outputs from pulling the page up.
+  await view.evaluate(`document.querySelector(".document").style.paddingBottom = "100vh"`);
   await view.evaluate(`(window.focused = document.querySelector(${JSON.stringify(pinOf("c2"))}), window.focused.focus(), true)`);
+  await view.evaluate(`${SCROLL_TOP} += ${box(pinOf("c2"))}.top - ${box(".document")}.top`);
+  await expectValue(view, `${box(editorOf("c2"))}.bottom < ${box(".document")}.top`, true);
+  const scrollTop = await view.evaluate<number>(SCROLL_TOP);
   await sendOps(view, { type: "run", cellIds: ["c2"] });
   await waitFor(view, `!window.focused.isConnected && document.querySelector(${JSON.stringify(pinOf("c2"))}) !== null`, "cell 2's new outputs");
   await expectValue(view, KERNEL_STATE, "idle", 10_000);
   await expectFocus(view, editorOf("c2"));
+  await expectValue(view, SCROLL_TOP, scrollTop);
+  await view.evaluate(`document.querySelector(".document").style.paddingBottom = ""`);
 
   await view.click(cellOf("c2"));
   const kept = await Bun.file(file).text();
@@ -2739,12 +2746,29 @@ async function useCommands(view: Bun.WebView): Promise<void> {
   await expectCode(view, ".document > .cell-code", PALETTE);
   await expectFile(file, (text) => text, kept);
 
+  // The minibuffer gives focus back to the entry's `promote ↑` before it promotes the entry, and focus goes on into its cell.
+  await view.evaluate(`(window.nbSocket.addEventListener("message", ({ data }) => {
+    const message = JSON.parse(data);
+    if (message.type === "scratch") window.entry = message.entries.at(-1).id;
+  }), true)`);
   await sendOps(view, { type: "scratch", source: "c = 3\n" });
   await waitFor(view, `document.querySelector(".scratch") !== null`, "the scratch section");
+  await view.click(".scratch > summary");
+  await view.evaluate(`document.querySelector(".scratch .button").focus()`);
   await command("promote");
   await expectCode(view, ".document > .cell-code", [...PALETTE, "c = 3"]);
   await expectFile(file, (text) => text.endsWith("\n# %%\nc = 3\n"), true);
   await expectTexts(view, ".scratch", []);
+  await expectCellInView(view, 3);
+  // So does another window's promote.
+  await sendOps(view, { type: "scratch", source: "d = 4\n" });
+  await waitFor(view, `document.querySelector(".scratch") !== null`, "the scratch section");
+  await view.click(".scratch > summary");
+  await view.evaluate(`document.querySelector(".scratch .button").focus()`);
+  await sendOps(view, { type: "promote", entryId: await view.evaluate<string>("window.entry") });
+  await expectCode(view, ".document > .cell-code", [...PALETTE, "c = 3", "d = 4"]);
+  await expectTexts(view, ".scratch", []);
+  await expectCellInView(view, 4);
 
   await sendOps(view, { type: "scratch", source: "import time\ntime.sleep(600)\n" });
   await expectValue(view, KERNEL_STATE, "busy", 10_000);

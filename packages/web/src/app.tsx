@@ -86,7 +86,7 @@ export function App({ store, send, read, project, theme, list }: AppProps) {
               <ProseCell key={cell.id} cell={cell} store={store} send={send} />
             ),
           )}
-          {store.scratch.value.length > 0 && <Scratch entries={store.scratch.value} send={send} />}
+          {store.scratch.value.length > 0 && <Scratch store={store} send={send} />}
         </main>
         {history !== null && <History cellId={history.cellId} store={store} send={send} read={read} onClose={() => setHistory(null)} />}
       </div>

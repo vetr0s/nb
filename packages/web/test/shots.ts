@@ -56,6 +56,8 @@ async function shoot(origin: string, scene: Scene, theme: Theme): Promise<void> 
   // Shots share the browser's storage, and a theme that one chose would win over `emulate` in the next.
   await view.cdp("Storage.clearDataForOrigin", { origin, storageTypes: "local_storage" });
   await view.navigate(url);
+  // The token's page moves on by itself, after its own load.
+  while (view.url.includes("token=") || view.loading) await Bun.sleep(10);
   await scene.steps?.(view);
   // Fonts load when layout first needs them, which can be after the load event.
   await view.evaluate("(document.body.offsetHeight, document.fonts.ready.then(() => true))");

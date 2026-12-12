@@ -43,7 +43,7 @@ export async function newCommand(name: string | undefined): Promise<number> {
   if (res.statusCode === 404) throw failed(OTHER_VERSION);
   const message = await text(res);
   if (res.statusCode !== 200) throw failed(message);
-  console.log(`Created ${notebook}.`);
+  console.log(`Created ${notebook}. Open it with "cd ${project} && nb".`);
   return 0;
 }
 

@@ -2,8 +2,8 @@
 // on the session token. The token arrives as an `Authorization: Bearer`
 // header (the CLI), or as the `nb_token` cookie (the browser). The first page
 // load may carry it as `?token=`: the server answers with the cookie
-// (HttpOnly, SameSite=Strict) and a redirect that drops the token from the
-// URL, so it doesn't linger in history. WebSocket upgrades on /ws and non-GET
+// (HttpOnly, SameSite=Strict) and a page that moves on to the URL without the
+// token, so it doesn't linger in history. WebSocket upgrades on /ws and non-GET
 // /api requests also check `Origin`: cookies are shared by every port on
 // 127.0.0.1, so a page of another local app would carry the token. A request
 // without an Origin (not a browser, e.g. the CLI) still needs the token.
@@ -12,8 +12,11 @@
 // accepted before the notebook is opened: creating a .venv can take longer
 // than an HTTP request may, and a browser can't read why an upgrade failed.
 // With &fresh=1 it gets a session of its own instead, which ends with the socket.
+//
+// Any other GET is a file of the built web app, `/` its index.html. The page
+// reads its notebook from `?project=&path=`, as the link that `nb` opens has them.
 import { timingSafeEqual } from "node:crypto";
-import { isAbsolute } from "node:path";
+import { isAbsolute, resolve, sep } from "node:path";
 import type { Server, ServerWebSocket } from "bun";
 import { FILE_LIMIT, type ProjectListing } from "@nb/protocol";
 import { BlobStore, blobDir, isBlobHash } from "./blobs/store.ts";
@@ -30,7 +33,12 @@ export type ServerOptions = {
   allowedOrigins?: readonly string[];
   /** The open notebooks. Whoever stops the server closes them. */
   sessions?: SessionRegistry;
+  /** The built web app's folder. */
+  web?: string;
 };
+
+/** `vite build`'s output. The compiled CLI has it where `--asset packages/web/dist` puts it. */
+const WEB_DIR = resolve(import.meta.dir, Bun.isStandaloneExecutable ? "dist" : "../../web/dist");
 
 interface Joined {
   readonly session: Session;
@@ -51,7 +59,7 @@ interface SocketData {
 const COOKIE = "nb_token";
 const BLOBS = "/api/blobs/";
 
-export function createServer({ port, token, allowedOrigins = [], sessions = new SessionRegistry() }: ServerOptions): Server<SocketData> {
+export function createServer({ port, token, allowedOrigins = [], sessions = new SessionRegistry(), web = WEB_DIR }: ServerOptions): Server<SocketData> {
   const matches = (given: string | null | undefined): boolean => {
     if (given === null || given === undefined) return false;
     const a = Buffer.from(given);
@@ -108,6 +116,7 @@ export function createServer({ port, token, allowedOrigins = [], sessions = new 
         srv.timeout(req, 0);
         return collectGarbage(sessions, url.searchParams.get("project") ?? "");
       }
+      if (req.method === "GET" && !url.pathname.startsWith("/api/")) return webFile(web, url.pathname);
       return new Response("not found", { status: 404 });
     },
     websocket: {
@@ -215,15 +224,29 @@ async function collectGarbage(sessions: SessionRegistry, project: string): Promi
   }
 }
 
+/** A file of the built web app. index.html is asked for again on each load, so a new nb's page replaces the old one. */
+async function webFile(web: string, pathname: string): Promise<Response> {
+  const path = resolve(web, pathname === "/" ? "index.html" : pathname.slice(1));
+  const file = Bun.file(path);
+  // The URL has no `..` left, but `//etc/passwd` reaches `resolve` as an absolute path.
+  if (path.startsWith(web + sep) && (await file.exists())) {
+    return new Response(file, pathname === "/" ? { headers: { "cache-control": "no-cache" } } : undefined);
+  }
+  if (pathname === "/") return new Response('The web app has not been built. Run "bun run build:web", then try again.', { status: 404 });
+  return new Response("not found", { status: 404 });
+}
+
 /** Answer a page load that carries ?token=: set the cookie and drop the token from the URL. */
 function firstPageLoad(url: URL, valid: boolean): Response {
   if (!valid) return new Response("missing or wrong token", { status: 401 });
   const clean = new URL(url);
   clean.searchParams.delete("token");
-  return new Response(null, {
-    status: 303,
+  // Not a 303, whose next request goes without the cookie when another site, such as the file nb opens, started the load.
+  const href = (clean.pathname + clean.search).replaceAll("&", "&amp;");
+  return new Response(`<!doctype html><meta http-equiv="refresh" content="0;url=${href}"><a href="${href}">Open nb</a>\n`, {
     headers: {
-      location: clean.pathname + clean.search,
+      "content-type": "text/html;charset=utf-8",
+      "cache-control": "no-store",
       "set-cookie": `${COOKIE}=${url.searchParams.get("token") ?? ""}; HttpOnly; SameSite=Strict; Path=/`,
     },
   });

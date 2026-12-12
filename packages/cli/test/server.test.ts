@@ -302,6 +302,7 @@ test("the help lists only commands that nb has", async () => {
   const { out } = await run([...SOURCE, "--help"]);
   const listed = new Set([...out.matchAll(/^  nb (\w+)/gm)].map(([, name]) => name));
   expect([...listed]).toEqual(["new", "run", "attach", "add", "export", "check", "history", "ls", "gc", "server"]);
+  expect(out).toStartWith("usage:\n  nb                         open the web UI for the current folder's notebook\n");
   expect((await run([...SOURCE, "out"])).err).toStartWith('nb: unknown command "out".');
 });
 
@@ -313,7 +314,7 @@ test("an unknown or missing action is an error that lists the actions", async ()
   }
 });
 
-test("the compiled CLI starts a server that runs cells, whatever .env the folder has (#67)", async () => {
+test("the compiled CLI starts a server that serves the web app and runs cells, whatever .env the folder has (#67)", async () => {
   const nb = join(root, "nb");
   const build = Bun.spawnSync([process.execPath, "run", "build:cli", "--outfile", nb], { cwd: REPO });
   expect(build.stderr.toString()).not.toContain("error");
@@ -325,6 +326,11 @@ test("the compiled CLI starts a server that runs cells, whatever .env the folder
 
   expect(await nbServer("start", { command: [nb], cwd: project })).toMatchObject({ code: 0, err: "" });
   const { port, token } = await recorded();
+  const asked = (path: string): Promise<Response> => fetch(`http://127.0.0.1:${port}${path}`, { headers: { authorization: `Bearer ${token}` } });
+  const page = await (await asked("/")).text();
+  const script = /<script type="module" crossorigin src="(\/assets\/index-[\w-]+\.js)">/.exec(page)?.[1] ?? "no script in the page";
+  const loaded = await asked(script);
+  expect({ status: loaded.status, type: loaded.headers.get("content-type") }).toEqual({ status: 200, type: "text/javascript;charset=utf-8" });
   const client = new FakeClient();
   const url = `ws://127.0.0.1:${port}/ws?${new URLSearchParams({ project, path: "demo.nb.py" })}`;
   const ws = new WebSocket(url, { headers: { authorization: `Bearer ${token}` } } as unknown as string[]);

@@ -53,6 +53,8 @@ pandas is wrapped when a cell imports it; the kernel never imports it.
 
 Variables: after each run (before `done`) a `vars` message lists the globals
 that are new or whose type, identity or summary changed, for the inline hints.
+It also lists every name the cell's top-level `=` statements bound, if they all
+ran, so a cell that rebinds a name to the same object still gets its hint.
 Names starting with `_`, modules, functions and classes are left out.
 Summaries are short and never call user code: a shape and dtype for numpy
 arrays and pandas objects, `len N` for built-in containers, a clipped repr
@@ -434,6 +436,7 @@ class Kernel:
         self.runs = 0
         # name -> (id, type, summary) as last reported in `vars`.
         self.reported = {}
+        self.assigned = set()  # names the run's top-level `=` statements bound, reported whatever their key
         self.reads = ReadTracker(self)
         self.stdout = StreamWriter(self, "stdout")
         self.stderr = StreamWriter(self, "stderr")
@@ -533,6 +536,7 @@ class Kernel:
         sys.stdout, sys.stderr = self.stdout, self.stderr  # an earlier cell may have rebound them
         self.reads.take()  # start the run with an empty list
         self.reads.wrap_pandas()  # in case pandas came in without an import statement
+        self.assigned = set()
         status, pin, pin_error, reprs = "ok", msg.get("pin"), None, []
         try:
             try:
@@ -597,6 +601,7 @@ class Kernel:
         if tree.body and isinstance(tree.body[-1], ast.Expr):
             last = ast.Expression(tree.body.pop().value)
         exec(compile(tree, filename, "exec"), self.ns)
+        self.assigned = assigned_names(tree)  # only once they all ran, so none shows a value it didn't set
         if last is not None:
             return eval(compile(last, filename, "eval"), self.ns)
         return None
@@ -724,7 +729,7 @@ class Kernel:
     # ── vars ─────────────────────────────────────────────────────────────────
 
     def send_vars(self, exec_id):
-        """Report globals that are new, changed or gone since the last report."""
+        """Report globals that are new, changed, assigned by the run or gone since the last report."""
         changed, shown = [], set()
         for name, value in list(self.ns.items()):
             if not isinstance(name, str) or name.startswith("_") or is_a(value, HIDDEN_VARS):
@@ -735,7 +740,7 @@ class Kernel:
                 continue
             shown.add(name)
             key = (id(value), info["type"], info["summary"])
-            if self.reported.get(name) != key:
+            if self.reported.get(name) != key or name in self.assigned:
                 self.reported[name] = key
                 changed.append(info)
         removed = [name for name in self.reported if name not in shown]
@@ -917,6 +922,25 @@ def has_plain_repr(value):
 HIDDEN_VARS = (types.ModuleType, types.FunctionType, types.BuiltinFunctionType, type)
 SCALARS = (bool, int, float, complex, str, bytes, type(None))
 CONTAINERS = (list, tuple, dict, set, frozenset, bytearray, range)
+
+
+def assigned_names(tree):
+    """The names a module's top-level `=` statements bind, unpacked targets included."""
+    targets, names = [], set()
+    for node in tree.body:
+        if isinstance(node, ast.Assign):
+            targets += node.targets
+        elif isinstance(node, ast.AnnAssign) and node.value is not None:  # `x: int` binds nothing
+            targets.append(node.target)
+    while targets:
+        target = targets.pop()
+        if isinstance(target, ast.Name):
+            names.add(target.id)
+        elif isinstance(target, (ast.Tuple, ast.List)):
+            targets += target.elts
+        elif isinstance(target, ast.Starred):
+            targets.append(target.value)
+    return names
 
 
 def summarize(value):

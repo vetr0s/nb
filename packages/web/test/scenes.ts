@@ -534,10 +534,16 @@ const KEEP_SOCKET = `window.WebSocket = class extends WebSocket {
   }
 };`;
 
-/** Loses the connection at the end of a long notebook, and throws unless the alert is in view. */
+/** Loses the connection at the end of a long notebook with a stale first cell, and throws unless the alert is in view. */
 async function loseConnection(view: Bun.WebView): Promise<void> {
   await view.cdp("Page.addScriptToEvaluateOnNewDocument", { source: KEEP_SOCKET });
-  await openNotebook(view, "long.nb.py", LONG);
+  await openNotebook(view, "long.nb.py", `# %%\na = 1\na\n\n${LONG}`);
+  await sendOps(view, { type: "run", cellIds: ["c1"] });
+  await expectTexts(view, OUTPUT_TEXTS, ["1"]);
+  await view.evaluate(`document.querySelector(${JSON.stringify(editorOf("c1"))}).focus()`);
+  await press(view, "End");
+  await view.type("0");
+  await expectValue(view, CHIPS, [["c1", "◆ stale"]]);
   await view.evaluate(SCROLL_TO_END);
   await expectValue(view, `document.querySelector(".document").scrollTop > 0`, true);
   await view.evaluate("window.nbSocket.close()");
@@ -549,6 +555,9 @@ async function loseConnection(view: Bun.WebView): Promise<void> {
     return document.elementFromPoint(x + width / 2, y + height / 2)?.role;
   })()`, "alert");
   await expectStyle(view, ALERT, { "background-color": "var(--bg)" });
+  await view.evaluate(`document.querySelector(".document").scrollTop = 0`);
+  await expectGap(view, ALERT, `${cellOf("c1")} > .chip`, 28);
+  await view.evaluate(SCROLL_TO_END);
 
   await view.click(640, 400);
   const text = `document.querySelector(".cell-code:focus-within [aria-readonly=true]").textContent`;

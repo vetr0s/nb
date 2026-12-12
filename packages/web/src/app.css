@@ -95,9 +95,8 @@ body {
   white-space: nowrap;
 }
 
-/* 28px stay above the chip, as in v2Notebook. */
-.cell + .cell-code:has(> .chip),
-.outputs + .cell-code:has(> .chip) {
+/* 28px stay above the chip, as in v2Notebook, whether a cell, an output or the alert is above. */
+* + .cell-code:has(> .chip) {
   margin-top: calc(var(--space-28) + var(--size-small) * var(--line-height) + var(--space-4));
 }
 

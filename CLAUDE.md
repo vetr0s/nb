@@ -152,7 +152,9 @@ One line per decision that the code and its comments can't show, with its reason
   program, as no message has them. `terms` waits for its own item.
 - **Outputs:** a table is drawn from the CSV, as HTML runs only in the sandboxed iframe. Images are `data:` URLs, as an
   SVG's object URL in a tab of its own would run as the app. HTML may run scripts and load from the network, but not
-  open tabs or download, as the item asked for no more. Only `#` links work. It follows the theme.
+  open tabs or download, as the item asked for no more. Only `#` links work. It follows the theme. A frame's CSV has its
+  first 1,000 rows and 100 columns, as all of it took seconds to make (#55). Copy and save get only those. Its shape is
+  a mime of its own, as a field needs an output_data column. Only a .csv pin writes all of it, as `nb export` has no CSV.
 - **Columns:** a column's menu inserts code below its cell and runs nothing. Only a frame whose index counts its rows
   gets menus. `Sort · Filter…` is out, as no wireframe shows its input. The minibuffer lists a focused column's actions.
 - **Pins:** the kernel writes the file, as only it has the figure. Pinning runs nothing, as a run can take hours.

@@ -1,7 +1,7 @@
 // What of a run's outputs the page shows. The scenes check how that looks.
 import { expect, test } from "bun:test";
 import type { Output, OutputData } from "@nb/protocol";
-import { lastLines, shownData, shownOutputs } from "../src/outputs.tsx";
+import { csvCut, lastLines, shownData, shownOutputs } from "../src/outputs.tsx";
 
 const stream = (name: "stdout" | "stderr", text: string): Output => ({ kind: "stream", name, text });
 
@@ -51,4 +51,14 @@ test("an output shows as its best type", () => {
     expect(shownData([html, { mime: "text/csv", text }, plain])).toBe(html);
     expect(shownData([{ mime: "text/csv", text }, plain])).toBe(plain);
   }
+});
+
+test("a frame's shape, not its CSV's lines, says whether the kernel cut it", () => {
+  const shape = (text: string): OutputData => ({ mime: "application/vnd.nb.shape", text });
+  // Two levels of columns and a named index: 1,003 lines for 1,000 rows, all of them sent.
+  const twoLevels: OutputData = { mime: "text/csv", text: ",a,a\n,x,y\ni,,\n" + Array.from({ length: 1000 }, (_, i) => `${i},${i},${i}\n`).join("") };
+  expect(csvCut([twoLevels, shape("1000×2")])).toEqual({ rows: false, columns: false });
+  expect(csvCut([twoLevels, shape("1001×2")])).toEqual({ rows: true, columns: false });
+  expect(csvCut([twoLevels, shape("5×101")])).toEqual({ rows: false, columns: true });
+  expect(csvCut([twoLevels])).toEqual({ rows: false, columns: false }); // a frame from before shapes were sent
 });

@@ -41,6 +41,7 @@ const kernelMessages: Samples<KernelMessage> = {
       data: [
         { mime: "text/html", text: "<table><tr><td>1</td></tr></table>" },
         { mime: "text/csv", text: "a\n1\n" },
+        { mime: "application/vnd.nb.shape", text: "1×1" },
       ],
     },
   ],

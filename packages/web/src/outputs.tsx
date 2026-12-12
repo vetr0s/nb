@@ -4,7 +4,7 @@
 import { useSignalEffect } from "@preact/signals";
 import type { ComponentChildren, VNode } from "preact";
 import { useEffect, useLayoutEffect, useRef, useState } from "preact/hooks";
-import { asTerminal, chomp, errorText, joinStreams, type CellId, type ClientOp, type InstallOffer, type Output, type OutputData } from "@nb/protocol";
+import { asTerminal, chomp, CSV_COLUMNS, CSV_ROWS, errorText, FRAME_SHAPE, joinStreams, type CellId, type ClientOp, type InstallOffer, type Output, type OutputData } from "@nb/protocol";
 import { ColumnHead, ColumnMenu, useColumns, type TableCell } from "./columns.tsx";
 import { PinButton, PinChip, type PinProps } from "./pin.tsx";
 import type { Run, Store } from "./store.ts";
@@ -104,6 +104,12 @@ function isImage(output: Output): boolean {
   return "data" in output && (shownData(output.data)?.mime.startsWith("image/") ?? false);
 }
 
+/** Whether a frame has rows, or columns, past those of its CSV. Its shape says, as the CSV has a line per column level. */
+export function csvCut(data: readonly OutputData[]): { rows: boolean; columns: boolean } {
+  const [rows = 0, columns = 0] = data.find((d) => d.mime === FRAME_SHAPE)?.text?.split("×").map(Number) ?? [];
+  return { rows: rows > CSV_ROWS, columns: columns > CSV_COLUMNS };
+}
+
 /** The extensions of the files that a table or an image can be pinned to, best first. */
 function pinFormats({ kind, data }: Extract<Output, { readonly data: unknown }>): string[] {
   if (shownData(data)?.mime === "text/csv") return ["csv"];
@@ -180,9 +186,12 @@ async function draw(data: readonly OutputData[], read: Read): Promise<Shown> {
     const csv = await blob.slice(0, CSV_LIMIT).text();
     const cut = blob.size > CSV_LIMIT;
     const table = tableOf(csv, cut);
-    const wide = table.header.length === 0; // even its header is longer than the limit
-    if (wide || NO_COLUMNS.test(csv)) return draw(data.filter((d) => d !== best), read);
-    return (pin, compare, cell) => <Frame table={table} cut={cut} read={() => read(best)} pin={pin} compare={compare} cell={cell} />;
+    const rowless = cut && table.rows.length === 0; // not even its first row is within the limit
+    if (rowless || NO_COLUMNS.test(csv)) return draw(data.filter((d) => d !== best), read);
+    const sent = csvCut(data);
+    return (pin, compare, cell) => (
+      <Frame table={table} cut={cut || sent.rows} wide={sent.columns} read={() => read(best)} pin={pin} compare={compare} cell={cell} />
+    );
   }
   if (best.mime === "text/html") {
     const html = await blob.text();
@@ -341,8 +350,10 @@ function Picture({ src, alt, data, read, pin, compare }: PictureProps) {
 
 interface FrameProps {
   readonly table: Table;
-  /** Whether `table` is only the start of it. */
+  /** Whether `table` has only the first of its rows. */
   readonly cut: boolean;
+  /** Whether `table` has only the first of its columns. */
+  readonly wide: boolean;
   /** Reads all of it. */
   readonly read: () => Promise<Blob>;
   readonly pin: PinProps | null;
@@ -351,9 +362,10 @@ interface FrameProps {
 }
 
 /** A DataFrame. A long one shows only its first rows. Below a cell, a column's name opens its menu, unless the frame has an index of its own. */
-function Frame({ table, cut, read, pin, compare, cell }: FrameProps) {
+function Frame({ table, cut, wide, read, pin, compare, cell }: FrameProps) {
   const { header, rows } = table;
   const all = !cut && rows.length <= 60;
+  const hidden = [all ? "" : cut ? "more rows" : `${count(rows.length - 10)} more rows`, wide ? "more columns" : ""].filter((part) => part !== "");
   const markdown = async (): Promise<Blob> => new Blob([markdownOf(tableOf(await (await read()).text(), false))]);
   const columns = useColumns(cell, table);
   return (
@@ -373,10 +385,10 @@ function Frame({ table, cut, read, pin, compare, cell }: FrameProps) {
                 ))}
               </tr>
             ))}
-            {!all && (
+            {hidden.length > 0 && (
               <tr>
                 <td class="output-more" colSpan={header.length}>
-                  {cut ? "… more rows" : `… ${count(rows.length - 10)} more rows`}
+                  {`… ${hidden.join(" and ")}${cut || wide ? " · a .csv pin writes them all" : ""}`}
                 </td>
               </tr>
             )}

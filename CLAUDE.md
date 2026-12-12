@@ -175,6 +175,10 @@ adding one. Entries are from 2026-12-06 unless dated.
   and load from the network, as charts need, but not open tabs or download: the item asked for no more. Only `#` links
   work, though a script can still load a page. It follows the theme, though some is made for a white page. The app's
   shortcuts don't reach a focused HTML output, and none are forwarded, as its scripts could send them too. Tab leads out.
+- **Columns** (2026-12-11)**:** a column's menu inserts code below its cell and runs nothing. The code starts with the cell's
+  last expression, as only a cell's value is a table. Only a frame whose index counts its rows gets menus, as the CSV doesn't
+  say which columns are an index. A name of digits goes by place, as it may be a number. `Sort · Filter…` is out, as no
+  wireframe shows how its value is typed. Unlike in v2Minibuffer, the minibuffer lacks the actions: only the table has its columns.
 - **Pins** (2026-12-11)**:** the kernel writes the file, as only it has the figure. `pin-size` is in the figure's own pixels.
   Pinning runs nothing, as a run can take hours. Unchecking `Update on every run` unpins, as a pin is nothing else. A pin
   that nb can't write to, such as `a.txt`, counts as stale only once its cell is, as nb never tried to write it.

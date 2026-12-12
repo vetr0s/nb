@@ -2,23 +2,23 @@
 import { expect, test } from "bun:test";
 import { cellText, markdownOf, tableOf } from "../src/table.ts";
 
-test("a table drops only a plain counting index", () => {
-  expect(tableOf(",a\n0,x\n1,y\n", false)).toEqual({ header: ["a"], rows: [["x"], ["y"]] });
-  expect(tableOf(",a\n", false)).toEqual({ header: ["a"], rows: [] });
-  expect(tableOf("id,a\n0,x\n1,y\n", false)).toEqual({ header: ["id", "a"], rows: [["0", "x"], ["1", "y"]] });
-  expect(tableOf(",a\n5,x\n6,y\n", false)).toEqual({ header: ["", "a"], rows: [["5", "x"], ["6", "y"]] });
-  expect(tableOf(",,a\n0,x,1\n1,y,2\n", false)).toEqual({ header: ["", "", "a"], rows: [["0", "x", "1"], ["1", "y", "2"]] });
-  expect(tableOf('""\n0\n1\n', false)).toEqual({ header: [""], rows: [["0"], ["1"]] });
+test("a table drops only a plain counting index, and says whether it starts with another", () => {
+  expect(tableOf(",a\n0,x\n1,y\n", false)).toEqual({ header: ["a"], rows: [["x"], ["y"]], index: false });
+  expect(tableOf(",a\n", false)).toEqual({ header: ["a"], rows: [], index: false });
+  expect(tableOf("id,a\n0,x\n1,y\n", false)).toEqual({ header: ["id", "a"], rows: [["0", "x"], ["1", "y"]], index: true });
+  expect(tableOf(",a\n5,x\n6,y\n", false)).toEqual({ header: ["", "a"], rows: [["5", "x"], ["6", "y"]], index: true });
+  expect(tableOf(",,a\n0,x,1\n1,y,2\n", false)).toEqual({ header: ["", "", "a"], rows: [["0", "x", "1"], ["1", "y", "2"]], index: true });
+  expect(tableOf('""\n0\n1\n', false)).toEqual({ header: [""], rows: [["0"], ["1"]], index: true });
 });
 
 test("quoted fields keep their commas, quotes and newlines", () => {
   const csv = 'k,a,b,c\nx,"1,2","say ""hi""","two\nlines"\ny,"","""","\n"\n';
   const rows = [["x", "1,2", 'say "hi"', "two\nlines"], ["y", "", '"', "\n"]];
-  expect(tableOf(csv, false)).toEqual({ header: ["k", "a", "b", "c"], rows });
+  expect(tableOf(csv, false)).toEqual({ header: ["k", "a", "b", "c"], rows, index: true });
   expect(tableOf(csv.trimEnd(), false).rows).toEqual(rows);
   expect(tableOf(`${csv}z,"half a\nro`, true).rows).toEqual(rows);
   expect(tableOf("k,a\nx,1\ny,2", true).rows).toEqual([["x", "1"]]);
-  expect(tableOf("a header longer than the cu", true)).toEqual({ header: [], rows: [] });
+  expect(tableOf("a header longer than the cu", true)).toEqual({ header: [], rows: [], index: true });
 });
 
 test("a cell shows six decimals and 50 characters", () => {
@@ -44,6 +44,6 @@ test("a cell shows six decimals and 50 characters", () => {
 });
 
 test("a Markdown table escapes bars and joins lines", () => {
-  const table = { header: ["a|b", "c"], rows: [["1 | 2", "two\nlines"], ["5.005999999999999", ""]] };
+  const table = { header: ["a|b", "c"], rows: [["1 | 2", "two\nlines"], ["5.005999999999999", ""]], index: false };
   expect(markdownOf(table)).toBe("| a\\|b | c |\n| --- | --- |\n| 1 \\| 2 | two lines |\n| 5.005999999999999 |  |");
 });

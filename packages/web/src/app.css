@@ -338,6 +338,37 @@ body {
   font-weight: 500;
 }
 
+/* Room in the box that scrolls for the focus outline of a column's name, with the table where it was. */
+.output > .output-table:has(th > .button) {
+  margin: calc(-1 * var(--space-4));
+  padding: var(--space-4);
+}
+
+/* A column's name, which opens its menu. Its ▾ shows where that can be done. */
+.output-table th > .button {
+  padding: 0;
+  color: var(--fg);
+  font: inherit;
+}
+
+.output-table th > .button[aria-expanded="true"] {
+  background: var(--bg-accent);
+}
+
+.output-table th > .button:not(:hover, :focus-visible, [aria-expanded="true"]) > span {
+  visibility: hidden;
+}
+
+/* columns.tsx places it under its column's button. */
+.output:has(> .column-menu) {
+  position: relative;
+}
+
+.output > .column-menu {
+  position: absolute;
+  margin: 0;
+}
+
 .output-toolbar {
   display: flex;
   flex-wrap: wrap;

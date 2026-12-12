@@ -3,6 +3,8 @@
 export interface Table {
   readonly header: string[];
   readonly rows: string[][];
+  /** Whether it starts with the frame's index, whose columns are no columns of the frame. */
+  readonly index: boolean;
 }
 
 /** The table in a CSV. `cut` drops the last row of one that may end in half of it. An index that only counts the rows is left out. */
@@ -10,7 +12,7 @@ export function tableOf(csv: string, cut: boolean): Table {
   const [header = [], ...rows] = parse(csv, cut);
   // A second name that is empty too is that of another index column.
   const counts = header[0] === "" && Boolean(header[1]) && rows.every((row, i) => row[0] === String(i));
-  return counts ? { header: header.slice(1), rows: rows.map((row) => row.slice(1)) } : { header, rows };
+  return counts ? { header: header.slice(1), rows: rows.map((row) => row.slice(1)), index: false } : { header, rows, index: true };
 }
 
 function parse(csv: string, cut: boolean): string[][] {

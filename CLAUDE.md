@@ -185,7 +185,7 @@ adding one. Entries are from 2026-12-06 unless dated.
   It takes only the document column's place, so a shown sidebar stays on its left: v2History draws none.
 - **File history** (2026-12-11)**:** a version is a minute of saves, as each keystroke is saved, and an outside edit ends one.
   A text nb didn't write is kept once a save or restore replaces it, so opening writes nothing. A restore that can't keep
-  it is refused, but a save only logs that, as a database error mustn't stop a save. A restore is a client's edit, so it runs nothing. Like outputs, the text is in `nb.db`, so an `.nb` that its owner opened to others
+  it is refused, but a save holds it in memory for the next save to keep, as a database error mustn't stop a save. A restore is a client's edit, so it runs nothing. Like outputs, the text is in `nb.db`, so an `.nb` that its owner opened to others
   shares it too. `nb history` opens the notebook, as `nb run` does, since a restore must reach the notebook's open tabs.
 - **Theme** (2026-12-11)**:** a ⌘⇧T choice goes in `localStorage`, as it is per browser, and beats the system's for good. It
   is listed without a notebook, as it is the page's. Other open tabs get it on their next load: the item asked for no more.

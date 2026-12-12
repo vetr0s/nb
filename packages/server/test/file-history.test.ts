@@ -1,7 +1,7 @@
 // File history: each save of the notebook is kept in SQLite, the `fileHistory` op lists the versions, and `restore`
 // makes one of them the notebook again.
 import { Database } from "bun:sqlite";
-import { afterEach, expect, test } from "bun:test";
+import { afterEach, expect, spyOn, test, type Mock } from "bun:test";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -119,6 +119,26 @@ async function rowsBecome(rows: () => [number, string][], expected: [number, str
   expect(rows()).toEqual(expected);
 }
 
+/** A session on an `nb.db` file, and a second connection to it that can lock it. Logs are kept out of the test's output. */
+async function lockable(): Promise<Setup & { other: Database; log: Mock<typeof console.error> }> {
+  const log = spyOn(console, "error").mockImplementation(() => {});
+  cleanups.push(() => log.mockRestore());
+  const dir = mkdtempSync(join(tmpdir(), "nb-file-history-db-"));
+  cleanups.push(() => rmSync(dir, { recursive: true, force: true }));
+  const setUp = await setup(openDb(join(dir, "nb.db")));
+  const other = new Database(join(dir, "nb.db"));
+  cleanups.push(() => other.close());
+  return { ...setUp, other, log };
+}
+
+/** Waits for `log` to have said `count` times that a text was not kept in the file history. */
+async function unkeptLogged(log: Mock<typeof console.error>, count: number): Promise<void> {
+  const lines = (): string[] => log.mock.calls.flat().filter((line) => String(line).includes("not kept in its file history")).map(String);
+  const deadline = performance.now() + 4000;
+  while (lines().length < count && performance.now() < deadline) await Bun.sleep(5);
+  expect(lines()).toEqual(Array.from({ length: count }, () => expect.stringContaining("database is locked")));
+}
+
 /** The notebook of these three code cells. */
 const notebook = (a: string, b: string, c: string, ...more: string[]): string => [a, b, c, ...more].map((source) => `# %%\n${source}\n`).join("\n");
 
@@ -172,6 +192,40 @@ test("an outside edit ends the row, and is kept once a save replaces it", async 
     [20_000, outside],
     [20_000, notebook("a = 10", "b = 20", "c = 33")],
   ]);
+});
+
+test("an opened text that a save replaced while nb.db was locked is kept by the next save", async () => {
+  const { session, a, at, edit, path, rows, other, log } = await lockable();
+  other.exec("BEGIN IMMEDIATE");
+  at(2_000);
+  edit("c1", "a = 10\n");
+  await fileBecomes(path, notebook("a = 10", "b = 2", "c = 3"));
+  await unkeptLogged(log, 2); // the opened text, and the saved one
+  other.exec("ROLLBACK");
+  at(3_000);
+  session.apply(a, { type: "delete", cellId: "c2" });
+  await rowsBecome(rows, [[3_000, NOTEBOOK], [3_000, "# %%\na = 10\n\n# %%\nc = 3\n"]]);
+});
+
+test("an outside edit before the next save doesn't drop an opened text that nb.db couldn't take", async () => {
+  const { session, at, edit, path, rows, other, log } = await lockable();
+  other.exec("BEGIN IMMEDIATE");
+  at(2_000);
+  edit("c1", "a = 10\n");
+  await fileBecomes(path, notebook("a = 10", "b = 2", "c = 3"));
+  await unkeptLogged(log, 2);
+  other.exec("ROLLBACK"); // else the re-run that the outside edit starts waits for the lock
+  const outside = notebook("a = 10", "b = 2", "c = 33");
+  writeFileSync(path, outside);
+  await session.checkFile();
+  other.exec("BEGIN IMMEDIATE");
+  edit("c2", "b = 20\n");
+  await fileBecomes(path, notebook("a = 10", "b = 20", "c = 33"));
+  await unkeptLogged(log, 4);
+  other.exec("ROLLBACK");
+  at(3_000);
+  edit("c1", "a = 100\n");
+  await rowsBecome(rows, [[3_000, NOTEBOOK], [3_000, outside], [3_000, notebook("a = 100", "b = 20", "c = 33")]]);
 });
 
 test("an opened text that is already the latest version isn't kept twice", async () => {
@@ -296,9 +350,7 @@ test("a restore first keeps the text it replaces, which no save had", async () =
 });
 
 test("a restore that can't keep the text it replaces is refused and changes nothing", async () => {
-  const dir = mkdtempSync(join(tmpdir(), "nb-file-history-db-"));
-  cleanups.push(() => rmSync(dir, { recursive: true, force: true }));
-  const { session, b, at, edit, path, rows, answer } = await setup(openDb(join(dir, "nb.db")));
+  const { session, b, at, edit, path, rows, answer, other } = await lockable();
   at(10_000);
   edit("c1", "a = 10\n");
   const saved = notebook("a = 10", "b = 2", "c = 3");
@@ -306,8 +358,6 @@ test("a restore that can't keep the text it replaces is refused and changes noth
   const outside = notebook("a = 10", "b = 2", "c = 33");
   writeFileSync(path, outside);
   await session.checkFile();
-  const other = new Database(join(dir, "nb.db"));
-  cleanups.push(() => other.close());
   other.exec("BEGIN IMMEDIATE"); // as a DB browser or a backup may
   at(20_000);
   b.clear();

@@ -79,9 +79,10 @@
 // File history: SQLite keeps the text of each save. A client saves on each keystroke, so a save less
 // than a minute after the first one of a row replaces that row's text. A save that replaces a text nb
 // didn't write, as when the notebook was opened or edited outside, first keeps that text in a row of its
-// own. A `restore` makes the notebook a kept text again, as a client's edits would: cells keep their ids
-// where they match, and nothing runs. It first keeps the text that it replaces, which no save may have
-// had, and is refused if it can't. The restored text starts a row of its own.
+// own. If SQLite can't take it, the save goes ahead, and each later save tries again. A `restore` makes
+// the notebook a kept text again, as a client's edits would: cells keep their ids where they match, and
+// nothing runs. It first keeps the text that it replaces, which no save may have had, and is refused if
+// it can't. The restored text starts a row of its own.
 //
 // Pruning: each time a client joins, SQLite keeps only the newest runs of each cell's
 // lineage, and the runs that the cells show.
@@ -323,8 +324,10 @@ export class Session {
   private saveError: string | null = null;
   /** The `file_history` row that saves go into, since when, and the hash of its text. Null: the next save starts one. */
   private savedRow: { readonly id: number; readonly since: number; readonly hash: string } | null = null;
-  /** The text in the file that nb didn't write, until a save replaces it. Null once one has. */
+  /** The text in the file that nb didn't write, until a save is about to replace it. */
   private unkept: string | null;
+  /** Texts that a save replaced, or was about to, and that nb.db hasn't kept yet, oldest first. */
+  private readonly toKeep: string[] = [];
   /** Aborts when the session closes, which also ends its installs. */
   private readonly closing = new AbortController();
   /** Set once the session closes. */
@@ -504,11 +507,12 @@ export class Session {
       while (this.file !== null && this.unsaved()) {
         const cells = this.cells.map(({ id, cell }) => ({ id, cell }));
         const text = this.text();
-        if (this.unkept !== null) this.keepVersion(this.unkept, true);
+        if (this.unkept !== null) this.toKeep.push(this.unkept);
+        this.unkept = null;
+        while (this.toKeep.length > 0 && this.keepVersion(this.toKeep[0]!, true)) this.toKeep.shift();
         // When false, `reload` has merged an outside edit: save the result.
         if (await this.file.save(text)) {
           this.disk = cells;
-          this.unkept = null;
           this.keepVersion(text, false);
         }
       }
@@ -911,17 +915,17 @@ export class Session {
     this.broadcast(this.snapshot());
   }
 
-  /** Keep a text of the notebook: one a save is about to have `replaced`, else a saved one. A failure is only logged, as it mustn't stop a save. */
-  private keepVersion(text: string, replaced: boolean): void {
-    if (this.dbLost() !== undefined) return;
+  /** Keep a text of the notebook: one a save is about to have `replaced`, else a saved one. Says whether it is kept. A failure is only logged, as it mustn't stop a save. */
+  private keepVersion(text: string, replaced: boolean): boolean {
+    if (this.dbLost() !== undefined) return false;
     try {
       if (replaced) {
         this.keepReplaced(text);
-        return;
+        return true;
       }
       const hash = textHash(text);
       const row = this.savedRow;
-      if (row?.hash === hash) return;
+      if (row?.hash === hash) return true;
       const at = this.now();
       const same = row !== null && at - row.since < VERSION_MS ? row : null;
       // Waiting for a locked database blocks every notebook, and this runs on each keystroke.
@@ -929,8 +933,10 @@ export class Session {
         const id = this.runs.keepVersion(same?.id ?? null, this.path, at, hash, text);
         this.savedRow = { id, since: same?.since ?? at, hash };
       });
+      return true;
     } catch (err) {
       console.error(`${this.path}: a saved version was not kept in its file history: ${sentence(err as Error)}`);
+      return false;
     }
   }
 

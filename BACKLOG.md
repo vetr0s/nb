@@ -1136,7 +1136,7 @@ Every item here adds or updates its scenes in `packages/web/test/scenes.ts`.
   freshness.ts. deps: kernel-restart. Accept: test (#101).
 - [ ] `csv-cap` **Cap DataFrame CSV.** `to_csv()` renders the whole frame on every display.
   Cap it or produce it lazily on export. deps: nb-export. Accept: test (#55).
-- [ ] `matching-cost` **Bound matching cost.** `matchCells` scores every unpaired old/new
+- [x] `matching-cost` **Bound matching cost.** `matchCells` scores every unpaired old/new
   pair. Benchmark a 300-cell all-edited notebook; if slow, limit pass 2 to a window.
   deps: none. Accept: benchmark or test (#51).
 

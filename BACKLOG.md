@@ -819,7 +819,7 @@ finds that is not a bug goes to `IDEAS.md`.
   of lines `c1 = 1` to `c5 = 1` clicks the rendered `c5 = 1`. The editor opens with its
   caret on the source line `c5 = 1`. A click on the rendered `c1 = 1` puts the caret on
   the source line `c1 = 1`, not on the fence.
-- [ ] `prose-click-table-row` **A click in a markdown table puts the caret on the wrong
+- [x] `prose-click-table-row` **A click in a markdown table puts the caret on the wrong
   source line.** `clickedAt` in packages/web/src/prose-cell.tsx maps a click in any
   block except a `pre` by its height below the block's top and adds that to the block's
   first source line. Each table row is 32px tall: 24px of text plus `var(--space-4)` of
@@ -1139,3 +1139,6 @@ Review notes. The loop handles a note with the item it is tagged with. It sorts 
 - [test-cleanup] BACKLOG.md:1019 and BACKLOG.md:1022 These two notes ask for the `.cm-focused` wait. This change adds it at `scenes.ts:409`, and the merge kept it. → Delete both notes when this merges. Don't do the work again.
 - [test-cleanup] packages/web/test/shots.ts:60 `while (view.url.includes("token=") || view.loading)` has no deadline. A token page that never moves on hangs the shots run instead of failing it. → Bound the wait and fail with a message naming the scene.
 - [test-cleanup] packages/server/test/inputs.test.ts "a replaced folder is watched again once a run starts" I removed the re-arm line from `check` and this test still passes on macOS, where a folder watch follows the path. It can fail only on Linux CI (ubuntu-latest). → Make it fail on both platforms, or say in the test that only Linux can catch it.
+- [prose-click-nested-fence] packages/web/src/prose-cell.tsx:114 A table inside a list item or blockquote is still mapped by height from the list's first line, so it drifts the way top-level tables did. → When that item adds the nested `pre` lookup, count rows for a nested `table` the same way.
+- [prose-click-nested-fence] packages/web/src/prose-cell.tsx:114 Only a top-level table is mapped by row (`element instanceof HTMLTableElement` on a `.prose` child). A table inside a blockquote or list item still uses the height of the outer block, so it drifts the same way this item describes → when nested fences are fixed, map nested tables by row in the same pass.
+- [prose-click-nested-fence] packages/web/src/prose-cell.tsx:114 A table inside a list item or blockquote is still mapped by height from the list's first line. Only a top-level `table` takes the row branch, so the old 32px-row drift and the hidden `|---|` line come back there. → While fixing the nested `pre`, also look for the clicked `tr` in a nested `table` and map it by row the same way.

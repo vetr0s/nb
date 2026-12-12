@@ -115,7 +115,9 @@ export function ProseCell({ cell, store, send }: EditorProps) {
         let row: number | null = null;
         if (shown instanceof HTMLPreElement) {
           const style = getComputedStyle(shown);
-          row = Math.max(Math.floor((y - shown.getBoundingClientRect().top - parseFloat(style.paddingTop)) / parseFloat(style.lineHeight)), 0);
+          // A click in the bottom padding goes to the last row, not to the fence below it. Each row ends in "\n".
+          const last = shown.textContent!.split("\n").length - 2;
+          row = Math.max(Math.min(Math.floor((y - shown.getBoundingClientRect().top - parseFloat(style.paddingTop)) / parseFloat(style.lineHeight)), last), 0);
         } else if (shown instanceof HTMLTableElement) {
           // The table is a block, so a click right of short rows is on no row. The `|---|` line shows no row.
           const index = nearest([...shown.rows], y);

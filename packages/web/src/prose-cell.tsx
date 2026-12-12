@@ -2,13 +2,29 @@
 import { EditorView } from "@codemirror/view";
 import { useLayoutEffect, useMemo, useRef, useState } from "preact/hooks";
 import { Editor, type EditorProps } from "./editor.tsx";
-import { renderMarkdown } from "./markdown.ts";
+import { blockSpan, renderMarkdown } from "./markdown.ts";
+
+/** A click on the rendered text, and the place among the `.prose` element's children of the one it was in, else -1. */
+interface Click {
+  readonly x: number;
+  readonly y: number;
+  readonly block: number;
+}
+
+/** Where a click goes in the source: where `posAtCoords` says if that is in the clicked block, else the block's start. */
+function clickedAt(view: EditorView, { x, y, block }: Click): number {
+  const span = blockSpan(view.state.doc.toString(), block);
+  if (span === undefined) return 0;
+  // The source has blank lines and markup, so a long cell's source lines are lower than the text they render.
+  const at = view.posAtCoords({ x, y }, false);
+  return at >= span.from && at <= span.to ? at : span.from;
+}
 
 export function ProseCell({ cell, store, send }: EditorProps) {
   const parent = useRef<HTMLDivElement>(null);
   const [editing, setEditing] = useState(false);
   const opened = useRef(false);
-  const click = useRef<{ readonly x: number; readonly y: number }>(null);
+  const click = useRef<Click>(null);
   // The cell or Scratch section that focus went to when this cell closed, and where that was in the window.
   const next = useRef<{ readonly element: Element; readonly top: number }>(null);
   const html = useMemo(() => ({ __html: renderMarkdown(cell.source) }), [cell.source]);
@@ -23,7 +39,7 @@ export function ProseCell({ cell, store, send }: EditorProps) {
     const view = EditorView.findFromDOM(parent.current!)!;
     // Runs once the editor has measured its lines. A request makes `posAtCoords` measure them first.
     view.requestMeasure({ read: () => {}, write: () => parent.current?.style.removeProperty("min-height") });
-    const anchor = click.current === null ? view.state.selection.main.head : view.posAtCoords(click.current, false);
+    const anchor = click.current === null ? view.state.selection.main.head : clickedAt(view, click.current);
     view.focus(); // after measuring, which scrolls the notebook if the editor has focus
     view.dispatch({ selection: { anchor }, scrollIntoView: true });
     // Focus put the caret at the start. CodeMirror misses that if `anchor` is where the caret was the last time.
@@ -38,7 +54,7 @@ export function ProseCell({ cell, store, send }: EditorProps) {
     };
   }, [editing]);
 
-  const edit = (at: typeof click.current): void => {
+  const edit = (at: Click | null): void => {
     click.current = at;
     opened.current = true;
     // Until it has measured its lines, the editor is short, which would scroll a notebook that is at its end.
@@ -68,7 +84,8 @@ export function ProseCell({ cell, store, send }: EditorProps) {
       onClick={({ target, clientX: x, clientY: y }) => {
         // A link opens its page, and selecting text is not a click.
         if (editing || (target as Element).closest("a") !== null || !getSelection()!.isCollapsed) return;
-        edit({ x, y });
+        const block = (target as Element).closest(".prose > *");
+        edit({ x, y, block: block === null ? -1 : [...block.parentElement!.children].indexOf(block) });
       }}
       onKeyDown={(event) => {
         if (!editing && event.key === "Enter" && event.target === event.currentTarget) {

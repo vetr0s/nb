@@ -982,7 +982,7 @@ function lines(count: number): string {
 
 const SCROLL_TOP = `document.querySelector(".document").scrollTop`;
 
-/** Clicks the text of `lines` at this height in the window, and throws unless typing goes into the same line. */
+/** Clicks rendered text at this height in the window, and throws unless typing goes into its source line. */
 async function clickLine(view: Bun.WebView, y: number): Promise<void> {
   const line = await view.evaluate<string>(`document.caretPositionFromPoint(270, ${y}).offsetNode.textContent.trim()`);
   await view.click(270, y);
@@ -997,6 +997,14 @@ const TALL = [
 
 /** Clicks in and around long markdown cells, and leaves an editor open at the notebook's end. */
 async function clickProse(view: Bun.WebView): Promise<void> {
+  // A click goes to the source of the paragraph it was on, though the source is taller than the text.
+  await openNotebook(view, "paragraphs.nb.py", markdownCell(paragraphs(30)));
+  for (const paragraph of [".prose > p:nth-child(24)", ".prose > p:first-child"]) {
+    await view.scrollTo(paragraph);
+    await clickLine(view, await view.evaluate<number>(`${box(paragraph)}.top + 12`));
+    await press(view, "Escape");
+  }
+
   // Esc leaves a cell that is taller than the window where it was.
   await openNotebook(view, "esc.nb.py", markdownCell(paragraphs(40)));
   await view.click(".prose > p");

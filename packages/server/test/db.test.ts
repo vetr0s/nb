@@ -49,10 +49,10 @@ test("opens .nb/nb.db in WAL mode with every real migration applied", () => {
 
 test("a disk where SQLite can't use WAL mode is refused with what to do, as SQLite only keeps the old mode", () => {
   // unix-dotfile has no shared memory, like the locking SQLite uses on macOS for SMB and AFP shares.
-  const uri = `file:${join(project(), "nb.db")}?vfs=unix-dotfile`;
-  const db = track(new Database(uri, constants.SQLITE_OPEN_READWRITE | constants.SQLITE_OPEN_CREATE | constants.SQLITE_OPEN_URI));
+  const dir = project();
+  const db = track(new Database(`file:${join(dir, "nb.db")}?vfs=unix-dotfile`, constants.SQLITE_OPEN_READWRITE | constants.SQLITE_OPEN_CREATE | constants.SQLITE_OPEN_URI));
   expect(() => enableWal(db)).toThrow(
-    `The database ${uri} is in delete mode, as SQLite could not switch it to WAL mode. Disks shared over a network often can't. Keep it on a local disk.`,
+    `nb can't use the database in file:${dir}, as this disk doesn't support SQLite's WAL mode. Network shares often don't. Move the project to a local disk.`,
   );
 });
 

@@ -127,7 +127,7 @@ export function enableWal(db: Database): void {
   }
   if (mode === "wal" || mode === "memory") return; // a database in memory has no WAL
   throw new Error(
-    `The database ${db.filename} is in ${mode} mode, as SQLite could not switch it to WAL mode. Disks shared over a network often can't. Keep it on a local disk.`,
+    `nb can't use the database in ${dirname(db.filename)}, as this disk doesn't support SQLite's WAL mode. Network shares often don't. Move the project to a local disk.`,
   );
 }
 
@@ -177,9 +177,15 @@ function applyMigrations(db: Database, migrations: readonly Migration[]): void {
     // then sees the step as done instead of running it twice.
     db.transaction(() => {
       if (schemaVersion(db) >= m.version) return;
-      const older = new Set(danglingRows(db).map(rowKey));
+      const older = new Map<string, number>();
+      for (const { key } of danglingRefs(db)) older.set(key, (older.get(key) ?? 0) + 1);
       db.exec(m.sql);
-      const broken = danglingRows(db).filter((row) => !older.has(rowKey(row)));
+      // A reference is new once it outnumbers the same ones from before the step.
+      const broken = danglingRefs(db).filter(({ key }) => {
+        const left = older.get(key) ?? 0;
+        older.set(key, left - 1);
+        return left <= 0;
+      });
       if (broken.length > 0) {
         const tables = [...new Set(broken.map((row) => row.table))].join(", ");
         throw new Error(
@@ -192,21 +198,30 @@ function applyMigrations(db: Database, migrations: readonly Migration[]): void {
   }
 }
 
-interface DanglingRow {
+interface DanglingRef {
   readonly table: string;
-  readonly rowid: number | null;
-  readonly parent: string;
-  readonly fkid: number;
+  /** The table, its parent and the values found in no parent row. A rebuild keeps them but numbers rows anew. */
+  readonly key: string;
 }
 
 /** The references to missing rows, one per row and foreign key. */
-function danglingRows(db: Database): DanglingRow[] {
-  return db.query<DanglingRow, []>("PRAGMA foreign_key_check").all();
+function danglingRefs(db: Database): DanglingRef[] {
+  const rows = db.query<{ table: string; rowid: number | null; parent: string; fkid: number }, []>("PRAGMA foreign_key_check").all();
+  return rows.map(({ table, rowid, parent, fkid }) => ({
+    table,
+    // shortcut: a renamed table's references look new, and a WITHOUT ROWID table's are only counted; fix once a step does either.
+    key: JSON.stringify([table, parent, rowid === null ? null : refValues(db, table, rowid, fkid)]),
+  }));
 }
 
-// shortcut: a WITHOUT ROWID table has no rowid, so an older row there hides a new one; count keys if one is added.
-function rowKey({ table, rowid, parent, fkid }: DanglingRow): string {
-  return JSON.stringify([table, rowid, parent, fkid]);
+/** The values that foreign key `fkid` of `table` looks up, as the one row of a query for row `rowid`. */
+function refValues(db: Database, table: string, rowid: number, fkid: number): unknown[][] {
+  const quote = (name: string): string => `"${name.replaceAll('"', '""')}"`;
+  const columns = db
+    .query<{ from: string }, [string, number]>('SELECT "from" FROM pragma_foreign_key_list(?) WHERE id = ? ORDER BY seq')
+    .all(table, fkid)
+    .map((fk) => quote(fk.from));
+  return db.query<unknown[], [number]>(`SELECT ${columns.join(", ")} FROM ${quote(table)} WHERE rowid = ?`).values(rowid);
 }
 
 /** Migrations must be numbered 1, 2, 3... with no gaps or repeats. */

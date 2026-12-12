@@ -1364,6 +1364,7 @@ async function openColumns(view: Bun.WebView, ...cells: readonly string[]): Prom
   await Bun.write(join(project, "data", "numbered.csv"), `,${IRIS_NAMES.join(",")}\n${rows.map((row, i) => `${i},${row}\n`).join("")}`);
   await Bun.write(join(project, "data", "means.csv"), MEANS);
   await runCells(view, "columns.nb.py", ...cells);
+  await expectTexts(view, ".outputs th:first-child", ["sepal_length ▾", "species"]); // a table is drawn once its CSV is read
 }
 
 const COLUMN_CELLS = ['from frames import read_csv\n\ndf = read_csv("data/numbered.csv")\ndf', 'read_csv("data/means.csv")'] as const;

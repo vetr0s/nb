@@ -1,6 +1,6 @@
 // File history: each save of the notebook is kept in SQLite, the `fileHistory` op lists the versions, and `restore`
 // makes one of them the notebook again.
-import type { Database } from "bun:sqlite";
+import { Database } from "bun:sqlite";
 import { afterEach, expect, test } from "bun:test";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -122,38 +122,64 @@ async function rowsBecome(rows: () => [number, string][], expected: [number, str
 /** The notebook of these three code cells. */
 const notebook = (a: string, b: string, c: string, ...more: string[]): string => [a, b, c, ...more].map((source) => `# %%\n${source}\n`).join("\n");
 
-test("each save is kept, and saves less than a minute after the first of a row replace it", async () => {
+test("each save is kept, after the opened text it replaced, and saves less than a minute after the first of a row replace it", async () => {
   const { at, edit, path, rows } = await setup();
   expect(rows()).toEqual([]); // opening saves nothing
   at(10_000);
   edit("c1", "a = 10\n");
   await fileBecomes(path, notebook("a = 10", "b = 2", "c = 3"));
-  await rowsBecome(rows, [[10_000, notebook("a = 10", "b = 2", "c = 3")]]);
+  await rowsBecome(rows, [[10_000, NOTEBOOK], [10_000, notebook("a = 10", "b = 2", "c = 3")]]);
   at(69_999);
   edit("c2", "b = 20\n");
-  await rowsBecome(rows, [[69_999, notebook("a = 10", "b = 20", "c = 3")]]);
+  await rowsBecome(rows, [[10_000, NOTEBOOK], [69_999, notebook("a = 10", "b = 20", "c = 3")]]);
   at(70_000);
   edit("c3", "c = 30\n");
   await rowsBecome(rows, [
+    [10_000, NOTEBOOK],
     [69_999, notebook("a = 10", "b = 20", "c = 3")],
     [70_000, notebook("a = 10", "b = 20", "c = 30")],
   ]);
   await fileBecomes(path, notebook("a = 10", "b = 20", "c = 30"));
 });
 
-test("an outside edit ends the row, so the version saved before it stays", async () => {
+test("a cell deleted in the first minute after opening can be restored from the opened text", async () => {
+  const { session, a, at, edit, path, rows, answer } = await setup();
+  at(2_000);
+  edit("c1", "a = 10\n");
+  await fileBecomes(path, notebook("a = 10", "b = 2", "c = 3"));
+  at(3_000);
+  session.apply(a, { type: "delete", cellId: "c2" });
+  const edited = "# %%\na = 10\n\n# %%\nc = 3\n";
+  await fileBecomes(path, edited);
+  await rowsBecome(rows, [[2_000, NOTEBOOK], [3_000, edited]]);
+  expect(answer({ type: "restore", id: 1 })).toEqual([]);
+  await fileBecomes(path, NOTEBOOK);
+});
+
+test("an outside edit ends the row, and is kept once a save replaces it", async () => {
   const { session, at, edit, path, rows } = await setup();
   at(10_000);
   edit("c1", "a = 10\n");
-  await rowsBecome(rows, [[10_000, notebook("a = 10", "b = 2", "c = 3")]]);
-  writeFileSync(path, notebook("a = 10", "b = 2", "c = 33"));
+  await rowsBecome(rows, [[10_000, NOTEBOOK], [10_000, notebook("a = 10", "b = 2", "c = 3")]]);
+  const outside = notebook("a = 10", "b = 2", "c = 33");
+  writeFileSync(path, outside);
   await session.checkFile();
   at(20_000);
   edit("c2", "b = 20\n");
   await rowsBecome(rows, [
+    [10_000, NOTEBOOK],
     [10_000, notebook("a = 10", "b = 2", "c = 3")],
+    [20_000, outside],
     [20_000, notebook("a = 10", "b = 20", "c = 33")],
   ]);
+});
+
+test("an opened text that is already the latest version isn't kept twice", async () => {
+  const { at, edit, rows, db } = await setup();
+  db.run("INSERT INTO file_history (path, saved_at, hash, content) VALUES ('demo.nb.py', 5, ?, ?)", [textHash(NOTEBOOK), NOTEBOOK]);
+  at(10_000);
+  edit("c1", "a = 10\n");
+  await rowsBecome(rows, [[5, NOTEBOOK], [10_000, notebook("a = 10", "b = 2", "c = 3")]]);
 });
 
 test("the fileHistory op tells only its sender the notebook's saved versions, oldest first", async () => {
@@ -170,12 +196,12 @@ test("a restore makes the notebook a saved version again, as edits would, and ru
   at(10_000);
   edit("c3", "c = 30\n");
   const saved = notebook("a = 1", "b = 2", "c = 30");
-  await rowsBecome(rows, [[10_000, saved]]);
+  await rowsBecome(rows, [[10_000, NOTEBOOK], [10_000, saved]]);
   at(80_000);
   edit("c1", "a = 100\n");
   session.apply(a, { type: "insert", after: "c3", kind: "code", source: "d = 4\n" });
   const replaced = notebook("a = 100", "b = 2", "c = 30", "d = 4");
-  await rowsBecome(rows, [[10_000, saved], [80_000, replaced]]);
+  await rowsBecome(rows, [[10_000, NOTEBOOK], [10_000, saved], [80_000, replaced]]);
   for (const cellId of ["c1", "c2", "c3", "c4"]) {
     session.apply(a, { type: "run", cellIds: [cellId] });
     kernel.end();
@@ -183,7 +209,7 @@ test("a restore makes the notebook a saved version again, as edits would, and ru
 
   at(90_000);
   b.clear();
-  expect(answer({ type: "restore", id: 1 })).toEqual([]);
+  expect(answer({ type: "restore", id: 2 })).toEqual([]);
   const code = (id: string, source: string) => ({ id, kind: "code", source, attrs: [] }) as const;
   // The cells keep their ids, so their outputs stay, and the cell that the saved version lacks goes.
   expect(b.got[0]).toEqual({ type: "snapshot", protocol: expect.any(Number), path: "demo.nb.py", version: 0, cells: [code("c1", "a = 1\n"), code("c2", "b = 2\n"), code("c3", "c = 30\n")] });
@@ -194,6 +220,7 @@ test("a restore makes the notebook a saved version again, as edits would, and ru
   expect(kernel.ran).toHaveLength(4);
   await fileBecomes(path, saved);
   await rowsBecome(rows, [
+    [10_000, NOTEBOOK],
     [10_000, saved],
     [80_000, replaced],
     [90_000, saved],
@@ -253,18 +280,48 @@ test("a restore first keeps the text it replaces, which no save had", async () =
   at(10_000);
   edit("c1", "a = 10\n");
   const saved = notebook("a = 10", "b = 2", "c = 3");
-  await rowsBecome(rows, [[10_000, saved]]);
+  await rowsBecome(rows, [[10_000, NOTEBOOK], [10_000, saved]]);
   const outside = notebook("a = 10", "b = 2", "c = 33");
   writeFileSync(path, outside);
   await session.checkFile();
   at(20_000);
-  expect(answer({ type: "restore", id: 1 })).toEqual([]);
+  expect(answer({ type: "restore", id: 2 })).toEqual([]);
   await fileBecomes(path, saved);
   await rowsBecome(rows, [
+    [10_000, NOTEBOOK],
     [10_000, saved],
     [20_000, outside],
     [20_000, saved],
   ]);
+});
+
+test("a restore that can't keep the text it replaces is refused and changes nothing", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "nb-file-history-db-"));
+  cleanups.push(() => rmSync(dir, { recursive: true, force: true }));
+  const { session, b, at, edit, path, rows, answer } = await setup(openDb(join(dir, "nb.db")));
+  at(10_000);
+  edit("c1", "a = 10\n");
+  const saved = notebook("a = 10", "b = 2", "c = 3");
+  await rowsBecome(rows, [[10_000, NOTEBOOK], [10_000, saved]]);
+  const outside = notebook("a = 10", "b = 2", "c = 33");
+  writeFileSync(path, outside);
+  await session.checkFile();
+  const other = new Database(join(dir, "nb.db"));
+  cleanups.push(() => other.close());
+  other.exec("BEGIN IMMEDIATE"); // as a DB browser or a backup may
+  at(20_000);
+  b.clear();
+  expect(answer({ type: "restore", id: 2 })).toEqual([{
+    type: "rejected",
+    op: { type: "restore", id: 2 },
+    message: expect.stringMatching(/^The notebook was not restored, as the text it would replace could not be kept in \.nb\/nb\.db first: .*locked.* Fix this, then restore again\.$/),
+  }]);
+  expect(b.got).toEqual([]);
+  expect(session.text()).toBe(outside);
+  other.exec("ROLLBACK");
+  await Bun.sleep(100);
+  expect(readFileSync(path, "utf8")).toBe(outside);
+  expect(rows()).toEqual([[10_000, NOTEBOOK], [10_000, saved]]);
 });
 
 test("a restore of a version that the notebook doesn't have is refused, and so are both ops once the database is lost", async () => {

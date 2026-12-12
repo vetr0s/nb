@@ -150,6 +150,11 @@ export class RunStore {
     return Number(result.lastInsertRowid);
   }
 
+  /** The hash of the newest kept text of a notebook file, or null if it has none. */
+  latestHash(path: string): string | null {
+    return this.db.query<{ hash: string }, [string]>("SELECT hash FROM file_history WHERE path = ? ORDER BY id DESC LIMIT 1").get(path)?.hash ?? null;
+  }
+
   /** The kept texts of a notebook file, oldest first. */
   versions(path: string): SavedVersion[] {
     return this.db.query<SavedVersion, [string]>("SELECT id, saved_at AS at FROM file_history WHERE path = ? ORDER BY id").all(path);

@@ -21,7 +21,7 @@ const usage = `usage:
   nb export <file> --to py [--no-markdown]      plain script, to stdout
   nb check <file>            clean-room reproducibility check
   nb history <file> [--restore N]   saved versions of the notebook, or restore one
-  nb ls                    known projects, the one opened last first
+  nb ls                      known projects, the one opened last first
   nb gc                      delete old outputs of this project, and forget deleted projects
   nb server start|stop|status`;
 

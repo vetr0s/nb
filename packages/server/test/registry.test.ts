@@ -94,7 +94,10 @@ test("the notebook's saved text is kept in an .nb that only its owner can open",
   await sessions.close();
   expect((statSync(join(project, ".nb")).mode & 0o777).toString(8)).toBe("700");
   const db = openDb(dbPath(project));
-  expect(db.query("SELECT path, content FROM file_history").all()).toEqual([{ path: "demo.nb.py", content: NOTEBOOK.replace("x = 1", "x = 2") }]);
+  expect(db.query("SELECT path, content FROM file_history ORDER BY id").all()).toEqual([
+    { path: "demo.nb.py", content: NOTEBOOK },
+    { path: "demo.nb.py", content: NOTEBOOK.replace("x = 1", "x = 2") },
+  ]);
   db.close();
 });
 
@@ -552,6 +555,9 @@ test("a message that isn't an operation closes that connection and changes nothi
     '{"type":"pin","cellId":"c1","path":"a.svg","size":800}',
     '{"type":"history"}',
     '{"type":"history","cellId":1}',
+    '{"type":"restore"}',
+    '{"type":"restore","id":"1"}',
+    '{"type":"restore","id":1.5}',
   ];
   for (const message of bad) {
     const client = new WsClient("demo.nb.py");

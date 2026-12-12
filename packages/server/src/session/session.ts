@@ -77,10 +77,11 @@
 // none, as all blank cells share a hash.
 //
 // File history: SQLite keeps the text of each save. A client saves on each keystroke, so a save less
-// than a minute after the first one of a row replaces that row's text. An outside edit starts a new row,
-// so the version saved before it stays. A `restore` makes the notebook a kept text again, as a client's
-// edits would: cells keep their ids where they match, and nothing runs. It first keeps the text that it
-// replaces, which no save may have had, and the restored text starts a row of its own.
+// than a minute after the first one of a row replaces that row's text. A save that replaces a text nb
+// didn't write, as when the notebook was opened or edited outside, first keeps that text in a row of its
+// own. A `restore` makes the notebook a kept text again, as a client's edits would: cells keep their ids
+// where they match, and nothing runs. It first keeps the text that it replaces, which no save may have
+// had, and is refused if it can't. The restored text starts a row of its own.
 //
 // Pruning: each time a client joins, SQLite keeps only the newest runs of each cell's
 // lineage, and the runs that the cells show.
@@ -322,6 +323,8 @@ export class Session {
   private saveError: string | null = null;
   /** The `file_history` row that saves go into, since when, and the hash of its text. Null: the next save starts one. */
   private savedRow: { readonly id: number; readonly since: number; readonly hash: string } | null = null;
+  /** The text in the file that nb didn't write, until a save replaces it. Null once one has. */
+  private unkept: string | null;
   /** Aborts when the session closes, which also ends its installs. */
   private readonly closing = new AbortController();
   /** Set once the session closes. */
@@ -379,6 +382,7 @@ export class Session {
     this.eol = parsed.eol;
     this.cells = parsed.cells.map((cell) => ({ id: this.newId(), cell }));
     this.disk = this.cells.map(({ id, cell }) => ({ id, cell }));
+    this.unkept = options.text;
     this.runs.closeStale(this.path);
     this.others = options.others ?? (() => []);
     this.pinTries = this.runs.pins();
@@ -500,10 +504,12 @@ export class Session {
       while (this.file !== null && this.unsaved()) {
         const cells = this.cells.map(({ id, cell }) => ({ id, cell }));
         const text = this.text();
+        if (this.unkept !== null) this.keepVersion(this.unkept, true);
         // When false, `reload` has merged an outside edit: save the result.
         if (await this.file.save(text)) {
           this.disk = cells;
-          this.keepVersion(text);
+          this.unkept = null;
+          this.keepVersion(text, false);
         }
       }
       const unsynced = this.file?.syncError ?? null;
@@ -530,6 +536,7 @@ export class Session {
   reload(text: string): void {
     this.version += 1;
     this.savedRow = null;
+    this.unkept = text;
     const parsed = parse(text);
     const before = this.disk;
     const matches = matchCells(
@@ -837,7 +844,7 @@ export class Session {
       case "restore": {
         const text = this.readHistory(from, op, () => this.runs.savedText(this.path, op.id));
         if (text === null) from.send({ type: "rejected", op, message: `${this.path} has no saved version ${op.id}. Pick one that its file history lists.` });
-        else if (text !== undefined) this.restore(text);
+        else if (text !== undefined) this.restore(from, op, text);
         return;
       }
     }
@@ -857,10 +864,18 @@ export class Session {
     }
   }
 
-  /** Make the notebook `text`, as edits would. The text that this replaces is kept first, and `text` starts a row. */
-  private restore(text: string): void {
-    this.keepVersion(this.text());
-    this.savedRow = null;
+  /** Make the notebook `text`, as edits would, once the text that this replaces is kept. `text` starts a row. */
+  private restore(from: SessionClient, op: ClientOp, text: string): void {
+    try {
+      this.keepReplaced(this.text());
+    } catch (err) {
+      const lost = this.dbLost(err);
+      const message = lost === undefined
+        ? `The notebook was not restored, as the text it would replace could not be kept in .nb/nb.db first: ${sentence(err as Error)} Fix this, then restore again.`
+        : `The notebook was not restored, because ${lost}`;
+      from.send({ type: "rejected", op, message });
+      return;
+    }
     const parsed = parse(text);
     const old = this.cells;
     const matches = matchCells(
@@ -896,14 +911,19 @@ export class Session {
     this.broadcast(this.snapshot());
   }
 
-  /** Keep a saved text of the notebook in its file history. One that can't be stored is only logged, as the file has it. */
-  private keepVersion(text: string): void {
-    const hash = textHash(text);
-    const row = this.savedRow;
-    if (row?.hash === hash || this.dbLost() !== undefined) return;
-    const at = this.now();
-    const same = row !== null && at - row.since < VERSION_MS ? row : null;
+  /** Keep a text of the notebook: one a save is about to have `replaced`, else a saved one. A failure is only logged, as it mustn't stop a save. */
+  private keepVersion(text: string, replaced: boolean): void {
+    if (this.dbLost() !== undefined) return;
     try {
+      if (replaced) {
+        this.keepReplaced(text);
+        return;
+      }
+      const hash = textHash(text);
+      const row = this.savedRow;
+      if (row?.hash === hash) return;
+      const at = this.now();
+      const same = row !== null && at - row.since < VERSION_MS ? row : null;
       // Waiting for a locked database blocks every notebook, and this runs on each keystroke.
       withoutWaiting(this.db, () => {
         const id = this.runs.keepVersion(same?.id ?? null, this.path, at, hash, text);
@@ -912,6 +932,15 @@ export class Session {
     } catch (err) {
       console.error(`${this.path}: a saved version was not kept in its file history: ${sentence(err as Error)}`);
     }
+  }
+
+  /** Keep `text`, which is about to be replaced, in a row of its own unless the latest row has it. Throws if it can't. */
+  private keepReplaced(text: string): void {
+    const hash = textHash(text);
+    withoutWaiting(this.db, () => {
+      if (this.runs.latestHash(this.path) !== hash) this.runs.keepVersion(null, this.path, this.now(), hash, text);
+    });
+    this.savedRow = null;
   }
 
   /** Why an operation can't be applied, or null when it can. */

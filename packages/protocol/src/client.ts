@@ -187,7 +187,8 @@ export interface FileHistoryOp {
 
 /**
  * Make the notebook a saved version again, as edits would: a `snapshot` follows. Cells keep their ids, and so
- * their outputs, where they match, and nothing runs. The text it replaces is kept as a version first.
+ * their outputs, where they match, and nothing runs. The text it replaces is kept as a version first, and a
+ * `rejected` comes instead if it can't be.
  */
 export interface RestoreOp {
   readonly type: "restore";
@@ -404,7 +405,7 @@ export interface HistoryBroadcast {
   readonly versions: readonly Version[];
 }
 
-/** A text of the notebook file that nb kept: one for each minute of saves, and the one that a restore replaced. */
+/** A text of the notebook file that nb kept: one for each minute of saves, and each text that a save or restore replaced. */
 export interface SavedVersion {
   readonly id: number;
   /** When it was last saved, in unix milliseconds. */

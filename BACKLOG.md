@@ -776,6 +776,23 @@ finds that is not a bug goes to `IDEAS.md`.
   df.plot.scatter(x="petal_length", y="petal_width")`, and no histogram or scatter
   output contains `fig`. A kernel unittest runs `fig = 1`, then a cell `_ = object()`,
   and the vars report doesn't name `_` and doesn't change `fig`.
+- [ ] `pandas-tilde-paths` **Record pandas reads and writes of paths that start with
+  ~.** `wrap_pandas_function` in kernel/kernel.py passes the path argument straight to
+  `record`, which runs `os.path.abspath` without `os.path.expanduser`. So
+  `pd.read_parquet('~/d.parquet')` and `df.to_parquet('~/d.parquet')` resolve to
+  `<cwd>/~/d.parquet`. That path doesn't exist, so `record` drops it. pandas 3 expands
+  `~` itself (`pandas.io.common.stringify_path` calls `_expand_user`, as
+  `pandas.io.parquet._get_path_or_handle` shows in 3.1.2), and pyarrow opens the file in
+  native code, so the `open` wrapper never sees it either. The result is that a cell
+  reading a parquet, feather or HDF file through `~` is never marked stale when that
+  file changes, and its writes are missing from `writes`. Readers that go through
+  Python's `open`, such as `read_csv`, are unaffected. Fix: in the `tracked` closure,
+  expand `~` in a str or PathLike source with `os.path.expanduser(os.fspath(...))`
+  before `record`. Buffers and other objects pass through unchanged. deps: none. Accept:
+  In kernel/test_kernel.py, using `fake_pandas` with HOME pointing at a temp folder that
+  holds `d.parquet`, a cell running `pd.read_parquet('~/d.parquet')` reports that file's
+  absolute path in `reads`, and `pd.DataFrame().to_parquet('~/out.parquet')` reports
+  `<HOME>/out.parquet` in `writes`.
 
 ## Phase 0: Scaffold
 
@@ -1002,13 +1019,13 @@ Every item here adds or updates its scenes in `packages/web/test/scenes.ts`.
 
 ## Hardening
 
-- [ ] `input-watch` **Input watching.** Watches start at `done`, so a change during a first
+- [x] `input-watch` **Input watching.** Watches start at `done`, so a change during a first
   run is missed: compare mtimes with the run start (#103). Refresh the watch set when a
   cell goes away, and ignore `set` after `close` (#104). Watch realpaths and re-arm when
   a folder is replaced (#105). Log the ignored-folders rule (#106). macOS drops events
   made just after a watch starts, as `NotebookFile` handles. deps: none.
   Accept: a test for each.
-- [ ] `kernel-reads` **Kernel read tracking.** `ReadTracker.importing` is shared by all
+- [x] `kernel-reads` **Kernel read tracking.** `ReadTracker.importing` is shared by all
   threads, so a background import hides the cell's reads: keep it per thread (#62).
   Decide whether `+` modes on an existing file count as reads (#63). deps: none.
   Accept: a test for each.
@@ -1053,7 +1070,6 @@ Review notes. The loop handles a note with the item it is tagged with. It sorts 
 - [test-cleanup] kernel/test_kernel.py:50 The 10 s socket timeout also covers a cell's first `import pandas`. The `FileReads` test that runs `import pandas as pd` and `pd.read_csv('b.csv')` timed out once here on uv 3.12, then passed on the next run. The cause is probably a cold import. → Give the tests that import pandas a longer timeout.
 - [test-cleanup] kernel/kernel.py:446 No test notices if `user_code` stops resetting `interruptible` when it raises a held SIGINT. I moved the raise out of the `try` and all 103 kernel tests still passed. With a SIGINT on `result` and another inside `plt.close`, that broken version left both figures open, while the current code closes them. → Add a kernel test with a fake pyplot whose `close` raises SIGINT after a held one stopped the drawing. Assert that every figure is closed, only one `error` is sent and the next run ends as `ok`.
 - [audit-web] CLAUDE.md:1 CLAUDE.md is now 262 lines, against its own ~170 limit. → Prune it during the audit as planned.
-- [kernel-reads] kernel/kernel.py:388 A cell that writes a file and reads it back is marked stale after every run from the second on (reproduced) → Leave files that the same run first opened with mode `w` or `x` out of `reads`.
 - [audit-web] packages/web/src/ui/ui.css:187 At 420px with `⌁ following editor`, `uv · py3.12` and `busy`, `nb` is cut to 7px in Operandi and the path can't be seen. With `venv · py3.12` both vanish, and the Operandi theme segment ends 7px past the content edge. → Let another segment give way or shorten in a narrow window, so that `nb` and a bit of the path stay.
 - [audit-web] packages/web/src/ui/ui.css:198 `⌁ following editor` stays on after one outside save and takes 130px that never shrinks. At 520px the freshness text is cut mid-word. At 420px with a busy kernel only the `n` of `nb` shows, and path and freshness are gone. With a `venv` environment nothing on the left shows, and `☀ operandi` ends 7px past the content edge. The `mode-line-narrow` scene follows no editor, so it misses this. → Shorten or drop the editor label in a narrow window, and make that scene follow an editor.
 - [audit-web] packages/web/src/ui/mode-line.tsx:16 A cut path loses its end, which is the notebook's file name, and nothing shows the full path. A deep path at 1280px ended in `analysis-of-the-iri…`. → Cut the folders first, or put the full path in a `title`.
@@ -1062,7 +1078,6 @@ Review notes. The loop handles a note with the item it is tagged with. It sorts 
 - [audit-web] packages/web/src/code-cell.tsx:79 Any `keyup` of Tab scrolls to the focused cell, even with Ctrl held. A simulated Ctrl+Tab keyup moved a page that was scrolled to its end from `scrollTop` 3691 to 28. I did not check in a real browser that switching back to the tab sends that keyup. → Ignore the keyup when Ctrl, Alt or Meta is held.
 - [audit-web] packages/web/src/app.css:20 When a notice appears in the echo area, `.document` shrinks and can hide the line being typed. With a failed save, the focused cell spanned y 713–759 and the mode line moved up to y 726. The next key brings the line back. → Keep the focused editor's caret in view when the echo area grows.
 - [audit-web] packages/web/src/code-cell.tsx:55 Opening time grows with the square of the cell count, as all editors mount at once. 400 three-line cells took about 0.7 s, 800 took 2.6 s and 1000 took 5 to 7 s. Typing stayed smooth. → Find what makes each mount slower than the last, or mount the editors off screen later.
-- [input-watch] packages/server/src/session/session.ts:926 `finish` adds the files that a scratch run read to `readsOf` under the entry's id, and nothing removes them, not even promoting. The session watches those files until it closes and stats each one before every run, though no cell can become stale from them. I read this from the code and did not reproduce it. → Leave out ids that aren't cells when refreshing the watch set.
 - [audit-web] packages/web/src/app.css:77 The focus ring on the Scratch line has square corners and no offset, so it touches the triangle and the last letter (seen in a 1280px shot). `Button` has a 4px radius and a 1.5px offset. → Give the summary `--radius-control` and the same `outline-offset`.
 - [test-cleanup] packages/web/test/scenes.ts:404 `document-column` checks `.cm-editor.cm-focused` once without waiting. The engineer saw this fail a shots run with "not in the page", and says CodeMirror adds the class on a short timer. I did not reproduce it. → Wait for `.cm-editor.cm-focused` before that loop's `expectStyle`.
 - [test-cleanup] packages/cli/src/attach.ts:100 No test notices if the last entry is interrupted and the exit code is still 0: `await run(); return 0;` passes all the attach tests. Two other breaks also pass: line 59 returning true after refused code, and `keep` keeping every message. → Send SIGINT during a piped entry that only the end of the input completes, and expect exit code 1. For line 59, send SIGTERM while a terminal's code is queued.
@@ -1105,3 +1120,4 @@ Review notes. The loop handles a note with the item it is tagged with. It sorts 
 - [audit-web] packages/web/test/shots.ts:85 Shots load the app only through Vite's dev proxy, so no browser check covers the page the nb server serves. → Load at least one scene from the nb server's own page with a built `packages/web/dist`.
 - [audit-web] CLAUDE.md:1 the file is 236 lines against its ~170 target → prune it as that item already plans.
 - [test-cleanup] packages/web/test/shots.ts:60 `while (view.url.includes("token=") || view.loading)` has no deadline. A token page that never moves on hangs the shots run instead of failing it. → Bound the wait and fail with a message naming the scene.
+- [test-cleanup] packages/server/test/inputs.test.ts "a replaced folder is watched again once a run starts" I removed the re-arm line from `check` and this test still passes on macOS, where a folder watch follows the path. It can fail only on Linux CI (ubuntu-latest). → Make it fail on both platforms, or say in the test that only Linux can catch it.

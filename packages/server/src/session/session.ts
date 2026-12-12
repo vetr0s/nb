@@ -92,7 +92,8 @@
 // (`done.reads`, minus system and cache folders). When one changes, that cell
 // and the code cells below it become stale. Nothing runs. Watches report late, so
 // each run starts with a check: else a cell that reads what the one above has just
-// written would seem to have read it too early.
+// written would seem to have read it too early. A run's own write of a file, which the
+// kernel reports in `done.writes`, doesn't make its cell stale, so a cell can save and read back.
 //
 // Installs: a client can ask for a package, e.g. the one in an error's offer. All
 // clients hear how it goes, and so does one that joins meanwhile. It goes on when
@@ -138,7 +139,7 @@ import { followLinks, rememberFile, withoutWaiting } from "../db/db.ts";
 import { installPackages } from "../kernel/env.ts";
 import { textHash, type NotebookFile } from "./file.ts";
 import { computeFreshness } from "./freshness.ts";
-import { InputWatcher } from "./inputs.ts";
+import { InputWatcher, writtenSince } from "./inputs.ts";
 import { withModuleAdvice } from "./missing.ts";
 import { pinKey, pinOf, pinProblem, type Pin } from "./pins.ts";
 import { RunStore, type PinTry, type PinWrite } from "./runs.ts";
@@ -233,6 +234,8 @@ interface StartedRun extends QueuedRun {
   readonly seq: number;
   readonly execId: string;
   readonly startedAt: number;
+  /** `Date.now()` as it started, to compare with file times. `startedAt` is by the session's clock, which tests set. */
+  readonly since: number;
   /** The kernel sent its `started`, so an interrupt reaches it. */
   interruptible: boolean;
   /** It was interrupted before that, so the kernel must still be told. */
@@ -617,6 +620,7 @@ export class Session {
     this.cells = order.flatMap((id) => next.get(id) ?? []);
     this.disk = disk;
     this.eol = parsed.eol;
+    this.watchInputs();
     // Cells below a removed code cell lost something that ran above them.
     for (const oldIndex of removedAt) {
       const below = new Set(oldIndexes.flatMap((index) => (index > oldIndex ? [before[index]?.id] : [])));
@@ -766,6 +770,7 @@ export class Session {
         this.dropQueued(DELETED_FIRST, (run) => run.cellId === op.cellId);
         this.runOf.delete(op.cellId);
         this.readsOf.delete(op.cellId);
+        this.watchInputs();
         this.broadcast({ type: "cellDeleted", cellId: op.cellId });
         return;
       }
@@ -913,6 +918,7 @@ export class Session {
     });
     this.cells = cells;
     this.eol = parsed.eol;
+    this.watchInputs();
     this.broadcast(this.snapshot());
   }
 
@@ -1046,6 +1052,7 @@ export class Session {
     }
     this.inputs.check();
     const startedAt = this.now();
+    const since = Date.now();
     let seq: number;
     try {
       seq = this.runs.start(this.path, next.hash, startedAt, next.code);
@@ -1060,7 +1067,7 @@ export class Session {
     const pinError = pin === null ? null : pinProblem(this.project, pin.path, pin.size);
     const pinned = pinError === null ? { pin } : { pin: null, pinError };
     const vars = this.runOf.get(next.cellId)?.vars;
-    this.active = { ...next, ...pinned, seq, execId: `run-${seq}`, startedAt, interruptible: false, heldInterrupt: false, outputs: 0, vars };
+    this.active = { ...next, ...pinned, seq, execId: `run-${seq}`, startedAt, since, interruptible: false, heldInterrupt: false, outputs: 0, vars };
     const told = this.kernelMessage !== undefined;
     this.kernelMessage = undefined; // a restart or crash notice is old news once a run starts
     if (told && this.kernelState === "busy") this.broadcast(this.kernelBroadcast()); // so is that of the queue's previous run
@@ -1133,14 +1140,14 @@ export class Session {
       }
       case "done":
         run.pinError ??= message.pin_error;
-        this.end(run, message.status, message.reads);
+        this.end(run, message.status, message.reads, message.writes);
         return;
     }
   }
 
   /** End the active run and start the next one. */
-  private end(run: StartedRun, status: RunStatus, reads: readonly string[]): void {
-    this.finish(run, status, reads);
+  private end(run: StartedRun, status: RunStatus, reads: readonly string[], writes?: readonly string[]): void {
+    this.finish(run, status, reads, writes);
     this.pump();
   }
 
@@ -1220,15 +1227,23 @@ export class Session {
     this.updatePins();
   }
 
-  private finish(run: StartedRun, status: RunStatus, reads: readonly string[]): void {
+  private finish(run: StartedRun, status: RunStatus, reads: readonly string[], writes: readonly string[] = []): void {
     this.active = null;
     const cell = this.find(run.cellId);
     if (cell !== undefined) this.readsOf.set(run.cellId, reads); // nothing would remove a scratch entry's
-    // An input change stamped before this run started is answered by it; one
-    // stamped during the run (stamp >= seq) still makes it stale.
+    // An input change stamped before this run started is answered by it.
     if (cell?.inputsChangedAt !== undefined && cell.inputsChangedAt < run.seq) delete cell.inputsChangedAt;
-    this.inputs.set(new Set([...this.readsOf.values()].flat()));
+    this.watchInputs();
+    // The run's own writes leave its cell fresh. The watch may report them late, so the cells that read them are marked now.
+    for (const path of this.inputs.wrote(writes)) this.inputChanged(path, run.cellId);
+    // The rest of what the run read goes by its time, as the watch left this cell to its end.
+    if (cell !== undefined) for (const path of reads) if (!writes.includes(path) && writtenSince(path, run.since)) this.inputChanged(path);
     this.reportFinished(run, status, reads);
+  }
+
+  /** Watch the files that the cells' last runs read. */
+  private watchInputs(): void {
+    this.inputs.set(new Set(this.cells.flatMap(({ id }) => this.readsOf.get(id) ?? [])));
   }
 
   private async restart(): Promise<void> {
@@ -1294,11 +1309,11 @@ export class Session {
     for (const run of this.runOf.values()) delete run.vars;
   }
 
-  /** A watched input file changed: mark the cells that read it, never run them. */
-  private inputChanged(path: string): void {
+  /** A watched input file changed: mark the cells that read it, never run them. The cell whose run may have changed it is judged at the run's end. */
+  private inputChanged(path: string, by = this.active?.cellId): void {
     let marked = false;
     for (const cell of this.cells) {
-      if (this.readsOf.get(cell.id)?.includes(path)) {
+      if (cell.id !== by && this.readsOf.get(cell.id)?.includes(path)) {
         cell.inputsChangedAt = this.clock;
         marked = true;
       }

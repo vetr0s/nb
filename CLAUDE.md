@@ -121,7 +121,10 @@ One line per decision that the code and its comments can't show, with its reason
 - **Kernel:** forces Agg. Cells import from the project folder, not through PYTHONPATH. It never stops by itself unless
   `idle-timeout-minutes` is set, as that loses work. Each run shows its warnings again, else `nb check` sees a change.
 - **Freshness:** markers replace execution counts. Reads during imports or of system folders don't count, as config and
-  fonts aren't data. Chips read `◆ stale` or `◆ order` and take a row above the cell, as in v2Notebook, so a cell's first
+  fonts aren't data. A run's own writes don't make its cell stale, even if another program wrote too, else a cell that
+  saves and reads back is never fresh. A read file changed during its run if its mtime is past the run's start, as a
+  first read has no watch. A replaced folder is watched anew as a run starts, as on macOS its parent's watch gets every
+  event below it. Chips read `◆ stale` or `◆ order` and take a row above the cell, as in v2Notebook, so a cell's first
   edit moves it down a row. v2Editor's re-run lines are out, as no message says which runs an outside save started.
 - **Saving:** edits are saved at once, and an outside edit is merged by cell. Where both changed a cell, the file's
   version stays and the client's goes in a new cell below (#89, #95). A save never opens a private notebook to others.

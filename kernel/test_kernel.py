@@ -1247,6 +1247,52 @@ class FileReads(KernelTest):
             "    pass")
         self.assertEqual(reads, [])
 
+    def test_files_opened_for_writing_are_writes_and_a_run_without_any_sends_none(self):
+        msgs = self.execute(
+            "open('new.txt', 'w').close()\n"
+            "open('a.txt', 'a').close()\n"
+            "open('b.csv', 'r+').close()\n"
+            "open('gone.tmp', 'x').close()\n"
+            "os.replace('gone.tmp', 'moved.txt')")
+        self.assertEqual(msgs[-1]["writes"], [self.path(name) for name in ("new.txt", "a.txt", "b.csv", "moved.txt")])
+        self.assertNotIn("writes", self.execute("open('a.txt').close()", "e2")[-1])
+
+    def test_only_plus_modes_with_r_are_reads(self):
+        # w+ and x+ start empty and a+ starts at the end, so they read what the cell wrote.
+        msgs = self.execute(
+            "open('a.txt', 'r+').close()\n"
+            "open('b.csv', 'a+').close()\n"
+            "open('new.txt', 'w+').close()\n"
+            "open('other.txt', 'x+').close()")
+        self.assertEqual(msgs[-1]["reads"], [self.path("a.txt")])
+        self.assertEqual(msgs[-1]["writes"], [self.path(name) for name in ("a.txt", "b.csv", "new.txt", "other.txt")])
+
+    def test_the_targets_of_renames_and_replaces_are_writes(self):
+        msgs = self.execute(
+            "import pathlib, shutil\n"
+            "for name in 't1', 't2', 't3', 't4': open(name, 'w').close()\n"
+            "os.replace('t1', 'a.txt')\n"
+            "os.rename(src='t2', dst='renamed.txt')\n"
+            "pathlib.Path('t3').replace('replaced.txt')\n"
+            "shutil.move('t4', 'moved.txt')")
+        self.assertEqual(msgs[-1]["writes"], [self.path(name) for name in ("a.txt", "renamed.txt", "replaced.txt", "moved.txt")])
+
+    def test_an_import_in_another_thread_hides_none_of_the_cells_reads(self):
+        (self.dir / "slow.py").write_text("import __main__\n__main__.importing.set()\n__main__.release.wait(5)\n")
+        reads = self.reads(
+            "import sys, threading\n"
+            "sys.path.insert(0, '.')\n"
+            "importing, release = threading.Event(), threading.Event()\n"
+            "def load():\n"
+            "    import slow\n"
+            "thread = threading.Thread(target=load)\n"
+            "thread.start()\n"
+            "importing.wait(5)\n"
+            "open('a.txt').close()\n"
+            "release.set()\n"
+            "thread.join()")
+        self.assertEqual(reads, [self.path("a.txt")])
+
     def test_pathlib_and_bytes_paths(self):
         reads = self.reads("import pathlib\npathlib.Path('a.txt').read_text()\nopen(b'b.csv').close()")
         self.assertEqual(reads, [self.path("a.txt"), self.path("b.csv")])
@@ -1269,6 +1315,10 @@ class FileReads(KernelTest):
             "def read_parquet(path, **kw): return 'frame'\n"
             "def read_sql(sql, con): return 'frame'\n"
             "fake.read_csv, fake.read_parquet, fake.read_sql = read_csv, read_parquet, read_sql\n"
+            "class DataFrame:\n"
+            "    def to_parquet(self, path, **kw): os.close(os.open(path, os.O_CREAT | os.O_WRONLY))\n"
+            "    def to_hdf(self, path_or_buf, key, **kw): os.close(os.open(path_or_buf, os.O_CREAT | os.O_WRONLY))\n"
+            "fake.DataFrame = DataFrame\n"
             "sys.modules['pandas'] = fake", "fake")
 
     def test_pandas_readers_are_recorded(self):
@@ -1280,6 +1330,14 @@ class FileReads(KernelTest):
             "pd.read_csv('https://example.com/x.csv')\n"
             "pd.read_sql('a.txt', None)")
         self.assertEqual(reads, [self.path("b.csv"), self.path("a.txt")])
+
+    def test_pandas_writers_that_skip_open_are_recorded(self):
+        self.fake_pandas()
+        msgs = self.execute(
+            "import pandas as pd\n"
+            "pd.DataFrame().to_parquet('out.parquet')\n"
+            "pd.DataFrame().to_hdf(path_or_buf='out.h5', key='k')")
+        self.assertEqual(msgs[-1]["writes"], [self.path("out.parquet"), self.path("out.h5")])
 
     def test_from_import_and_importlib_get_wrapped_readers(self):
         self.fake_pandas()

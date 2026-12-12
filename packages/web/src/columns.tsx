@@ -55,12 +55,13 @@ function columnCode(frame: string, header: readonly string[], at: number): strin
   return /^[\p{L}_][\p{L}\p{N}_]*$/u.test(name) && !NOT_STRINGS.has(name) ? `"${name}"` : `${frame}.columns[${at}]`;
 }
 
+// The plot's Axes goes to `_`, so the kernel shows the figure and not the Axes' repr, and no hint or user name changes.
 export function histogram(frame: string, header: readonly string[], at: number): string {
-  return `fig = ${frame}[${columnCode(frame, header, at)}].plot.hist()`;
+  return `_ = ${frame}[${columnCode(frame, header, at)}].plot.hist()`;
 }
 
 export function scatter(frame: string, header: readonly string[], x: number, y: number): string {
-  return `fig = ${frame}.plot.scatter(x=${columnCode(frame, header, x)}, y=${columnCode(frame, header, y)})`;
+  return `_ = ${frame}.plot.scatter(x=${columnCode(frame, header, x)}, y=${columnCode(frame, header, y)})`;
 }
 
 /** A number as pandas writes one. Infinity is left out, as a histogram can't have it. */

@@ -26,27 +26,27 @@ test("a cell that ends in no expression, or in one that Python refuses, has no v
   }
 });
 
-test("a histogram and a scatter plot name their columns", () => {
+test("a histogram and a scatter plot name their columns, and bind no name that a hint shows", () => {
   const header = ["sepal_length", "petal_length", "petal_width"];
-  expect(histogram("df", header, 1)).toBe('fig = df["petal_length"].plot.hist()');
-  expect(scatter("df", header, 1, 2)).toBe('fig = df.plot.scatter(x="petal_length", y="petal_width")');
-  expect(histogram("(a + b)", header, 0)).toBe('fig = (a + b)["sepal_length"].plot.hist()');
+  expect(histogram("df", header, 1)).toBe('_ = df["petal_length"].plot.hist()');
+  expect(scatter("df", header, 1, 2)).toBe('_ = df.plot.scatter(x="petal_length", y="petal_width")');
+  expect(histogram("(a + b)", header, 0)).toBe('_ = (a + b)["sepal_length"].plot.hist()');
 });
 
 test("a column whose name looks like a name is taken by it", () => {
   const header = ["ünï", "_x", "class", "Truth", "x2"];
-  expect(header.map((_, at) => histogram("df", header, at))).toEqual(header.map((name) => `fig = df["${name}"].plot.hist()`));
+  expect(header.map((_, at) => histogram("df", header, at))).toEqual(header.map((name) => `_ = df["${name}"].plot.hist()`));
 });
 
 test("a column whose name could be a number's, a date's or another label's that isn't a string is taken by its place", () => {
   // In the CSV, the label 0 reads "0", 1.5 "1.5", True "True" and float("inf") "inf", and no string can be told from them.
   const header = ["0", "1.5", "-1", "True", "False", "None", "inf", "2020-01-01 00:00:00", "sepal length", 'say "hi"', "two\nlines", "", "a"];
   expect(header.map((_, at) => histogram("df", header, at))).toEqual([
-    ...header.slice(0, -1).map((_, at) => `fig = df[df.columns[${at}]].plot.hist()`),
-    'fig = df["a"].plot.hist()',
+    ...header.slice(0, -1).map((_, at) => `_ = df[df.columns[${at}]].plot.hist()`),
+    '_ = df["a"].plot.hist()',
   ]);
-  expect(scatter("df", header, 0, 12)).toBe('fig = df.plot.scatter(x=df.columns[0], y="a")');
-  expect(scatter("df", header, 3, 6)).toBe("fig = df.plot.scatter(x=df.columns[3], y=df.columns[6])");
+  expect(scatter("df", header, 0, 12)).toBe('_ = df.plot.scatter(x=df.columns[0], y="a")');
+  expect(scatter("df", header, 3, 6)).toBe("_ = df.plot.scatter(x=df.columns[3], y=df.columns[6])");
 });
 
 test("a histogram is only of a column that shows numbers, some of which may be missing", () => {

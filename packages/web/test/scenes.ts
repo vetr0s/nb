@@ -1348,8 +1348,8 @@ async function showTables(view: Bun.WebView): Promise<void> {
 const IRIS_NAMES = ["sepal_length", "sepal_width", "petal_length", "petal_width", "species"];
 const COLUMN_MENU = ".output > .column-menu > .menu";
 const MENU_ITEMS = `${COLUMN_MENU} > [role=menu] > [role=menuitem]`;
-const HISTOGRAM = 'fig = df["petal_length"].plot.hist()';
-const SCATTER = 'fig = df.plot.scatter(x="petal_length", y="petal_width")';
+const HISTOGRAM = '_ = df["petal_length"].plot.hist()';
+const SCATTER = '_ = df.plot.scatter(x="petal_length", y="petal_width")';
 
 /** The button of the nth column of cell c1's table. */
 function columnButton(n: number): string {
@@ -1479,7 +1479,7 @@ async function useColumnActions(view: Bun.WebView): Promise<void> {
   await expectTexts(view, `${COLUMN_MENU} > [role=menu][aria-label="Plot petal_length against"] > [role=menuitem]`, ["sepal_length", "sepal_width", "petal_width", "species"]);
   await expectTexts(view, `${MENU_ITEMS}:focus`, ["sepal_length"]);
   await press(view, "Enter");
-  const against = 'fig = df.plot.scatter(x="petal_length", y="sepal_length")';
+  const against = '_ = df.plot.scatter(x="petal_length", y="sepal_length")';
   await expectValue(view, "window.sent.at(-1)", { type: "insert", after: "c1", kind: "code", source: against });
   await expectCode(view, ".document > .cell-code", [cells[0], against, HISTOGRAM, SCATTER, HISTOGRAM, cells[1]]);
   await expectFocus(view, petal);

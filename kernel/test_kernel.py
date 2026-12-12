@@ -1123,6 +1123,12 @@ class Vars(KernelTest):
         got = self.vars("import os\n_hidden = 1\ndef f(): pass\nclass K: pass\ng = len\nshown = 2")
         self.assertEqual(got, {"shown": ("int", "2")})
 
+    def test_a_value_bound_to_underscore_is_not_reported_and_leaves_other_names(self):
+        self.vars("fig = 1")
+        msgs = self.execute("_ = object()", "e2")
+        self.assertNotIn("vars", [m["type"] for m in msgs])
+        self.assertEqual(self.execute("fig", "e3")[0]["data"], [{"mime": "text/plain", "text": "1"}])
+
     def test_long_values_are_clipped(self):
         got = self.vars("s = 'x' * 10_000_000\nn = 10 ** 100")
         self.assertLessEqual(len(got["s"][1]), 60)

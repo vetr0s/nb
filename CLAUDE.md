@@ -188,7 +188,9 @@ adding one. Entries are from 2026-12-06 unless dated.
   A held shortcut runs once, as a held ⌘⇧T flashed the page and a held ⇧↵ only queued the same run again.
 - **Sidebar** (2026-12-11)**:** Packages lists [project] dependencies, as that is what a fresh clone installs. Files lists paths,
   not v2Pins' tree, without dot names or __pycache__, and stops at 1000, as a data folder can hold more than a page can draw.
-  ⌘B moves focus in and back, as Tab moves by cell. A file that two cells pin is stale if either pin is.
+  ⌘B moves focus in and back, as Tab moves by cell. A file that two cells pin is stale if either pin is. A file whose
+  pins have no state gets no chip, as it may be an input that nb never touched. A pin that never wrote is stale once
+  its cell is.
 - **Loop:** it runs on the owner's Mac and merges its own PRs, gated by fresh reviewers and CI. The script owns git
   and GitHub and agents only edit files, so nothing written on a public repo can steer or approve a change.
 

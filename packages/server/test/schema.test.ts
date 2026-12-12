@@ -192,4 +192,26 @@ describe("migrations and foreign keys", () => {
     expect(db.query("SELECT count(*) AS n FROM parent").get()).toEqual({ n: 1 });
     expect(db.query<{ foreign_keys: number }, []>("PRAGMA foreign_keys").get()?.foreign_keys).toBe(1);
   });
+
+  /** A child of a missing parent from before the step, as a program with foreign keys off can write. */
+  function withOlderDangling(): Database {
+    const db = seeded();
+    db.run("PRAGMA foreign_keys = OFF");
+    db.run("INSERT INTO child (p) VALUES (2)");
+    db.run("PRAGMA foreign_keys = ON");
+    return db;
+  }
+
+  test("a reference that dangled before a step doesn't fail it (#72)", () => {
+    const db = withOlderDangling();
+    migrate(db, [parent, rebuild]);
+    expect(schemaVersion(db)).toBe(2);
+    expect(db.query("SELECT * FROM child").all()).toEqual([{ p: 1 }, { p: 2 }]);
+  });
+
+  test("a step that leaves a new dangling reference in a table that already had one still rolls back", () => {
+    const db = withOlderDangling();
+    expect(() => migrate(db, [parent, dangling])).toThrow(/Migration "dangling" left rows in child that point at missing rows/);
+    expect(schemaVersion(db)).toBe(1);
+  });
 });

@@ -111,18 +111,24 @@ export function withoutWaiting(db: Database, write: () => void): void {
  * Switch to WAL. Converting a new file needs an exclusive lock, and when two
  * processes race for it SQLite can report SQLITE_BUSY at once without calling
  * the busy handler (it would deadlock otherwise), so retry here for up to 5s.
+ * Where WAL can't work, SQLite keeps the old mode without an error, so it is read back.
  */
-function enableWal(db: Database): void {
+export function enableWal(db: Database): void {
   const deadline = Date.now() + 5000;
+  let mode: string | undefined;
   for (;;) {
     try {
-      db.exec("PRAGMA journal_mode = WAL");
-      return;
+      mode = db.query<{ journal_mode: string }, []>("PRAGMA journal_mode = WAL").get()?.journal_mode;
+      break;
     } catch (err) {
       if (!isBusy(err) || Date.now() > deadline) throw err;
       Bun.sleepSync(5 + Math.random() * 20);
     }
   }
+  if (mode === "wal" || mode === "memory") return; // a database in memory has no WAL
+  throw new Error(
+    `The database ${db.filename} is in ${mode} mode, as SQLite could not switch it to WAL mode. Disks shared over a network often can't. Keep it on a local disk.`,
+  );
 }
 
 function isBusy(err: unknown): boolean {
@@ -143,7 +149,8 @@ export function schemaVersion(db: Database): number {
  *
  * Foreign keys are off while migrating (SQLite ignores that pragma inside a
  * transaction, so it is set around them), which lets a step rebuild a table.
- * Each step is checked with `PRAGMA foreign_key_check` before it commits.
+ * Each step is checked with `PRAGMA foreign_key_check` before it commits, and
+ * fails only for references that point at missing rows after it but not before.
  */
 export function migrate(db: Database, migrations: readonly Migration[] = MIGRATIONS): void {
   checkOrder(migrations);
@@ -170,8 +177,9 @@ function applyMigrations(db: Database, migrations: readonly Migration[]): void {
     // then sees the step as done instead of running it twice.
     db.transaction(() => {
       if (schemaVersion(db) >= m.version) return;
+      const older = new Set(danglingRows(db).map(rowKey));
       db.exec(m.sql);
-      const broken = db.query<{ table: string }, []>("PRAGMA foreign_key_check").all();
+      const broken = danglingRows(db).filter((row) => !older.has(rowKey(row)));
       if (broken.length > 0) {
         const tables = [...new Set(broken.map((row) => row.table))].join(", ");
         throw new Error(
@@ -182,6 +190,23 @@ function applyMigrations(db: Database, migrations: readonly Migration[]): void {
       db.exec(`PRAGMA user_version = ${m.version}`);
     }).immediate();
   }
+}
+
+interface DanglingRow {
+  readonly table: string;
+  readonly rowid: number | null;
+  readonly parent: string;
+  readonly fkid: number;
+}
+
+/** The references to missing rows, one per row and foreign key. */
+function danglingRows(db: Database): DanglingRow[] {
+  return db.query<DanglingRow, []>("PRAGMA foreign_key_check").all();
+}
+
+// shortcut: a WITHOUT ROWID table has no rowid, so an older row there hides a new one; count keys if one is added.
+function rowKey({ table, rowid, parent, fkid }: DanglingRow): string {
+  return JSON.stringify([table, rowid, parent, fkid]);
 }
 
 /** Migrations must be numbered 1, 2, 3... with no gaps or repeats. */

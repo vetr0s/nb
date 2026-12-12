@@ -1134,7 +1134,7 @@ Every item here adds or updates its scenes in `packages/web/test/scenes.ts`.
 - [x] `restart-freshness` **Freshness after a restart.** Outputs from a lost kernel still
   show `fresh`. Decide whether a restart or crash marks them `order`; record it in
   freshness.ts. deps: kernel-restart. Accept: test (#101).
-- [ ] `csv-cap` **Cap DataFrame CSV.** `to_csv()` renders the whole frame on every display.
+- [x] `csv-cap` **Cap DataFrame CSV.** `to_csv()` renders the whole frame on every display.
   Cap it or produce it lazily on export. deps: nb-export. Accept: test (#55).
 - [x] `matching-cost` **Bound matching cost.** `matchCells` scores every unpaired old/new
   pair. Benchmark a 300-cell all-edited notebook; if slow, limit pass 2 to a window.
@@ -1152,4 +1152,3 @@ Every item here adds or updates its scenes in `packages/web/test/scenes.ts`.
 Review notes. The loop handles a note with the item it is tagged with. It sorts the
 `[standalone]` ones into Bugs and `IDEAS.md`. Keep this section last.
 
-- [csv-cap] packages/web/src/outputs.tsx:118 A very wide frame shows no values, as only whole rows in the first 256 KiB are drawn. I ran a 100×20,000 float frame: 20,000 headers, no rows, and a 1.3 s freeze. A 2×60,000 frame showed only `… more rows`, without a header. → When capping the CSV, limit its columns too, or show the frame's plain text if no whole row fits.

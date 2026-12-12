@@ -158,10 +158,10 @@ adding one. Entries are from 2026-12-06 unless dated.
   no browser, the narrower of the two ways its notes allowed (2026-12-11).
 - `nb` (2026-12-11) opens the current folder's notebook that changed last, as the page shows one. A folder without one
   is an error, not a new notebook. The opener gets a 0600 file in the state folder that links on with the token, as
-  other users can read a process's arguments. So a token load answers with a page that moves on, not a 303, after which
-  a load that a file started would lack the SameSite=Strict cookie. It asks for the page first, so an old server is an
-  error. The server serves `vite build`'s output from `fetch`, not Bun's HTML routes, which skip the token check.
-  `build:cli` embeds it with `--asset`.
+  other users can read a process's arguments. It prints the link too, as a snap browser can't read a hidden folder. A
+  token load answers with a page that moves on, not a 303, after which a load that a file started would lack the
+  SameSite=Strict cookie. It asks for the page first, so an old server is an error. The server serves `vite build`'s
+  output from `fetch`, not Bun's HTML routes, which skip the token check. `build:cli` embeds it with `--asset`.
 - `nb export` shows what a joining tab does (2026-12-08). Raw HTML is left out of md, as renderers strip it.
 - `nb ls` lists each project a notebook was opened in (2026-12-08), until `nb gc` finds its folder gone. `nb gc` cleans
   up only the project it is run in (2026-12-11), as deleting outputs elsewhere would surprise.

@@ -24,7 +24,8 @@ export async function openCommand(): Promise<number> {
   // The token is only for the first load, which turns it into a cookie and drops it from the URL.
   const url = `http://127.0.0.1:${info.port}/?${new URLSearchParams({ token: info.token, project, path: relative(project, notebook) })}`;
   await openInBrowser(url);
-  console.log(`Opened ${basename(notebook)} in the browser.`);
+  // A snap browser can't read the hidden state folder, and no other user sees this terminal.
+  console.log(`Opened ${basename(notebook)} in the browser. If it shows no notebook, open ${url}`);
   return 0;
 }
 

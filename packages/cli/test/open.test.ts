@@ -75,9 +75,12 @@ function notebook(path: string, minutesAgo = 0): void {
 
 test("nb starts the server and opens its page for the folder's notebook, with the token for the first load", async () => {
   notebook(join(project, "a.nb.py"));
-  expect(await nb([])).toEqual({ code: 0, out: "Opened a.nb.py in the browser.\n", err: "" });
+  const { code, out, err } = await nb([]);
   const { port, token } = await server();
-  expect(link()).toBe(`http://127.0.0.1:${port}/?${new URLSearchParams({ token, project, path: "a.nb.py" })}`);
+  const url = `http://127.0.0.1:${port}/?${new URLSearchParams({ token, project, path: "a.nb.py" })}`;
+  expect(link()).toBe(url);
+  // A snap browser can't read the hidden state folder, so the terminal gets the link too.
+  expect({ code, out, err }).toEqual({ code: 0, out: `Opened a.nb.py in the browser. If it shows no notebook, open ${url}\n`, err: "" });
 });
 
 test("the opener gets a file that only this user can read, so the token is in no process's arguments", async () => {
@@ -99,7 +102,7 @@ test("in a project's subfolder, nb opens the notebook there that changed last, b
   notebook(join(project, "e.nb.py")); // not in the current folder
   notebook(join(sub, "f.py"));
   mkdirSync(join(sub, "g.nb.py"));
-  expect(await nb([], sub)).toEqual({ code: 0, out: "Opened c.nb.py in the browser.\n", err: "" });
+  expect(await nb([], sub)).toEqual({ code: 0, out: `Opened c.nb.py in the browser. If it shows no notebook, open ${link()}\n`, err: "" });
   expect(Object.fromEntries(new URL(link()).searchParams)).toMatchObject({ project, path: "sub/c.nb.py" });
 });
 

@@ -9,10 +9,12 @@ import { gcCommand } from "./gc.ts";
 import { historyCommand } from "./history.ts";
 import { lsCommand } from "./ls.ts";
 import { newCommand } from "./new.ts";
+import { openCommand } from "./open.ts";
 import { ownLine, runCommand } from "./run.ts";
 import { serverCommand } from "./server.ts";
 
 const usage = `usage:
+  nb                         open the web UI for the current folder's notebook
   nb new [name]              scratch project + notebook
   nb run <file> [--cell N]   headless run; prints text outputs
   nb attach <file>           REPL on the live kernel; entries land in Scratch
@@ -40,11 +42,13 @@ async function main(args: string[]): Promise<number> {
     allowPositionals: true,
   });
   const [command, target, ...rest] = positionals;
-  if (values.help || command === undefined) {
+  if (values.help) {
     console.log(usage);
     return 0;
   }
   switch (command) {
+    case undefined:
+      return openCommand();
     case "server":
       return serverCommand(target);
     case "new":

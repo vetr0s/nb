@@ -51,7 +51,8 @@ test("a named project gets numpy, pandas and matplotlib, and a notebook that imp
   const project = join(scratch, "iris");
   const notebook = join(project, "iris.nb.py");
   const venv = join(project, ".venv");
-  expect(await nb(["new", "iris"])).toEqual({ code: 0, out: `Creating ${project} with numpy, pandas and matplotlib.\nCreated ${notebook}.\n`, err: "" });
+  const created = `Created ${notebook}. Open it with "cd ${project} && nb".\n`;
+  expect(await nb(["new", "iris"])).toEqual({ code: 0, out: `Creating ${project} with numpy, pandas and matplotlib.\n${created}`, err: "" });
   expect(Bun.TOML.parse(readFileSync(join(project, "pyproject.toml"), "utf8"))).toEqual({
     project: { name: "scratch-iris", version: "0.1.0", dependencies: ["numpy", "pandas", "matplotlib"] },
   });
@@ -80,8 +81,8 @@ test("a .venv that takes longer than Bun's 10 s request timeout still gets its a
 test("without a name, the project is named for today, and the next one that day gets a number", async () => {
   fakeUv();
   const today = new Date().toISOString().slice(0, 10); // nb() runs nb in UTC
-  expect((await nb(["new"])).out).toEndWith(`Created ${join(scratch, today, `${today}.nb.py`)}.\n`);
-  expect((await nb(["new"])).out).toEndWith(`Created ${join(scratch, `${today}-2`, `${today}-2.nb.py`)}.\n`);
+  expect((await nb(["new"])).out).toContain(`Created ${join(scratch, today, `${today}.nb.py`)}. `);
+  expect((await nb(["new"])).out).toContain(`Created ${join(scratch, `${today}-2`, `${today}-2.nb.py`)}. `);
 });
 
 test("a name that is taken is refused, and its folder is left alone", async () => {

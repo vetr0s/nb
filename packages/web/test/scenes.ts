@@ -2210,7 +2210,7 @@ async function expectFile(path: string, read: (text: string) => unknown, expecte
 }
 
 const OPTION_LABELS = ".minibuffer [role=option] > :first-child";
-const NO_CELL = ["Insert code cell below", "Interrupt kernel", "Restart kernel"];
+const NO_CELL = ["Insert code cell below", "Restore from file history…", "Interrupt kernel", "Restart kernel"];
 const KERNEL_STATE = `[...document.querySelectorAll(".mode-line > span")].at(-2).textContent.trim()`;
 
 /** Throws unless the minibuffer has its parts in order at the window's bottom, with its combobox focused and empty. */
@@ -2237,11 +2237,11 @@ async function showMinibuffer(view: Bun.WebView): Promise<void> {
   await expectTexts(view, ".minibuffer-completions > .minibuffer-acting-on:first-child", ["ACTING ON · cell 2"]);
   const labels = [
     "Run cell", "Insert code cell below", "Delete cell", "Move cell up", "Move cell down", "Pin output to file…", "Compare output versions",
-    "Interrupt kernel", "Restart kernel", "Show sidebar", toggle,
+    "Restore from file history…", "Interrupt kernel", "Restart kernel", "Show sidebar", toggle,
   ];
   await expectTexts(view, OPTION_LABELS, labels);
   await expectTexts(view, ".minibuffer [role=option] > :last-child", [
-    "⇧↵", ...labels.slice(1, 5), "⌘⇧P", "⌘⇧H", "Interrupt kernel", "loses variables", "⌘B", "⌘⇧T",
+    "⇧↵", ...labels.slice(1, 5), "⌘⇧P", "⌘⇧H", "Restore from file history…", "Interrupt kernel", "loses variables", "⌘B", "⌘⇧T",
   ]);
   const small = { "font-size": "var(--size-small)" };
   await expectStyle(view, ".minibuffer-option-keys", { "font-family": "var(--font-code)", color: "var(--fg)", ...small }); // selected
@@ -2344,6 +2344,52 @@ async function showMinibuffer(view: Bun.WebView): Promise<void> {
   await view.click(cellOf("c2"));
   await pressChord(view, "k");
   await expectMinibuffer(view);
+}
+
+const SAVED = ["import pandas as pd", 'df = pd.read_csv("data/iris.csv")', "df.describe()", 'df.groupby("species").mean()'];
+const SAVED_LABEL = /^\d{4}-\d\d-\d\d \d\d:\d\d:\d\d$/;
+
+/** Opens the file history of a notebook without one, restores an older version of another, and leaves the list of its versions open. */
+async function showFileHistory(view: Bun.WebView): Promise<void> {
+  const openVersions = async (): Promise<void> => {
+    await pressChord(view, "k");
+    await view.type("file history");
+    await expectTexts(view, OPTION_LABELS, ["Restore from file history…"]);
+    await press(view, "Enter");
+    await expectMinibuffer(view);
+  };
+  const project = await openNotebook(view, "saved.nb.py", notebookOf(...SAVED));
+  await view.click(cellOf("c1"));
+  await openVersions();
+  await expectTexts(view, ".minibuffer-acting-on", ["ACTING ON · saved.nb.py"]);
+  await expectTexts(view, ".minibuffer [role=option] > *", ["No saved versions yet", "nb keeps one as it saves an edit"]);
+  await press(view, "Escape");
+  await expectFocus(view, editorOf("c1"));
+
+  // As saves this morning would have kept them.
+  const kept = [notebookOf(...SAVED.slice(0, 2)), notebookOf(...SAVED.slice(0, 3))];
+  {
+    using db = new Database(join(project, ".nb", "nb.db"));
+    kept.forEach((text, i) => {
+      db.run("INSERT INTO file_history (path, saved_at, hash, content) VALUES ('saved.nb.py', ?, 'h', ?)", [new Date(2026, 11, 11, 9, 14 + 6 * i, 5).getTime(), text]);
+    });
+  }
+  await openVersions();
+  await expectTexts(view, OPTION_LABELS, ["2026-12-11 09:20:05", "2026-12-11 09:14:05"]);
+  await expectTexts(view, ".minibuffer-option-hint", ["latest"]);
+  await expectTexts(view, SELECTED, ["2026-12-11 09:20:05"]);
+  await press(view, "ArrowDown");
+  await press(view, "Enter");
+  await expectTexts(view, ".minibuffer", []);
+  await expectCode(view, ".document > .cell-code", SAVED.slice(0, 2));
+  await expectFile(join(project, "saved.nb.py"), (text) => text, kept[0]);
+  await expectFocus(view, editorOf("c1"));
+
+  // The text that the restore replaced, then the restored one.
+  await openVersions();
+  const labels = `[...document.querySelectorAll(${JSON.stringify(OPTION_LABELS)})].map((label) => label.textContent)`;
+  await expectValue(view, `${labels}.slice(2)`, ["2026-12-11 09:20:05", "2026-12-11 09:14:05"]);
+  await expectValue(view, `${labels}.slice(0, 2).every((label) => ${SAVED_LABEL}.test(label))`, true);
 }
 
 /** Keeps in `window.sent` each op that the page sends from now on. Needs KEEP_SOCKET. */
@@ -2916,6 +2962,7 @@ export const SCENES: readonly Scene[] = [
   { name: "follow-mode", steps: followFile },
   { name: "minibuffer", steps: showMinibuffer },
   { name: "commands", steps: useCommands },
+  { name: "file-history", steps: showFileHistory },
   { name: "theme-toggle", steps: toggleTheme },
   { name: "sidebar-files", steps: showFilesTab },
   { name: "sidebar-packages", steps: showPackagesTab },

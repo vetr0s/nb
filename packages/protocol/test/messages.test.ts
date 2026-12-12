@@ -91,6 +91,8 @@ const clientOps: Samples<ClientOp> = {
   scratch: [{ type: "scratch", source: "df.head()\n" }],
   promote: [{ type: "promote", entryId: "c4" }],
   history: [{ type: "history", cellId: "c2" }],
+  fileHistory: [{ type: "fileHistory" }],
+  restore: [{ type: "restore", id: 3 }],
 };
 
 const broadcasts: Samples<ServerBroadcast> = {
@@ -215,6 +217,10 @@ const broadcasts: Samples<ServerBroadcast> = {
       ],
     },
     { type: "history", cellId: "c3", versions: [] },
+  ],
+  fileHistory: [
+    { type: "fileHistory", versions: [{ id: 3, at: 1781190000000 }, { id: 7, at: 1781190300000 }] },
+    { type: "fileHistory", versions: [] },
   ],
   rejected: [
     { type: "rejected", op: { type: "edit", cellId: "gone", source: "", version: 1 }, message: "That cell was deleted by another client. Reload to see the current notebook." },

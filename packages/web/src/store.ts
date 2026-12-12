@@ -1,6 +1,6 @@
 // The notebook as the server last described it, in signals the views render
 // from. `applyBroadcast` applies one server message; nothing else writes here
-// except the connection, which sets `closed` and clears `rejected` and `history`. Values are
+// except the connection, which sets `closed` and clears `rejected`, `history` and `fileHistory`. Values are
 // the objects the server sent, so a view can tell by identity what changed.
 //
 // Run messages for a cell that is markdown or unknown here are ignored, and so
@@ -12,6 +12,7 @@ import {
   joinStreams,
   type CellId,
   type CellView,
+  type FileHistoryBroadcast,
   type HistoryBroadcast,
   type InstallBroadcast,
   type KernelBroadcast,
@@ -56,6 +57,8 @@ export interface Store {
   readonly rejected: Signal<RejectedBroadcast | null>;
   /** The answer to the latest `history` op, until another is sent. */
   readonly history: Signal<HistoryBroadcast | null>;
+  /** The answer to the latest `fileHistory` op, until another is sent. */
+  readonly fileHistory: Signal<FileHistoryBroadcast | null>;
   /** Why the page has no notebook, or none any more. */
   readonly closed: Signal<string | null>;
   /** That of the last snapshot. Edits send it. */
@@ -79,6 +82,7 @@ export function createStore(): Store {
     scratch: signal([]),
     rejected: signal(null),
     history: signal(null),
+    fileHistory: signal(null),
     closed: signal(null),
     version: signal(0),
     env: signal(null),
@@ -195,6 +199,9 @@ export function applyBroadcast(store: Store, message: ServerBroadcast): void {
       return;
     case "history":
       store.history.value = message;
+      return;
+    case "fileHistory":
+      store.fileHistory.value = message;
       return;
     case "joined": // the page shows each message as it comes, so it needs no end to the replay
       return;

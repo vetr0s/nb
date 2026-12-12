@@ -1,7 +1,7 @@
-// Runs, their outputs and pinned files, and the links between the versions of a cell, in the project database (schema
-// v1, migration 0001, and the code of each run, migration 0002).
+// Runs, their outputs and pinned files, the links between the versions of a cell, and the saved texts of notebook files,
+// in the project database (schema v1, migration 0001, and the code of each run, migration 0002).
 import type { Database } from "bun:sqlite";
-import type { Output, OutputData, RunStatus, Version } from "@nb/protocol";
+import type { Output, OutputData, RunStatus, SavedVersion, Version } from "@nb/protocol";
 
 /** A row of `outputs`; the schema's checks say which columns each kind fills. */
 type OutputRow =
@@ -139,6 +139,31 @@ export class RunStore {
       [id, notebook, oldHash, newHash, at],
     );
     return Number(result.lastInsertRowid);
+  }
+
+  /** Keep a text of a notebook file, saved at that time, in the row `id` or else a new one. Returns the row. */
+  keepVersion(id: number | null, path: string, at: number, hash: string, text: string): number {
+    const result = this.db.run(
+      "INSERT OR REPLACE INTO file_history (id, path, saved_at, hash, content) VALUES (?, ?, ?, ?, ?)",
+      [id, path, at, hash, text],
+    );
+    return Number(result.lastInsertRowid);
+  }
+
+  /** The hash of the newest kept text of a notebook file, or null if it has none. */
+  latestHash(path: string): string | null {
+    return this.db.query<{ hash: string }, [string]>("SELECT hash FROM file_history WHERE path = ? ORDER BY id DESC LIMIT 1").get(path)?.hash ?? null;
+  }
+
+  /** The kept texts of a notebook file, oldest first. */
+  versions(path: string): SavedVersion[] {
+    return this.db.query<SavedVersion, [string]>("SELECT id, saved_at AS at FROM file_history WHERE path = ? ORDER BY id").all(path);
+  }
+
+  /** One kept text of a notebook file. Null if the file has no version of that id. */
+  savedText(path: string, id: number): string | null {
+    const row = this.db.query<{ content: string }, [string, number]>("SELECT content FROM file_history WHERE path = ? AND id = ?").get(path, id);
+    return row?.content ?? null;
   }
 
   /**

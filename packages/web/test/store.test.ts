@@ -237,6 +237,16 @@ const cases: Record<ServerBroadcast["type"], readonly [string, () => void]> = {
       expect(store.history.value).toBe(latest);
     },
   ],
+  fileHistory: [
+    "fileHistory keeps the latest answer",
+    () => {
+      const latest: ServerBroadcast = { type: "fileHistory", versions: [] };
+      const store = storeWith([{ type: "fileHistory", versions: [{ id: 3, at: 1781190000000 }] }]);
+      expect(store.fileHistory.value).toEqual({ type: "fileHistory", versions: [{ id: 3, at: 1781190000000 }] });
+      applyBroadcast(store, latest);
+      expect(store.fileHistory.value).toBe(latest);
+    },
+  ],
   joined: [
     "joined changes nothing",
     () => {

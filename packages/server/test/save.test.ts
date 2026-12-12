@@ -89,6 +89,32 @@ describe("saving", () => {
     expect(readFileSync(path, "utf8")).toBe(text);
   });
 
+  test("a byte order mark stays in the file, and out of the code that runs (#25)", async () => {
+    const { session, client, ran, path, edit } = await setupFile(`\uFEFF${NOTEBOOK}`);
+    session.apply(client, { type: "run", cellIds: ["c1"] });
+    expect(ran).toEqual(["a = 1\n"]);
+    edit("c2", "b = 20\n");
+    await fileBecomes(path, `\uFEFF${NOTEBOOK.replace("b = 2", "b = 20")}`);
+  });
+
+  test("a byte order mark that an outside edit adds stays through the next save (#25)", async () => {
+    const { client, path, edit } = await setupFile();
+    const merged = client.next((m) => m.type === "snapshot");
+    writeFileSync(path, `\uFEFF${NOTEBOOK}`);
+    await merged;
+    edit("c2", "b = 20\n", 1);
+    await fileBecomes(path, `\uFEFF${NOTEBOOK.replace("b = 2", "b = 20")}`);
+  });
+
+  test("a Jupytext title reaches clients, and a pin keeps it (#46)", () => {
+    const { session, client } = setup("# %% Load data: step 1\na = 1\n");
+    const late = new FakeClient();
+    session.join(late);
+    expect(late.got[0]).toMatchObject({ type: "snapshot", cells: [{ id: "c1", title: "Load data: step 1", attrs: [] }] });
+    session.apply(client, { type: "pin", cellId: "c1", path: "figures/a.svg", size: null });
+    expect(session.text()).toBe('# %% Load data: step 1 pin="figures/a.svg"\na = 1\n');
+  });
+
   test("close saves the edits that are not in the file yet", async () => {
     const { session, path, edit } = await setupFile();
     edit("c1", "a = 10\n");

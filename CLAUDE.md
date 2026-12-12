@@ -108,7 +108,9 @@ One line per decision that the code and its comments can't show, with its reason
 - **Stack:** Bun + TS server and CLI, Preact web, stdlib Python kernel: small, one language for app code.
 - **Environments:** uv, else `venv` + pip. A missing `.venv` is made on open, so a fresh clone runs. An existing one is
   the user's: nb only offers a missing module, and `nb add` says to list the package, as pip can't write it there.
-- **Format:** metadata is only on the marker line, so a notebook is valid Python. A bad marker still opens a cell.
+- **Format:** metadata is only on the marker line, so a notebook is valid Python. A bad marker still opens a cell. A
+  title is Jupytext's, and nb's flags after it still count. `# %% hide [md]` is an error, as Jupytext would drop `hide`.
+  Bare `{...}` metadata isn't read, as Jupytext writes `key=value`. Clients show the title only in the pin dialog.
 - **Protocol:** snake_case for kernel messages, camelCase for clients. Positions are anchored to cell ids, and offsets
   are UTF-16 code units. Only the CLI checks `PROTOCOL_VERSION`. Every request and asked-for run gets an answer (#15).
 - **Re-runs:** changed cells re-run after an outside save only while a client that isn't `headless` is connected, else

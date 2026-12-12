@@ -1,6 +1,8 @@
 // Split a .nb.py file into cells.
 //
 // Layout rules (the inverse of what serialize writes):
+// - A leading byte order mark isn't text, else it would hide the first marker.
+//   It is dropped, and `bom` records it to write back (#25).
 // - Line endings: if every "\n" is preceded by "\r" the file is CRLF; every
 //   "\r\n" becomes "\n" in cell sources, and `eol` records the style to write
 //   back. A file with mixed endings is LF, so a stray CRLF line doesn't turn
@@ -15,7 +17,8 @@
 //   separator is dropped from the source: a body ending in a blank line loses
 //   one "\n". A body without a blank line keeps everything.
 // - Markdown cells drop the `# ` prefix from each line, and a bare `#` line
-//   becomes an empty line. Lines without the prefix are kept as they are.
+//   becomes an empty line, keeping the CR it may have in a mixed file (#42).
+//   Lines without the prefix are kept as they are.
 // - A malformed marker still opens a cell, so no text moves into the cell
 //   above. The cell keeps the marker line verbatim in `invalidMarker`, and
 //   the problem is reported in `errors`. The file is never rejected.
@@ -37,8 +40,11 @@ export interface ParseError {
 export interface ParsedNotebook {
   readonly cells: readonly Cell[];
   readonly eol: Eol;
+  readonly bom: boolean;
   readonly errors: readonly ParseError[];
 }
+
+export const BOM = "\uFEFF";
 
 interface Header {
   readonly kind: CellKind;
@@ -46,7 +52,9 @@ interface Header {
 }
 
 /** Parse a whole notebook file. Never throws; marker problems go in `errors`. */
-export function parse(text: string): ParsedNotebook {
+export function parse(file: string): ParsedNotebook {
+  const bom = file.startsWith(BOM);
+  const text = bom ? file.slice(BOM.length) : file;
   const eol: Eol = isCrlf(text) ? "\r\n" : "\n";
   const normalized = eol === "\r\n" ? text.replaceAll("\r\n", "\n") : text;
   const lines = splitLines(normalized);
@@ -75,8 +83,8 @@ export function parse(text: string): ParsedNotebook {
     body = [];
     const result = parseMarker(content);
     if (result !== null && result.ok) {
-      const cell = { attrs: result.attrs, hasMarker: true };
-      header = { kind: result.kind, cell: result.mdTag === undefined ? cell : { ...cell, mdTag: result.mdTag } };
+      const { ok: _, kind, ...marker } = result;
+      header = { kind, cell: { ...marker, hasMarker: true } };
     } else {
       // isMarkerLine was true, so parseMarker returned an error, not null.
       const column = result === null ? 0 : result.column;
@@ -87,7 +95,7 @@ export function parse(text: string): ParsedNotebook {
   });
   flush(true);
 
-  return { cells, eol, errors };
+  return { cells, eol, bom, errors };
 }
 
 /** True when the text has line breaks and every one of them is "\r\n". */
@@ -118,7 +126,7 @@ function stripMarkdown(source: string): string {
   return splitLines(source)
     .map((line) => {
       if (line.startsWith("# ")) return line.slice(2);
-      if (line === "#" || line === "#\n") return line.slice(1);
+      if (/^#\r?\n?$/.test(line)) return line.slice(1);
       return line;
     })
     .join("");

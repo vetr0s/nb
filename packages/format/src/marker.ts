@@ -1,31 +1,37 @@
 // Parse one `# %%` marker line into a cell kind and its attributes.
 //
 // Grammar (docs/brief.md, "Marker grammar"):
-//   marker  = "# %%" [ws tag] { ws attr } [ws]
+//   marker  = "# %%" [ws title] [ws tag] { ws attr } [ws]
+//   title   = words up to the tag or the first word with "=", with a word that isn't a known key
 //   tag     = "[md]" | "[markdown]"   (Jupytext's spelling, an alias)
 //   attr    = key [ "=" value ]
 //   key     = letter or "_", then letters, digits, "_" or "-"
-//   value   = quoted | bare
+//   value   = quoted | bracketed | bare
 //   quoted  = '"' ... '"' | "'" ... "'"   (backslash escapes the quote or a backslash)
+//   bracketed = "[" ... "]" | "{" ... "}"   (nested, quoted parts skipped, ending the word)
 //   bare    = one or more characters other than whitespace and quotes
 //
 // The marker must start at column 0 and `# %%` must be followed by whitespace
 // or the end of the line. Anything else (`#%%`, `# %%%`, an indented `# %%`)
 // is an ordinary comment, so this returns null for it.
 //
-// Jupytext titles (`# %% Load data`) and options (`tags=["a"]`) are not nb
-// attributes (#19). A title of plain words reads as unknown flags, and a
-// title with punctuation or a `[...]` option makes the marker invalid; either
-// way the line is written back unchanged, so the file still round-trips.
+// The title is Jupytext's (`# %% Load data [markdown]`), kept as written (#46).
+// Keys alone are attributes, as `# %% pin` is a missing value and `# %% hide [md]`
+// a misplaced tag. Inside a title they are words, so `# %% skip setup` is a title
+// (#47). A title runs up to a tag, as attributes follow it. Without a tag, nb's
+// flags at its end are attributes, as nb writes them after a title. A bare `pin`
+// or `name` there is a title word, as it can't be an attribute. Jupytext's options
+// hold JSON (`tags=["a", "b"]`), which is why a value may be bracketed.
 
 import { isKnownKey, type CellKind, type KnownKey, type MarkerAttr, type MdTag } from "./cell.ts";
 
-/** `mdTag` is set only when the marker used an alias, not nb's own `[md]`. */
+/** `mdTag` is set only when the marker used an alias, not nb's own `[md]`, and `title` only when there is one. */
 export interface ParsedMarker {
   readonly ok: true;
   readonly kind: CellKind;
   readonly attrs: readonly MarkerAttr[];
   readonly mdTag?: MdTag;
+  readonly title?: string;
 }
 
 /**
@@ -68,7 +74,10 @@ export function isMarkerLine(line: string): boolean {
 export function parseMarker(line: string): MarkerResult | null {
   if (!isMarkerLine(line)) return null;
 
-  let i = skipWs(line, PREFIX.length);
+  const start = skipWs(line, PREFIX.length);
+  const end = titleEnd(line, start);
+  const title = line.slice(start, end);
+  let i = skipWs(line, end);
   let kind: CellKind = "code";
   let mdTag: MdTag | undefined;
   if (line.startsWith("[", i)) {
@@ -89,7 +98,23 @@ export function parseMarker(line: string): MarkerResult | null {
     attrs.push(attr.attr);
     i = skipWs(line, attr.end);
   }
-  return mdTag === undefined ? { ok: true, kind, attrs } : { ok: true, kind, attrs, mdTag };
+  return { ok: true, kind, attrs, ...(mdTag === undefined ? {} : { mdTag }), ...(title === "" ? {} : { title }) };
+}
+
+/** Where the title that starts at `start` ends: at the tag, else before the first word with "=" and the flags at its end. */
+function titleEnd(line: string, start: number): number {
+  let end = start;
+  let words = start;
+  for (let i = start; i < line.length; ) {
+    if (line[i] === "[") return end === start ? start : words;
+    const next = tokenEnd(line, i);
+    const word = line.slice(i, next);
+    if (word.includes("=")) break;
+    if (!isKnownKey(word) || (end > start && KNOWN_SHAPE[word] === "value")) end = next;
+    words = next;
+    i = skipWs(line, next);
+  }
+  return end;
 }
 
 type AttrRead = { ok: true; attr: MarkerAttr; end: number } | MarkerError;
@@ -107,6 +132,7 @@ function readAttr(line: string, start: number): AttrRead {
   if (line[i] === "=") {
     i += 1;
     const quote = line[i];
+    const closed = bracketEnd(line, i);
     if (quote === '"' || quote === "'") {
       const read = readQuoted(line, i, quote);
       if (read === null) {
@@ -114,6 +140,9 @@ function readAttr(line: string, start: number): AttrRead {
       }
       value = read.value;
       i = read.end;
+    } else if (closed !== null && atTokenEnd(line, closed)) {
+      value = line.slice(i, closed);
+      i = closed;
     } else {
       const end = tokenEnd(line, i);
       value = line.slice(i, end);
@@ -153,6 +182,25 @@ function readQuoted(line: string, open: number, quote: string): { value: string;
       i += 1;
     } else {
       value += c;
+    }
+  }
+  return null;
+}
+
+/** The end of a `[...]` or `{...}` value that opens at `open`, skipping brackets in quotes. Null if none opens or closes there. */
+function bracketEnd(line: string, open: number): number | null {
+  if (line[open] !== "[" && line[open] !== "{") return null;
+  let depth = 0;
+  for (let i = open; i < line.length; i++) {
+    const c = line[i];
+    if (c === '"' || c === "'") {
+      const read = readQuoted(line, i, c);
+      if (read === null) return null;
+      i = read.end - 1;
+    } else if (c === "[" || c === "{") {
+      depth++;
+    } else if ((c === "]" || c === "}") && --depth === 0) {
+      return i + 1;
     }
   }
   return null;

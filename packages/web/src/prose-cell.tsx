@@ -2,13 +2,30 @@
 import { EditorView } from "@codemirror/view";
 import { useLayoutEffect, useMemo, useRef, useState } from "preact/hooks";
 import { Editor, type EditorProps } from "./editor.tsx";
-import { renderMarkdown } from "./markdown.ts";
+import { blockSpan, renderMarkdown } from "./markdown.ts";
+
+/** A click on the rendered text: its x, its height below the nearest block's top, and that block's place in `.prose`, else -1. */
+interface Click {
+  readonly x: number;
+  readonly y: number;
+  readonly block: number;
+}
+
+/** Where a click goes in the source: its height below the block, measured from the block's source, kept inside it. */
+function clickedAt(view: EditorView, { x, y, block }: Click): number {
+  const span = blockSpan(view.state.doc.toString(), block);
+  if (span === undefined) return 0;
+  // The source has blank lines and markup, so a long cell's source lines are lower than the text they render.
+  view.lineBlockAtHeight(0); // measures the lines, which `lineBlockAt` doesn't
+  const at = view.posAtCoords({ x, y: view.documentTop + view.lineBlockAt(span.from).top + y }, false);
+  return Math.min(Math.max(at, span.from), span.to);
+}
 
 export function ProseCell({ cell, store, send }: EditorProps) {
   const parent = useRef<HTMLDivElement>(null);
   const [editing, setEditing] = useState(false);
   const opened = useRef(false);
-  const click = useRef<{ readonly x: number; readonly y: number }>(null);
+  const click = useRef<Click>(null);
   // The cell or Scratch section that focus went to when this cell closed, and where that was in the window.
   const next = useRef<{ readonly element: Element; readonly top: number }>(null);
   const html = useMemo(() => ({ __html: renderMarkdown(cell.source) }), [cell.source]);
@@ -21,9 +38,9 @@ export function ProseCell({ cell, store, send }: EditorProps) {
       return;
     }
     const view = EditorView.findFromDOM(parent.current!)!;
-    // Runs once the editor has measured its lines. A request makes `posAtCoords` measure them first.
+    // Runs once the editor has measured its lines. A request makes `clickedAt` measure them first.
     view.requestMeasure({ read: () => {}, write: () => parent.current?.style.removeProperty("min-height") });
-    const anchor = click.current === null ? view.state.selection.main.head : view.posAtCoords(click.current, false);
+    const anchor = click.current === null ? view.state.selection.main.head : clickedAt(view, click.current);
     view.focus(); // after measuring, which scrolls the notebook if the editor has focus
     view.dispatch({ selection: { anchor }, scrollIntoView: true });
     // Focus put the caret at the start. CodeMirror misses that if `anchor` is where the caret was the last time.
@@ -38,7 +55,7 @@ export function ProseCell({ cell, store, send }: EditorProps) {
     };
   }, [editing]);
 
-  const edit = (at: typeof click.current): void => {
+  const edit = (at: Click | null): void => {
     click.current = at;
     opened.current = true;
     // Until it has measured its lines, the editor is short, which would scroll a notebook that is at its end.
@@ -65,10 +82,14 @@ export function ProseCell({ cell, store, send }: EditorProps) {
       aria-label="Markdown cell"
       aria-keyshortcuts="Enter"
       tabIndex={editing ? -1 : 0}
-      onClick={({ target, clientX: x, clientY: y }) => {
+      onClick={({ currentTarget, target, clientX: x, clientY: y }) => {
         // A link opens its page, and selecting text is not a click.
         if (editing || (target as Element).closest("a") !== null || !getSelection()!.isCollapsed) return;
-        edit({ x, y });
+        // A click in the margin between two blocks goes to the nearer one.
+        const rects = [...currentTarget.querySelector(".prose")!.children].map((block) => block.getBoundingClientRect());
+        const distances = rects.map(({ top, bottom }) => Math.max(top - y, y - bottom, 0));
+        const block = distances.indexOf(Math.min(...distances));
+        edit({ x, y: y - (rects[block]?.top ?? 0), block });
       }}
       onKeyDown={(event) => {
         if (!editing && event.key === "Enter" && event.target === event.currentTarget) {

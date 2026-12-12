@@ -982,12 +982,12 @@ function lines(count: number): string {
 
 const SCROLL_TOP = `document.querySelector(".document").scrollTop`;
 
-/** Clicks the text of `lines` at this height in the window, and throws unless typing goes into the same line. */
-async function clickLine(view: Bun.WebView, y: number): Promise<void> {
-  const line = await view.evaluate<string>(`document.caretPositionFromPoint(270, ${y}).offsetNode.textContent.trim()`);
+/** Clicks rendered text at this height in the window, and throws unless typing goes into its source line, or into `line`. */
+async function clickLine(view: Bun.WebView, y: number, line?: string): Promise<void> {
+  line ??= await view.evaluate<string>(`document.caretPositionFromPoint(270, ${y}).offsetNode.textContent.trim()`);
   await view.click(270, y);
   await view.type("!");
-  await expectValue(view, `[...document.querySelectorAll(".cm-line")].map((line) => line.textContent.trim()).filter((line) => line.includes("!")).map((line) => line.replace("!", ""))`, [line]);
+  await expectValue(view, `[...document.querySelectorAll(".cm-line")].map((line) => line.textContent.trim()).filter((line) => line.includes("!")).map((line) => line.replace("!", "").replace(/^- /, ""))`, [line]);
   await press(view, "Backspace");
 }
 
@@ -997,6 +997,28 @@ const TALL = [
 
 /** Clicks in and around long markdown cells, and leaves an editor open at the notebook's end. */
 async function clickProse(view: Bun.WebView): Promise<void> {
+  // A click goes to the source of the paragraph it was on, though the source is taller than the text.
+  await openNotebook(view, "paragraphs.nb.py", markdownCell(paragraphs(30)));
+  for (const paragraph of [".prose > p:nth-child(24)", ".prose > p:first-child"]) {
+    await view.scrollTo(paragraph);
+    await clickLine(view, await view.evaluate<number>(`${box(paragraph)}.top + 12`));
+    await press(view, "Escape");
+  }
+  // A click in the margin below a paragraph goes to that paragraph, not to the cell's start.
+  await view.scrollTo(".prose > p:nth-child(24)");
+  await clickLine(view, await view.evaluate<number>(`${box(".prose > p:nth-child(24)")}.bottom + 3`), "Paragraph 24.");
+  await press(view, "Escape");
+
+  // A click inside a block keeps its line, though the blocks above it moved its source down.
+  const items = Array.from({ length: 20 }, (_, i) => `- item ${i + 1}`).join("\n");
+  await openNotebook(view, "blocks.nb.py", markdownCell(`${paragraphs(30)}\n\n${lines(30)}\n\n${items}`));
+  await view.scrollTo(".prose > p:nth-child(31)", { block: "end" });
+  await clickLine(view, await view.evaluate<number>(`${box(".prose > p:nth-child(31)")}.top + 24.5 * 24`), "line 25");
+  await press(view, "Escape");
+  await view.scrollTo(".prose li:nth-child(15)");
+  await clickLine(view, await view.evaluate<number>(`${box(".prose li:nth-child(15)")}.top + 12`), "item 15");
+  await press(view, "Escape");
+
   // Esc leaves a cell that is taller than the window where it was.
   await openNotebook(view, "esc.nb.py", markdownCell(paragraphs(40)));
   await view.click(".prose > p");

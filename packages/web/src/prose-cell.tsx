@@ -4,20 +4,21 @@ import { useLayoutEffect, useMemo, useRef, useState } from "preact/hooks";
 import { Editor, type EditorProps } from "./editor.tsx";
 import { blockSpan, renderMarkdown } from "./markdown.ts";
 
-/** A click on the rendered text, and the place among the `.prose` element's children of the one it was in, else -1. */
+/** A click on the rendered text: its x, its height below the nearest block's top, and that block's place in `.prose`, else -1. */
 interface Click {
   readonly x: number;
   readonly y: number;
   readonly block: number;
 }
 
-/** Where a click goes in the source: where `posAtCoords` says if that is in the clicked block, else the block's start. */
+/** Where a click goes in the source: its height below the block, measured from the block's source, kept inside it. */
 function clickedAt(view: EditorView, { x, y, block }: Click): number {
   const span = blockSpan(view.state.doc.toString(), block);
   if (span === undefined) return 0;
   // The source has blank lines and markup, so a long cell's source lines are lower than the text they render.
-  const at = view.posAtCoords({ x, y }, false);
-  return at >= span.from && at <= span.to ? at : span.from;
+  view.lineBlockAtHeight(0); // measures the lines, which `lineBlockAt` doesn't
+  const at = view.posAtCoords({ x, y: view.documentTop + view.lineBlockAt(span.from).top + y }, false);
+  return Math.min(Math.max(at, span.from), span.to);
 }
 
 export function ProseCell({ cell, store, send }: EditorProps) {
@@ -37,7 +38,7 @@ export function ProseCell({ cell, store, send }: EditorProps) {
       return;
     }
     const view = EditorView.findFromDOM(parent.current!)!;
-    // Runs once the editor has measured its lines. A request makes `posAtCoords` measure them first.
+    // Runs once the editor has measured its lines. A request makes `clickedAt` measure them first.
     view.requestMeasure({ read: () => {}, write: () => parent.current?.style.removeProperty("min-height") });
     const anchor = click.current === null ? view.state.selection.main.head : clickedAt(view, click.current);
     view.focus(); // after measuring, which scrolls the notebook if the editor has focus
@@ -81,11 +82,14 @@ export function ProseCell({ cell, store, send }: EditorProps) {
       aria-label="Markdown cell"
       aria-keyshortcuts="Enter"
       tabIndex={editing ? -1 : 0}
-      onClick={({ target, clientX: x, clientY: y }) => {
+      onClick={({ currentTarget, target, clientX: x, clientY: y }) => {
         // A link opens its page, and selecting text is not a click.
         if (editing || (target as Element).closest("a") !== null || !getSelection()!.isCollapsed) return;
-        const block = (target as Element).closest(".prose > *");
-        edit({ x, y, block: block === null ? -1 : [...block.parentElement!.children].indexOf(block) });
+        // A click in the margin between two blocks goes to the nearer one.
+        const rects = [...currentTarget.querySelector(".prose")!.children].map((block) => block.getBoundingClientRect());
+        const distances = rects.map(({ top, bottom }) => Math.max(top - y, y - bottom, 0));
+        const block = distances.indexOf(Math.min(...distances));
+        edit({ x, y: y - (rects[block]?.top ?? 0), block });
       }}
       onKeyDown={(event) => {
         if (!editing && event.key === "Enter" && event.target === event.currentTarget) {

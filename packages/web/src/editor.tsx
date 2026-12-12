@@ -1,14 +1,15 @@
-// A cell's CodeMirror editor. It sends each change the user makes, and shows the changes that others make.
-// Its looks are in app.css.
+// A cell's CodeMirror editor. It sends each change the user makes, shows the changes that others make, and
+// shows the hints of the cell's variables. Its looks are in app.css.
 import { defaultKeymap, history, historyKeymap } from "@codemirror/commands";
 import { pythonLanguage } from "@codemirror/lang-python";
 import { HighlightStyle, indentUnit, syntaxHighlighting } from "@codemirror/language";
 import { Compartment, EditorState, Transaction, type Extension } from "@codemirror/state";
-import { EditorView, keymap } from "@codemirror/view";
+import { Decoration, EditorView, WidgetType, keymap } from "@codemirror/view";
 import { styleTags, tags } from "@lezer/highlight";
 import { useLayoutEffect, useRef } from "preact/hooks";
-import type { CellView, ClientOp } from "@nb/protocol";
+import type { CellView, ClientOp, VarInfo } from "@nb/protocol";
 import { difference, sourceOf, takes, textOf, type Sync } from "./edits.ts";
+import { hintLines } from "./hints.ts";
 import type { Store } from "./store.ts";
 
 export interface EditorProps {
@@ -44,11 +45,39 @@ const CODE: Extension = [
 const MARKDOWN: Extension = [EditorView.lineWrapping, EditorView.contentAttributes.of({ "aria-label": "Markdown source" })];
 
 const readOnly = new Compartment();
+const hints = new Compartment();
+
+class Hint extends WidgetType {
+  constructor(readonly text: string) {
+    super();
+  }
+  override eq(other: Hint): boolean {
+    return other.text === this.text;
+  }
+  toDOM(): HTMLElement {
+    const hint = document.createElement("span");
+    hint.className = "var-hint";
+    hint.textContent = this.text;
+    return hint;
+  }
+  // So a click on it puts the caret at the line's end, as a click past the text does.
+  override ignoreEvent(): boolean {
+    return false;
+  }
+}
+
+/** Hints of `vars` at the end of the lines that first assign them, kept there as the text changes. */
+function hintsOf(vars: readonly VarInfo[]): Extension {
+  return EditorView.decorations.compute(["doc"], ({ doc }) =>
+    Decoration.set([...hintLines(doc.toString(), vars)].map(([line, text]) => Decoration.widget({ widget: new Hint(text), side: 1 }).range(doc.line(line).to))),
+  );
+}
 
 export function Editor({ cell, store, send }: EditorProps) {
   const parent = useRef<HTMLDivElement>(null);
   const editor = useRef<{ readonly view: EditorView; readonly sync: Sync }>(null);
   const closed = store.closed.value !== null;
+  const vars = store.vars.value.get(cell.id);
 
   // Layout effects, as a key pressed after the paint could send the old text as an edit of the new version.
   useLayoutEffect(() => {
@@ -59,7 +88,7 @@ export function Editor({ cell, store, send }: EditorProps) {
       sync.sent.push(source);
       send({ type: "edit", cellId: cell.id, source, version: store.version.value });
     });
-    const extensions = [EXTENSIONS, cell.kind === "code" ? CODE : MARKDOWN, readOnly.of([]), sendEdits];
+    const extensions = [EXTENSIONS, cell.kind === "code" ? CODE : MARKDOWN, readOnly.of([]), hints.of([]), sendEdits];
     const view = new EditorView({ parent: parent.current!, doc: textOf(cell.source), extensions });
     editor.current = { view, sync };
     return () => view.destroy();
@@ -77,6 +106,10 @@ export function Editor({ cell, store, send }: EditorProps) {
   useLayoutEffect(() => {
     editor.current!.view.dispatch({ effects: readOnly.reconfigure(EditorState.readOnly.of(closed)) });
   }, [closed]);
+
+  useLayoutEffect(() => {
+    editor.current!.view.dispatch({ effects: hints.reconfigure(vars === undefined ? [] : hintsOf(vars)) });
+  }, [vars]);
 
   return <div ref={parent} />;
 }

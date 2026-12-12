@@ -728,6 +728,39 @@ finds that is not a bug goes to `IDEAS.md`.
   `pin="data/iris.csv"` and a listing that holds `data/iris.csv`. With an empty
   `store.pins` the row has no chip. With `synced` for that cell it shows `pinned`, and
   with `stale` it shows `stale`.
+- [ ] `flaky-two-starts` **A CLI server test fails at random.** "two starts at once
+  beside a recorded server that never answers end with one new server" in
+  packages/cli/test/server.test.ts:210 failed CI on #169 after 13.2 s, in a change that
+  touched no CLI code. A flaky test can block any item in its last round. Find the race
+  and fix its cause, in the test or in the CLI. deps: none. Accept: The test passes 50
+  runs in a row, with the rest of the suite running beside it.
+- [ ] `hint-same-value` **Report the names a run assigns even when their value is
+  unchanged.** `send_vars` in kernel/kernel.py:726 reports a global only when its `(id,
+  type, summary)` key differs from `self.reported`. The server keeps vars per cell and
+  deletes them with the cell (session.ts:741 on delete, session.ts:983 on vars). So when
+  a run rebinds a name to the object the kernel already reported, that cell gets no
+  hint. Small ints and interned strings are always the same object. Three ordinary ways
+  to hit it: c2 runs `x = 1` after c1 ran `x = 1`; a user deletes a cell and retypes it;
+  a user moves `x = 1` from one cell into a new one. The new cell shows no hint even
+  after the old cell is gone. The fix: `run` already parses the cell with `ast.parse`
+  (kernel.py:595). Collect the names that the tree's top-level `Assign`/`AnnAssign`
+  targets bind, tuple and starred targets included. `send_vars` then reports those names
+  in `vars` whatever their key. Every other name keeps the changed-only rule. deps:
+  none. Accept: A kernel unittest runs `x = 1` as exec A and then `x = 1` as exec B, and
+  B's `vars` message lists `x`. A server session test runs a cell with `x = 1`, deletes
+  it, inserts and runs a new cell with `x = 1`, and the new cell's broadcast `vars`
+  holds `x`.
+- [ ] `hint-paren-unpack` **Show hints for parenthesized and bracketed unpacking
+  targets.** `hintLines` in packages/web/src/hints.ts:16 collects only the
+  `VariableName` nodes directly under an `AssignStatement`. In `(a, b) = t` and `[a, b]
+  = t` the names sit inside a `TupleExpression` or `ArrayExpression`, so neither name
+  gets a hint, even though the kernel reports both. I checked this with `hintLines`: `a,
+  b = t` and `a, *rest = xs` get hints, and `(a, b) = t` and `[a, b] = t` get none. The
+  fix: also collect the `VariableName`s nested in `TupleExpression` and
+  `ArrayExpression` targets that end before the last `AssignOp`. Nesting such as `(a,
+  (b, c)) = t` counts too. deps: none. Accept: hints.test.ts cases: `(a, b) = t`, `[a,
+  b] = t` and `(a,\n b) = t` each give line 1 a hint for both `a` and `b`, and `x = (a,
+  b)` gives no hint for `a` or `b`.
 
 ## Phase 0: Scaffold
 
@@ -910,9 +943,9 @@ Every item here adds or updates its scenes in `packages/web/test/scenes.ts`.
   deps: minibuffer, mode-line. Accept: a scene toggles it.
 - [x] `sidebar` (spec) **Sidebar.** Hidden until ⌘B; tabs Files and Packages.
   deps: minibuffer. Accept: a scene for each tab.
-- [ ] `follow-ui` (spec) **Follow mode UI.** External edits appear live with stale and order
+- [x] `follow-ui` (spec) **Follow mode UI.** External edits appear live with stale and order
   chips. deps: document-column, ui-primitives. Accept: a scene edits the file on disk.
-- [ ] `var-hints` **Inline var hints.** `--fg-dim` hint after the first assignment line.
+- [x] `var-hints` **Inline var hints.** `--fg-dim` hint after the first assignment line.
   deps: code-editing. Accept: scene.
 - [ ] `column-actions` **Column actions.** Table column menu inserts a code cell (core
   rule 5). deps: outputs. Accept: a scene inserts one.
@@ -999,8 +1032,6 @@ Every item here adds or updates its scenes in `packages/web/test/scenes.ts`.
 Review notes. The loop handles a note with the item it is tagged with. It sorts the
 `[standalone]` ones into Bugs and `IDEAS.md`. Keep this section last.
 
-- [var-hints] kernel.py:300 `vars` never reports a deleted global. → Decide between a removed
-  list and a full snapshot, protocol first (#59).
 - [restart-freshness] session.ts `Session.stopIdleKernel` also loses the kernel and leaves its
   outputs `fresh`. → Give an idle stop the same freshness as a restart or crash, with a test.
 - [test-cleanup] packages/format/test/export.test.ts:108 The exported-iris test starts Python with pandas and matplotlib twice within Bun's default 5 s limit, and times out on a busy machine. → Give it a longer timeout.
@@ -1008,7 +1039,6 @@ Review notes. The loop handles a note with the item it is tagged with. It sorts 
 - [file-history] packages/server/src/db/db.ts:26 `.nb` is created 0755 and `nb.db` 0644 under umask 022 (checked by calling `openDb`). Outputs of a 0600 notebook are already stored there. Once `file_history.content` is filled, its full text will be readable by other users too, which undoes this fix. → Create `.nb` as 0700 before storing notebook text, decide what to do with existing `.nb` folders, and test the mode.
 - [test-cleanup] kernel/kernel.py:446 No test notices if `user_code` stops resetting `interruptible` when it raises a held SIGINT. I moved the raise out of the `try` and all 103 kernel tests still passed. With a SIGINT on `result` and another inside `plt.close`, that broken version left both figures open, while the current code closes them. → Add a kernel test with a fake pyplot whose `close` raises SIGINT after a held one stopped the drawing. Assert that every figure is closed, only one `error` is sent and the next run ends as `ok`.
 - [audit-web] CLAUDE.md:1 CLAUDE.md is now 262 lines, against its own ~170 limit. → Prune it during the audit as planned.
-- [var-hints] packages/web/src/store.ts:108 `runStarted` replaces a cell's run but keeps its old `vars`. The kernel sends `vars` only for changed globals (kernel.py:668), so a re-run that changes nothing sends none. The server's new run then has no `vars` and the replay sends none. The result is that a live client shows the earlier run's vars and a client that joins shows nothing. Repro: a store test that applies snapshot, runStarted 1, vars, runStarted 2 ends with vars for c1. A store fed the replay (snapshot, runStarted 2) has none. → Decide whether a cell's hints survive a re-run that reports nothing. Then make the store and the replay agree, with a test.
 - [nb-open] packages/cli/src/new.ts:40 `nb new` ends with "Created <notebook>." and does not say how to open it. → When `nb` opens the web UI, make `nb new` print the next command or open the notebook itself.
 - [nb-open] packages/cli/src/new.ts:40 On success it prints only "Created <notebook>." and doesn't say how to open the notebook. → When `nb-open` lands, end the message with the command that opens it, e.g. `cd <project> && nb`.
 - [kernel-reads] kernel/kernel.py:388 A cell that writes a file and reads it back is marked stale after every run from the second on (reproduced) → Leave files that the same run first opened with mode `w` or `x` out of `reads`.
@@ -1052,3 +1082,8 @@ Review notes. The loop handles a note with the item it is tagged with. It sorts 
 - [audit-web] packages/web/src/theme.ts:29 ⌘⇧T is "reopen closed tab" in Chrome, Safari and Firefox, and Chrome reserves it, so in a normal tab the page probably never receives it. I inferred this and did not try it in a real browser. → Try ⌘⇧T in a real Chrome tab, and if the browser takes it, choose another shortcut and update DESIGN.md, the brief and the wireframe to match.
 - [audit-web] packages/web/src/theme.ts:30 Chrome and Safari use ⌘⇧T (Ctrl+Shift+T elsewhere) to reopen a closed tab. Chromium lists that shortcut as reserved, so a real browser window probably never passes it to the page. The `theme-toggle` scene sends its keys through CDP `Input.dispatchKeyEvent`, which skips the browser's own shortcuts, so it cannot catch this. I did not try it in a real window. → Press ⌘⇧T in a normal Chrome and Safari window. If the page never sees it, pick another key and update DESIGN.md, docs/brief.md and v2Minibuffer to match.
 - [audit-web] packages/server/src/files.ts:11 A single unreadable subfolder fails the whole listing. Examples are a root-owned `pgdata/` or a folder with mode 000. Files and Packages then both show only the error, though the dependencies could still be read. AC 8 asks for this, so it is not a bug in this change. → Decide whether an unreadable subfolder should be skipped or noted, so the rest still lists.
+- [audit-web] packages/web/src/app.css:99 Typing the first key in a fresh cell adds the chip's margin above that cell. The cell being typed in drops about 23px (probe: `.cell-code[data-cell=c2]` top went from 184.8 to 208.0). Running it moves it back up. Chrome's scroll anchoring does not offset a shift below its anchor, and it does not run at scrollTop 0. An outside save shifts every cell that newly gets a chip in the same way. → Decide whether to reserve room for the chip in every code cell's gap, or to accept the shift and log it in the decisions log.
+- [audit-web] packages/web/src/app.css:99 The bigger top margin only applies when the cell comes after a `.cell` or `.outputs`. When the notebook is closed and the first code cell is stale or out of order, `p[role="alert"]` sits right above it. The chip then rises about 8px into the sticky alert, which covers part of it. → Give `[role="alert"] + .cell-code:has(> .chip)` the same room above, or check that case in a scene with the closed alert.
+- [audit-web] packages/web/src/app.css:99 The cell you are typing in drops 22px on your first keystroke, because its new `◆ stale` chip adds that margin above it. v2Notebook also puts the chip in the flow, so this matches the wireframe. Nobody has checked how it feels in a long notebook scrolled to that cell. → Try it in the audit with a scrolled notebook. If the jump is jarring, decide whether the chip should take room only when the cell isn't focused, or keep its space at all times.
+- [audit-web] packages/web/src/app.css:99 The first key typed in a fresh cell adds the chip's margin, so the cell and its caret move down about 23px. A run then moves it back up. An outside save does the same to every cell below the change. Reproduced at 1280px with the page scrolled to the top: c3's top moved 23.19px after one key. v2Notebook also gives only chipped cells a chip row, so this matches the wireframe. → Decide whether to keep the chip row's space on cells that ran, or log the shift as accepted.
+- [audit-web] packages/web/src/app.tsx:98 A screen reader announces the chip as plain "order" or "stale" before the editor. Nothing ties the chip to the cell, and the bare word means little. I did not test this with a screen reader. → Give the chip a full label such as "out of order", or link it to the editor with aria-describedby.

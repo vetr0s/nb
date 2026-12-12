@@ -9,7 +9,8 @@
 // second tab, `nb attach` or `nb export` sees the same outputs (#12). `joined` ends
 // what it gets at once (see `SnapshotBroadcast`). The outputs are read
 // from SQLite. Variables are kept in memory and dropped when the kernel that
-// holds them restarts or dies (#83). Markdown cells have no run to replay (#93).
+// holds them restarts or dies (#83). A cell's next run keeps them, as the kernel
+// reports only those that changed or went. Markdown cells have no run to replay (#93).
 //
 // Runs go one at a time, in the order requested; the code is taken when the
 // run is requested. Each run is recorded in SQLite. Interrupt stops the running
@@ -240,7 +241,7 @@ interface StartedRun extends QueuedRun {
   outputs: number;
   /** Why SQLite lacks a part of it, as the clients were told. */
   unrecorded?: string;
-  /** Absent once the kernel that held the variables is gone. */
+  /** What this run and the cell's earlier ones reported. Absent once the kernel that held them is gone. */
   vars?: VarsBroadcast;
   /** Absent while it runs. */
   finished?: RunFinishedBroadcast;
@@ -1058,7 +1059,8 @@ export class Session {
     const pin = this.dropOutputs ? null : next.pin;
     const pinError = pin === null ? null : pinProblem(this.project, pin.path, pin.size);
     const pinned = pinError === null ? { pin } : { pin: null, pinError };
-    this.active = { ...next, ...pinned, seq, execId: `run-${seq}`, startedAt, interruptible: false, heldInterrupt: false, outputs: 0 };
+    const vars = this.runOf.get(next.cellId)?.vars;
+    this.active = { ...next, ...pinned, seq, execId: `run-${seq}`, startedAt, interruptible: false, heldInterrupt: false, outputs: 0, vars };
     const told = this.kernelMessage !== undefined;
     this.kernelMessage = undefined; // a restart or crash notice is old news once a run starts
     if (told && this.kernelState === "busy") this.broadcast(this.kernelBroadcast()); // so is that of the queue's previous run
@@ -1115,10 +1117,20 @@ export class Session {
       case "error":
         this.output(run, { kind: "error", ename: message.ename, evalue: message.evalue, traceback: message.traceback });
         return;
-      case "vars":
-        run.vars = { type: "vars", cellId: run.cellId, vars: message.vars };
+      case "vars": {
+        const removed = message.removed ?? [];
+        for (const other of this.runOf.values()) {
+          if (other !== run && other.vars?.vars.some(({ name }) => removed.includes(name))) {
+            other.vars = { ...other.vars, vars: other.vars.vars.filter(({ name }) => !removed.includes(name)) };
+            this.broadcast(other.vars);
+          }
+        }
+        const replaced = new Set([...removed, ...message.vars.map(({ name }) => name)]);
+        const kept = run.vars?.vars.filter(({ name }) => !replaced.has(name)) ?? [];
+        run.vars = { type: "vars", cellId: run.cellId, vars: [...kept, ...message.vars] };
         this.broadcast(run.vars);
         return;
+      }
       case "done":
         run.pinError ??= message.pin_error;
         this.end(run, message.status, message.reads);

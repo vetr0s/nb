@@ -137,6 +137,8 @@ adding one. Entries are from 2026-12-06 unless dated.
   Each run forgets which warnings were shown, else `nb check` finds a difference that no new run fixes (2026-12-10).
 - **Freshness:** fresh/stale/order markers replace execution counts. Reads during imports or of system folders don't
   count, as config and fonts aren't data. Each run first checks the input files, as watches report late (2026-12-10).
+  A cell's chip reads DESIGN.md's `◆ stale` or `◆ order`, not the wireframes' longer text. v2Editor's per-cell re-run
+  lines are out, as no message says which runs an outside save started (2026-12-11).
 - **Saving:** edits are saved at once, and an outside edit is merged by cell. Where both changed a cell, or an edit
   was made before its client saw the outside one, the file's version stays and the client's goes in a new cell below:
   nothing is lost and no resolve step is needed (#89, #95). A save never opens a private notebook to others.
@@ -159,6 +161,11 @@ adding one. Entries are from 2026-12-06 unless dated.
 - **Fonts** (2026-12-11)**:** only the `wght` faces, and italics only of Inter, as prose has emphasis and code doesn't.
 - **Editing** (2026-12-10)**:** an editor shows the server's text only while none of its own edits are on their way, as a
   late echo would undo typing. Tab moves between cells, so nobody gets stuck. Completion is out, as no wireframe has it.
+- **Hints** (2026-12-11)**:** a hint follows the first top-level `=` statement of its cell that binds the name, as a line that
+  only changes a value didn't make it. A cell keeps what its own runs reported, also through a run that reports
+  nothing, as the kernel sends only changes. Another cell's change to the name doesn't touch it. A global that the kernel
+  deleted or can't show is in `vars.removed` and leaves every cell. Hints are `--fg` at size 12, not the item's and v2Notebook's
+  `--fg-dim`, which is 6.3:1 on `--bg-dim` in Operandi and 5.8:1 in Vivendi.
 - **Prose** (2026-12-11)**:** raw HTML shows as text, and only web and mail links work: a script in the app's page could
   run code. The source is edited in the prose font, until focus leaves, so a click moves little of the text.
 - **Mode line** (2026-12-10)**:** `env` comes from `.venv/pyvenv.cfg`. Unlike in `v2Notebook`, `idle` has no time and

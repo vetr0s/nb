@@ -59,7 +59,10 @@ const kernelMessages: Samples<KernelMessage> = {
     { type: "done", exec_id: "e2", status: "interrupted", reads: [] },
     { type: "done", exec_id: "e3", status: "ok", reads: [], pin_error: "figures/a.svg was not written, because the cell shows no figure. Show one, or change its pin." },
   ],
-  vars: [{ type: "vars", exec_id: "e1", vars: [{ name: "df", type: "DataFrame", summary: "150×5" }] }],
+  vars: [
+    { type: "vars", exec_id: "e1", vars: [{ name: "df", type: "DataFrame", summary: "150×5" }] },
+    { type: "vars", exec_id: "e2", vars: [], removed: ["df"] },
+  ],
   complete_reply: [{ type: "complete_reply", req_id: "c1", matches: ["os", "operator"], start: 7, end: 8 }],
   inspect_reply: [
     { type: "inspect_reply", req_id: "i1", text: "Return the number of items in a container." },

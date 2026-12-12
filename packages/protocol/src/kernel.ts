@@ -142,6 +142,8 @@ export interface VarsMessage {
   readonly type: "vars";
   readonly exec_id: ExecId;
   readonly vars: readonly VarInfo[];
+  /** Globals reported before that are gone or can no longer be shown. Absent if none. */
+  readonly removed?: readonly string[];
 }
 
 /**

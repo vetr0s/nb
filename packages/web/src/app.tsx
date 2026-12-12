@@ -11,6 +11,7 @@ import { Sidebar } from "./sidebar.tsx";
 import { Status } from "./status.tsx";
 import type { Store } from "./store.ts";
 import type { Theme } from "./theme.ts";
+import { Chip } from "./ui/chip.tsx";
 
 interface AppProps {
   readonly store: Store;
@@ -75,6 +76,7 @@ export function App({ store, send, read, project, theme, list }: AppProps) {
             cell.kind === "code" ? (
               <Fragment key={cell.id}>
                 <div class="cell cell-code" data-cell={cell.id}>
+                  <Freshness cellId={cell.id} store={store} />
                   <Editor cell={cell} store={store} send={send} />
                 </div>
                 <Outputs cellId={cell.id} store={store} send={send} read={read} compare={() => compare(cell.id)} />
@@ -90,4 +92,10 @@ export function App({ store, send, read, project, theme, list }: AppProps) {
       <Status store={store} send={send} project={project} theme={theme} sidebar={sidebar} history={history?.cellId ?? null} compare={compare} />
     </div>
   );
+}
+
+/** A code cell's `◆ stale` or `◆ order` chip. It reads the signal itself, so a change redraws the chip and not App's cells. */
+function Freshness({ cellId, store }: { readonly cellId: CellId; readonly store: Store }) {
+  const state = store.freshness.value.get(cellId);
+  return state === undefined ? null : <Chip status={state}>{state}</Chip>;
 }

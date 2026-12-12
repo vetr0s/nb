@@ -168,6 +168,56 @@ describe("replay to a client that joins late", () => {
     });
   }
 
+  test("a re-run that reports no variables keeps the cell's, as the kernel reports only changes", () => {
+    const { session, client, kernel, run } = setup();
+    run("c1", 1, "one");
+    session.apply(client, { type: "run", cellIds: ["c1"] });
+    kernel.say({ type: "done", exec_id: "run-2", status: "ok", reads: [] });
+    expect(replay(session)).toEqual([started("c1", 2), vars("c1"), finished("c1", 2)]);
+  });
+
+  test("a run's variables are added to those that the cell's earlier runs reported", () => {
+    const { session, client, kernel, run } = setup();
+    const y = { name: "y", type: "str", summary: "'two'" };
+    const x = { name: "x", type: "int", summary: "2" };
+    run("c1", 1, "one");
+    for (const [seq, reported] of [[2, y], [3, x]] as const) {
+      session.apply(client, { type: "run", cellIds: ["c1"] });
+      kernel.say({ type: "vars", exec_id: `run-${seq}`, vars: [reported] });
+      kernel.say({ type: "done", exec_id: `run-${seq}`, status: "ok", reads: [] });
+    }
+    expect(client.got.filter((m) => m.type === "vars").slice(-2)).toEqual([
+      { type: "vars", cellId: "c1", vars: [...VARS, y] },
+      { type: "vars", cellId: "c1", vars: [y, x] },
+    ]);
+    expect(replay(session)).toEqual([started("c1", 3), { type: "vars", cellId: "c1", vars: [y, x] }, finished("c1", 3)]);
+  });
+
+  test("a global that the kernel removed leaves the variables of every cell, and the clients are told", () => {
+    const { session, client, kernel, run } = setup();
+    const y = { name: "y", type: "str", summary: "'two'" };
+    run("c1", 1, "one");
+    session.apply(client, { type: "run", cellIds: ["c2"] });
+    kernel.say({ type: "vars", exec_id: "run-2", vars: [y, ...VARS] });
+    kernel.say({ type: "done", exec_id: "run-2", status: "ok", reads: [] });
+    session.apply(client, { type: "run", cellIds: ["c2"] });
+    kernel.say({ type: "vars", exec_id: "run-3", vars: [], removed: ["x"] });
+    kernel.say({ type: "done", exec_id: "run-3", status: "ok", reads: [] });
+    expect(client.got.filter((m) => m.type === "vars").slice(-2)).toEqual([
+      { type: "vars", cellId: "c1", vars: [] },
+      { type: "vars", cellId: "c2", vars: [y] },
+    ]);
+    expect(replay(session)).toEqual([
+      started("c1", 1),
+      printed("c1", 1, "one"),
+      { type: "vars", cellId: "c1", vars: [] },
+      finished("c1", 1),
+      started("c2", 3),
+      { type: "vars", cellId: "c2", vars: [y] },
+      finished("c2", 3),
+    ]);
+  });
+
   test("a crash drops the variables of every cell, the running one included (#83)", () => {
     const { session, client, kernel, run } = setup();
     run("c1", 1, "one");

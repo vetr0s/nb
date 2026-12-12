@@ -1127,7 +1127,7 @@ Every item here adds or updates its scenes in `packages/web/test/scenes.ts`.
   Use `test.skipIf` for the root-only blob test (#76). Pre-create the temp file in the
   `server.json` permissions test (#111). deps: none. Accept: each test fails when the
   code it covers is broken.
-- [ ] `db-checks` **Database checks.** `PRAGMA journal_mode = WAL` can fail silently: read
+- [x] `db-checks` **Database checks.** `PRAGMA journal_mode = WAL` can fail silently: read
   the mode back and say what to do (#39). `foreign_key_check` blames a migration for
   older violations: compare with those before the step (#72). deps: none.
   Accept: a test for each.

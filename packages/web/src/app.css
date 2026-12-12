@@ -444,7 +444,9 @@ body {
 }
 
 .scratch > summary:focus-visible {
+  border-radius: var(--radius-control);
   outline: 1.5px solid var(--accent);
+  outline-offset: 1.5px;
 }
 
 .scratch > summary > span {

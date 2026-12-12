@@ -75,7 +75,7 @@ export function ProseCell({ cell, store, send }: EditorProps) {
           event.preventDefault(); // else the editor that now gets focus takes the key too
           edit(null);
         } else if (editing && event.key === "Escape" && !event.defaultPrevented && !event.isComposing) {
-          event.currentTarget.focus();
+          event.currentTarget.focus({ preventScroll: true }); // close() keeps the cell where it is
           close();
         }
       }}

@@ -11,8 +11,9 @@ export function ModeLine({ left, right = [] }: ModeLineProps) {
   return (
     <footer class="mode-line">
       <div class="mode-line-left">
-        {left.map((segment) => (
-          <span>{segment}</span>
+        {left.map((segment, i) => (
+          // A cut path shows whole on hover.
+          <span title={i === 1 && typeof segment === "string" ? segment : undefined}>{segment}</span>
         ))}
       </div>
       {right.map((segment) => (

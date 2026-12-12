@@ -807,7 +807,7 @@ finds that is not a bug goes to `IDEAS.md`.
   scene renders a markdown cell of 30 one-line paragraphs separated by blank lines and
   clicks the rendered paragraph 24. The editor opens with its caret on the source line
   of paragraph 24. A click on paragraph 1 still puts the caret on the first line.
-- [ ] `prose-click-fence-line` **A click in a fenced code block in markdown puts the
+- [x] `prose-click-fence-line` **A click in a fenced code block in markdown puts the
   caret one line early.** `clickedAt` in packages/web/src/prose-cell.tsx:15 measures the
   click's height below the rendered block and adds it to the top of the block's first
   source line (`view.lineBlockAt(span.from).top`). For a fenced code block that first
@@ -819,6 +819,37 @@ finds that is not a bug goes to `IDEAS.md`.
   of lines `c1 = 1` to `c5 = 1` clicks the rendered `c5 = 1`. The editor opens with its
   caret on the source line `c5 = 1`. A click on the rendered `c1 = 1` puts the caret on
   the source line `c1 = 1`, not on the fence.
+- [ ] `prose-click-table-row` **A click in a markdown table puts the caret on the wrong
+  source line.** `clickedAt` in packages/web/src/prose-cell.tsx maps a click in any
+  block except a `pre` by its height below the block's top and adds that to the block's
+  first source line. Each table row is 32px tall: 24px of text plus `var(--space-4)` of
+  padding above and below (app.css `.prose :is(th, td)`). Source lines are 24px. The
+  `|---|` delimiter line also shows no row. A click on the first body row therefore
+  lands on the delimiter line. Further down the error changes sign: body row 4 lands on
+  body row 5's line, and the drift grows with the table. Map a table click by row, as
+  the branch already does for a `pre`. Find the clicked `tr`'s index in the table, skip
+  the delimiter line, and move that many source lines down from the block's first line.
+  Keep the result inside the block's span. deps: none. Accept: A scene with a markdown
+  cell of 30 one-line paragraphs followed by a table with a header and 12 body rows
+  clicks the first body row, then the last. Each time the editor opens with its caret on
+  that row's source line. A click on the header row puts the caret on the header line,
+  never on the `|---|` line.
+- [ ] `prose-click-nested-fence` **A click in a fenced code block inside a list item or
+  blockquote puts the caret one line early.** `blockSpan` in
+  packages/web/src/markdown.ts moves `top` past the fence only for a top-level `code`
+  token. `ProseCell` in packages/web/src/prose-cell.tsx counts rows only when the
+  clicked top-level block is a `pre`. A fence under `- item` or inside `>` sits inside a
+  `ul`, `ol` or `blockquote`. The click is then mapped by height from the list's first
+  line. That height counts neither the fence line, which shows no row, nor the 21.6px
+  code rows against 24px source lines, so a click on the first code row lands on the
+  fence. When the click's target is inside a nested `pre`, count its row as the
+  top-level case does. Find that `pre`'s fenced `code` token in the block's tokens (list
+  items and blockquotes hold their child tokens), and move that many lines down from the
+  line after its opening fence. Keep the result inside the block's span. deps: none.
+  Accept: A scene with a markdown cell of 30 one-line paragraphs, then `- item` holding
+  a fenced block of `c1 = 1` to `c5 = 1`, then a `>` quote holding the same block,
+  clicks the rendered `c1 = 1` and `c5 = 1` in each. Every click opens the editor with
+  the caret on that source line, never on a fence line.
 
 ## Phase 0: Scaffold
 
@@ -1108,5 +1139,3 @@ Review notes. The loop handles a note with the item it is tagged with. It sorts 
 - [test-cleanup] BACKLOG.md:1019 and BACKLOG.md:1022 These two notes ask for the `.cm-focused` wait. This change adds it at `scenes.ts:409`, and the merge kept it. → Delete both notes when this merges. Don't do the work again.
 - [test-cleanup] packages/web/test/shots.ts:60 `while (view.url.includes("token=") || view.loading)` has no deadline. A token page that never moves on hangs the shots run instead of failing it. → Bound the wait and fail with a message naming the scene.
 - [test-cleanup] packages/server/test/inputs.test.ts "a replaced folder is watched again once a run starts" I removed the re-arm line from `check` and this test still passes on macOS, where a folder watch follows the path. It can fail only on Linux CI (ubuntu-latest). → Make it fail on both platforms, or say in the test that only Linux can catch it.
-- [standalone] packages/format/src/marker.ts:113 This carries over from the last verdict and is still open. When a bare `pin` or `name` ends a title, every word before it becomes title. So `# %% Load hide pin` loses its `hide` flag and shows no error. → Decide whether a flag before a bare `pin` or `name` stays a flag, or whether the whole line stays an error.
-- [standalone] CLAUDE.md:1 The file is 175 lines against its own limit of about 170. Main's version was already 173. → Prune or shorten the stale entries in the decisions log.

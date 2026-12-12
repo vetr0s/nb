@@ -1077,6 +1077,15 @@ async function clickProse(view: Bun.WebView): Promise<void> {
     await clickLine(view, y, code[4], x);
     await press(view, "Escape");
   }
+  // Text below a code block in a list or quote keeps its line, though the fences and rows above it aren't lines.
+  await openNotebook(view, "below.nb.py", markdownCell(`${paragraphs(30)}\n\n- item\n${fence.map((line) => `  ${line}`).join("\n")}\n- after\n\n${quote(fence)}\n> after`));
+  for (const [text, line] of [[".prose > ul > li:nth-child(2)", "after"], [".prose > blockquote > p", "> after"]] as const) {
+    await view.scrollTo(text);
+    const [x, y] = await middleOf(`(() => { const range = document.createRange(); range.selectNodeContents(document.querySelector("${text}")); return range.getBoundingClientRect(); })()`);
+    await expectValue(view, `document.elementFromPoint(${x}, ${y}).textContent`, "after");
+    await clickLine(view, y, line, x);
+    await press(view, "Escape");
+  }
 
   // Esc leaves a cell that is taller than the window where it was.
   await openNotebook(view, "esc.nb.py", markdownCell(paragraphs(40)));

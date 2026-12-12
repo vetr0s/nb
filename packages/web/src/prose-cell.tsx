@@ -5,8 +5,9 @@ import { Editor, type EditorProps } from "./editor.tsx";
 import { blockSpan, renderMarkdown } from "./markdown.ts";
 
 /**
- * A click on the rendered text: its x, its height below the nearest block's top, that block's place in `.prose`, else
- * -1, its `part` of the block, and on code or a table, its source line below that part's first shown line.
+ * A click on the rendered text: its x, the nearest block's place in `.prose`, else -1, and the `part` of that block it is
+ * on. On code or a table, `row` is its source line below that part's first shown line. Else the part is the block, or the
+ * code block or table above the click inside the block, and `y` is its height below the block's top or that part's bottom.
  */
 interface Click {
   readonly x: number;
@@ -25,7 +26,7 @@ function nearest(elements: readonly Element[], y: number): number {
   return distances.indexOf(Math.min(...distances));
 }
 
-/** Where a click goes in the source: its row, or its height below the block's first shown line, kept inside the block. */
+/** Where a click goes in the source: its row, else its height below the block's first line or below the part, kept inside the block. */
 function clickedAt(view: EditorView, { x, y, block, part, row }: Click): number {
   const span = blockSpan(view.state.doc.toString(), block, part);
   if (span === undefined) return 0;
@@ -33,7 +34,7 @@ function clickedAt(view: EditorView, { x, y, block, part, row }: Click): number 
   // The source has blank lines and markup, so a long cell's source lines are lower than the text they render.
   view.lineBlockAtHeight(0); // measures the lines, which `lineBlockAt` doesn't
   const top = row === null
-    ? view.lineBlockAt(span.top).top + y
+    ? view.lineBlockAt(part === 0 ? span.top : span.after).top + y
     : view.lineBlockAt(doc.line(Math.min(doc.lineAt(span.top).number + row, doc.lineAt(span.to).number)).from).top + view.defaultLineHeight / 2;
   const at = view.posAtCoords({ x, y: view.documentTop + top }, false);
   return Math.min(Math.max(at, span.from), span.to);
@@ -107,7 +108,6 @@ export function ProseCell({ cell, store, send }: EditorProps) {
         const blocks = [...currentTarget.querySelector(".prose")!.children];
         const block = nearest(blocks, y);
         const element = blocks[block];
-        const below = y - (element?.getBoundingClientRect().top ?? 0);
         // Code and tables are mapped by row, as rows aren't lines. Part 0 is the block, then come those inside it.
         const parts = element === undefined ? [] : [element, ...element.querySelectorAll("pre, table")];
         const part = Math.max(parts.findLastIndex((candidate) => candidate.contains(target as Node)), 0);
@@ -123,7 +123,10 @@ export function ProseCell({ cell, store, send }: EditorProps) {
           const index = nearest([...shown.rows], y);
           row = index === 0 ? 0 : index + 1;
         }
-        edit({ x, y: below, block, part, row });
+        // Text below a code block or table in a list or quote goes from its bottom, as the fences and rows above aren't lines.
+        const above = row === null ? parts.findLastIndex((candidate, index) => index > 0 && candidate.getBoundingClientRect().bottom <= y) : -1;
+        const from = above > 0 ? parts[above]!.getBoundingClientRect().bottom : element?.getBoundingClientRect().top ?? 0;
+        edit({ x, y: y - from, block, part: above > 0 ? above : part, row });
       }}
       onKeyDown={(event) => {
         if (!editing && event.key === "Enter" && event.target === event.currentTarget) {

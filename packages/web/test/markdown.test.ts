@@ -40,7 +40,10 @@ test("a code block or table inside a list or quote is found by its place among t
   );
   expect([0, 1, 2].map((part) => firstLine(2, part))).toEqual(["> ```", "> q1 = 1", undefined]);
   expect([0, 1].map((part) => firstLine(0, part))).toEqual(["One.", undefined]);
-  expect(blockSpan(source, 1, 5)).toEqual({ ...blockSpan(source, 1)!, top: source.indexOf("  >   d1") });
+  expect(blockSpan(source, 1, 5)).toEqual({ ...blockSpan(source, 1)!, top: source.indexOf("  >   d1"), after: source.indexOf("\n\n> ```") + 1 });
+  // Text below a part is found from the line after that part's last, as its fences and rows aren't lines.
+  const lineAfter = (part: number): number => source.slice(0, blockSpan(source, 1, part)!.after).split("\n").length - 1;
+  expect([1, 2, 3, 4, 5].map(lineAfter)).toEqual([6, 10, 15, 19, 22]);
 });
 
 test("raw HTML shows as text", () => {

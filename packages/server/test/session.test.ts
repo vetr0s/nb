@@ -245,6 +245,31 @@ describe("Session with two clients", () => {
     expect(db.query("SELECT status FROM runs WHERE seq = 1").get()).toEqual({ status: "interrupted" });
   });
 
+  test.each<[why: string, lose: (session: Session, a: FakeClient, kernel: KernelProcess) => void, state: KernelState]>([
+    ["a restart", (session, a) => session.apply(a, { type: "restart" }), "idle"],
+    ["a crash", (_session, _a, kernel) => process.kill(kernel.pid ?? 0, "SIGKILL"), "dead"],
+  ])("outputs from a kernel lost to %s show order until their cells run again (#101)", async (_why, lose, state) => {
+    const { session, a, kernel } = setup();
+    const ran = a.next(finished("c3"));
+    session.apply(a, { type: "run", cellIds: ["c1", "c3"] });
+    await ran;
+    a.clear();
+    const lost = a.next(kernelIs(state));
+    lose(session, a, kernel);
+    await lost;
+    const marks = (): ServerBroadcast[] => a.got.filter((m) => m.type === "freshness");
+    expect(marks()).toEqual([{ type: "freshness", cells: [{ cellId: "c1", state: "order" }, { cellId: "c3", state: "order" }] }]);
+    if (state === "dead") {
+      const idle = a.next(kernelIs("idle"));
+      session.apply(a, { type: "restart" });
+      await idle;
+    }
+    const again = a.next(finished("c1"));
+    session.apply(a, { type: "run", cellIds: ["c1"] });
+    await again;
+    expect(marks().slice(1)).toEqual([{ type: "freshness", cells: [{ cellId: "c1", state: "fresh" }] }]); // c3 ran before c1, so stays order
+  });
+
   test("a restart that can't find Python goes from starting to dead, never idle, and can be retried (#82)", async () => {
     const dir = mkdtempSync(join(tmpdir(), "nb-python-"));
     cleanups.push(() => rmSync(dir, { recursive: true, force: true }));
@@ -265,6 +290,7 @@ describe("Session with two clients", () => {
     const message = `Python was not found at ${removable}. Recreate the project's environment (.venv), then restart the kernel.`;
     expect(a.got).toEqual([
       { type: "kernel", state: "starting" },
+      { type: "freshness", cells: [{ cellId: "c1", state: "order" }] }, // #101
       { type: "rejected", op: { type: "run", cellIds: ["c1"] }, message },
       { type: "kernel", state: "dead", message },
     ]);
@@ -319,6 +345,7 @@ describe("Session with two clients", () => {
         reads: [],
         unrecorded: "The end of the stopped cell's run could not be recorded: disk is full. Fix this before you run cells.",
       },
+      { type: "freshness", cells: [{ cellId: "c1", state: "order" }] }, // #101
       { type: "kernel", state: "idle", message: expect.stringMatching(/was restarted.*disk is full\. Fix this/) },
     ]);
     db.run("DROP TRIGGER full");

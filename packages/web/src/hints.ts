@@ -29,12 +29,12 @@ export function hintLines(source: string, vars: readonly VarInfo[]): Map<number,
 
 type Node = ReturnType<typeof pythonLanguage.parser.parse>["topNode"];
 
-/** The names among `node`'s children and inside its tuples and lists, as `(a, [b, *c]) = t` binds all three. */
+/** The names among `node`'s children and inside its tuples, lists and parentheses, as `(a, [(b), *c]) = t` binds all three. */
 function targets(node: Node): Node[] {
   const names: Node[] = [];
   for (let child = node.firstChild; child !== null; child = child.nextSibling) {
     if (child.name === "VariableName") names.push(child);
-    else if (child.name === "TupleExpression" || child.name === "ArrayExpression") names.push(...targets(child));
+    else if (["TupleExpression", "ArrayExpression", "ParenthesizedExpression"].includes(child.name)) names.push(...targets(child));
   }
   return names;
 }

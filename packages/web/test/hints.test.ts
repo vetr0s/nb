@@ -39,6 +39,11 @@ test("parenthesized, bracketed and nested unpacking name every target, and not t
     expect({ source, hints: hints(source, ints("a", "b")) }).toEqual({ source, hints: { 1: "a · int 1  b · int 2" } });
   }
   expect(hints("(a, [b, *c]) = t", ints("a", "b", "c"))).toEqual({ 1: "a · int 1  b · int 2  c · int 3" });
+  for (const source of ["((a, b)) = t", "((a), b) = t", "[a, (b)] = t"]) {
+    expect({ source, hints: hints(source, ints("a", "b")) }).toEqual({ source, hints: { 1: "a · int 1  b · int 2" } });
+  }
+  expect(hints("(a) = t", ints("a"))).toEqual({ 1: "a · int 1" });
+  expect(hints("x = (a)", ints("x", "a"))).toEqual({ 1: "x · int 1" });
   expect(hints("(a, b) = (c, d) = t", ints("a", "b", "c", "d"))).toEqual({ 1: "a · int 1  b · int 2  c · int 3  d · int 4" });
   expect(hints("x = (a, b)", ints("x", "a", "b"))).toEqual({ 1: "x · int 1" });
   expect(hints("x = y = [a, b]", ints("x", "y", "a", "b"))).toEqual({ 1: "x · int 1  y · int 2" });

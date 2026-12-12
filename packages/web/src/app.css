@@ -115,6 +115,12 @@ body {
   padding: 0 14px;
 }
 
+/* Quiet by size, as --fg-dim is under 7:1 on --bg-dim. */
+.cell-code .var-hint {
+  margin-left: var(--space-40);
+  font-size: var(--size-small);
+}
+
 .cell-prose {
   min-height: 1lh; /* to click, if it renders as nothing */
   outline-offset: var(--space-4);

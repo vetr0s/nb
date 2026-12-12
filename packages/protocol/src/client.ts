@@ -285,7 +285,10 @@ export interface RunFinishedBroadcast {
   readonly pinError?: string;
 }
 
-/** Globals a run set or changed. All cells' are lost, so drop them, when the kernel is neither `idle` nor `busy`. */
+/**
+ * Each global that the cell's runs reported, as last reported, until the kernel removes it. A run that reports
+ * none keeps them. All cells' are lost, so drop them, when the kernel is neither `idle` nor `busy`.
+ */
 export interface VarsBroadcast {
   readonly type: "vars";
   readonly cellId: CellId;

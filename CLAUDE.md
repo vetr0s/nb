@@ -161,6 +161,11 @@ adding one. Entries are from 2026-12-06 unless dated.
 - **Fonts** (2026-12-11)**:** only the `wght` faces, and italics only of Inter, as prose has emphasis and code doesn't.
 - **Editing** (2026-12-10)**:** an editor shows the server's text only while none of its own edits are on their way, as a
   late echo would undo typing. Tab moves between cells, so nobody gets stuck. Completion is out, as no wireframe has it.
+- **Hints** (2026-12-11)**:** a hint follows the first top-level `=` statement of its cell that binds the name, as a line that
+  only changes a value didn't make it. A cell keeps what its own runs reported, also through a run that reports
+  nothing, as the kernel sends only changes. Another cell's change to the name doesn't touch it. A global that the kernel
+  deleted or can't show is in `vars.removed` and leaves every cell. Hints are `--fg` at size 12, not the item's and v2Notebook's
+  `--fg-dim`, which is 6.3:1 on `--bg-dim` in Operandi and 5.8:1 in Vivendi.
 - **Prose** (2026-12-11)**:** raw HTML shows as text, and only web and mail links work: a script in the app's page could
   run code. The source is edited in the prose font, until focus leaves, so a click moves little of the text.
 - **Mode line** (2026-12-10)**:** `env` comes from `.venv/pyvenv.cfg`. Unlike in `v2Notebook`, `idle` has no time and

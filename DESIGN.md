@@ -29,7 +29,7 @@ primitives listed below. The approved layout is in `docs/wireframes/` (v2).
 |---|---|---|---|
 | `--bg` | #ffffff | #000000 | page |
 | `--fg` | #000000 | #ffffff | text |
-| `--fg-dim` | #595959 | #989898 | secondary text, toolbars, hints |
+| `--fg-dim` | #595959 | #989898 | secondary text, toolbars |
 | `--bg-dim` | #f2f2f2 | #1e1e1e | code cells, sidebar |
 | `--border` | #9f9f9f | #646464 | dividers, figure frames |
 | `--bg-mode-line` | #c8c8c8 | #505050 | mode line |
@@ -107,8 +107,8 @@ between the two, and `Restore vN code`.
   format(s) · pin… on the right, and `compare` plus the pin chip on the left. Text and HTML have none. HTML is as tall as its content, up to 80% of the
   window, and scrolls past that. Tab stops at one that scrolls, with a focused cell's
   outline.
-- Inline variable hint: `--fg-dim` text after the first assignment line,
-  for example `df · DataFrame 150×5`.
+- Inline variable hint: `--fg` text at size 12 after the first assignment line,
+  for example `df · DataFrame 150×5`. `--fg-dim` is under 7:1 on `--bg-dim`.
 - Scratch section: after the last cell, behind a dashed divider, collapsed by
   default. Entries show their time and a "promote ↑" action.
 

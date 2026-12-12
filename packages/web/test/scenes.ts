@@ -687,7 +687,7 @@ async function editCode(view: Bun.WebView): Promise<void> {
 const HINTED = [
   `import csv\nrows = list(csv.DictReader(open("data/iris.csv")))`,
   `petals = [float(row["petal_length"]) for row in rows]\nmax(petals)`,
-  `a, b = 1, "two"\nn: int = 3\nn = 4`,
+  `(a, b) = 1, "two"\nn: int = 3\nn = 4`,
   "del b",
 ];
 
@@ -703,7 +703,7 @@ async function showVarHints(view: Bun.WebView): Promise<void> {
   const hints = (b: string): string[][] => [
     [`rows = list(csv.DictReader(open("data/iris.csv")))`, "rows · list len 150"],
     [`petals = [float(row["petal_length"]) for row in rows]`, "petals · list len 150"],
-    [`a, b = 1, "two"`, `a · int 1${b}`],
+    [`(a, b) = 1, "two"`, `a · int 1${b}`],
     ["n: int = 3", "n · int 4"],
   ];
   await expectValue(view, HINTS, hints("  b · str 'two'"));

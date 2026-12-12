@@ -24,6 +24,25 @@ test("a block's shown lines start after a code fence, which shows no row", () =>
   expect(shown.map((_, index) => blockSpan(source, index)!).map(({ top, to }) => source.slice(top, to))).toEqual(shown);
 });
 
+test("a code block or table inside a list or quote is found by its place among the block's", () => {
+  const source = [
+    "One.", "", "- item", "  ```", "  c1 = 1", "  ```", "-", "  ```", "  b1 = 1", "  ```", "", "- loose", "", "",
+    "      indented", "  > x", "  >", "  > | a |", "  > |-|", "  > - nested", "  >   ~~~py", "  >   d1 = 1", "", "> ```", "> q1 = 1", "> ```",
+  ].join("\n");
+  const firstLine = (block: number, part: number): string | undefined => {
+    const span = blockSpan(source, block, part);
+    return span && source.slice(span.top).split("\n")[0];
+  };
+  // The block itself comes first, then what it holds in the order it is shown.
+  expect(renderMarkdown(source).match(/<(pre|table)>/g)).toEqual(["<pre>", "<pre>", "<pre>", "<table>", "<pre>", "<pre>"]);
+  expect([0, 1, 2, 3, 4, 5, 6].map((part) => firstLine(1, part))).toEqual(
+    ["- item", "  c1 = 1", "  b1 = 1", "      indented", "  > | a |", "  >   d1 = 1", undefined],
+  );
+  expect([0, 1, 2].map((part) => firstLine(2, part))).toEqual(["> ```", "> q1 = 1", undefined]);
+  expect([0, 1].map((part) => firstLine(0, part))).toEqual(["One.", undefined]);
+  expect(blockSpan(source, 1, 5)).toEqual({ ...blockSpan(source, 1)!, top: source.indexOf("  >   d1") });
+});
+
 test("raw HTML shows as text", () => {
   const sources = [
     "<script>alert(1)</script>",

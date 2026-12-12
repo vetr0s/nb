@@ -151,6 +151,19 @@ describe("input-file staleness", () => {
     });
   });
 
+  test("a quick cell's write of a file that the cell above read marks that cell stale, though it writes in the millisecond it starts", async () => {
+    const { session, client } = setup("# %%\nback = open('data.csv').read()\n\n# %%\nopen('data.csv', 'a').write('y')\n");
+    for (let run = 0; run < 12; run++) {
+      const done = client.next(idle);
+      session.apply(client, { type: "run", cellIds: ["c1", "c2"] });
+      await done;
+      const states = new Map<string, string>();
+      for (const m of client.got) if (m.type === "freshness") for (const c of m.cells) states.set(c.cellId, c.state);
+      expect(states.get("c1")).toBe("stale");
+      client.clear();
+    }
+  });
+
   test("a file dated after the run's end doesn't count as changed during it", async () => {
     const { session, client, dir } = setup("# %%\nrows = open('data.csv').read()\n");
     const tomorrow = new Date(Date.now() + 86_400_000);

@@ -1235,8 +1235,7 @@ export class Session {
     if (cell?.inputsChangedAt !== undefined && cell.inputsChangedAt < run.seq) delete cell.inputsChangedAt;
     this.watchInputs();
     // The run's own writes leave its cell fresh. The watch may report them late, so the cells that read them are marked now.
-    this.inputs.wrote(writes);
-    for (const path of writes) if (writtenSince(path, run.since)) this.inputChanged(path, run.cellId);
+    for (const path of this.inputs.wrote(writes)) this.inputChanged(path, run.cellId);
     // The rest of what the run read goes by its time, as the watch left this cell to its end.
     if (cell !== undefined) for (const path of reads) if (!writes.includes(path) && writtenSince(path, run.since)) this.inputChanged(path);
     this.reportFinished(run, status, reads);

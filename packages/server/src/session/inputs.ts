@@ -4,8 +4,8 @@
 // writing a new file and renaming it would silence a watch on the old file.
 // Folders are watched by real path, and a link also where it leads. A folder
 // that was replaced, or that a folder link no longer leads to, is swapped by the
-// next `check`, which each run starts with. A write that a run reports (`wrote`)
-// is not reported again.
+// next `check`, which each run starts with. A write that a run reports is told
+// back to it by `wrote`, and not to `onChange`.
 import { realpathSync, statSync, watch, type FSWatcher } from "node:fs";
 import { homedir } from "node:os";
 import { basename, dirname, join, sep } from "node:path";
@@ -78,9 +78,9 @@ export class InputWatcher {
     for (const path of this.looks.keys()) this.look(path);
   }
 
-  /** A run wrote these files and says so, so the watch is not to report what it wrote, though its event may come late. */
-  wrote(paths: readonly string[]): void {
-    for (const path of paths) if (this.looks.has(path)) this.looks.set(path, lookOf(path));
+  /** A run wrote these files and says so. Returns the watched ones it changed that the watch has not reported, which it now never will. */
+  wrote(paths: readonly string[]): string[] {
+    return paths.filter((path) => this.seen(path));
   }
 
   close(): void {
@@ -145,10 +145,15 @@ export class InputWatcher {
 
   /** Report a watched file if it changed since the last look. */
   private look(path: string): void {
+    if (this.seen(path)) this.onChange(path);
+  }
+
+  /** Look at a watched file again. True if it changed since the last look. */
+  private seen(path: string): boolean {
     const [before, now] = [this.looks.get(path), lookOf(path)];
-    if (before === undefined || before === now) return;
+    if (before === undefined || before === now) return false;
     this.looks.set(path, now);
-    this.onChange(path);
+    return true;
   }
 }
 

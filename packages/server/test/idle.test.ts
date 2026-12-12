@@ -68,9 +68,9 @@ describe("idle shutdown", () => {
     session.join(late);
     expect(late.got.slice(1)).toEqual([
       STOPPED,
-      { type: "runStarted", cellId: "c1", seq: 1 }, // without its vars, which are gone
+      { type: "runStarted", cellId: "c1", seq: 1, source: "x = 1\n" }, // without its vars, which are gone
       { type: "runFinished", cellId: "c1", seq: 1, status: "ok", reads: [] },
-      { type: "runStarted", cellId: "c2", seq: 2 },
+      { type: "runStarted", cellId: "c2", seq: 2, source: "print(x)\n" },
       { type: "output", cellId: "c2", seq: 2, output: { kind: "stream", name: "stdout", text: "1\n" } },
       { type: "runFinished", cellId: "c2", seq: 2, status: "ok", reads: [] },
       { type: "joined" },

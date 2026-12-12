@@ -5,6 +5,7 @@ import { useSignalEffect } from "@preact/signals";
 import type { ComponentChildren, VNode } from "preact";
 import { useEffect, useLayoutEffect, useRef, useState } from "preact/hooks";
 import { asTerminal, chomp, errorText, joinStreams, type CellId, type ClientOp, type InstallOffer, type Output, type OutputData } from "@nb/protocol";
+import { ColumnHead, ColumnMenu, useColumns, type TableCell } from "./columns.tsx";
 import { PinButton, PinChip, type PinProps } from "./pin.tsx";
 import type { Run, Store } from "./store.ts";
 import { cellText, markdownOf, tableOf, type Table } from "./table.ts";
@@ -30,7 +31,7 @@ export function Outputs({ cellId, store, send, read, compare }: OutputsProps) {
   if (run === undefined || outputs.length === 0) return null;
   return (
     <div class="outputs" data-cell={cellId}>
-      <OutputList key={run.seq} outputs={outputs} store={store} send={send} read={read} cell={{ id: cellId, compare }} />
+      <OutputList key={run.seq} outputs={outputs} store={store} send={send} read={read} cell={{ id: cellId, compare, source: run.source }} />
     </div>
   );
 }
@@ -41,8 +42,8 @@ interface OutputListProps {
   readonly store: Store;
   readonly send: (op: ClientOp) => void;
   readonly read: Read;
-  /** The cell whose latest run they are, which their toolbars pin and compare. Null in the history view. */
-  readonly cell: { readonly id: CellId; readonly compare: () => void } | null;
+  /** The cell whose latest run they are, which their toolbars pin and compare, and that run's code. Null in the history view. */
+  readonly cell: { readonly id: CellId; readonly compare: () => void; readonly source: string } | null;
 }
 
 /** The outputs of one run. */
@@ -60,6 +61,7 @@ export function OutputList({ outputs, store, send, read, cell }: OutputListProps
           read={read}
           pin={cell === null || (isImage(output) && i !== lastImage) ? null : { cellId: cell.id, store, send, formats: pinFormats(output) }}
           compare={cell?.compare}
+          cell={cell === null ? null : { id: cell.id, source: cell.source, send }}
         />
       )}
     </div>
@@ -130,13 +132,15 @@ interface ValueProps {
   readonly pin: PinProps | null;
   /** Opens the history of its cell. */
   readonly compare: (() => void) | undefined;
+  /** Whose latest run it is. Null in the history view. */
+  readonly cell: TableCell | null;
 }
 
-/** What shows a value. `pin` and `compare` can change after its data is here. */
-type Shown = (pin: PinProps | null, compare: (() => void) | undefined) => VNode;
+/** What shows a value. `pin`, `compare` and `cell` can change after its data is here. */
+type Shown = (pin: PinProps | null, compare: (() => void) | undefined, cell: TableCell | null) => VNode;
 
 /** A value or a figure. It shows once its data is here. */
-function Value({ data, read, pin, compare }: ValueProps) {
+function Value({ data, read, pin, compare, cell }: ValueProps) {
   const [shown, setShown] = useState<Shown | null>(null);
   useEffect(() => {
     let gone = false;
@@ -149,7 +153,7 @@ function Value({ data, read, pin, compare }: ValueProps) {
       gone = true;
     };
   }, [data, read]);
-  return shown?.(pin, compare) ?? null;
+  return shown?.(pin, compare, cell) ?? null;
 }
 
 /** A CSV longer than a message is drawn from this much of it. */
@@ -168,7 +172,7 @@ async function draw(data: readonly OutputData[], read: Read): Promise<Shown> {
     const table = tableOf(csv, cut);
     const wide = table.header.length === 0; // even its header is longer than the limit
     if (wide || NO_COLUMNS.test(csv)) return draw(data.filter((d) => d !== best), read);
-    return (pin, compare) => <Frame table={table} cut={cut} read={() => read(best)} pin={pin} compare={compare} />;
+    return (pin, compare, cell) => <Frame table={table} cut={cut} read={() => read(best)} pin={pin} compare={compare} cell={cell} />;
   }
   if (best.mime === "text/html") {
     const html = await blob.text();
@@ -303,7 +307,7 @@ function dataUrl(blob: Blob): Promise<string> {
   });
 }
 
-interface PictureProps extends ValueProps {
+interface PictureProps extends Omit<ValueProps, "cell"> {
   readonly src: string;
   readonly alt: string;
 }
@@ -332,21 +336,22 @@ interface FrameProps {
   readonly read: () => Promise<Blob>;
   readonly pin: PinProps | null;
   readonly compare: (() => void) | undefined;
+  readonly cell: TableCell | null;
 }
 
-/** A DataFrame. A long one shows only its first rows. */
-function Frame({ table: { header, rows }, cut, read, pin, compare }: FrameProps) {
+/** A DataFrame. A long one shows only its first rows. Below a cell, a column's name opens its menu, unless the frame has an index of its own. */
+function Frame({ table, cut, read, pin, compare, cell }: FrameProps) {
+  const { header, rows } = table;
   const all = !cut && rows.length <= 60;
   const markdown = async (): Promise<Blob> => new Blob([markdownOf(tableOf(await (await read()).text(), false))]);
+  const columns = useColumns(cell, table);
   return (
     <>
       <div class="output-table">
         <table>
           <thead>
             <tr>
-              {header.map((name) => (
-                <th scope="col">{name}</th>
-              ))}
+              {header.map((name, at) => (columns === null ? <th scope="col">{name}</th> : <ColumnHead columns={columns} at={at} />))}
             </tr>
           </thead>
           <tbody>
@@ -367,6 +372,7 @@ function Frame({ table: { header, rows }, cut, read, pin, compare }: FrameProps)
           </tbody>
         </table>
       </div>
+      {columns?.menu != null && <ColumnMenu key={columns.menu.at} columns={columns} menu={columns.menu} />}
       <Toolbar pin={pin} compare={compare}>
         <Tool label="copy csv" done="copied" run={() => copy(read(), "text/plain")} />
         <Tool label="copy md" done="copied" run={() => copy(markdown(), "text/plain")} />

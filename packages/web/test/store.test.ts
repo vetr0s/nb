@@ -21,7 +21,7 @@ function applyAll(store: Store, messages: readonly ServerBroadcast[]): void {
 }
 
 const ids = (store: Store): string[] => store.cells.value.map((cell) => cell.id);
-const started = (cellId: string, seq: number): ServerBroadcast => ({ type: "runStarted", cellId, seq });
+const started = (cellId: string, seq: number, source = "x = 1\n"): ServerBroadcast => ({ type: "runStarted", cellId, seq, source });
 const VARS = [{ name: "x", type: "int", summary: "1" }];
 const entry = (id: string): ScratchEntry => ({ id, source: "x + 1\n", at: 1781190000000 });
 
@@ -100,15 +100,15 @@ const cases: Record<ServerBroadcast["type"], readonly [string, () => void]> = {
     },
   ],
   runStarted: [
-    "runStarted starts an empty run that replaces the cell's last one, and keeps its vars",
+    "runStarted starts an empty run of its code that replaces the cell's last one, and keeps its vars",
     () => {
       const store = storeWith([
         started("c1", 6),
         { type: "output", cellId: "c1", seq: 6, output: { kind: "stream", name: "stdout", text: "6\n" } },
         { type: "vars", cellId: "c1", vars: VARS },
       ]);
-      applyBroadcast(store, started("c1", 7));
-      expect(store.runs.value.get("c1")).toEqual({ seq: 7, outputs: [] });
+      applyBroadcast(store, started("c1", 7, "x = 2\n")); // the cell may have other code by now
+      expect(store.runs.value.get("c1")).toEqual({ seq: 7, source: "x = 2\n", outputs: [] });
       expect(store.vars.value.get("c1")).toBe(VARS); // the kernel sends only those that changed
     },
   ],
@@ -127,7 +127,7 @@ const cases: Record<ServerBroadcast["type"], readonly [string, () => void]> = {
     () => {
       const finished: ServerBroadcast = { type: "runFinished", cellId: "c1", seq: 7, status: "ok", reads: ["data/iris.csv"], unrecorded: "The cell's run was not fully recorded." };
       const store = storeWith([started("c1", 7), finished]);
-      expect(store.runs.value.get("c1")).toEqual({ seq: 7, outputs: [], finished });
+      expect(store.runs.value.get("c1")).toEqual({ seq: 7, source: "x = 1\n", outputs: [], finished });
       expect(store.runs.value.get("c1")?.finished).toBe(finished);
     },
   ],
@@ -294,7 +294,7 @@ test("output and runFinished for a seq the client never saw start change nothing
     { type: "runFinished", cellId: "c1", seq: 6, status: "ok", reads: [] },
   ]);
   expect(store.runs.value.get("c1")).toBe(run);
-  expect(run).toEqual({ seq: 7, outputs: [] });
+  expect(run).toEqual({ seq: 7, source: "x = 1\n", outputs: [] });
   applyBroadcast(store, { type: "vars", cellId: "c3", vars: VARS });
   expect(store.vars.value.size).toBe(0);
 });

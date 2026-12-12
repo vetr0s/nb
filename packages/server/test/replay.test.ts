@@ -90,7 +90,8 @@ function replay(session: Session): ServerBroadcast[] {
   return late.got.slice(2, -1);
 }
 
-const started = (cellId: string, seq: number): ServerBroadcast => ({ type: "runStarted", cellId, seq });
+const SOURCES: Record<string, string> = { c1: "x = 1\n", c2: "print(x)\n" };
+const started = (cellId: string, seq: number, source = SOURCES[cellId]!): ServerBroadcast => ({ type: "runStarted", cellId, seq, source });
 const printed = (cellId: string, seq: number, text: string): ServerBroadcast => ({
   type: "output",
   cellId,
@@ -148,6 +149,17 @@ describe("replay to a client that joins late", () => {
       finished("c2", 2),
       { type: "freshness", cells: [{ cellId: "c2", state: "order" }] },
     ]);
+  });
+
+  test("a run carries the code it ran, which a later edit of its cell doesn't change", () => {
+    const { session, client, kernel, run } = setup();
+    run("c1", 1, "one");
+    session.apply(client, { type: "run", cellIds: ["c1", "c2"] });
+    session.apply(client, { type: "edit", cellId: "c2", source: "print(x + 1)\n", version: 0 }); // while its run waits
+    kernel.say({ type: "done", exec_id: "run-2", status: "ok", reads: [] });
+    expect(client.got.filter(({ type }) => type === "runStarted").at(-1)).toEqual({ type: "runStarted", cellId: "c2", seq: 3, source: "print(x)\n", yours: true });
+    session.apply(client, { type: "edit", cellId: "c1", source: "x = 2\n", version: 0 });
+    expect(replay(session).filter(({ type }) => type === "runStarted")).toEqual([started("c1", 2), started("c2", 3)]);
   });
 
   for (const failure of [undefined, "Python was not found."]) {

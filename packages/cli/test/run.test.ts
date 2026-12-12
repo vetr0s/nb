@@ -370,7 +370,7 @@ test.each<[what: string, paused: ServerBroadcast[], resumed: ServerBroadcast[], 
         send(ws, { type: "kernel", state: "idle" });
       },
       message(ws) {
-        send(ws, { type: "runStarted", cellId: "c1", seq: 1, yours: true });
+        send(ws, { type: "runStarted", cellId: "c1", seq: 1, source: "", yours: true });
         for (const message of paused) send(ws, message);
         setTimeout(() => ws.ping(), 500); // by now it waits for the reader
       },

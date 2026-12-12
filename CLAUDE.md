@@ -37,7 +37,7 @@ DESIGN.md           design system: Modus tokens, primitives, layout rules
 - Screenshots: `bun run shots` (every scene in both themes, into `shots/`; runs a real server on a
   copy of `examples/iris` and needs `python3`)
 - Test the loop: `tools/test_loop.sh`
-- Build CLI: `bun run build:cli`
+- Build CLI: `bun run build:cli` (runs `bun run build:web` first, which the server serves from `packages/web/dist`)
 
 ## Core rules
 
@@ -154,7 +154,14 @@ adding one. Entries are from 2026-12-06 unless dated.
   a notice and doesn't stop it (2026-12-07). A project is the nearest folder up with a `pyproject.toml` or `.nb/nb.db`.
 - `nb check` fails if a cell has no finished live run (2026-12-10), else exit code 0 could mean that none was compared.
   Memory addresses and run numbers don't count, as each kernel has others. Its runs aren't kept in `nb.db`.
-- `nb new` refuses a taken name, as it may be someone's work (2026-12-09). Opening it is left to `nb-open`.
+- `nb new` refuses a taken name, as it may be someone's work (2026-12-09). It prints `cd <project> && nb` and opens
+  no browser, the narrower of the two ways its notes allowed (2026-12-11).
+- `nb` (2026-12-11) opens the current folder's notebook that changed last, as the page shows one. A folder without one
+  is an error, not a new notebook. The opener gets a 0600 file in the state folder that links on with the token, as
+  other users can read a process's arguments. It prints the link too, as a snap browser can't read a hidden folder. A
+  token load answers with a page that moves on, not a 303, after which a load that a file started would lack the
+  SameSite=Strict cookie. It asks for the page first, so an old server is an error. The server serves `vite build`'s
+  output from `fetch`, not Bun's HTML routes, which skip the token check. `build:cli` embeds it with `--asset`.
 - `nb export` shows what a joining tab does (2026-12-08). Raw HTML is left out of md, as renderers strip it.
 - `nb ls` lists each project a notebook was opened in (2026-12-08), until `nb gc` finds its folder gone. `nb gc` cleans
   up only the project it is run in (2026-12-11), as deleting outputs elsewhere would surprise.

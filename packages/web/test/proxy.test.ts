@@ -41,9 +41,9 @@ function socket(origin: string): WebSocket {
 }
 
 test("through Vite, a token page load sets the cookie and drops the token from the URL", async () => {
-  const res = await fetch(`${page}/?token=${TOKEN}&project=%2Fp`, { redirect: "manual" });
-  expect(res.status).toBe(303);
-  expect(res.headers.get("location")).toBe("/?project=%2Fp");
+  const res = await fetch(`${page}/?token=${TOKEN}&project=%2Fp`);
+  expect(res.status).toBe(200);
+  expect(await res.text()).toContain('content="0;url=/?project=%2Fp"');
   expect(res.headers.get("set-cookie")).toContain(COOKIE);
 });
 

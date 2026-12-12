@@ -48,7 +48,9 @@ by absolute path, and the list goes out in `done` as `reads`. Only paths that
 exist are kept, so URLs, SQL and inline text passed to pandas are ignored.
 Reads made while a module imports (config, fonts, time zones), files under
 the Python installation (sys.prefix and friends, and their real paths) and
-/proc, /sys and /dev are not data and are left out.
+/proc, /sys and /dev are not data and are left out. The files it opens for
+writing through `open` go out as `writes` by the same rules, if there are any,
+so a cell's own write doesn't make it stale.
 pandas is wrapped when a cell imports it; the kernel never imports it.
 
 Variables: after each run (before `done`) a `vars` message lists the globals
@@ -328,11 +330,12 @@ PANDAS_PATH_KWARGS = ("filepath_or_buffer", "path_or_buf", "path_or_buffer", "pa
 
 
 class ReadTracker:
-    """Records the files a running cell reads, for `done.reads`."""
+    """Records the files a running cell reads and writes, for `done.reads` and `done.writes`."""
 
     def __init__(self, kernel):
         self.kernel = kernel
         self.paths = {}  # an ordered set
+        self.writes = {}
         self.importing = 0  # depth of `import` statements in progress
         prefixes = {sys.prefix, sys.base_prefix, sys.exec_prefix, sys.base_exec_prefix}
         # Both forms: Homebrew's prefix is a symlink, and its library files open by their real path.
@@ -349,6 +352,8 @@ class ReadTracker:
             handle = real_open(file, mode, *args, **kwargs)
             if isinstance(mode, str) and "r" in mode:
                 self.record(file)
+            if isinstance(mode, str) and any(c in mode for c in "wax+"):
+                self.record(file, self.writes)
             return handle
 
         # pathlib calls io.open, cells call the builtin; they are the same function.
@@ -394,11 +399,11 @@ class ReadTracker:
         tracked._nb_tracked = True
         return tracked
 
-    def record(self, file):
-        """Remember a path read during a run. Anything else (a file descriptor,
-        a buffer, a URL, a path that doesn't exist, a read during an import or
-        under the Python installation, a read from a thread after the run
-        ended) is ignored."""
+    def record(self, file, paths=None):
+        """Remember a path read during a run, or written if `paths` is `writes`.
+        Anything else (a file descriptor, a buffer, a URL, a path that doesn't
+        exist, a read during an import or under the Python installation, a read
+        from a thread after the run ended) is ignored."""
         if self.kernel.exec_id is None or self.importing or isinstance(file, int):
             return
         try:
@@ -407,14 +412,16 @@ class ReadTracker:
                 path = os.fsdecode(path)
             path = os.path.abspath(path)
             if os.path.exists(path) and not path.startswith(self.ignored):
-                self.paths[path] = None
+                (self.paths if paths is None else paths)[path] = None
         except Exception:
             pass
 
     def take(self):
-        paths = list(self.paths)
+        """The paths read and written since the last call. A written file renamed since, as a pin's is, is left out."""
+        reads, writes = list(self.paths), [p for p in self.writes if os.path.exists(p)]
         self.paths.clear()
-        return paths
+        self.writes.clear()
+        return reads, writes
 
 
 class PinError(Exception):
@@ -534,7 +541,7 @@ class Kernel:
             return
         self.exec_id = exec_id
         sys.stdout, sys.stderr = self.stdout, self.stderr  # an earlier cell may have rebound them
-        self.reads.take()  # start the run with an empty list
+        self.reads.take()  # start the run with empty lists
         self.reads.wrap_pandas()  # in case pandas came in without an import statement
         self.assigned = set()
         status, pin, pin_error, reprs = "ok", msg.get("pin"), None, []
@@ -579,7 +586,10 @@ class Kernel:
             self.interruptible = False
             flush_streams()
             self.exec_id = None
-            done = {"type": "done", "exec_id": exec_id, "status": status, "reads": self.reads.take()}
+            reads, writes = self.reads.take()
+            done = {"type": "done", "exec_id": exec_id, "status": status, "reads": reads}
+            if writes:
+                done["writes"] = writes
             if pin_error is not None and status == "ok":
                 done["pin_error"] = pin_error
             self.chan.send(done)

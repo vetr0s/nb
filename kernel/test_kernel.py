@@ -1247,6 +1247,16 @@ class FileReads(KernelTest):
             "    pass")
         self.assertEqual(reads, [])
 
+    def test_files_opened_for_writing_are_writes_and_a_run_without_any_sends_none(self):
+        msgs = self.execute(
+            "open('new.txt', 'w').close()\n"
+            "open('a.txt', 'a').close()\n"
+            "open('b.csv', 'r+').close()\n"
+            "open('gone.tmp', 'x').close()\n"
+            "os.replace('gone.tmp', 'moved.txt')")
+        self.assertEqual(msgs[-1]["writes"], [self.path("new.txt"), self.path("a.txt"), self.path("b.csv")])
+        self.assertNotIn("writes", self.execute("open('a.txt').close()", "e2")[-1])
+
     def test_pathlib_and_bytes_paths(self):
         reads = self.reads("import pathlib\npathlib.Path('a.txt').read_text()\nopen(b'b.csv').close()")
         self.assertEqual(reads, [self.path("a.txt"), self.path("b.csv")])

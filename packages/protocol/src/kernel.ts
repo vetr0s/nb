@@ -126,6 +126,8 @@ export interface DoneMessage {
   readonly exec_id: ExecId;
   readonly status: RunStatus;
   readonly reads: readonly string[];
+  /** The files the cell opened for writing, as `reads` lists them. Only if there are any. */
+  readonly writes?: readonly string[];
   /** Why the file of the request's `pin` was not written, and what to do. Only with `ok`. */
   readonly pin_error?: string;
 }

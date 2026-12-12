@@ -58,6 +58,7 @@ const kernelMessages: Samples<KernelMessage> = {
     { type: "done", exec_id: "e1", status: "ok", reads: ["data/iris.csv"] },
     { type: "done", exec_id: "e2", status: "interrupted", reads: [] },
     { type: "done", exec_id: "e3", status: "ok", reads: [], pin_error: "figures/a.svg was not written, because the cell shows no figure. Show one, or change its pin." },
+    { type: "done", exec_id: "e4", status: "ok", reads: ["/p/out.csv"], writes: ["/p/out.csv", "/p/log.txt"] },
   ],
   vars: [
     { type: "vars", exec_id: "e1", vars: [{ name: "df", type: "DataFrame", summary: "150×5" }] },

@@ -11,7 +11,11 @@
 //    copy in the old one.
 // 2. Similarity: pairs whose sources are at least SIMILAR alike (bigram Dice
 //    coefficient) become "edited", best pairs first, ties to the closer index.
-//    This finds an edited cell even when cells were inserted around it.
+//    A new cell is scored only against old cells at most WINDOW places from
+//    where it would sit if shifted like the exact pair above it, or like the
+//    one below. So a block of cells inserted or deleted next to an edited cell
+//    doesn't hide it, but a cell moved further than WINDOW and edited is lost.
+//    Scoring every pair grows with the square: over 2 s for 1000 edited cells.
 // 3. Position: a cell rewritten beyond recognition still sits in the same gap
 //    between paired cells. Cells in the same gap pair up in order ("edited").
 //
@@ -39,6 +43,9 @@ export type CellMatch =
 /** Minimum similarity (0..1) for pass 2 to call two sources the same cell. */
 export const SIMILAR = 0.5;
 
+/** How many places from a new cell's expected old index pass 2 still compares an old cell. */
+export const WINDOW = 20;
+
 export function matchCells(before: readonly MatchCell[], after: readonly MatchCell[]): CellMatch[] {
   // partner[j] is the old index paired with new cell j, or -1.
   const partner: number[] = after.map(() => -1);
@@ -62,15 +69,33 @@ export function matchCells(before: readonly MatchCell[], after: readonly MatchCe
     if (i !== undefined) pair(i, j, false);
   });
 
-  // 2. Similar sources, best first.
+  // 2. Similar sources, best first. A shift is old index minus new index. The
+  //    ends of the files act as exact pairs at (-1, -1) and (before.length, after.length).
+  const shiftBelow: number[] = [];
+  let shift = before.length - after.length;
+  for (let j = after.length - 1; j >= 0; j--) {
+    const i = partner[j] ?? -1;
+    if (i !== -1) shift = i - j;
+    shiftBelow[j] = shift;
+  }
+  shift = 0;
+  const oldBigrams = before.map((old, i) => (taken[i] ? undefined : bigrams(old.source)));
   const candidates: { i: number; j: number; score: number }[] = [];
   after.forEach((cell, j) => {
-    if (partner[j] !== -1) return;
-    before.forEach((old, i) => {
-      if (taken[i]) return;
-      const score = similarity(old.source, cell.source);
+    const paired = partner[j] ?? -1;
+    if (paired !== -1) {
+      shift = paired - j;
+      return;
+    }
+    const below = shiftBelow[j] ?? 0;
+    const cellBigrams = bigrams(cell.source);
+    const last = Math.min(before.length - 1, j + Math.max(shift, below) + WINDOW);
+    for (let i = Math.max(0, j + Math.min(shift, below) - WINDOW); i <= last; i++) {
+      const old = oldBigrams[i];
+      if (old === undefined) continue;
+      const score = dice(before[i]!.source, old, cell.source, cellBigrams);
       if (score >= SIMILAR) candidates.push({ i, j, score });
-    });
+    }
   });
   candidates.sort((a, b) => b.score - a.score || Math.abs(a.i - a.j) - Math.abs(b.i - b.j) || a.j - b.j || a.i - b.i);
   for (const { i, j } of candidates) {
@@ -120,20 +145,28 @@ export function matchCells(before: readonly MatchCell[], after: readonly MatchCe
  * equal.
  */
 export function similarity(a: string, b: string): number {
-  if (a.length < 2 || b.length < 2) return a === b ? 1 : 0;
-  const counts = new Map<string, number>();
-  for (let k = 0; k < a.length - 1; k++) {
-    const bigram = a.slice(k, k + 2);
-    counts.set(bigram, (counts.get(bigram) ?? 0) + 1);
-  }
+  return dice(a, bigrams(a), b, bigrams(b));
+}
+
+/** A source's bigrams as sorted UTF-16 code unit pairs, so two sources compare in one merge. */
+function bigrams(source: string): Uint32Array {
+  const pairs = new Uint32Array(Math.max(0, source.length - 1));
+  for (let k = 0; k < pairs.length; k++) pairs[k] = source.charCodeAt(k) * 0x10000 + source.charCodeAt(k + 1);
+  return pairs.sort();
+}
+
+function dice(a: string, aBigrams: Uint32Array, b: string, bBigrams: Uint32Array): number {
+  if (aBigrams.length === 0 || bBigrams.length === 0) return a === b ? 1 : 0;
   let shared = 0;
-  for (let k = 0; k < b.length - 1; k++) {
-    const bigram = b.slice(k, k + 2);
-    const left = counts.get(bigram) ?? 0;
-    if (left > 0) {
+  for (let p = 0, q = 0; p < aBigrams.length && q < bBigrams.length; ) {
+    const x = aBigrams[p]!;
+    const y = bBigrams[q]!;
+    if (x === y) {
       shared++;
-      counts.set(bigram, left - 1);
-    }
+      p++;
+      q++;
+    } else if (x < y) p++;
+    else q++;
   }
-  return (2 * shared) / (a.length - 1 + b.length - 1);
+  return (2 * shared) / (aBigrams.length + bBigrams.length);
 }

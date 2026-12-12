@@ -132,6 +132,8 @@ One line per decision that the code and its comments can't show, with its reason
   A restart, crash or idle stop marks all outputs `order`, as their state is gone. A run after it is judged as on open.
 - **Saving:** edits are saved at once, and an outside edit is merged by cell. Where both changed a cell, the file's
   version stays and the client's goes in a new cell below (#89, #95). A save never opens a private notebook to others.
+  Similarity compares a cell only within 20 places of where the exact pairs around it put it, as scoring all pairs
+  grows with the square, to over 2 s at 1000 cells (#51).
 - **Sessions:** one per notebook real path. A notebook outside its project, or open in another, is refused (#79).
 - **Security:** `?token=` works only on a page load and becomes a cookie that every 127.0.0.1 port shares, so Origin is
   checked on all but GETs, which never change state (#108). Blobs are octet-stream (#57). Vite keeps the Origin (#110).
@@ -144,7 +146,8 @@ One line per decision that the code and its comments can't show, with its reason
   undo typing. Tab moves between cells, so nobody gets stuck. Completion is out, as no wireframe has it.
 - **Hints:** `--fg` at size 12 after the first top-level `=` binding the name, as `--fg-dim` is under 7:1 on `--bg-dim`.
 - **Prose:** raw HTML shows as text and only web and mail links work, as a script in the app's page could run code. A
-  click keeps its line: its row in any code or table, else its height below its block. A gap goes to the nearer block.
+  click keeps its line: its row in any code or table, else its height below the last code or table above it in its
+  block, or below the block's top. A gap goes to the nearer block.
 - **Mode line:** `env` is read from `.venv/pyvenv.cfg`. Unlike v2Notebook, `idle` shows no time and `following editor` no
   program, as no message has them. `terms` waits for its own item.
 - **Outputs:** a table is drawn from the CSV, as HTML runs only in the sandboxed iframe. Images are `data:` URLs, as an

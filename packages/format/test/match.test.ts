@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { matchCells, parse, similarity, type CellMatch, type MatchCell } from "../src/index.ts";
+import { WINDOW, matchCells, parse, similarity, type CellMatch, type MatchCell } from "../src/index.ts";
 
 // Cells are written as their sources; the test hash is the source itself,
 // which is what a content hash distinguishes.
@@ -128,6 +128,75 @@ describe("matchCells", () => {
       ["edited", 2],
       ["kept", 1],
     ]);
+  });
+
+  test(`an edited cell is paired only if it moved at most WINDOW (${WINDOW}) places`, () => {
+    const B2 = 'df = pd.read_csv("iris2.csv")\n';
+    const fillers = (n: number): string[] => Array.from({ length: n }, (_, k) => `x${k} = ${k}\n`);
+    const near = fillers(WINDOW);
+    expect(matchCells(cells(B, ...near), cells(...near, B2)).at(-1)).toEqual(edited(0, WINDOW, B, B2));
+    expect(matchCells(cells(...near, B), cells(B2, ...near))[0]).toEqual(edited(WINDOW, 0, B, B2));
+    const far = fillers(WINDOW + 1);
+    expect(matchCells(cells(B, ...far), cells(...far, B2)).slice(-2)).toEqual([added(WINDOW + 1, B2), removed(0, B)]);
+    expect(matchCells(cells(...far, B), cells(B2, ...far))[0]).toEqual(added(0, B2));
+  });
+
+  test("more than WINDOW cells inserted or deleted next to an edited cell", () => {
+    const B2 = 'df = pd.read_csv("iris2.csv")\n';
+    const block = Array.from({ length: WINDOW + 5 }, (_, k) => `n${k} = load(${k})\n`);
+    const other = block.map((source) => `m${source}`);
+    const n = block.length;
+    const addedAt = (from: number, sources: string[]): CellMatch[] => sources.map((s, k) => added(from + k, s));
+    const removedAt = (from: number, sources: string[]): CellMatch[] => sources.map((s, k) => removed(from + k, s));
+    expect(matchCells(cells(A, B, C), cells(A, ...block, B2, C))).toEqual([
+      kept(0, 0, A),
+      ...addedAt(1, block),
+      edited(1, n + 1, B, B2),
+      kept(2, n + 2, C),
+    ]);
+    expect(matchCells(cells(A, B, C), cells(A, B2, ...block, C))).toEqual([
+      kept(0, 0, A),
+      edited(1, 1, B, B2),
+      ...addedAt(2, block),
+      kept(2, n + 2, C),
+    ]);
+    expect(matchCells(cells(A, ...block, B, C), cells(A, B2, C))).toEqual([
+      kept(0, 0, A),
+      edited(n + 1, 1, B, B2),
+      kept(n + 2, 2, C),
+      ...removedAt(1, block),
+    ]);
+    expect(matchCells(cells(A, ...block, B, ...other, C), cells(A, B2, C))).toEqual([
+      kept(0, 0, A),
+      edited(n + 1, 1, B, B2),
+      kept(2 * n + 2, 2, C),
+      ...removedAt(1, block),
+      ...removedAt(n + 2, other),
+    ]);
+  });
+
+  test("every cell edited and more than WINDOW cells pasted above them", () => {
+    const source = (k: number, name: string): string => `${name}_${k} = ${name}["col_${k}"].mean()\n`;
+    const pasted = Array.from({ length: WINDOW + 5 }, (_, k) => `plt.plot(${k})\n`);
+    const old = cells(...Array.from({ length: 60 }, (_, k) => source(k, "df")));
+    const now = cells(...pasted, ...Array.from({ length: 60 }, (_, k) => source(k, "data")));
+    expect(matchCells(old, now)).toEqual([
+      ...pasted.map((s, k) => added(k, s)),
+      ...old.map((cell, k) => edited(k, pasted.length + k, cell.hash, source(k, "data"))),
+    ]);
+  });
+
+  test("a 300-cell notebook with every cell edited matches in under 300 ms", () => {
+    const source = (k: number, value: number): string =>
+      Array.from({ length: 16 }, (_, line) => `result_${k}_${line} = compute(df["col_${k}"], window=${line}) + ${value}\n`).join("");
+    const old = Array.from({ length: 300 }, (_, k) => ({ hash: `old${k}`, source: source(k, 1) }));
+    const now = Array.from({ length: 300 }, (_, k) => ({ hash: `new${k}`, source: source(k, 2) }));
+    const started = performance.now();
+    const result = matchCells(old, now);
+    const took = performance.now() - started;
+    expect(result).toEqual(now.map((cell, k) => edited(k, k, `old${k}`, cell.hash)));
+    // 35 ms on a Mac. Scoring every pair takes 0.2 s here, and over 2 s at 1000 cells.
+    expect(took).toBeLessThan(300);
   });
 
   test("every old and new cell appears exactly once", () => {

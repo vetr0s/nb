@@ -964,7 +964,7 @@ Every item here adds or updates its scenes in `packages/web/test/scenes.ts`.
   deps: code-editing. Accept: scene.
 - [x] `column-actions` **Column actions.** Table column menu inserts a code cell (core
   rule 5). deps: outputs. Accept: a scene inserts one.
-- [ ] `long-run-notice` **Long-run notification.** Browser Notification when a long run
+- [x] `long-run-notice` **Long-run notification.** Browser Notification when a long run
   finishes. deps: ws-client. Accept: test.
 - [ ] `nb-open` **`nb` (no args).** Starts the server if needed and opens the web UI for the
   current folder. deps: server-cmd, document-column. Accept: test of the URL it opens.

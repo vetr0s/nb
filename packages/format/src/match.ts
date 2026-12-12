@@ -9,11 +9,13 @@
 // 1. Exact: a new cell pairs with an old cell of the same hash ("kept").
 //    Duplicates pair in order: the k-th copy in the new file with the k-th
 //    copy in the old one.
-// 2. Similarity: pairs at most WINDOW places apart whose sources are at least
-//    SIMILAR alike (bigram Dice coefficient) become "edited", best pairs
-//    first, ties to the closer index. This finds an edited cell even when
-//    cells were inserted around it. Scoring every pair instead took seconds on
-//    a 300-cell notebook with every cell edited, and grows with its square.
+// 2. Similarity: pairs whose sources are at least SIMILAR alike (bigram Dice
+//    coefficient) become "edited", best pairs first, ties to the closer index.
+//    A new cell is scored only against old cells at most WINDOW places from
+//    where it would sit if shifted like the exact pair above it, or like the
+//    one below. So a block of cells inserted or deleted next to an edited cell
+//    doesn't hide it, but a cell moved further than WINDOW and edited is lost.
+//    Scoring every pair grows with the square: over 2 s for 1000 edited cells.
 // 3. Position: a cell rewritten beyond recognition still sits in the same gap
 //    between paired cells. Cells in the same gap pair up in order ("edited").
 //
@@ -41,7 +43,7 @@ export type CellMatch =
 /** Minimum similarity (0..1) for pass 2 to call two sources the same cell. */
 export const SIMILAR = 0.5;
 
-/** How many places apart in old and new order pass 2 still compares two cells. */
+/** How many places from a new cell's expected old index pass 2 still compares an old cell. */
 export const WINDOW = 20;
 
 export function matchCells(before: readonly MatchCell[], after: readonly MatchCell[]): CellMatch[] {
@@ -67,13 +69,28 @@ export function matchCells(before: readonly MatchCell[], after: readonly MatchCe
     if (i !== undefined) pair(i, j, false);
   });
 
-  // 2. Similar sources at most WINDOW places apart, best first.
+  // 2. Similar sources, best first. A shift is old index minus new index. The
+  //    ends of the files act as exact pairs at (-1, -1) and (before.length, after.length).
+  const shiftBelow: number[] = [];
+  let shift = before.length - after.length;
+  for (let j = after.length - 1; j >= 0; j--) {
+    const i = partner[j] ?? -1;
+    if (i !== -1) shift = i - j;
+    shiftBelow[j] = shift;
+  }
+  shift = 0;
   const oldBigrams = before.map((old, i) => (taken[i] ? undefined : bigrams(old.source)));
   const candidates: { i: number; j: number; score: number }[] = [];
   after.forEach((cell, j) => {
-    if (partner[j] !== -1) return;
+    const paired = partner[j] ?? -1;
+    if (paired !== -1) {
+      shift = paired - j;
+      return;
+    }
+    const below = shiftBelow[j] ?? 0;
     const cellBigrams = bigrams(cell.source);
-    for (let i = Math.max(0, j - WINDOW); i <= Math.min(before.length - 1, j + WINDOW); i++) {
+    const last = Math.min(before.length - 1, j + Math.max(shift, below) + WINDOW);
+    for (let i = Math.max(0, j + Math.min(shift, below) - WINDOW); i <= last; i++) {
       const old = oldBigrams[i];
       if (old === undefined) continue;
       const score = dice(before[i]!.source, old, cell.source, cellBigrams);

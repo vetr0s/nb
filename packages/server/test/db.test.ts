@@ -1,9 +1,9 @@
 import { afterEach, expect, test } from "bun:test";
-import { Database } from "bun:sqlite";
+import { constants, Database } from "bun:sqlite";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { dbPath, followLinks, migrate, openDb, rememberFile, schemaVersion, type Migration } from "../src/db/db.ts";
+import { dbPath, enableWal, followLinks, migrate, openDb, rememberFile, schemaVersion, type Migration } from "../src/db/db.ts";
 import { MIGRATIONS } from "../src/db/migrations/index.ts";
 
 const dirs: string[] = [];
@@ -45,6 +45,15 @@ test("opens .nb/nb.db in WAL mode with every real migration applied", () => {
   expect(db.query<{ journal_mode: string }, []>("PRAGMA journal_mode").get()?.journal_mode).toBe("wal");
   expect(db.query<{ foreign_keys: number }, []>("PRAGMA foreign_keys").get()?.foreign_keys).toBe(1);
   expect(schemaVersion(db)).toBe(MIGRATIONS.length);
+});
+
+test("a disk where SQLite can't use WAL mode is refused with what to do, as SQLite only keeps the old mode", () => {
+  // unix-dotfile has no shared memory, like the locking SQLite uses on macOS for SMB and AFP shares.
+  const dir = project();
+  const db = track(new Database(`file:${join(dir, "nb.db")}?vfs=unix-dotfile`, constants.SQLITE_OPEN_READWRITE | constants.SQLITE_OPEN_CREATE | constants.SQLITE_OPEN_URI));
+  expect(() => enableWal(db)).toThrow(
+    `nb can't use the database in file:${dir}, as this disk doesn't support SQLite's WAL mode. Network shares often don't. Move the project to a local disk.`,
+  );
 });
 
 test.each([

@@ -120,6 +120,7 @@ One line per decision that the code and its comments can't show, with its reason
   A run is pruned once each cell that may have made it has N newer ones. Blobs go only on `nb gc`, after 10 minutes.
 - **Database errors:** a session that loses `nb.db` or its WAL refuses runs until the server restarts, as a new file
   would restart run numbers. No error stops a restart or a started run, so a cell that filled the disk can be killed.
+  A disk where SQLite can't use WAL, as an SMB share on macOS, is refused, as only an error reaches the user (#39).
 - **Kernel:** forces Agg. Cells import from the project folder, not through PYTHONPATH. It never stops by itself unless
   `idle-timeout-minutes` is set, as that loses work. Each run shows its warnings again, else `nb check` sees a change.
 - **Freshness:** markers replace execution counts. Reads during imports or of system folders don't count, as config and

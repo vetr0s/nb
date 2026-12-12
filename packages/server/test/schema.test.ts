@@ -192,4 +192,65 @@ describe("migrations and foreign keys", () => {
     expect(db.query("SELECT count(*) AS n FROM parent").get()).toEqual({ n: 1 });
     expect(db.query<{ foreign_keys: number }, []>("PRAGMA foreign_keys").get()?.foreign_keys).toBe(1);
   });
+
+  /** A child of a missing parent from before the step, as a program with foreign keys off can write. */
+  function withOlderDangling(): Database {
+    const db = seeded();
+    db.run("PRAGMA foreign_keys = OFF");
+    db.run("INSERT INTO child (p) VALUES (2)");
+    db.run("PRAGMA foreign_keys = ON");
+    return db;
+  }
+
+  test("a reference that dangled before a step doesn't fail it (#72)", () => {
+    const db = withOlderDangling();
+    migrate(db, [parent, rebuild]);
+    expect(schemaVersion(db)).toBe(2);
+    expect(db.query("SELECT * FROM child").all()).toEqual([{ p: 1 }, { p: 2 }]);
+  });
+
+  test("a step that leaves a new dangling reference in a table that already had one still rolls back", () => {
+    const db = withOlderDangling();
+    expect(() => migrate(db, [parent, dangling])).toThrow(/Migration "dangling" left rows in child that point at missing rows/);
+    expect(schemaVersion(db)).toBe(1);
+  });
+
+  test("a step that rebuilds the table of an older dangling reference doesn't fail, though the copy numbers rows anew", () => {
+    const db = withOlderDangling();
+    db.run("DELETE FROM child WHERE p = 1"); // a gap before it, as pruning leaves in outputs
+    const rebuildChild: Migration = {
+      version: 2,
+      name: "rebuild_child",
+      sql: [
+        "CREATE TABLE child_new (p INTEGER NOT NULL REFERENCES parent (id), note TEXT) STRICT;",
+        "INSERT INTO child_new (p) SELECT p FROM child;",
+        "DROP TABLE child;",
+        "ALTER TABLE child_new RENAME TO child;",
+      ].join("\n"),
+    };
+    migrate(db, [parent, rebuildChild]);
+    expect(schemaVersion(db)).toBe(2);
+    expect(db.query("SELECT rowid, p FROM child").all()).toEqual([{ rowid: 1, p: 2 }]);
+  });
+
+  test("a new dangling reference that takes the row of an older one still rolls back", () => {
+    const db = withOlderDangling();
+    const swap: Migration = { version: 2, name: "swap", sql: "DELETE FROM child WHERE p = 2;\nINSERT INTO child (rowid, p) VALUES (2, 3);" };
+    expect(() => migrate(db, [parent, swap])).toThrow(/Migration "swap" left rows in child that point at missing rows/);
+    expect(schemaVersion(db)).toBe(1);
+  });
+
+  test("references from a WITHOUT ROWID table, which names no row, are counted", () => {
+    const keyed: Migration = { ...parent, sql: "CREATE TABLE parent (id INTEGER PRIMARY KEY) STRICT;\nCREATE TABLE child (p INTEGER PRIMARY KEY REFERENCES parent (id)) STRICT, WITHOUT ROWID;" };
+    const label: Migration = { version: 2, name: "label", sql: "ALTER TABLE parent ADD COLUMN label TEXT;" };
+    const another: Migration = { version: 3, name: "another", sql: "INSERT INTO child (p) VALUES (3);" };
+    const db = fresh([keyed]);
+    db.run("PRAGMA foreign_keys = OFF");
+    db.run("INSERT INTO child (p) VALUES (2)");
+    db.run("PRAGMA foreign_keys = ON");
+    migrate(db, [keyed, label]);
+    expect(schemaVersion(db)).toBe(2);
+    expect(() => migrate(db, [keyed, label, another])).toThrow(/Migration "another" left rows in child that point at missing rows/);
+    expect(schemaVersion(db)).toBe(2);
+  });
 });

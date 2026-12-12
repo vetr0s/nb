@@ -111,18 +111,24 @@ export function withoutWaiting(db: Database, write: () => void): void {
  * Switch to WAL. Converting a new file needs an exclusive lock, and when two
  * processes race for it SQLite can report SQLITE_BUSY at once without calling
  * the busy handler (it would deadlock otherwise), so retry here for up to 5s.
+ * Where WAL can't work, SQLite keeps the old mode without an error, so it is read back.
  */
-function enableWal(db: Database): void {
+export function enableWal(db: Database): void {
   const deadline = Date.now() + 5000;
+  let mode: string | undefined;
   for (;;) {
     try {
-      db.exec("PRAGMA journal_mode = WAL");
-      return;
+      mode = db.query<{ journal_mode: string }, []>("PRAGMA journal_mode = WAL").get()?.journal_mode;
+      break;
     } catch (err) {
       if (!isBusy(err) || Date.now() > deadline) throw err;
       Bun.sleepSync(5 + Math.random() * 20);
     }
   }
+  if (mode === "wal" || mode === "memory") return; // a database in memory has no WAL
+  throw new Error(
+    `nb can't use the database in ${dirname(db.filename)}, as this disk doesn't support SQLite's WAL mode. Network shares often don't. Move the project to a local disk.`,
+  );
 }
 
 function isBusy(err: unknown): boolean {
@@ -143,7 +149,8 @@ export function schemaVersion(db: Database): number {
  *
  * Foreign keys are off while migrating (SQLite ignores that pragma inside a
  * transaction, so it is set around them), which lets a step rebuild a table.
- * Each step is checked with `PRAGMA foreign_key_check` before it commits.
+ * Each step is checked with `PRAGMA foreign_key_check` before it commits, and
+ * fails only for references that point at missing rows after it but not before.
  */
 export function migrate(db: Database, migrations: readonly Migration[] = MIGRATIONS): void {
   checkOrder(migrations);
@@ -170,8 +177,15 @@ function applyMigrations(db: Database, migrations: readonly Migration[]): void {
     // then sees the step as done instead of running it twice.
     db.transaction(() => {
       if (schemaVersion(db) >= m.version) return;
+      const older = new Map<string, number>();
+      for (const { key } of danglingRefs(db)) older.set(key, (older.get(key) ?? 0) + 1);
       db.exec(m.sql);
-      const broken = db.query<{ table: string }, []>("PRAGMA foreign_key_check").all();
+      // A reference is new once it outnumbers the same ones from before the step.
+      const broken = danglingRefs(db).filter(({ key }) => {
+        const left = older.get(key) ?? 0;
+        older.set(key, left - 1);
+        return left <= 0;
+      });
       if (broken.length > 0) {
         const tables = [...new Set(broken.map((row) => row.table))].join(", ");
         throw new Error(
@@ -182,6 +196,32 @@ function applyMigrations(db: Database, migrations: readonly Migration[]): void {
       db.exec(`PRAGMA user_version = ${m.version}`);
     }).immediate();
   }
+}
+
+interface DanglingRef {
+  readonly table: string;
+  /** The table, its parent and the values found in no parent row. A rebuild keeps them but numbers rows anew. */
+  readonly key: string;
+}
+
+/** The references to missing rows, one per row and foreign key. */
+function danglingRefs(db: Database): DanglingRef[] {
+  const rows = db.query<{ table: string; rowid: number | null; parent: string; fkid: number }, []>("PRAGMA foreign_key_check").all();
+  return rows.map(({ table, rowid, parent, fkid }) => ({
+    table,
+    // shortcut: a renamed table's references look new, and a WITHOUT ROWID table's are only counted; fix once a step does either.
+    key: JSON.stringify([table, parent, rowid === null ? null : refValues(db, table, rowid, fkid)]),
+  }));
+}
+
+/** The values that foreign key `fkid` of `table` looks up, as the one row of a query for row `rowid`. */
+function refValues(db: Database, table: string, rowid: number, fkid: number): unknown[][] {
+  const quote = (name: string): string => `"${name.replaceAll('"', '""')}"`;
+  const columns = db
+    .query<{ from: string }, [string, number]>('SELECT "from" FROM pragma_foreign_key_list(?) WHERE id = ? ORDER BY seq')
+    .all(table, fkid)
+    .map((fk) => quote(fk.from));
+  return db.query<unknown[], [number]>(`SELECT ${columns.join(", ")} FROM ${quote(table)} WHERE rowid = ?`).values(rowid);
 }
 
 /** Migrations must be numbered 1, 2, 3... with no gaps or repeats. */

@@ -11,6 +11,6 @@ export { parse } from "./parse.ts";
 export type { Notebook } from "./serialize.ts";
 export { markerLine, serialize } from "./serialize.ts";
 export type { CellMatch, MatchCell } from "./match.ts";
-export { SIMILAR, matchCells, similarity } from "./match.ts";
+export { SIMILAR, WINDOW, matchCells, similarity } from "./match.ts";
 export type { ExportPyOptions } from "./export.ts";
 export { exportPy } from "./export.ts";

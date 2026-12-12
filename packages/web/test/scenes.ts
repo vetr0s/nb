@@ -1019,13 +1019,13 @@ async function clickProse(view: Bun.WebView): Promise<void> {
   await clickLine(view, await view.evaluate<number>(`${box(".prose li:nth-child(15)")}.top + 12`), "item 15");
   await press(view, "Escape");
 
-  // A click in a fenced code block keeps its line, though the fence above it shows no row.
-  const code = Array.from({ length: 5 }, (_, i) => `c${i + 1} = 1`);
+  // A click in a fenced code block keeps its line, though the fence shows no row and code rows are shorter than lines.
+  const code = Array.from({ length: 15 }, (_, i) => `c${i + 1} = 1`);
   await openNotebook(view, "fence.nb.py", markdownCell(`${paragraphs(30)}\n\n\`\`\`\n${code.join("\n")}\n\`\`\``));
-  for (const row of [4, 0]) {
+  for (const [row, part] of [[4, 0.5], [0, 0.5], [0, 0.9], [14, 0.1], [14, 0.9]] as const) {
     await view.scrollTo(".prose > pre");
     const rect = `document.querySelector(".prose > pre > code").getClientRects()[${row}]`;
-    await clickLine(view, await view.evaluate<number>(`${rect}.top + ${rect}.height / 2`), code[row]);
+    await clickLine(view, await view.evaluate<number>(`${rect}.top + ${rect}.height * ${part}`), code[row]);
     await press(view, "Escape");
   }
 

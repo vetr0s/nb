@@ -4,20 +4,28 @@ import { useLayoutEffect, useMemo, useRef, useState } from "preact/hooks";
 import { Editor, type EditorProps } from "./editor.tsx";
 import { blockSpan, renderMarkdown } from "./markdown.ts";
 
-/** A click on the rendered text: its x, its height below the nearest block's top, and that block's place in `.prose`, else -1. */
+/**
+ * A click on the rendered text: its x, its height below the nearest block's top, that block's place in `.prose`, else
+ * -1, and the row it was on if the block is code, else null. Code rows are shorter than source lines.
+ */
 interface Click {
   readonly x: number;
   readonly y: number;
   readonly block: number;
+  readonly row: number | null;
 }
 
-/** Where a click goes in the source: its height below the block, measured from the block's first shown line, kept inside it. */
-function clickedAt(view: EditorView, { x, y, block }: Click): number {
+/** Where a click goes in the source: its row, or its height below the block's first shown line, kept inside the block. */
+function clickedAt(view: EditorView, { x, y, block, row }: Click): number {
   const span = blockSpan(view.state.doc.toString(), block);
   if (span === undefined) return 0;
+  const { doc } = view.state;
   // The source has blank lines and markup, so a long cell's source lines are lower than the text they render.
   view.lineBlockAtHeight(0); // measures the lines, which `lineBlockAt` doesn't
-  const at = view.posAtCoords({ x, y: view.documentTop + view.lineBlockAt(span.top).top + y }, false);
+  const top = row === null
+    ? view.lineBlockAt(span.top).top + y
+    : view.lineBlockAt(doc.line(Math.min(doc.lineAt(span.top).number + row, doc.lineAt(span.to).number)).from).top + view.defaultLineHeight / 2;
+  const at = view.posAtCoords({ x, y: view.documentTop + top }, false);
   return Math.min(Math.max(at, span.from), span.to);
 }
 
@@ -86,10 +94,15 @@ export function ProseCell({ cell, store, send }: EditorProps) {
         // A link opens its page, and selecting text is not a click.
         if (editing || (target as Element).closest("a") !== null || !getSelection()!.isCollapsed) return;
         // A click in the margin between two blocks goes to the nearer one.
-        const rects = [...currentTarget.querySelector(".prose")!.children].map((block) => block.getBoundingClientRect());
+        const blocks = [...currentTarget.querySelector(".prose")!.children];
+        const rects = blocks.map((block) => block.getBoundingClientRect());
         const distances = rects.map(({ top, bottom }) => Math.max(top - y, y - bottom, 0));
         const block = distances.indexOf(Math.min(...distances));
-        edit({ x, y: y - (rects[block]?.top ?? 0), block });
+        const below = y - (rects[block]?.top ?? 0);
+        const pre = blocks[block];
+        const style = pre instanceof HTMLPreElement ? getComputedStyle(pre) : null;
+        const row = style && Math.max(Math.floor((below - parseFloat(style.paddingTop)) / parseFloat(style.lineHeight)), 0);
+        edit({ x, y: below, block, row });
       }}
       onKeyDown={(event) => {
         if (!editing && event.key === "Enter" && event.target === event.currentTarget) {

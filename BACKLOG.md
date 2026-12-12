@@ -750,7 +750,7 @@ finds that is not a bug goes to `IDEAS.md`.
   B's `vars` message lists `x`. A server session test runs a cell with `x = 1`, deletes
   it, inserts and runs a new cell with `x = 1`, and the new cell's broadcast `vars`
   holds `x`.
-- [ ] `hint-paren-unpack` **Show hints for parenthesized and bracketed unpacking
+- [x] `hint-paren-unpack` **Show hints for parenthesized and bracketed unpacking
   targets.** `hintLines` in packages/web/src/hints.ts:16 collects only the
   `VariableName` nodes directly under an `AssignStatement`. In `(a, b) = t` and `[a, b]
   = t` the names sit inside a `TupleExpression` or `ArrayExpression`, so neither name

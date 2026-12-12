@@ -37,6 +37,8 @@ export interface CellView {
   readonly kind: CellKind;
   readonly source: string;
   readonly attrs: readonly CellAttr[];
+  /** The marker's Jupytext title, as in `# %% Load data`, so a client can show the whole marker. */
+  readonly title?: string;
 }
 
 /** fresh: nothing to show. stale: source changed since the output. order: a cell above changed or re-ran. */

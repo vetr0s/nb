@@ -68,6 +68,7 @@ interface PinDialogProps extends PinProps {
 
 function PinDialog({ cellId, store, send, formats, button, onClose }: PinDialogProps) {
   const attrs = useAttrs(store, cellId);
+  const title = useComputed(() => store.cells.value.find(({ id }) => id === cellId)?.title).value;
   const pinned = getAttr({ attrs }, "pin")?.value ?? null;
   const [path, setPath] = useState(() => pinned ?? firstPath(store, cellId, formats[0]!));
   const [sizeText, setSizeText] = useState(getAttr({ attrs }, "pin-size")?.value ?? "");
@@ -89,7 +90,7 @@ function PinDialog({ cellId, store, send, formats, button, onClose }: PinDialogP
   return (
     <Dialog
       title="Pin output to a file"
-      command={`writes: ${markerLine({ kind: "code", attrs: next })}`}
+      command={`writes: ${markerLine({ kind: "code", attrs: next, title })}`}
       under={button}
       onClose={onClose}
       actions={

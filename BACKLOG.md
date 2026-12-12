@@ -1055,7 +1055,7 @@ Every item here adds or updates its scenes in `packages/web/test/scenes.ts`.
   threads, so a background import hides the cell's reads: keep it per thread (#62).
   Decide whether `+` modes on an existing file count as reads (#63). deps: none.
   Accept: a test for each.
-- [ ] `format-edges` **Format edge cases.** A leading BOM hides the first marker: strip it,
+- [x] `format-edges` **Format edge cases.** A leading BOM hides the first marker: strip it,
   record it next to `eol`, write it back (#25). A blank `#\r\n` markdown line in a
   mixed-ending file is written back as `# #\r\n` (#42). Keep Jupytext titles and
   `[...]`/`{...}` options as raw text so those cells stay markdown (#46), and so
@@ -1108,3 +1108,5 @@ Review notes. The loop handles a note with the item it is tagged with. It sorts 
 - [test-cleanup] BACKLOG.md:1019 and BACKLOG.md:1022 These two notes ask for the `.cm-focused` wait. This change adds it at `scenes.ts:409`, and the merge kept it. → Delete both notes when this merges. Don't do the work again.
 - [test-cleanup] packages/web/test/shots.ts:60 `while (view.url.includes("token=") || view.loading)` has no deadline. A token page that never moves on hangs the shots run instead of failing it. → Bound the wait and fail with a message naming the scene.
 - [test-cleanup] packages/server/test/inputs.test.ts "a replaced folder is watched again once a run starts" I removed the re-arm line from `check` and this test still passes on macOS, where a folder watch follows the path. It can fail only on Linux CI (ubuntu-latest). → Make it fail on both platforms, or say in the test that only Linux can catch it.
+- [standalone] packages/format/src/marker.ts:113 This carries over from the last verdict and is still open. When a bare `pin` or `name` ends a title, every word before it becomes title. So `# %% Load hide pin` loses its `hide` flag and shows no error. → Decide whether a flag before a bare `pin` or `name` stays a flag, or whether the whole line stays an error.
+- [standalone] CLAUDE.md:1 The file is 175 lines against its own limit of about 170. Main's version was already 173. → Prune or shorten the stale entries in the decisions log.

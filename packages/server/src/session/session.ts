@@ -318,6 +318,7 @@ export class Session {
   private readonly runs: RunStore;
   private readonly now: () => number;
   private eol: Eol;
+  private bom: boolean;
   private file: NotebookFile | null = null;
   private cells: DocCell[];
   /** The cells as the file has them; `cells` differs from it by what isn't saved yet. */
@@ -387,6 +388,7 @@ export class Session {
     this.env = options.env;
     const parsed = parse(options.text);
     this.eol = parsed.eol;
+    this.bom = parsed.bom;
     this.cells = parsed.cells.map((cell) => ({ id: this.newId(), cell }));
     this.disk = this.cells.map(({ id, cell }) => ({ id, cell }));
     this.unkept = options.text;
@@ -474,7 +476,7 @@ export class Session {
 
   /** The notebook as it should be saved. */
   text(): string {
-    return serialize({ cells: this.cells.map((c) => c.cell), eol: this.eol });
+    return serialize({ cells: this.cells.map((c) => c.cell), eol: this.eol, bom: this.bom });
   }
 
   /** Watch the notebook file and apply changes other programs make to it. */
@@ -620,6 +622,7 @@ export class Session {
     this.cells = order.flatMap((id) => next.get(id) ?? []);
     this.disk = disk;
     this.eol = parsed.eol;
+    this.bom = parsed.bom;
     this.watchInputs();
     // Cells below a removed code cell lost something that ran above them.
     for (const oldIndex of removedAt) {
@@ -918,6 +921,7 @@ export class Session {
     });
     this.cells = cells;
     this.eol = parsed.eol;
+    this.bom = parsed.bom;
     this.watchInputs();
     this.broadcast(this.snapshot());
   }
@@ -1479,5 +1483,5 @@ function withUnrecorded(message: string, run: StartedRun | null): string {
 }
 
 function view({ id, cell }: DocCell): CellView {
-  return { id, kind: cell.kind, source: cell.source, attrs: cell.attrs };
+  return { id, kind: cell.kind, source: cell.source, attrs: cell.attrs, ...(cell.title === undefined ? {} : { title: cell.title }) };
 }

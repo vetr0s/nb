@@ -116,6 +116,59 @@ describe("CRLF", () => {
   test("a lone CR is kept as text", () => {
     expect(parse("# %%\r\na\rb\r\n").cells).toEqual([code("a\rb\n")]);
   });
+
+  test("a blank `#` markdown line in a mixed file is a blank line that keeps its CR (#42)", () => {
+    const result = parse("# %% [md]\n# a\r\n#\r\n# b\n#\r");
+    expect(result.eol).toBe("\n");
+    expect(result.cells).toEqual([md("a\r\n\r\nb\n\r")]);
+  });
+});
+
+describe("byte order mark (#25)", () => {
+  test("a leading BOM is not text, so the first marker opens a cell, and `bom` says to write it back", () => {
+    const result = parse("\uFEFF# %% hide\nx = 1\n");
+    expect(result.cells).toEqual([code("x = 1\n", [{ key: "hide", value: null, raw: "hide" }])]);
+    expect(result.errors).toEqual([]);
+    expect(result.bom).toBe(true);
+  });
+
+  test("leading text and CRLF files lose the BOM too, and a file without one has none", () => {
+    expect(parse("\uFEFFimport os\r\n").cells).toEqual([leading("import os\n")]);
+    expect(parse("\uFEFFimport os\r\n").bom).toBe(true);
+    expect(parse("\uFEFF").cells).toEqual([]);
+    expect(parse("# %%\nx = 1\n").bom).toBe(false);
+    expect(parse("# %%\n\uFEFF").cells).toEqual([code("\uFEFF")]);
+  });
+});
+
+describe("Jupytext titles and options (#46, #47)", () => {
+  test("a titled markdown cell with options stays markdown and keeps its title", () => {
+    const result = parse('# %% Intro [markdown] tags=["a", "b"]\n# # Iris\n\n# %% skip setup\nx = 1\n');
+    expect(result.errors).toEqual([]);
+    expect(result.cells).toEqual([
+      { ...md("# Iris\n", [{ key: "tags", value: '["a", "b"]', raw: 'tags=["a", "b"]' }]), mdTag: "[markdown]", title: "Intro" },
+      { ...code("x = 1\n"), title: "skip setup" },
+    ]);
+  });
+
+  test("a markdown title that ends in one of nb's keys stays markdown", () => {
+    for (const title of ["Rows to skip", "Data to hide", "Choose a name", "Where to pin", "Choose a name hide"]) {
+      for (const tag of ["[markdown]", "[md]"]) {
+        const result = parse(`# %% ${title} ${tag}\n# a\n`);
+        expect(result.errors).toEqual([]);
+        expect(result.cells).toMatchObject([{ kind: "md", source: "a\n", attrs: [], title }]);
+      }
+    }
+  });
+
+  test("a code title that ends in a bare value key keeps it", () => {
+    const result = parse("# %% Choose a name\nx = 1\n\n# %% Where to pin hide\ny = 2\n");
+    expect(result.errors).toEqual([]);
+    expect(result.cells).toEqual([
+      { ...code("x = 1\n"), title: "Choose a name" },
+      { ...code("y = 2\n", [{ key: "hide", value: null, raw: "hide" }]), title: "Where to pin" },
+    ]);
+  });
 });
 
 describe("malformed markers", () => {

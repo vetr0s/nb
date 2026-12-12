@@ -37,6 +37,8 @@ export interface MarkerAttr {
  * round-trips and the user can fix the marker.
  * `mdTag` is set only on a markdown cell read with Jupytext's `[markdown]`;
  * when it is absent, serialize writes nb's own `[md]`.
+ * `title` is a Jupytext title (`# %% Load data`), the marker's text before
+ * its tag and attributes, kept as written. nb gives it no meaning.
  */
 export interface Cell {
   readonly kind: CellKind;
@@ -45,6 +47,7 @@ export interface Cell {
   readonly hasMarker: boolean;
   readonly invalidMarker?: string;
   readonly mdTag?: MdTag;
+  readonly title?: string;
 }
 
 export function isKnownKey(key: string): key is KnownKey {

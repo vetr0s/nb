@@ -1,11 +1,13 @@
 import { describe, expect, test } from "bun:test";
 import {
   formatAttr,
+  hasAttr,
   isMarkerLine,
   makeAttr,
   parse,
   parseMarker,
   serialize,
+  withPin,
   type Cell,
   type Eol,
   type MarkerAttr,
@@ -52,6 +54,9 @@ const canonical: [string, string][] = [
   ["comments that aren't markers", "# %%\na\n#%%\n# %%%\nb\n"],
   ["invalid marker kept verbatim", "# %%\na = 1\n\n# %% pin=\nb = 2\n\n# %% [md] pin=\n# hi\n"],
   ["CR inside a line", "# %%\na\rb\n"],
+  ["byte order mark", "\uFEFF# %%\nx = 1\n"],
+  ["byte order mark only", "\uFEFF"],
+  ["Jupytext titles and options", '# %% Load data: step 1 tags=["a", "b"]\nx = 1\n\n# %% Intro [markdown] slideshow={"slide_type": "slide"}\n# Hi\n'],
 ];
 
 // Hand-written files: serialize gives the closest canonical form, which then
@@ -98,6 +103,11 @@ describe("hand-written files come back as close as possible", () => {
       expect(serialize(parse(once))).toBe(once);
     });
   }
+
+  test("a blank `#` markdown line in a mixed file is written back as it was (#42)", () => {
+    const text = "# %%\nx = 1\n\n# %% [md]\n# a\r\n#\r\n# b\n#\r";
+    expect(serialize(parse(text))).toBe(text);
+  });
 });
 
 describe("cells built in code", () => {
@@ -118,11 +128,19 @@ describe("cells built in code", () => {
     expect(serialize({ cells, eol: "\n" })).toBe("a\n\n# %%\nb\n");
   });
 
-  test("a first cell without a marker gets one when it is markdown or has attrs", () => {
+  test("a first cell without a marker gets one when it is markdown or has attrs or a title", () => {
     const mdLead = cell("a\n", { kind: "md", hasMarker: false });
     const attrLead = cell("x\n", { hasMarker: false, attrs: [makeAttr("hide", null)] });
+    const titleLead = cell("x\n", { hasMarker: false, title: "Load" });
     expect(serialize({ cells: [mdLead], eol: "\n" })).toBe("# %% [md]\n# a\n");
     expect(serialize({ cells: [attrLead], eol: "\n" })).toBe("# %% hide\nx\n");
+    expect(serialize({ cells: [titleLead], eol: "\n" })).toBe("# %% Load\nx\n");
+  });
+
+  test("a notebook with `bom` starts with one, before the first line of either ending", () => {
+    expect(serialize({ cells: [cell("x\n")], eol: "\r\n", bom: true })).toBe("\uFEFF# %%\r\nx\r\n");
+    expect(serialize({ cells: [], eol: "\n", bom: true })).toBe("\uFEFF");
+    expect(serialize({ cells: [cell("x\n")], eol: "\n", bom: false })).toBe("# %%\nx\n");
   });
 
   test("new markdown cells are written with [md]", () => {
@@ -208,6 +226,7 @@ describe("property: generated notebooks", () => {
   const codeLines = ["x = 1", "", "    pass", "# comment", "#%%", "# %%%", "    # %% indented", "s = 'a b'", "é😀", "a\rb", "# %% oops"];
   const mdLines = ["# Title", "", "text", "  - item", "%%time", "%% oops", "#", "# %% x", "é😀"];
   const invalidMarkers = ["# %% pin=", "# %% [mdx]", "# %% hide=1"];
+  const titles = ["Load data", "Step 1: clean", "skip setup", 'Plot "iris", then save', "Where to pin"];
 
   function source(random: () => number, lines: string[], last: boolean): string {
     const count = Math.floor(random() * 4);
@@ -224,12 +243,17 @@ describe("property: generated notebooks", () => {
     if (random() < 0.3) out.push(makeAttr("pin", pick(random, ["a.svg", "figs/a b.png", 'q"uote.svg', "C:\\x\\"])));
     if (random() < 0.2) out.push({ key: "name", value: "load", raw: "name='load'" });
     if (random() < 0.2) out.push(makeAttr("hide", null));
+    if (random() < 0.1) out.push({ key: "tags", value: '["a", "b c"]', raw: 'tags=["a", "b c"]' });
     if (random() < 0.2) out.push(makeAttr("owner", pick(random, ["", "ana", "a b", "it's"])));
     if (random() < 0.1) out.push({ key: "pin", value: "fresh.svg", raw: "pin=stale.svg" });
     return out;
   }
 
-  function notebook(random: () => number): { cells: Cell[]; eol: Eol } {
+  function title(random: () => number): { title?: string } {
+    return random() < 0.2 ? { title: pick(random, titles) } : {};
+  }
+
+  function notebook(random: () => number): { cells: Cell[]; eol: Eol; bom: boolean } {
     const count = 1 + Math.floor(random() * 5);
     const cells: Cell[] = [];
     for (let i = 0; i < count; i++) {
@@ -240,16 +264,16 @@ describe("property: generated notebooks", () => {
         if (count === 1 && text === "") text = "x\n"; // an empty file has no cells
         cells.push({ kind: "code", source: text, attrs: [], hasMarker: false });
       } else if (roll < 0.3) {
-        const md: Cell = { kind: "md", source: source(random, mdLines, last), attrs: attrs(random), hasMarker: true };
+        const md: Cell = { kind: "md", source: source(random, mdLines, last), attrs: attrs(random), hasMarker: true, ...title(random) };
         cells.push(random() < 0.3 ? { ...md, mdTag: "[markdown]" } : md);
       } else if (roll < 0.35) {
         const marker = pick(random, invalidMarkers);
         cells.push({ kind: "code", source: source(random, codeLines, last), attrs: [], hasMarker: true, invalidMarker: marker });
       } else {
-        cells.push({ kind: "code", source: source(random, codeLines, last), attrs: attrs(random), hasMarker: true });
+        cells.push({ kind: "code", source: source(random, codeLines, last), attrs: attrs(random), hasMarker: true, ...title(random) });
       }
     }
-    return { cells, eol: random() < 0.3 ? "\r\n" : "\n" };
+    return { cells, eol: random() < 0.3 ? "\r\n" : "\n", bom: random() < 0.2 };
   }
 
   /** Whether a body line of this cell would be written as a marker line. */
@@ -268,6 +292,7 @@ describe("property: generated notebooks", () => {
         source: fold(cell.source),
         attrs: cell.attrs.map((a) => ({ key: a.key, value: a.value, raw: formatAttr(a) })),
         hasMarker: cell.hasMarker,
+        ...(cell.title === undefined ? {} : { title: cell.title }),
       };
       if (cell.invalidMarker !== undefined) return { ...out, invalidMarker: cell.invalidMarker };
       return cell.kind === "md" && cell.mdTag !== undefined ? { ...out, mdTag: cell.mdTag } : out;
@@ -288,6 +313,7 @@ describe("property: generated notebooks", () => {
       const text = serialize(nb);
       const back = parse(text);
       expect(back.cells).toEqual(expected(nb.cells, nb.eol));
+      expect(back.bom).toBe(nb.bom);
       expect(back.errors.length).toBe(nb.cells.filter((c) => c.invalidMarker !== undefined).length);
       expect(serialize(back)).toBe(text);
       written++;
@@ -382,14 +408,33 @@ describe("Jupytext markdown alias", () => {
     expect(serialize({ cells: [{ ...cell, kind: "code", source: "x = 1\n" }], eol: "\n" })).toBe("# %%\nx = 1\n");
   });
 
-  test("Jupytext titles and tags=[...] are written back unchanged (#19)", () => {
-    for (const marker of ["# %% Load data", "# %% Load data: step 1", '# %% tags=["parameters"]']) {
+  test("Jupytext titles and options are written back unchanged, and their cells stay markdown (#46)", () => {
+    for (const marker of ["# %% Load data", "# %% Load data: step 1", '# %% tags=["parameters"]', "# %% skip setup"]) {
       const text = `${marker}\nx = 1\n\n# %% [markdown]\n# a\n`;
       expect(serialize(parse(text))).toBe(text);
     }
-    // Punctuation or `[...]` makes the marker invalid: reported, kept as code.
-    const tagged = parse('# %% [markdown] tags=["a"]\n# a\n');
-    expect(tagged.errors.map((e) => e.line)).toEqual([1]);
-    expect(tagged.cells[0]?.kind).toBe("code");
+    for (const marker of ['# %% [markdown] tags=["a"]', "# %% Notes, part 2 [markdown]", '# %% A "quoted" title [markdown] k={"a": [1, 2]}']) {
+      const text = `${marker}\n# a\n#\n# b\n`;
+      const parsed = parse(text);
+      expect(parsed.errors).toEqual([]);
+      expect(parsed.cells.map(({ kind, source }) => [kind, source])).toEqual([["md", "a\n\nb\n"]]);
+      expect(serialize(parsed)).toBe(text);
+    }
+  });
+
+  test("a title doesn't set skip, so the cell stays in run-all (#47)", () => {
+    const [cell] = parse("# %% skip setup\nx = 1\n").cells;
+    if (cell === undefined) throw new Error("no cell");
+    expect(hasAttr(cell, "skip")).toBe(false);
+  });
+
+  test("a pin goes after the title, and a flag after it stays a flag once the pin is gone", () => {
+    const [cell] = parse('# %% Load data: step 1 pin="a.svg" hide\nx = 1\n').cells;
+    if (cell === undefined) throw new Error("no cell");
+    const unpinned = serialize({ cells: [{ ...cell, attrs: withPin(cell.attrs, null, null) }], eol: "\n" });
+    expect(unpinned).toBe("# %% Load data: step 1 hide\nx = 1\n");
+    expect(parse(unpinned).cells[0]?.attrs).toEqual([makeAttr("hide", null)]);
+    const repinned = serialize({ cells: [{ ...cell, attrs: withPin(cell.attrs, "b.svg", null) }], eol: "\n" });
+    expect(repinned).toBe('# %% Load data: step 1 pin="b.svg" hide\nx = 1\n');
   });
 });

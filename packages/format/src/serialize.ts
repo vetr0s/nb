@@ -1,14 +1,17 @@
 // Write cells back as .nb.py text: the inverse of parse.
 //
 // What nb writes (and parse reads back unchanged):
-// - Each marked cell starts with its marker line: `# %%`, then ` [md]` for
-//   markdown (or the `[markdown]` it was read with, see `mdTag`), then each attribute after one space (see `formatAttr`). A cell
+// - A byte order mark first, if the notebook had one (`bom`).
+// - Each marked cell starts with its marker line: `# %%`, then its `title`,
+//   then ` [md]` for markdown (or the `[markdown]` it was read with, see
+//   `mdTag`), then each attribute after one space (see `formatAttr`). A cell
 //   whose marker couldn't be read writes `invalidMarker` verbatim instead.
 // - Only the first cell may have no marker (leading text), and only as plain
 //   code. Any other cell with `hasMarker: false` gets a marker anyway, since
 //   without one its text would join the cell above, or its kind and attrs
 //   would be lost.
-// - Markdown lines get the `# ` prefix, and an empty line becomes `#`.
+// - Markdown lines get the `# ` prefix, and an empty line becomes `#`, also
+//   one that is only a CR (#42).
 //   A cell with an invalid marker keeps its body verbatim, as parse read it.
 // - One blank line follows every cell but the last. A body before it that
 //   doesn't end in a newline gets one, since parse can't tell it apart.
@@ -26,11 +29,13 @@
 
 import type { Cell } from "./cell.ts";
 import { formatAttr, isMarkerLine } from "./marker.ts";
-import type { Eol } from "./parse.ts";
+import { BOM, type Eol } from "./parse.ts";
 
+/** `bom` is the byte order mark that parse found; without it none is written. */
 export interface Notebook {
   readonly cells: readonly Cell[];
   readonly eol: Eol;
+  readonly bom?: boolean;
 }
 
 /** Serialize a notebook. Throws when a cell's text can't be written safely. */
@@ -48,20 +53,21 @@ export function serialize(notebook: Notebook): string {
     }
     return marker + body;
   });
-  const text = parts.join("");
+  const text = (notebook.bom === true ? BOM : "") + parts.join("");
   return notebook.eol === "\r\n" ? text.replace(/\r?\n/g, "\r\n") : text;
 }
 
 function needsMarker(cell: Cell, index: number): boolean {
   if (cell.hasMarker || index > 0) return true;
-  return cell.kind === "md" || cell.attrs.length > 0 || cell.invalidMarker !== undefined;
+  return cell.kind === "md" || cell.attrs.length > 0 || cell.invalidMarker !== undefined || cell.title !== undefined;
 }
 
 /** The marker line of a cell, without its line ending. */
-export function markerLine(cell: Pick<Cell, "kind" | "attrs" | "invalidMarker" | "mdTag">): string {
+export function markerLine(cell: Pick<Cell, "kind" | "attrs" | "invalidMarker" | "mdTag" | "title">): string {
   if (cell.invalidMarker !== undefined) return cell.invalidMarker;
-  const head = cell.kind === "md" ? `# %% ${cell.mdTag ?? "[md]"}` : "# %%";
-  return [head, ...cell.attrs.map(formatAttr)].join(" ");
+  const title = cell.title === undefined ? [] : [cell.title];
+  const tag = cell.kind === "md" ? [cell.mdTag ?? "[md]"] : [];
+  return ["# %%", ...title, ...tag, ...cell.attrs.map(formatAttr)].join(" ");
 }
 
 /** Comment out markdown lines: `# ` before each line, `#` for an empty one. */
@@ -69,9 +75,8 @@ export function addMarkdownPrefix(source: string): string {
   const lines = source.split("\n");
   return lines
     .map((line, i) => {
-      if (line !== "") return `# ${line}`;
-      // The piece after a final "\n" is not a line; an empty line is "#".
-      return i === lines.length - 1 ? "" : "#";
+      if (line === "" && i === lines.length - 1) return ""; // the piece after a final "\n" is not a line
+      return line === "" || line === "\r" ? `#${line}` : `# ${line}`;
     })
     .join("\n");
 }

@@ -2,6 +2,7 @@
 // session's WebSocket, tagged by `type`. Clients send operations; the server
 // applies them (last edit wins), then broadcasts the result to every client,
 // the sender included. Clients render broadcasts and never assume an op worked.
+// A `history` op changes nothing, so only its sender gets the answer.
 // A client connects to one notebook: `/ws?project=<absolute folder>&path=<notebook,
 // relative to the project>`. A message that isn't an operation closes the connection.
 // `&headless=1` is for a client that runs the cells itself, as `nb run` does: cells
@@ -173,6 +174,12 @@ export interface PinOp {
   readonly size: string | null;
 }
 
+/** Ask for the kept runs of a code cell and of the versions it was edited from. Only the sender gets the `history`. */
+export interface HistoryOp {
+  readonly type: "history";
+  readonly cellId: CellId;
+}
+
 export type ClientOp =
   | EditOp
   | InsertOp
@@ -185,7 +192,8 @@ export type ClientOp =
   | RestartOp
   | InstallOp
   | ScratchOp
-  | PromoteOp;
+  | PromoteOp
+  | HistoryOp;
 
 // ── server → clients ─────────────────────────────────────────────────────────
 
@@ -361,6 +369,24 @@ export interface OpenFailedBroadcast {
   readonly message: string;
 }
 
+/** A finished run of a cell, or of a version that the cell was edited from. */
+export interface Version {
+  readonly seq: number;
+  /** When it started, in unix milliseconds. */
+  readonly at: number;
+  /** The code it ran. Null for a run from before nb kept that. */
+  readonly source: string | null;
+  /** As stored: a traceback is one entry, and an error has no `install` or `hint`. */
+  readonly outputs: readonly Output[];
+}
+
+/** The answer to a `HistoryOp`, sent to its sender only. Oldest first; empty for a blank cell. */
+export interface HistoryBroadcast {
+  readonly type: "history";
+  readonly cellId: CellId;
+  readonly versions: readonly Version[];
+}
+
 /** Ends what a joining client is sent at once (see `SnapshotBroadcast`): what comes later is news. */
 export interface JoinedBroadcast {
   readonly type: "joined";
@@ -414,4 +440,5 @@ export type ServerBroadcast =
   | ScratchRemovedBroadcast
   | OpenFailedBroadcast
   | JoinedBroadcast
+  | HistoryBroadcast
   | RejectedBroadcast;

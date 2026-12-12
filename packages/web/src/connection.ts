@@ -22,9 +22,10 @@ export function connect(store: Store, page: URL): WebSocket {
   return ws;
 }
 
-/** Send an operation. The server's refusal of an earlier one is old news then. */
+/** Send an operation. The server's refusal of an earlier one is old news then, and so is the last history for a new one. */
 export function send(store: Store, ws: WebSocket, op: ClientOp): void {
   store.rejected.value = null;
+  if (op.type === "history") store.history.value = null;
   ws.send(JSON.stringify(op));
 }
 

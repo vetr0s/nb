@@ -221,6 +221,17 @@ const cases: Record<ServerBroadcast["type"], readonly [string, () => void]> = {
       expect(store.rejected.value).toBe(latest);
     },
   ],
+  history: [
+    "history keeps the latest answer",
+    () => {
+      const version = { seq: 1, at: 1781190000000, source: "x = 1\n", outputs: [{ kind: "stream", name: "stdout", text: "1\n" }] } as const;
+      const latest: ServerBroadcast = { type: "history", cellId: "c3", versions: [] };
+      const store = storeWith([{ type: "history", cellId: "c1", versions: [version] }]);
+      expect(store.history.value).toEqual({ type: "history", cellId: "c1", versions: [version] });
+      applyBroadcast(store, latest);
+      expect(store.history.value).toBe(latest);
+    },
+  ],
   joined: [
     "joined changes nothing",
     () => {

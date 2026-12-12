@@ -1073,26 +1073,33 @@ async function showImages(view: Bun.WebView): Promise<void> {
   await expectValue(view, images("Math.round(image.getBoundingClientRect().width)"), [482, 482, 760, 302]); // with its frame
   await expectStyle(view, ".output-image", { border: "1px solid var(--border)" });
 
-  await expectToolbars(view, ["copy", "png", "pin…"], ["copy", "png", "svg", "pin…"], ["copy", "png", "pin…"], ["copy", "svg", "pin…"]);
+  await expectToolbars(
+    view,
+    ["compare", "copy", "png", "pin…"],
+    ["compare", "copy", "png", "svg", "pin…"],
+    ["compare", "copy", "png", "pin…"],
+    ["compare", "copy", "svg", "pin…"],
+  );
   await expectStyle(view, ".output-toolbar .button", { color: "var(--fg-dim)", "font-size": "var(--size-small)", opacity: "1" });
   await expectValue(view, `${box(".output-toolbar .button:last-child")}.right === ${box(".cell")}.right`, true);
+  await expectValue(view, `${box(".output-toolbar .button:first-child")}.left === ${box(".cell")}.left`, true);
   await expectValue(view, `${box(".output-toolbar .button")}.top >= ${box(".output-image")}.bottom`, true);
 
   const button = (cell: number, label: number): string => `${nth(cell * 2)} .output-toolbar .button:nth-child(${label})`;
-  await scrollAndClick(view, button(2, 1));
-  await expectTexts(view, button(2, 1), ["copied"]);
-  await Bun.sleep(1_500);
-  await expectTexts(view, button(2, 1), ["copied"]);
-  await expectTexts(view, button(2, 1), ["copy"]);
   await scrollAndClick(view, button(2, 2));
+  await expectTexts(view, button(2, 2), ["copied"]);
+  await Bun.sleep(1_500);
+  await expectTexts(view, button(2, 2), ["copied"]);
+  await expectTexts(view, button(2, 2), ["copy"]);
   await scrollAndClick(view, button(2, 3));
+  await scrollAndClick(view, button(2, 4));
   const kept = [["clipboard", "image/png", PNG_START], ["figure.png", "image/png", PNG_START], ["figure.svg", "image/svg+xml", "<svg "]] as const;
   await expectKept(view, ...kept);
-  await expectTexts(view, button(2, 2), ["png"]);
-  await scrollAndClick(view, button(4, 1));
+  await expectTexts(view, button(2, 3), ["png"]);
+  await scrollAndClick(view, button(4, 2));
   await expectKept(view, ...kept, ["clipboard", "text/plain", small]);
-  await expectTexts(view, button(4, 1), ["copied"]);
-  await expectTexts(view, button(4, 1), ["copy"]);
+  await expectTexts(view, button(4, 2), ["copied"]);
+  await expectTexts(view, button(4, 2), ["copy"]);
 
   // They can only be pinned as what they are, at their own size.
   const formats: readonly (readonly string[])[] = [["png"], ["svg", "png"], ["png"], ["svg"]];
@@ -1184,14 +1191,14 @@ async function showTables(view: Bun.WebView): Promise<void> {
   const frames = ["a report as HTML", "a frame as HTML", "a frame as HTML", "a frame as HTML"];
   await expectValue(view, `[...document.querySelectorAll("iframe.output-html")].map((frame) => frame.srcdoc.match(/a \\w+ as HTML/)?.[0])`, frames);
 
-  const labels = ["copy csv", "copy md", "save", "pin…"];
+  const labels = ["compare", "copy csv", "copy md", "save", "pin…"];
   const toolbars = Array.from({ length: 6 }, () => labels);
   await expectToolbars(view, ...toolbars);
   const button = (label: number): string => `.output-toolbar .button:nth-child(${label})`;
-  await view.click(button(1));
-  await expectTexts(view, `${nth(2)} ${button(1)}`, ["copied"]);
   await view.click(button(2));
+  await expectTexts(view, `${nth(2)} ${button(2)}`, ["copied"]);
   await view.click(button(3));
+  await view.click(button(4));
   const md = `| ${names.replaceAll(",", " | ")} |\n| --- | --- | --- | --- | --- |\n| 5.005999999999999 | 3.5 | 1.4 | 0.2 | <b>setosa</b> |\n`;
   await expectKept(view, ["clipboard", "text/plain", iris], ["clipboard", "text/plain", md], ["table.csv", "text/csv", iris]);
   await expectValue(view, "[0, 2].map((i) => window.kept[i][2].length)", [iris.length, iris.length]);
@@ -1466,8 +1473,8 @@ async function showErrors(view: Bun.WebView): Promise<void> {
   const unread = "An output could not be read (no such blob). Run the cell again.";
   await expectTexts(view, `${nth(6)} .output-error`, [unread]);
   await expectStyle(view, `${nth(6)} .output-error`, { color: "var(--err)" });
-  await expectToolbars(view, ["copy", "png", "svg", "pin…"]);
-  await view.click(`${nth(8)} .button:nth-of-type(2)`);
+  await expectToolbars(view, ["compare", "copy", "png", "svg", "pin…"]);
+  await view.click(`${nth(8)} .button:nth-of-type(3)`);
   await expectTexts(view, `${nth(8)} .output-error`, [unread]);
   await expectValue(view, `${box(`${nth(8)} .output-error`)}.top >= ${box(`${nth(8)} .button:last-child`)}.bottom`, true);
 }
@@ -1588,7 +1595,7 @@ async function showPins(view: Bun.WebView): Promise<void> {
   const project = await openNotebook(view, "pins.nb.py", cells.join("\n"));
   const expectPins = (freshness: string, pins: string): Promise<void> =>
     expectModeLine(view, "nb", "iris/pins.nb.py", freshness, pins, "uv · py3.12", "idle");
-  const chip = (n: number): string => `${nth(n)} .output-toolbar > .chip:first-child`;
+  const chip = (n: number): string => `${nth(n)} .output-toolbar > .button:first-child + .chip`;
   await sendOps(view, { type: "run", cellIds: ["c1", "c2", "c3"] });
   await expectPins("● 3 fresh", "⌖ 2 pins");
   await expectInFile(join(project, "figures/sepal-hist.png"), PNG_START);
@@ -1596,7 +1603,7 @@ async function showPins(view: Bun.WebView): Promise<void> {
   await expectTexts(view, chip(2), []);
   await expectTexts(view, chip(4), ["● figures/sepal-hist.png · synced"]);
   await expectTexts(view, chip(6), ["● tables/summary.csv · synced"]);
-  await expectToolbars(view, ["copy", "png", "pin…"], ["copy", "png", "pin…"], ["copy csv", "copy md", "save", "pin…"]);
+  await expectToolbars(view, ["compare", "copy", "png", "pin…"], ["compare", "copy", "png", "pin…"], ["compare", "copy csv", "copy md", "save", "pin…"]);
 
   await view.click(pinButton(2));
   const parts = `[...document.querySelector("${DIALOG}").children].map((part) => part.textContent)`;
@@ -1643,7 +1650,10 @@ async function showPins(view: Bun.WebView): Promise<void> {
   await expectPins("● 1 fresh ◆ 1 stale ◆ 1 order", "⌖ 3 pins · 1 stale");
   await expectTexts(view, chip(6), ["◆ tables/summary.csv · stale"]);
   await expectStyle(view, chip(2), { color: "var(--ok)" });
-  await expectValue(view, `Math.round(${box(chip(2))}.left) === ${box(nth(2))}.left`, true);
+  const compare = `${nth(2)} .output-toolbar > .button:first-child`;
+  await expectTexts(view, compare, ["compare"]);
+  await expectValue(view, `Math.round(${box(compare)}.left) === ${box(nth(2))}.left`, true);
+  await expectValue(view, `${box(chip(2))}.left > ${box(compare)}.right`, true);
   await view.click(pinButton(2));
   await expectValue(view, `document.querySelector("${PATH_FIELD}:focus")?.value`, "figures/petal.svg");
   await expectDialogPlace(view);
@@ -1670,7 +1680,7 @@ async function showPinStates(view: Bun.WebView): Promise<void> {
   await expectTexts(view, ".toast", notices);
 
   const [two, pinned] = [5, 7]; // where the outputs of the last two cells are
-  await expectToolbars(view, ["copy", "png"], ["copy", "png", "pin…"], ["copy", "png", "pin…"]);
+  await expectToolbars(view, ["compare", "copy", "png"], ["compare", "copy", "png", "pin…"], ["compare", "copy", "png", "pin…"]);
   await scrollAndClick(view, pinButton(two));
   await fill(view, SIZE_FIELD, "big");
   await expectTexts(view, `${PIN_OR_UNPIN}:disabled`, ["Pin"]);
@@ -2109,10 +2119,13 @@ async function showMinibuffer(view: Bun.WebView): Promise<void> {
   await expectMinibuffer(view);
   await expectTexts(view, ".minibuffer-completions > .minibuffer-acting-on:first-child", ["ACTING ON · cell 2"]);
   const labels = [
-    "Run cell", "Insert code cell below", "Delete cell", "Move cell up", "Move cell down", "Pin output to file…", "Interrupt kernel", "Restart kernel", "Show sidebar", toggle,
+    "Run cell", "Insert code cell below", "Delete cell", "Move cell up", "Move cell down", "Pin output to file…", "Compare output versions",
+    "Interrupt kernel", "Restart kernel", "Show sidebar", toggle,
   ];
   await expectTexts(view, OPTION_LABELS, labels);
-  await expectTexts(view, ".minibuffer [role=option] > :last-child", ["⇧↵", ...labels.slice(1, 5), "⌘⇧P", "Interrupt kernel", "loses variables", "⌘B", "⌘⇧T"]);
+  await expectTexts(view, ".minibuffer [role=option] > :last-child", [
+    "⇧↵", ...labels.slice(1, 5), "⌘⇧P", "⌘⇧H", "Interrupt kernel", "loses variables", "⌘B", "⌘⇧T",
+  ]);
   const small = { "font-size": "var(--size-small)" };
   await expectStyle(view, ".minibuffer-option-keys", { "font-family": "var(--font-code)", color: "var(--fg)", ...small }); // selected
   await expectStyle(view, "[aria-selected=false] > .minibuffer-option-keys", { color: "var(--fg-dim)", ...small });
@@ -2178,10 +2191,11 @@ async function showMinibuffer(view: Bun.WebView): Promise<void> {
   await expectValue(view, `${completions}.scrollHeight > ${completions}.clientHeight`, true);
   await press(view, "ArrowUp");
   await expectTexts(view, SELECTED, [toggle]);
+  // Scrolling snaps to whole pixels and an option is 29.6px tall, so it may stick out by less than one.
   await expectValue(view, `(() => {
     const option = ${box("[role=option][aria-selected=true]")};
     const list = ${box(".minibuffer-completions")};
-    return option.top >= list.top && option.bottom <= list.bottom;
+    return option.top > list.top - 1 && option.bottom < list.bottom + 1;
   })()`, true);
   await press(view, "Escape");
   await resize(view, 1280);
@@ -2215,16 +2229,19 @@ async function showMinibuffer(view: Bun.WebView): Promise<void> {
   await expectMinibuffer(view);
 }
 
+/** Keeps in `window.sent` each op that the page sends from now on. Needs KEEP_SOCKET. */
+const KEEP_SENT = `(() => {
+  window.sent = [];
+  const send = window.nbSocket.send.bind(window.nbSocket);
+  window.nbSocket.send = (message) => (window.sent.push(JSON.parse(message)), send(message));
+  return true;
+})()`;
+
 /** Runs each command, by its keys or from the minibuffer, and checks where focus goes and what reaches the file and the kernel. */
 async function useCommands(view: Bun.WebView): Promise<void> {
   await view.cdp("Page.addScriptToEvaluateOnNewDocument", { source: KEEP_SOCKET });
   const file = await openPalette(view);
-  await view.evaluate(`(() => {
-    window.sent = [];
-    const send = window.nbSocket.send.bind(window.nbSocket);
-    window.nbSocket.send = (message) => (window.sent.push(JSON.parse(message)), send(message));
-    return true;
-  })()`);
+  await view.evaluate(KEEP_SENT);
   const command = async (query: string): Promise<void> => {
     await pressChord(view, "k");
     await view.type(query);
@@ -2296,7 +2313,7 @@ async function useCommands(view: Bun.WebView): Promise<void> {
 
   const third = `document.querySelectorAll(".document > .cell-code")[2].contains(document.activeElement)`;
   for (let presses = 0; !(await view.evaluate<boolean>(third)); presses++) {
-    if (presses === 4) throw new Error("Tab never reached the inserted cell");
+    if (presses === 5) throw new Error("Tab never reached the inserted cell"); // past compare, copy, png and pin…
     await press(view, "Tab");
   }
   await command("delete");
@@ -2321,6 +2338,202 @@ async function useCommands(view: Bun.WebView): Promise<void> {
   const restarted = "The kernel was restarted, so variables and imports from earlier runs are gone.";
   await expectValue(view, `[...document.querySelectorAll(".toast")].map((toast) => toast.textContent)`, [restarted], 10_000);
   await expectValue(view, KERNEL_STATE, "idle");
+}
+
+const HISTORY = ".history";
+const STRIP = ".history-strip > .button";
+const RESTORE = ".history-actions > .button-solid";
+const PANE_IMAGES = `[...document.querySelectorAll(".history-pane img")].map((image) => image.clientHeight)`;
+
+/** Throws unless the history view has its answer, and these versions in its strip, of which `selected` is pressed. */
+async function expectStrip(view: Bun.WebView, count: number, selected: number): Promise<void> {
+  await expectValue(view, `document.querySelector(${JSON.stringify(HISTORY)})?.getAttribute("aria-busy")`, "false", 10_000);
+  const labels = `[...document.querySelectorAll(${JSON.stringify(STRIP)})].map((button, i, all) =>
+    [button.getAttribute("aria-pressed"), i === all.length - 1 ? button.textContent : /^v\\d+ · \\d\\d:\\d\\d$/.test(button.textContent)])`;
+  const expected = Array.from({ length: count }, (_, i) => [String(i === selected), i === count - 1 ? `v${count} · now` : true]);
+  await expectValue(view, labels, expected);
+}
+
+/** Steps through a cell's three versions, restores one, and leaves the view open as in v2History. */
+async function showHistory(view: Bun.WebView): Promise<void> {
+  await view.cdp("Page.addScriptToEvaluateOnNewDocument", { source: KEEP_SOCKET });
+  await resize(view, 1280, 820);
+  await Bun.write(join(projectOf(view), "pictures.py"), PICTURES);
+  const picture = (height: number): string => `from pictures import Picture\n\nPicture(480, ${height})`;
+  await runCells(view, "history.nb.py", `for n in range(1, 81):\n    print("line", n)`, picture(320));
+  await view.evaluate(KEEP_SENT);
+  const image = `document.querySelector(".outputs[data-cell=c2] img")?.naturalHeight`;
+  for (const height of [200, 120]) {
+    await sendOps(view, { type: "edit", cellId: "c2", source: picture(height), version: 0 }, { type: "run", cellIds: ["c2"] });
+    await expectValue(view, image, height, 10_000);
+  }
+  await expectModeLine(view, "nb", "iris/history.nb.py", "● 2 fresh", "uv · py3.12", "idle");
+  await view.evaluate(`document.querySelector(${JSON.stringify(cellOf("c2"))}).scrollIntoView({ block: "center" })`);
+  await view.evaluate(`(window.before = { top: ${SCROLL_TOP}, editors: [...document.querySelectorAll(".cm-editor")] }, true)`);
+  await expectValue(view, "window.before.top > 0", true);
+
+  const compare = `.outputs[data-cell="c2"] .output-toolbar > .button:first-child`;
+  await expectToolbars(view, ["compare", "copy", "png", "pin…"]);
+  await expectValue(view, `${box(compare)}.left === ${box(cellOf("c2"))}.left`, true);
+
+  await view.click(compare);
+  await expectValue(view, "window.sent.at(-1)", { type: "history", cellId: "c2" });
+  await expectStrip(view, 3, 1);
+  await expectValue(view, `[...document.querySelector(${JSON.stringify(HISTORY)}).children].map((part) => part.className)`, [
+    "history-head", "history-strip", "history-panes", "history-diff", "history-actions",
+  ]);
+  await expectTexts(view, ".history-head > *", ["Output history", "from pictures import Picture", "3 versions"]);
+  await expectStyle(view, ".history-head > h2", { "font-size": "var(--size-h3)", "font-weight": "600" });
+  await expectStyle(view, ".history-head > code", { "font-family": "var(--font-code)" });
+  await expectStyle(view, ".history-count", { color: "var(--fg-dim)" });
+  await expectFocus(view, `${STRIP}[aria-pressed=true]`);
+  await expectStyle(view, `${STRIP}:last-child`, { "border-top-color": "var(--keyword)" });
+  await expectStyle(view, STRIP, { "background-color": "transparent" });
+  await expectValue(view, `[...document.querySelectorAll(".history-label")].map((label) => label.textContent.split(" · ")[0])`, ["v2", "v3"]);
+  await expectTexts(view, ".history-label-last", ["v3 · now"]);
+  const label = { "font-family": "var(--font-code)", "font-size": "var(--size-small)" };
+  await expectStyle(view, ".history-label-selected", { ...label, color: "var(--accent)" });
+  await expectStyle(view, ".history-label-last", { ...label, color: "var(--keyword)" });
+  await expectStyle(view, ".history-pane", { border: "1px solid var(--border)", "max-height": "var(--history-pane-height)" });
+  await expectValue(view, PANE_IMAGES, [200, 120]);
+  await expectValue(view, `new Set([...document.querySelectorAll(".history-pane")].map((pane) => pane.getBoundingClientRect().height)).size`, 1);
+  await expectValue(view, `[...document.querySelectorAll(".history .output-toolbar")].map((toolbar) =>
+    [...toolbar.children].map((part) => part.textContent))`, [["copy", "png"], ["copy", "png"]]);
+  await expectValue(view, `[...document.querySelectorAll(".history-diff > p")].map((line) => [[...line.classList].at(-1), line.textContent])`, [
+    ["history-diff-title", "source diff v2 → v3"],
+    ["history-diff-same", "  from pictures import Picture"],
+    ["history-diff-same", "  "],
+    ["history-diff-removed", "- Picture(480, 200)"],
+    ["history-diff-added", "+ Picture(480, 120)"],
+  ]);
+  await expectStyle(view, ".history-diff", { border: "1px solid var(--border)", "background-color": "transparent", "font-family": "var(--font-code)" });
+  for (const [kind, color] of [["title", "--fg-dim"], ["same", "--fg"], ["removed", "--err"], ["added", "--ok"]]) {
+    await expectStyle(view, `.history-diff-${kind}`, { color: `var(${color})` });
+  }
+  await expectTexts(view, `${RESTORE}:enabled`, ["Restore v2 code"]);
+  await expectTexts(view, ".history .button-solid", ["Restore v2 code"]);
+  await expectTexts(view, ".history-keys", ["←→ step · esc close"]);
+  await expectStyle(view, ".history-keys", { color: "var(--fg-dim)" });
+  await expectModeLine(view, "nb", "iris/history.nb.py", "history · cell 2", "● 2 fresh", "uv · py3.12", "idle");
+  await expectValue(view, `document.querySelector(".document").inert`, true);
+  await expectValue(view, `${box(".history")}.bottom === ${box(".mode-line")}.top`, true);
+  await expectValue(view, `${box(".history-head")}.width`, 1120);
+
+  await press(view, "ArrowLeft");
+  await press(view, "ArrowLeft");
+  await expectStrip(view, 3, 0);
+  await expectFocus(view, `${STRIP}[aria-pressed=true]`);
+  await expectValue(view, PANE_IMAGES, [320, 120]);
+  await expectTexts(view, ".history-diff-title", ["source diff v1 → v3"]);
+  await expectTexts(view, RESTORE, ["Restore v1 code"]);
+  const copyInPane = ".history-pane .output-toolbar > .button:first-child";
+  for (let presses = 0; !(await view.evaluate<boolean>(`document.activeElement === document.querySelector(${JSON.stringify(copyInPane)})`)); presses++) {
+    if (presses === 4) throw new Error("Tab never reached copy in the left pane");
+    await press(view, "Tab");
+  }
+  await press(view, "ArrowRight");
+  await expectStrip(view, 3, 0);
+  await expectFocus(view, copyInPane);
+  await view.click(`${STRIP}:last-child`);
+  await expectStrip(view, 3, 2);
+  await expectStyle(view, `${STRIP}:last-child`, { "border-top-color": "var(--fg)" });
+  await expectValue(view, `[...document.querySelectorAll(".history-diff-line")].map((line) => line.textContent.slice(0, 2))`, ["  ", "  ", "  "]);
+  await expectTexts(view, `${RESTORE}:disabled`, ["Restore v3 code"]);
+
+  await press(view, "Escape");
+  await expectTexts(view, HISTORY, []);
+  await expectFocus(view, compare);
+  await expectValue(view, `${SCROLL_TOP} === window.before.top`, true);
+  const sameEditors = `(() => {
+    const editors = [...document.querySelectorAll(".cm-editor")];
+    return editors.length === window.before.editors.length && editors.every((editor, i) => editor === window.before.editors[i]);
+  })()`;
+  await expectValue(view, sameEditors, true);
+  await expectModeLine(view, "nb", "iris/history.nb.py", "● 2 fresh", "uv · py3.12", "idle");
+
+  await view.evaluate(`document.querySelector(${JSON.stringify(editorOf("c2"))}).focus()`);
+  await pressChord(view, "k");
+  await view.type("compare");
+  await press(view, "Enter");
+  await expectStrip(view, 3, 1);
+  await expectValue(view, "window.sent.at(-1)", { type: "history", cellId: "c2" });
+  await view.click(`${STRIP}:first-child`);
+  await view.click(RESTORE);
+  await expectTexts(view, HISTORY, []);
+  await expectValue(view, "window.sent.at(-1)", { type: "edit", cellId: "c2", source: `${picture(320)}\n`, version: 0 });
+  await expectFile(join(projectOf(view), "history.nb.py"), (text) => text.endsWith(`# %%\n${picture(320)}\n`), true);
+  await expectFocus(view, editorOf("c2"));
+  await expectCode(view, cellOf("c2"), [picture(320)]);
+  await expectValue(view, sameEditors, true);
+  await Bun.sleep(500); // a run would have started
+  await expectValue(view, "window.sent.map(({ type }) => type)", ["history", "history", "edit"]);
+  await expectValue(view, KERNEL_STATE, "idle");
+  await expectValue(view, image, 120);
+
+  await pressChord(view, "h", true);
+  await expectStrip(view, 3, 1);
+  await expectTexts(view, ".history-count", ["3 versions"]);
+  await expectTexts(view, `${RESTORE}:enabled`, ["Restore v2 code"]);
+}
+
+/** Opens the history of cells that never ran, ran once or ran before nb kept their code, and leaves the last one open. */
+async function showHistoryStates(view: Bun.WebView): Promise<void> {
+  const sources = ["x = 1", `print("once")`, "y = 2", "print(1)"];
+  const project = await openNotebook(view, "versions.nb.py", notebookOf(...sources));
+  const long = `print(2, "x" * 200)`; // a line wider than a pane
+  await sendOps(view, { type: "run", cellIds: ["c2", "c3", "c4"] }, { type: "edit", cellId: "c4", source: `${long}\n`, version: 0 }, { type: "run", cellIds: ["c4"] });
+  await expectModeLine(view, "nb", "iris/versions.nb.py", "● 3 fresh", "uv · py3.12", "idle");
+  const open = async (id: string): Promise<void> => {
+    await view.evaluate(`document.querySelector(${JSON.stringify(editorOf(id))}).focus()`);
+    await pressChord(view, "h", true);
+    await expectValue(view, `document.querySelector(${JSON.stringify(HISTORY)})?.getAttribute("aria-busy")`, "false", 10_000);
+  };
+  const close = async (id: string): Promise<void> => {
+    await press(view, "Escape");
+    await expectTexts(view, HISTORY, []);
+    await expectFocus(view, editorOf(id));
+  };
+
+  await open("c1");
+  await expectTexts(view, ".history-count", ["0 versions"]);
+  await expectTexts(view, ".history > p", ["No output of this cell is kept. Run it to keep one."]);
+  await expectValue(view, `document.querySelectorAll(".history > :not(.history-head, p)").length`, 0);
+  await expectTexts(view, ".history .button", []);
+  await close("c1");
+
+  await open("c2");
+  await expectStrip(view, 1, 0);
+  await expectTexts(view, ".history-count", ["1 version"]);
+  await expectFocus(view, `${STRIP}[aria-pressed=true]`);
+  await expectTexts(view, ".history-label", ["v1 · now", "v1 · now"]);
+  await expectTexts(view, ".history-pane .output-text", ["once", "once"]);
+  await expectTexts(view, ".history .output-toolbar", []);
+  await close("c2");
+
+  await open("c3");
+  await expectTexts(view, ".history-pane > *", ["no output", "no output"]);
+  await expectStyle(view, ".history-none", { color: "var(--fg-dim)" });
+  await close("c3");
+
+  const db = new Database(join(project, ".nb", "nb.db"));
+  db.run("UPDATE runs SET source = NULL WHERE source = 'print(1)\n'");
+  db.close();
+  await open("c4");
+  await expectStrip(view, 2, 0);
+  await expectTexts(view, ".history-diff > *", ["v1 was run before nb kept the code it ran."]);
+  await expectTexts(view, `${RESTORE}:disabled`, ["Restore v1 code"]);
+  await press(view, "ArrowRight");
+  await expectTexts(view, ".history-diff-line", [`  ${long}`]);
+  await expectTexts(view, `${RESTORE}:disabled`, ["Restore v2 code"]);
+  await press(view, "ArrowLeft");
+
+  const wide = `[...document.querySelectorAll(".history-pane, .history-pane *")].filter((part) => part.scrollWidth > part.clientWidth).length`;
+  await expectTexts(view, ".history-pane .output-text", ["1", `2 ${"x".repeat(200)}`]);
+  await expectValue(view, wide, 0);
+  await resize(view, 420);
+  await expectNoSidewaysScroll(view, HISTORY);
+  await expectValue(view, wide, 0);
+  await resize(view, 1280);
 }
 
 const DARK = `matchMedia("(prefers-color-scheme: dark)").matches`;
@@ -2543,6 +2756,31 @@ async function showPackagesTab(view: Bun.WebView): Promise<void> {
   await expectTexts(view, ".sidebar-packages > li", ["pandas", "matplotlib"]);
 }
 
+/** Opens a cell's history, then the sidebar, which keeps its place on the left. Leaves both open. */
+async function showHistoryBesideSidebar(view: Bun.WebView): Promise<void> {
+  await openNotebook(view, "beside.nb.py", notebookOf("print(1)"));
+  await sendOps(view, { type: "run", cellIds: ["c1"] }, { type: "edit", cellId: "c1", source: "print(2)\n", version: 0 }, { type: "run", cellIds: ["c1"] });
+  await expectTexts(view, `.outputs[data-cell="c1"] .output-text`, ["2"]);
+  await expectModeLine(view, "nb", "iris/beside.nb.py", "● 1 fresh", "uv · py3.12", "idle");
+  await view.evaluate(`document.querySelector(${JSON.stringify(editorOf("c1"))}).focus()`);
+  await pressChord(view, "h", true);
+  await expectStrip(view, 2, 0);
+
+  await pressChord(view, "b");
+  await expectTexts(view, `${TABS}:focus`, ["Files"]);
+  await expectValue(view, `[...document.querySelector(".workspace").children].map((child) => child.localName + "." + child.className)`, [
+    "aside.sidebar", "main.document", "section.history",
+  ]);
+  await expectValue(view, `(({ left, right, bottom }) => [left, right === innerWidth, bottom === ${box(".mode-line")}.top])(${box(HISTORY)})`, [280, true, true]);
+  await press(view, "ArrowRight"); // in the sidebar, so the strip stays
+  await expectStrip(view, 2, 0);
+  await pressChord(view, "b");
+  await expectFocus(view, `${STRIP}[aria-pressed=true]`);
+  await pressChord(view, "b");
+  await expectTexts(view, `${TABS}:focus`, ["Files"]);
+  await expectModeLine(view, "nb", "iris/beside.nb.py", "history · cell 1", "● 1 fresh", "uv · py3.12", "idle");
+}
+
 export const SCENES: readonly Scene[] = [
   { name: "document-column", steps: showColumn },
   { name: "long-notebook", steps: showLongNotebook },
@@ -2571,6 +2809,9 @@ export const SCENES: readonly Scene[] = [
   { name: "install-offer", steps: showInstalls },
   { name: "pins", steps: showPins },
   { name: "pin-states", steps: showPinStates },
+  { name: "history", steps: showHistory },
+  { name: "history-states", steps: showHistoryStates },
+  { name: "history-sidebar", steps: showHistoryBesideSidebar },
   { name: "open-failed", steps: openFailed },
   { name: "primitives", steps: showPrimitives },
 ];

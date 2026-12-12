@@ -8,5 +8,6 @@
 // with `PRAGMA foreign_key_check`; any violation rolls the step back.
 import type { Migration } from "../db.ts";
 import { migration as schemaV1 } from "./0001_schema_v1.ts";
+import { migration as runSource } from "./0002_run_source.ts";
 
-export const MIGRATIONS: readonly Migration[] = [schemaV1];
+export const MIGRATIONS: readonly Migration[] = [schemaV1, runSource];

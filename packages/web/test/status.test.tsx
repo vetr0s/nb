@@ -44,6 +44,13 @@ test("the path starts with the project folder's name", () => {
   for (const project of [PROJECT, `${PROJECT}/`]) expect(leftSegments(storeWith(), project)).toEqual(["nb", "scratch-iris/notes/a.nb.py"]);
 });
 
+test("the history segment names its cell", () => {
+  const store = storeWith(started("c1", 1));
+  expect(leftSegments(store, PROJECT, "c3")).toEqual(["nb", "scratch-iris/notes/a.nb.py", "history · cell 2", "● 1 fresh"]);
+  expect(leftSegments(store, PROJECT, null)).toEqual(["nb", "scratch-iris/notes/a.nb.py", "● 1 fresh"]);
+  expect(leftSegments(store, PROJECT)).toEqual(["nb", "scratch-iris/notes/a.nb.py", "● 1 fresh"]);
+});
+
 test("freshness counts the code cells that have run, and leaves out zeros", () => {
   const freshness = (store: Store): unknown => leftSegments(store, PROJECT)[2];
   expect(freshness(storeWith())).toBeUndefined();

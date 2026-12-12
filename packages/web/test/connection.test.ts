@@ -85,6 +85,20 @@ test("send sends an operation and forgets the last refusal", async () => {
   expect(messages.map((message) => JSON.parse(message))).toEqual([op]);
 });
 
+test("sending a history op forgets the last answer", async () => {
+  const answer: ServerBroadcast = { type: "history", cellId: "c1", versions: [] };
+  const { page, messages } = fakeServer((ws) => send(ws, answer));
+  const store = createStore();
+  const ws = connect(store, page);
+  while (store.history.value === null) await Bun.sleep(5);
+  sendOp(store, ws, { type: "run", cellIds: ["c1"] });
+  expect(store.history.value).toEqual(answer);
+  sendOp(store, ws, { type: "history", cellId: "c1" });
+  expect(store.history.value).toBeNull();
+  while (messages.length < 2) await Bun.sleep(5);
+  expect(messages.map((message) => JSON.parse(message))).toEqual([{ type: "run", cellIds: ["c1"] }, { type: "history", cellId: "c1" }]);
+});
+
 test("a socket refused before any snapshot says to start the server and open its link", async () => {
   const { page } = fakeServer(() => {}, true);
   const store = createStore();

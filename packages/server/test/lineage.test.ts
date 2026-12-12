@@ -226,6 +226,29 @@ describe("a client's edit", () => {
     expect(links(db)).toEqual([[hash("b = 2"), hash("b = 20")], [hash("b = 20"), hash("b = 200")]]);
   });
 
+  test("a late edit's cell has the history of the cell it was made in", () => {
+    const { db, edit, run, outside } = setup();
+    run("c2");
+    outside("b = 2", "b = 20"); // re-runs it
+    edit("c2", "late1\n");
+    expect(links(db).at(-1)).toEqual([hash("b = 2"), hash("late1")]);
+    edit("c2", "late2\n");
+    expect(links(db)).toEqual([[hash("b = 2"), hash("b = 20")], [hash("b = 2"), hash("late2")]]);
+    expect(history(db, "late2")).toEqual([1]);
+  });
+
+  test("against a version the file never changed the cell in is not late, whatever version it names", () => {
+    const { session, db, edit, run } = setup();
+    const log = quietLog();
+    edit("c1", "x\n", -1);
+    run("c2");
+    edit("c2", "b = 3\n");
+    edit("c2", "b = 4\n");
+    expect(session.text()).toBe(NOTEBOOK.replace("a = 1", "x").replace("b = 2", "b = 4"));
+    expect(links(db)).toEqual([[hash("a = 1"), hash("x")], [hash("b = 2"), hash("b = 4")]]);
+    expect(log).not.toHaveBeenCalled();
+  });
+
   test("of a cell that was blank is not linked, as blank cells share a hash", () => {
     const { session, client, db, edit, run } = setup();
     run("c1");

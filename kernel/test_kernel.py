@@ -1360,6 +1360,21 @@ class FileReads(KernelTest):
         self.assertEqual(msgs[-1]["reads"], [str(home / "d.parquet"), str(home / "e.csv"), self.path("a.txt")])
         self.assertEqual(msgs[-1]["writes"], [str(home / "out.parquet")])
 
+    def test_a_pandas_source_that_os_fspath_rejects_does_not_break_the_cell(self):
+        # pandas calls __fspath__ without checking what it returns, so such a read can succeed.
+        self.fake_pandas()
+        msgs = self.execute(
+            "import io\n"
+            "import pandas as pd\n"
+            "class Buffer:\n"
+            "    def __fspath__(self): return io.StringIO('a')\n"
+            "class Broken(os.PathLike):\n"
+            "    def __fspath__(self): raise ValueError('x')\n"
+            "pd.read_csv(Buffer())\n"
+            "pd.read_parquet(Broken())")
+        self.assertEqual(msgs[-1]["status"], "ok", msgs)
+        self.assertEqual(msgs[-1]["reads"], [])
+
     def test_from_import_and_importlib_get_wrapped_readers(self):
         self.fake_pandas()
         self.assertEqual(self.reads("from pandas import read_csv\nread_csv('b.csv')"), [self.path("b.csv")])

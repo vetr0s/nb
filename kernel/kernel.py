@@ -68,8 +68,9 @@ global that was deleted, or can no longer be shown, is listed in `removed`.
 
 Rich output: a cell's value is sent as every representation it offers
 (`_repr_html_`, `_repr_svg_`, `_repr_png_`, CSV of a pandas DataFrame's first
-rows, and always text/plain), and matplotlib figures still open at the end of a
-run are sent as PNG `display` messages and closed. matplotlib uses the Agg backend.
+rows and columns with the frame's shape, and always text/plain), and matplotlib
+figures still open at the end of a run are sent as PNG `display` messages and
+closed. matplotlib uses the Agg backend.
 Binary data, and text over TEXT_INLINE_LIMIT bytes, is written to the blob
 directory (`$NB_BLOB_DIR`, default `.nb/blobs` under the starting directory)
 as `<sha256>`, and the message carries the hash.
@@ -114,8 +115,8 @@ RUN_PREFIX = "<run-"
 # This file, as its frames name it, so tracebacks can leave them out.
 KERNEL_FILE = inspect.currentframe().f_code.co_filename
 TEXT_INLINE_LIMIT = 256 * 1024
-# A frame's CSV has its first CSV_ROWS rows, and one more if it has more, so the page can tell. Wider frames get none.
-CSV_ROWS, CSV_COLUMNS = 1000, 100  # as in packages/protocol
+# A frame's CSV has at most its first rows and columns, and FRAME_SHAPE tells the page whether it has more.
+CSV_ROWS, CSV_COLUMNS, FRAME_SHAPE = 1000, 100, "application/vnd.nb.shape"  # as in packages/protocol
 SUMMARY_LIMIT = 60
 STREAM_DELAY = 0.05  # seconds a write may wait for others to join its message
 STREAM_LIMIT = 64 * 1024  # characters that are sent without waiting
@@ -673,10 +674,9 @@ class Kernel:
             data.append(("image/png", png))
         if is_dataframe(value):
             try:
-                if value.shape[1] <= CSV_COLUMNS:  # a wider table can't be read, and pandas' HTML shortens it
-                    csv = value.iloc[:CSV_ROWS + 1].to_csv()
-                    if isinstance(csv, str):
-                        data.append(("text/csv", csv))
+                csv = value.iloc[:CSV_ROWS, :CSV_COLUMNS].to_csv()
+                if isinstance(csv, str):
+                    data += [("text/csv", csv), (FRAME_SHAPE, shape_text(value.shape))]
             except Exception:
                 pass
         data.append(("text/plain", safe_repr(value)))

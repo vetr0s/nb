@@ -1399,10 +1399,13 @@ const FRAMES = `class DataFrame:
 
 class Rows:
     def __init__(self, csv):
-        self.lines = csv.splitlines(keepends=True)
+        self.lines = csv.splitlines()
 
-    def __getitem__(self, rows):
-        return DataFrame("".join(self.lines[:1] + self.lines[1:][rows]))
+    # Fields are split at each comma, as no frame here quotes one.
+    def __getitem__(self, at):
+        rows, columns = at
+        cells = [line.split(",") for line in self.lines[:1] + self.lines[1:][rows]]
+        return DataFrame("".join(",".join(line[:1] + line[1:][columns]) + "\\n" for line in cells))
 
 
 class Report:
@@ -1443,9 +1446,9 @@ async function showTables(view: Bun.WebView): Promise<void> {
     "from frames import DataFrame\n\nDataFrame('\"\"\\n')",
     `DataFrame(",n\\n" + "".join(f"{i},{i}\\n" for i in range(60)))`,
     `DataFrame(",n\\n" + "".join(f"{i},{i}\\n" for i in range(61)))`,
-    // Over 256 KiB without columns, and too wide to be sent as a CSV.
+    // Over 256 KiB without columns, and wider than the kernel sends.
     `DataFrame('""\\n' + "".join(f"{i:0300}\\n" for i in range(60_000)))`,
-    `DataFrame("".join(f",gene_{i}" for i in range(30_000)) + "\\n0" + ",1" * 30_000 + "\\n")`,
+    `DataFrame("".join(f",gene_{i}" for i in range(150)) + "\\n" + "".join(f"{r}" + f",{r}" * 150 + "\\n" for r in range(5)))`,
     // Longer than the kernel sends, and with no whole row in 256 KiB.
     `DataFrame(",n\\n" + "".join(f"{i},{i}\\n" for i in range(5000)))`,
     `DataFrame(",a\\n0," + "x" * 300_000 + "\\n")`,
@@ -1466,15 +1469,20 @@ async function showTables(view: Bun.WebView): Promise<void> {
   await expectValue(view, shownRows(7), Array.from({ length: 60 }, (_, i) => [`${i}`]));
   await expectValue(view, `${shownRows(8)}.length`, 11);
   await expectTexts(view, `${table(8)} > tbody > tr:last-child > .output-more`, ["… 51 more rows"]);
+  await expectValue(view, `${shownRows(10)}.map((row) => [row.length, row[0], row.at(-1)])`, [
+    ...Array.from({ length: 5 }, (_, i) => [100, `${i}`, `${i}`]),
+    [1, "… more columns · a .csv pin writes them all", "… more columns · a .csv pin writes them all"],
+  ]);
+  await expectValue(view, `[...document.querySelectorAll("${table(10)} > thead th")].map((name) => name.textContent).at(-1)`, "gene_99 ▾");
   await expectValue(view, `${shownRows(11)}.length`, 11);
   await expectTexts(view, `${table(11)} > tbody > tr:last-child > .output-more`, [more]);
   await expectTexts(view, "#injected", []);
   await expectTexts(view, ".output-text", []);
-  const frames = ["a report as HTML", ...Array.from({ length: 4 }, () => "a frame as HTML")];
+  const frames = ["a report as HTML", ...Array.from({ length: 3 }, () => "a frame as HTML")];
   await expectValue(view, `[...document.querySelectorAll("iframe.output-html")].map((frame) => frame.srcdoc.match(/a \\w+ as HTML/)?.[0])`, frames);
 
   const labels = ["compare", "copy csv", "copy md", "save", "pin…"];
-  const toolbars = Array.from({ length: 7 }, () => labels);
+  const toolbars = Array.from({ length: 8 }, () => labels);
   await expectToolbars(view, ...toolbars);
   const button = (label: number): string => `.output-toolbar .button:nth-child(${label})`;
   await view.click(button(2));

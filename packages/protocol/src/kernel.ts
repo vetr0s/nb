@@ -19,10 +19,12 @@ export type OutputData =
   | { readonly mime: string; readonly blob: BlobHash; readonly text?: never };
 
 /**
- * The rows of a DataFrame that its text/csv holds, and one more if it has more, so a CSV of more is only its start.
- * A frame of over 100 columns gets no text/csv. A pin's CSV holds all of a frame.
+ * A DataFrame's text/csv holds at most its first CSV_ROWS rows and CSV_COLUMNS columns, and is followed by FRAME_SHAPE,
+ * whose text is the frame's rows and columns, as "5000×150". A pin's CSV holds all of a frame.
  */
 export const CSV_ROWS = 1000;
+export const CSV_COLUMNS = 100;
+export const FRAME_SHAPE = "application/vnd.nb.shape";
 
 /** The file that a run writes if it ends as `ok`. The extension says what: the cell's last figure, or else its value. */
 export interface PinRequest {

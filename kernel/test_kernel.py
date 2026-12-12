@@ -640,7 +640,7 @@ class ProtocolErrors(KernelTest):
 PNG = b"\x89PNG\r\n\x1a\nfake"
 
 # A stand-in for a pandas DataFrame, as the kernel never imports pandas. `DataFrame(3)` has 3 rows of one column.
-# `rendered` holds the length of each frame whose CSV was made. Its rows are a `Frame` also in a subclass.
+# `rendered` holds the shape of each frame whose CSV was made. Its slices are a `Frame` also in a subclass.
 FRAME = """
 class DataFrame:
     __module__ = "pandas.core.frame"
@@ -656,7 +656,7 @@ class DataFrame:
         return "<table></table>"
 
     def to_csv(self):
-        rendered.append(self.shape[0])
+        rendered.append(self.shape)
         return "a\\n" + "".join(f"{i}\\n" for i in range(self.shape[0]))
 
     def __repr__(self):
@@ -666,8 +666,8 @@ class Rows:
     def __init__(self, shape):
         self.shape = shape
 
-    def __getitem__(self, rows):
-        return Frame(len(range(self.shape[0])[rows]), self.shape[1])
+    def __getitem__(self, at):
+        return Frame(*(len(range(n)[part]) for n, part in zip(self.shape, at)))
 
 Frame, rendered = DataFrame, []
 """
@@ -780,19 +780,26 @@ class RichOutput(KernelTest):
         self.assertEqual(data, [
             {"mime": "text/html", "text": "<table></table>"},
             {"mime": "text/csv", "text": "a\n0\n1\n"},
+            {"mime": "application/vnd.nb.shape", "text": "2×1"},
             {"mime": "text/plain", "text": "df"},
         ])
 
-    def test_a_long_dataframe_gives_only_the_csv_of_its_first_rows_and_one_more(self):
-        for rows, sent in ((1000, 1000), (1001, 1001), (5000, 1001)):
+    def test_a_long_dataframe_gives_only_the_csv_of_its_first_rows_and_its_shape(self):
+        for rows, sent in ((1000, 1000), (1001, 1000), (5000, 1000)):
             with self.subTest(rows=rows):
-                self.assertEqual(self.result(FRAME + f"DataFrame({rows})")[1], {"mime": "text/csv", "text": frame_csv(sent)})
-                self.assertEqual(self.result("rendered")[0]["text"], f"[{sent}]")
+                self.assertEqual(self.result(FRAME + f"DataFrame({rows})")[1:3], [
+                    {"mime": "text/csv", "text": frame_csv(sent)},
+                    {"mime": "application/vnd.nb.shape", "text": f"{rows}×1"},
+                ])
+                self.assertEqual(self.result("rendered")[0]["text"], f"[({sent}, 1)]")
 
-    def test_a_dataframe_of_over_100_columns_gives_no_csv(self):
-        self.assertEqual([d["mime"] for d in self.result(FRAME + "DataFrame(2, 100)")], ["text/html", "text/csv", "text/plain"])
-        self.assertEqual([d["mime"] for d in self.result(FRAME + "DataFrame(2, 101)")], ["text/html", "text/plain"])
-        self.assertEqual(self.result("rendered")[0]["text"], "[]")
+    def test_a_wide_dataframe_gives_only_the_csv_of_its_first_100_columns_and_its_shape(self):
+        for columns, sent in ((100, 100), (101, 100), (20_000, 100)):
+            with self.subTest(columns=columns):
+                data = self.result(FRAME + f"DataFrame(2, {columns})")
+                self.assertEqual([d["mime"] for d in data], ["text/html", "text/csv", "application/vnd.nb.shape", "text/plain"])
+                self.assertEqual(data[2]["text"], f"2×{columns}")
+                self.assertEqual(self.result("rendered")[0]["text"], f"[(2, {sent})]")
 
     def test_other_classes_named_dataframe_get_no_csv(self):
         data = self.result("class DataFrame:\n    def to_csv(self): return 'x'\nDataFrame()")
@@ -804,12 +811,16 @@ class RichOutput(KernelTest):
     def test_real_dataframe(self):
         self.allow_cold_import()
         data = self.result("import pandas as pd\npd.DataFrame({'a': [1, 2]})")
-        self.assertEqual([d["mime"] for d in data], ["text/html", "text/csv", "text/plain"])
-        self.assertEqual(data[1]["text"], ",a\n0,1\n1,2\n")
+        self.assertEqual([d["mime"] for d in data], ["text/html", "text/csv", "application/vnd.nb.shape", "text/plain"])
+        self.assertEqual([d["text"] for d in data[1:3]], [",a\n0,1\n1,2\n", "2×1"])
         data = self.result("pd.DataFrame({'a': range(5000)})")
-        self.assertEqual(data[1]["text"], ",a\n" + "".join(f"{i},{i}\n" for i in range(1001)))
+        self.assertEqual([d["text"] for d in data[1:3]], [",a\n" + "".join(f"{i},{i}\n" for i in range(1000)), "5000×1"])
         data = self.result("pd.DataFrame([range(101)])")
-        self.assertEqual([d["mime"] for d in data], ["text/html", "text/plain"])
+        self.assertEqual([d["text"] for d in data[1:3]], ["," + ",".join(map(str, range(100))) + "\n0," + ",".join(map(str, range(100))) + "\n", "1×101"])
+        # A line per level of its columns, and one for the index's name, so the shape and not the lines tells its rows.
+        data = self.result("df = pd.DataFrame([[i, i] for i in range(1000)], columns=pd.MultiIndex.from_tuples([('a', 'x'), ('a', 'y')]))\n"
+                           "df.index.name = 'i'\ndf")
+        self.assertEqual([d["text"] for d in data[1:3]], [",a,a\n,x,y\ni,,\n" + "".join(f"{i},{i},{i}\n" for i in range(1000)), "1000×2"])
 
     def test_no_figures_without_pyplot(self):
         msgs = self.execute("x = 1")
@@ -953,7 +964,7 @@ class Pins(KernelTest):
         msgs = self.pinned(FRAME + "DataFrame(100_000)", "a.csv")
         self.assertEqual(self.read("a.csv"), csv.encode())  # all of it, though the page gets only the start
         [result] = [m for m in msgs if m["type"] == "result"]
-        self.assertEqual(result["data"][1], {"mime": "text/csv", "text": frame_csv(1001)})
+        self.assertEqual(result["data"][1], {"mime": "text/csv", "text": frame_csv(1000)})
         self.assertEqual(msgs[-1]["reads"], [])
 
     def test_an_interrupt_while_a_frame_is_written_leaves_the_pin_alone(self):

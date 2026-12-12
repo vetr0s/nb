@@ -141,9 +141,11 @@ adding one. Entries are from 2026-12-06 unless dated.
   lines are out, as no message says which runs an outside save started (2026-12-11). System folders are /usr, /etc,
   /var/cache, /var/lib, /proc, /sys, /dev, /System, /Library and ~'s .cache, .config, .local, .matplotlib and Library, also
   for a project in one, but not /opt or the rest of /var, where projects live. A file a run read changed during it if its
-  mtime is past the run's start, as a first read has no watch, but not past its end, as that clock is wrong. A replaced
-  folder is watched again when a run starts, as on macOS a watch of its parent gets every event below it. A new watch
-  looks at its files once and isn't polled as `NotebookFile` is, as each run checks them (2026-12-11).
+  mtime is past the run's start, as a first read has no watch, but not past its end, as that clock is wrong. A file the
+  run opened for writing doesn't count, even if another program wrote it too, as else a cell that saves and reads back is
+  never fresh. A replaced folder, or a folder link pointed elsewhere, is watched again when a run starts, as on macOS a
+  watch of its parent gets every event below it. A new watch looks at its files once and isn't polled as `NotebookFile`
+  is, as each run checks them (2026-12-11).
 - **Saving:** edits are saved at once, and an outside edit is merged by cell. Where both changed a cell, or an edit
   was made before its client saw the outside one, the file's version stays and the client's goes in a new cell below:
   nothing is lost and no resolve step is needed (#89, #95). A save never opens a private notebook to others.

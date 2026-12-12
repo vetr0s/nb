@@ -5,6 +5,7 @@ import { dirname, join } from "node:path";
 import type { ServerBroadcast } from "@nb/protocol";
 import { openDb } from "../src/db/db.ts";
 import { KernelProcess } from "../src/kernel/process.ts";
+import { textHash } from "../src/session/file.ts";
 import { InputWatcher, isWatchable } from "../src/session/inputs.ts";
 import { Session } from "../src/session/session.ts";
 import { FakeClient } from "./fixtures/fake-client.ts";
@@ -123,6 +124,33 @@ describe("input-file staleness", () => {
     expect(states.get("c1")).toBe("stale");
   });
 
+  test("a cell's own writes of the files it reads leave it and the cells below fresh, run after run, but an outside write doesn't", async () => {
+    const { session, client, dir } = setup(
+      "# %%\nopen('out.csv', 'w').write('x')\nback = open('out.csv').read()\n\n" +
+        "# %%\nold = open('data.csv').read()\nopen('data.csv', 'w').write(old + 'a')\n\n# %%\nx = 1\n",
+    );
+    for (let run = 0; run < 3; run++) {
+      const done = client.next(idle);
+      session.apply(client, { type: "run", cellIds: ["c1", "c2", "c3"] }); // from the second, the watch sees the writes
+      await done;
+    }
+    await Bun.sleep(400); // the watch's late reports
+    expect(client.got).toContainEqual(expect.objectContaining({ type: "runFinished", cellId: "c1", reads: [expect.stringMatching(/out\.csv$/)] }));
+    const stale = client.got.flatMap((m) => (m.type === "freshness" ? m.cells.filter(({ state }) => state === "stale") : []));
+    expect(stale).toEqual([]);
+    client.clear();
+    const marked = client.next((m) => m.type === "freshness");
+    writeFileSync(join(dir, "out.csv"), "changed outside");
+    expect(await marked).toEqual({
+      type: "freshness",
+      cells: [
+        { cellId: "c1", state: "stale" },
+        { cellId: "c2", state: "stale" },
+        { cellId: "c3", state: "stale" },
+      ],
+    });
+  });
+
   test("a file dated after the run's end doesn't count as changed during it", async () => {
     const { session, client, dir } = setup("# %%\nrows = open('data.csv').read()\n");
     const tomorrow = new Date(Date.now() + 86_400_000);
@@ -135,11 +163,19 @@ describe("input-file staleness", () => {
   });
 
   test("a cell that goes away stops the watch on the files only it read (#104)", async () => {
-    const { session, client } = setup("# %%\nopen('other.csv').read()\n\n# %%\nopen('data.csv').read()\n\n# %%\nx = 1\n");
-    await runAll(session, client, ["c1", "c2"]);
+    const { session, client, dir } = setup(
+      "# %%\nopen('other.csv').read()\n\n# %%\nopen('data.csv').read()\n\n# %%\nopen('third.csv').read()\n\n# %%\nx = 1\n",
+    );
+    writeFileSync(join(dir, "third.csv"), "z\n");
+    await runAll(session, client, ["c1", "c2", "c3"]);
     const watched = spyOn(InputWatcher.prototype, "set");
     cleanups.push(() => watched.mockRestore());
-    session.apply(client, { type: "delete", cellId: "c2" });
+    session.apply(client, { type: "delete", cellId: "c3" });
+    expect([...(watched.mock.lastCall?.[0] ?? [])]).toEqual([expect.stringMatching(/other\.csv$/), expect.stringMatching(/data\.csv$/)]);
+    const version = "# %%\nopen('other.csv').read()\n\n# %%\nx = 1\n";
+    const id = session["runs"].keepVersion(null, "demo.nb.py", 0, textHash(version), version);
+    session.apply(client, { type: "restore", id }); // a file-history restore removes c2
+    expect(client.got).not.toContainEqual(expect.objectContaining({ type: "rejected" }));
     expect([...(watched.mock.lastCall?.[0] ?? [])]).toEqual([expect.stringMatching(/other\.csv$/)]);
     session.reload("# %%\nx = 1\n"); // an outside edit removes c1
     expect([...(watched.mock.lastCall?.[0] ?? [])]).toEqual([]);
@@ -245,6 +281,26 @@ describe("InputWatcher", () => {
     renameSync(join(dir, "data.tmp"), join(dir, "data.csv"));
     await reported(changes, 1);
     expect(changes).toEqual([join(dir, "data.csv")]);
+  });
+
+  test("a folder link that is pointed elsewhere is watched where it leads once a run starts (#105)", async () => {
+    const { dir, changes, inputs } = watcher();
+    for (const version of ["v1", "v2"]) {
+      mkdirSync(join(dir, version));
+      writeFileSync(join(dir, version, "data.csv"), version);
+    }
+    symlinkSync(join(dir, "v1"), join(dir, "cur"));
+    const path = join(dir, "cur", "data.csv");
+    inputs.set(new Set([path]));
+    await Bun.sleep(100);
+    symlinkSync(join(dir, "v2"), join(dir, "cur.tmp"));
+    renameSync(join(dir, "cur.tmp"), join(dir, "cur"));
+    inputs.check();
+    await Bun.sleep(300);
+    expect(changes).toEqual([path]);
+    writeFileSync(join(dir, "v2", "data.csv"), "changed");
+    await reported(changes, 2);
+    expect(changes).toEqual([path, path]);
   });
 
   test("a replaced folder is watched again once a run starts (#105)", async () => {

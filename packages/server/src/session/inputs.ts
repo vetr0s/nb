@@ -3,7 +3,9 @@
 // Each folder is watched once, not each file: a program that saves by
 // writing a new file and renaming it would silence a watch on the old file.
 // Folders are watched by real path, and a link also where it leads. A folder
-// that was replaced is watched again by the next `check`, which each run starts with.
+// that was replaced, or that a folder link no longer leads to, is swapped by the
+// next `check`, which each run starts with. A write that a run reports (`wrote`)
+// is not reported again.
 import { realpathSync, statSync, watch, type FSWatcher } from "node:fs";
 import { homedir } from "node:os";
 import { basename, dirname, join, sep } from "node:path";
@@ -66,10 +68,34 @@ export class InputWatcher {
   set(paths: ReadonlySet<string>): void {
     if (this.closed) return; // a run can end after its session stopped watching
     for (const path of this.looks.keys()) if (!paths.has(path)) this.looks.delete(path);
+    for (const path of paths) if (isWatchable(path) && !this.looks.has(path)) this.looks.set(path, lookOf(path));
+    this.watchFolders();
+  }
+
+  /** Report now what the watch would report late: a run must not be blamed for a change made before it. */
+  check(): void {
+    this.watchFolders();
+    for (const path of this.looks.keys()) this.look(path);
+  }
+
+  /** A run wrote these files and says so, so the watch is not to report what it wrote, though its event may come late. */
+  wrote(paths: readonly string[]): void {
+    for (const path of paths) if (this.looks.has(path)) this.looks.set(path, lookOf(path));
+  }
+
+  close(): void {
+    this.closed = true;
+    for (const { watcher } of this.folders.values()) watcher?.close();
+    this.folders.clear();
+    for (const timer of this.timers.values()) clearTimeout(timer);
+    this.timers.clear();
+    this.looks.clear();
+  }
+
+  /** Watch the real folders of the watched files. One that was replaced, or that a folder link no longer leads to, is watched anew. */
+  private watchFolders(): void {
     const wanted = new Map<string, Map<string, Set<string>>>();
-    for (const path of paths) {
-      if (!isWatchable(path)) continue;
-      if (!this.looks.has(path)) this.looks.set(path, lookOf(path));
+    for (const path of this.looks.keys()) {
       for (const real of realPaths(path)) {
         const names = wanted.get(dirname(real)) ?? new Map<string, Set<string>>();
         names.set(basename(real), (names.get(basename(real)) ?? new Set<string>()).add(path));
@@ -84,24 +110,9 @@ export class InputWatcher {
     }
     for (const [folder, names] of wanted) {
       const entry = this.folders.get(folder);
-      if (entry === undefined) this.arm(folder, names);
+      if (entry === undefined || entry.id !== idOf(folder)) this.arm(folder, names);
       else entry.names = names;
     }
-  }
-
-  /** Report now what the watch would report late: a run must not be blamed for a change made before it. */
-  check(): void {
-    for (const [folder, entry] of this.folders) if (entry.id !== idOf(folder)) this.arm(folder, entry.names);
-    for (const path of this.looks.keys()) this.look(path);
-  }
-
-  close(): void {
-    this.closed = true;
-    for (const { watcher } of this.folders.values()) watcher?.close();
-    this.folders.clear();
-    for (const timer of this.timers.values()) clearTimeout(timer);
-    this.timers.clear();
-    this.looks.clear();
   }
 
   /** Start a folder's watch, or start it over. macOS drops events made just after, so its files are looked at once it has settled. */

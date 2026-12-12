@@ -92,7 +92,8 @@
 // (`done.reads`, minus system and cache folders). When one changes, that cell
 // and the code cells below it become stale. Nothing runs. Watches report late, so
 // each run starts with a check: else a cell that reads what the one above has just
-// written would seem to have read it too early.
+// written would seem to have read it too early. A run's own write of a file, which the
+// kernel reports in `done.writes`, doesn't make its cell stale, so a cell can save and read back.
 //
 // Installs: a client can ask for a package, e.g. the one in an error's offer. All
 // clients hear how it goes, and so does one that joins meanwhile. It goes on when
@@ -1139,14 +1140,14 @@ export class Session {
       }
       case "done":
         run.pinError ??= message.pin_error;
-        this.end(run, message.status, message.reads);
+        this.end(run, message.status, message.reads, message.writes);
         return;
     }
   }
 
   /** End the active run and start the next one. */
-  private end(run: StartedRun, status: RunStatus, reads: readonly string[]): void {
-    this.finish(run, status, reads);
+  private end(run: StartedRun, status: RunStatus, reads: readonly string[], writes?: readonly string[]): void {
+    this.finish(run, status, reads, writes);
     this.pump();
   }
 
@@ -1226,16 +1227,18 @@ export class Session {
     this.updatePins();
   }
 
-  private finish(run: StartedRun, status: RunStatus, reads: readonly string[]): void {
+  private finish(run: StartedRun, status: RunStatus, reads: readonly string[], writes: readonly string[] = []): void {
     this.active = null;
     const cell = this.find(run.cellId);
     if (cell !== undefined) this.readsOf.set(run.cellId, reads); // nothing would remove a scratch entry's
-    // An input change stamped before this run started is answered by it; one
-    // stamped during the run (stamp >= seq) still makes it stale.
+    // An input change stamped before this run started is answered by it.
     if (cell?.inputsChangedAt !== undefined && cell.inputsChangedAt < run.seq) delete cell.inputsChangedAt;
     this.watchInputs();
-    // The watch marks only cells that had read a file, so one new to this cell goes by its time.
-    if (cell !== undefined) for (const path of reads) if (writtenSince(path, run.since)) this.inputChanged(path);
+    // The run's own writes leave its cell fresh. The watch may report them late, so the cells that read them are marked now.
+    this.inputs.wrote(writes);
+    for (const path of writes) if (writtenSince(path, run.since)) this.inputChanged(path, run.cellId);
+    // The rest of what the run read goes by its time, as the watch left this cell to its end.
+    if (cell !== undefined) for (const path of reads) if (!writes.includes(path) && writtenSince(path, run.since)) this.inputChanged(path);
     this.reportFinished(run, status, reads);
   }
 
@@ -1307,11 +1310,11 @@ export class Session {
     for (const run of this.runOf.values()) delete run.vars;
   }
 
-  /** A watched input file changed: mark the cells that read it, never run them. */
-  private inputChanged(path: string): void {
+  /** A watched input file changed: mark the cells that read it, never run them. The cell whose run may have changed it is judged at the run's end. */
+  private inputChanged(path: string, by = this.active?.cellId): void {
     let marked = false;
     for (const cell of this.cells) {
-      if (this.readsOf.get(cell.id)?.includes(path)) {
+      if (cell.id !== by && this.readsOf.get(cell.id)?.includes(path)) {
         cell.inputsChangedAt = this.clock;
         marked = true;
       }

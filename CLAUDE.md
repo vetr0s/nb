@@ -137,6 +137,8 @@ adding one. Entries are from 2026-12-06 unless dated.
   Each run forgets which warnings were shown, else `nb check` finds a difference that no new run fixes (2026-12-10).
 - **Freshness:** fresh/stale/order markers replace execution counts. Reads during imports or of system folders don't
   count, as config and fonts aren't data. Each run first checks the input files, as watches report late (2026-12-10).
+  A cell's chip reads DESIGN.md's `◆ stale` or `◆ order`, not the wireframes' longer text. v2Editor's per-cell re-run
+  lines are out, as no message says which runs an outside save started (2026-12-11).
 - **Saving:** edits are saved at once, and an outside edit is merged by cell. Where both changed a cell, or an edit
   was made before its client saw the outside one, the file's version stays and the client's goes in a new cell below:
   nothing is lost and no resolve step is needed (#89, #95). A save never opens a private notebook to others.

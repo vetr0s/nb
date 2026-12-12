@@ -761,7 +761,7 @@ finds that is not a bug goes to `IDEAS.md`.
   (b, c)) = t` counts too. deps: none. Accept: hints.test.ts cases: `(a, b) = t`, `[a,
   b] = t` and `(a,\n b) = t` each give line 1 a hint for both `a` and `b`, and `x = (a,
   b)` gives no hint for `a` or `b`.
-- [ ] `column-plot-binding` **A column's plot code overwrites fig with an Axes.**
+- [x] `column-plot-binding` **A column's plot code overwrites fig with an Axes.**
   `histogram` and `scatter` in packages/web/src/columns.tsx:58-64 write `fig =
   <frame>....plot.hist()` and `fig = <frame>.plot.scatter(...)`. Both pandas calls
   return a matplotlib Axes, not a Figure. Running the inserted cell rebinds any `fig`

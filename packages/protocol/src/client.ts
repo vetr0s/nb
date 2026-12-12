@@ -41,7 +41,10 @@ export interface CellView {
   readonly title?: string;
 }
 
-/** fresh: nothing to show. stale: source changed since the output. order: a cell above changed or re-ran. */
+/**
+ * fresh: nothing to show. stale: source changed since the output. order: after its run, a cell above changed or
+ * re-ran, or the kernel was lost to a restart, crash or idle stop. A lost kernel marks the first cell too.
+ */
 export type Freshness = "fresh" | "stale" | "order";
 
 /** A package that should provide a module a cell failed to import. Nothing is installed until a person agrees. */

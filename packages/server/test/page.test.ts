@@ -67,5 +67,5 @@ test("a missing file, a folder or a path out of the built app is not found", asy
 test("without a build, the page says how to make one", async () => {
   const res = await get("/", { from: unbuilt });
   expect(res.status).toBe(404);
-  expect(await res.text()).toBe('The web app has not been built. Run "bun run build:web", then reload this page.');
+  expect(await res.text()).toBe('The web app has not been built. Run "bun run build:web", then try again.');
 });

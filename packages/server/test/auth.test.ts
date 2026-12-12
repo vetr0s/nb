@@ -42,10 +42,12 @@ function connect(headers: Record<string, string>): Promise<"open" | "refused"> {
 }
 
 test("the first page load may carry the token: it becomes an HttpOnly cookie and leaves the URL", async () => {
-  const res = await fetch(page("/notebook?path=a.nb.py&token=secret"), { redirect: "manual" });
-  expect(res.status).toBe(303);
-  expect(res.headers.get("location")).toBe("/notebook?path=a.nb.py");
+  const res = await fetch(page("/notebook?project=%2Fp&token=secret&path=a.nb.py"));
+  expect(res.status).toBe(200);
+  expect(res.headers.get("cache-control")).toBe("no-store");
   expect(res.headers.get("set-cookie")).toBe("nb_token=secret; HttpOnly; SameSite=Strict; Path=/");
+  // The page moves on by itself, so the next request comes from this origin and carries the SameSite=Strict cookie.
+  expect(await res.text()).toStartWith('<!doctype html><meta http-equiv="refresh" content="0;url=/notebook?project=%2Fp&amp;path=a.nb.py">');
   const withCookie = await fetch(health, { headers: { cookie: "nb_token=secret" } });
   expect(withCookie.status).toBe(200);
 });

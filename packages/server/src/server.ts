@@ -2,8 +2,8 @@
 // on the session token. The token arrives as an `Authorization: Bearer`
 // header (the CLI), or as the `nb_token` cookie (the browser). The first page
 // load may carry it as `?token=`: the server answers with the cookie
-// (HttpOnly, SameSite=Strict) and a redirect that drops the token from the
-// URL, so it doesn't linger in history. WebSocket upgrades on /ws and non-GET
+// (HttpOnly, SameSite=Strict) and a page that moves on to the URL without the
+// token, so it doesn't linger in history. WebSocket upgrades on /ws and non-GET
 // /api requests also check `Origin`: cookies are shared by every port on
 // 127.0.0.1, so a page of another local app would carry the token. A request
 // without an Origin (not a browser, e.g. the CLI) still needs the token.
@@ -232,7 +232,7 @@ async function webFile(web: string, pathname: string): Promise<Response> {
   if (path.startsWith(web + sep) && (await file.exists())) {
     return new Response(file, pathname === "/" ? { headers: { "cache-control": "no-cache" } } : undefined);
   }
-  if (pathname === "/") return new Response('The web app has not been built. Run "bun run build:web", then reload this page.', { status: 404 });
+  if (pathname === "/") return new Response('The web app has not been built. Run "bun run build:web", then try again.', { status: 404 });
   return new Response("not found", { status: 404 });
 }
 
@@ -241,10 +241,12 @@ function firstPageLoad(url: URL, valid: boolean): Response {
   if (!valid) return new Response("missing or wrong token", { status: 401 });
   const clean = new URL(url);
   clean.searchParams.delete("token");
-  return new Response(null, {
-    status: 303,
+  // Not a 303, whose next request goes without the cookie when another site, such as the file nb opens, started the load.
+  const href = (clean.pathname + clean.search).replaceAll("&", "&amp;");
+  return new Response(`<!doctype html><meta http-equiv="refresh" content="0;url=${href}"><a href="${href}">Open nb</a>\n`, {
     headers: {
-      location: clean.pathname + clean.search,
+      "content-type": "text/html;charset=utf-8",
+      "cache-control": "no-store",
       "set-cookie": `${COOKIE}=${url.searchParams.get("token") ?? ""}; HttpOnly; SameSite=Strict; Path=/`,
     },
   });

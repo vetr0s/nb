@@ -33,11 +33,13 @@ function clickedAt(view: EditorView, { x, y, block, part, row }: Click): number 
   const { doc } = view.state;
   // The source has blank lines and markup, so a long cell's source lines are lower than the text they render.
   view.lineBlockAtHeight(0); // measures the lines, which `lineBlockAt` doesn't
-  const top = row === null
-    ? view.lineBlockAt(part === 0 ? span.top : span.after).top + y
-    : view.lineBlockAt(doc.line(Math.min(doc.lineAt(span.top).number + row, doc.lineAt(span.to).number)).from).top + view.defaultLineHeight / 2;
+  const first = row === null ? (part === 0 ? span.top : span.after) : doc.line(Math.min(doc.lineAt(span.top).number + row, doc.lineAt(span.to).number)).from;
+  let line = view.lineBlockAt(first);
+  const top = line.top + (row === null ? y : view.defaultLineHeight / 2);
+  // Below the lines CodeMirror has drawn, `posAtCoords` guesses a line from the characters above, so it is found by position.
+  while (line.bottom <= top && line.to < span.to) line = view.lineBlockAt(line.to + 1);
   const at = view.posAtCoords({ x, y: view.documentTop + top }, false);
-  return Math.min(Math.max(at, span.from), span.to);
+  return Math.min(Math.max(at, line.from, span.from), line.to, span.to);
 }
 
 export function ProseCell({ cell, store, send }: EditorProps) {

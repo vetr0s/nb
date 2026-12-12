@@ -1077,9 +1077,22 @@ async function clickProse(view: Bun.WebView): Promise<void> {
     await clickLine(view, y, code[4], x);
     await press(view, "Escape");
   }
-  // Text below a code block in a list or quote keeps its line, though the fences and rows above it aren't lines.
-  await openNotebook(view, "below.nb.py", markdownCell(`${paragraphs(30)}\n\n- item\n${fence.map((line) => `  ${line}`).join("\n")}\n- after\n\n${quote(fence)}\n> after`));
-  for (const [text, line] of [[".prose > ul > li:nth-child(2)", "after"], [".prose > blockquote > p", "> after"]] as const) {
+  // Text below a code block or table in a list or quote keeps its line, though the fences, rows and blank or `>` lines
+  // above it show no row. A loose list and a table in a quote need those blank lines.
+  const indent = (lines: readonly string[]): string => lines.map((line) => `  ${line}`).join("\n");
+  await openNotebook(view, "below.nb.py", markdownCell([
+    paragraphs(30), "", "- item", indent(fence), "- after", "", quote(fence), "> after", "",
+    "- item", "", indent(fence), "", "- after", "", quote(fence), ">", "> after", "", quote(quoted), ">", "> after", "",
+    "- item", indent(fence), "", "  after",
+  ].join("\n")));
+  for (const [text, line] of [
+    [".prose > ul:nth-of-type(1) > li:nth-child(2)", "after"],
+    [".prose > blockquote:nth-of-type(1) > p", "> after"],
+    [".prose > ul:nth-of-type(2) > li:nth-child(2) > p", "after"],
+    [".prose > blockquote:nth-of-type(2) > p", "> after"],
+    [".prose > blockquote:nth-of-type(3) > p", "> after"],
+    [".prose > ul:nth-of-type(3) > li > p:last-child", "after"],
+  ] as const) {
     await view.scrollTo(text);
     const [x, y] = await middleOf(`(() => { const range = document.createRange(); range.selectNodeContents(document.querySelector("${text}")); return range.getBoundingClientRect(); })()`);
     await expectValue(view, `document.elementFromPoint(${x}, ${y}).textContent`, "after");

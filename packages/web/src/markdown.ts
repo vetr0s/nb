@@ -19,9 +19,9 @@ export function renderMarkdown(source: string): string {
 
 /**
  * The span of `source` that the `index`th top-level element of `renderMarkdown(source)` comes from, without its last
- * newlines, `top`, where the first shown line of its `part`th part starts, and `after`, where the line after that part
- * starts. Part 0 is the element, then come the code blocks and tables inside it in the order they are shown. A code
- * fence shows no row.
+ * newlines, `top`, where the first shown line of its `part`th part starts, and `after`, where the element's first line
+ * below that part that shows a row starts, else the line below that part. Part 0 is the element, then come the code
+ * blocks and tables inside it in the order they are shown. A code fence shows no row.
  */
 export function blockSpan(
   source: string,
@@ -42,7 +42,10 @@ export function blockSpan(
         return at;
       };
       const trimmed = (raw: string): string => raw.replace(/\n+$/, "");
-      return { from, top: start(line + Number(fenced)), after: start(line + trimmed(shown.raw).split("\n").length), to: from + trimmed(token.raw).length };
+      const to = from + trimmed(token.raw).length;
+      const below = start(line + trimmed(shown.raw).split("\n").length);
+      // A blank line, or one of only `>`, shows no row either.
+      return { from, top: start(line + Number(fenced)), after: below + /^(?:[ \t>]*\n)*/.exec(source.slice(below, to))![0].length, to };
     }
     from += token.raw.length;
   }

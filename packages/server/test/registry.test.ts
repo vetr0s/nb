@@ -80,6 +80,27 @@ test("an edit made through a link is in the file once the registry is closed, an
   expect(readlinkSync(join(project, "link.nb.py"))).toBe("demo.nb.py");
 });
 
+test("the notebook's saved text is kept in an .nb that only its owner can open", async () => {
+  chmodSync(project, 0o755);
+  const umask = process.umask(0o022); // a stricter one would hide the problem
+  try {
+    const client = new WsClient("demo.nb.py");
+    await client.see(snapshot);
+    client.op({ type: "edit", cellId: "c1", source: "x = 2\n", version: 0 });
+    await client.see((m) => m.type === "cellEdited");
+  } finally {
+    process.umask(umask);
+  }
+  await sessions.close();
+  expect((statSync(join(project, ".nb")).mode & 0o777).toString(8)).toBe("700");
+  const db = openDb(dbPath(project));
+  expect(db.query("SELECT path, content FROM file_history ORDER BY id").all()).toEqual([
+    { path: "demo.nb.py", content: NOTEBOOK },
+    { path: "demo.nb.py", content: NOTEBOOK.replace("x = 1", "x = 2") },
+  ]);
+  db.close();
+});
+
 test("a file that isn't a notebook or isn't UTF-8 is refused, and a plain .py file opens", async () => {
   writeFileSync(join(project, "data.csv"), "a,b\n1,2\n");
   symlinkSync("data.csv", join(project, "data.nb.py"));
@@ -534,6 +555,9 @@ test("a message that isn't an operation closes that connection and changes nothi
     '{"type":"pin","cellId":"c1","path":"a.svg","size":800}',
     '{"type":"history"}',
     '{"type":"history","cellId":1}',
+    '{"type":"restore"}',
+    '{"type":"restore","id":"1"}',
+    '{"type":"restore","id":1.5}',
   ];
   for (const message of bad) {
     const client = new WsClient("demo.nb.py");

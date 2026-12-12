@@ -3,12 +3,13 @@
 // Status owns the minibuffer, so opening it doesn't draw the document again. One keydown listener
 // on the window, in the capture phase so CodeMirror never sees them, runs the app's shortcuts.
 // Every command runs through `run`, which first closes the minibuffer, so the focus it sets stays.
+// `Restore from file history…` opens it again on the file's saved versions, of which one is picked.
 // What all of it says comes from plain functions of the store, here and in commands.ts.
 import type { ComponentChildren } from "preact";
 import { useLayoutEffect, useRef, useState } from "preact/hooks";
 import type { Signal } from "@preact/signals";
 import type { CellId, ClientOp } from "@nb/protocol";
-import { actingOn, commands, keysOf, matching, type Command } from "./commands.ts";
+import { actingOn, commands, keysOf, matching, savedVersions, type Command } from "./commands.ts";
 import { sidebarCommand } from "./sidebar.tsx";
 import type { Store } from "./store.ts";
 import { themeCommand, type Theme } from "./theme.ts";
@@ -35,14 +36,21 @@ export function Status({ store, send, project, theme, sidebar, history, compare 
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState("");
   const [cellId, setCellId] = useState<CellId | null>(null);
+  /** It lists the saved versions of the file instead of the commands. */
+  const [versions, setVersions] = useState(false);
   const pending = useRef<Command | null>(null);
   const sendOp = (op: ClientOp): void => {
     if (op.type === "run") leaveOutputs(op.cellIds);
     send(op);
   };
+  const listVersions = (): void => {
+    sendOp({ type: "fileHistory" });
+    setVersions(true);
+    setOpen(true);
+  };
   // The sidebar and the theme are the page's, so they work without a notebook too.
   const commandsOf = (id: CellId | null): Command[] => [
-    ...commands(store, sendOp, id, pinOf(id), id === null ? undefined : () => compare(id)),
+    ...commands(store, sendOp, id, pinOf(id), id === null ? undefined : () => compare(id), listVersions),
     sidebarCommand(sidebar),
     themeCommand(theme, localStorage),
   ];
@@ -50,6 +58,7 @@ export function Status({ store, send, project, theme, sidebar, history, compare 
   const close = (): void => {
     setOpen(false);
     setQuery("");
+    setVersions(false);
   };
   const run = (command: Command): void => {
     if (!open) return command.run();
@@ -89,9 +98,11 @@ export function Status({ store, send, project, theme, sidebar, history, compare 
 
   const modeLine = <ModeLine left={leftSegments(store, project, history)} right={rightSegments(store, theme.value)} />;
   if (open) {
-    const options = matching(commandsOf(cellId), query).map((command) => ({ ...command, onRun: () => run(command) }));
+    const list = versions ? savedVersions(store, sendOp) : commandsOf(cellId);
+    const options = matching(list, query).map((command) => ({ ...command, onRun: () => run(command) }));
+    const target = versions ? (store.path.value ?? undefined) : actingOn(store, cellId);
     return (
-      <Minibuffer value={query} onInput={setQuery} options={options} onClose={close} actingOn={actingOn(store, cellId)}>
+      <Minibuffer value={query} onInput={setQuery} options={options} onClose={close} actingOn={target}>
         {modeLine}
       </Minibuffer>
     );

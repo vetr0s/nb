@@ -972,7 +972,7 @@ Every item here adds or updates its scenes in `packages/web/test/scenes.ts`.
 - [x] `output-history` (spec) **Output history UI.** Step through and compare past outputs,
   restore the code that produced one. deps: lineage-links, outputs, code-editing.
   Accept: scene matches `v2History`.
-- [ ] `file-history` **File history.** Every autosave kept in SQLite; restore from the
+- [x] `file-history` **File history.** Every autosave kept in SQLite; restore from the
   palette or `nb history`. deps: minibuffer, server-cmd. Accept: test of a restore.
 - [x] `nb-check` **`nb check`.** Run top to bottom in a fresh kernel and compare output
   hashes with the live session. deps: nb-run. Accept: test.
@@ -1036,7 +1036,6 @@ Review notes. The loop handles a note with the item it is tagged with. It sorts 
   outputs `fresh`. → Give an idle stop the same freshness as a restart or crash, with a test.
 - [test-cleanup] packages/format/test/export.test.ts:108 The exported-iris test starts Python with pandas and matplotlib twice within Bun's default 5 s limit, and times out on a busy machine. → Give it a longer timeout.
 - [test-cleanup] kernel/test_kernel.py:50 The 10 s socket timeout also covers a cell's first `import pandas`. The `FileReads` test that runs `import pandas as pd` and `pd.read_csv('b.csv')` timed out once here on uv 3.12, then passed on the next run. The cause is probably a cold import. → Give the tests that import pandas a longer timeout.
-- [file-history] packages/server/src/db/db.ts:26 `.nb` is created 0755 and `nb.db` 0644 under umask 022 (checked by calling `openDb`). Outputs of a 0600 notebook are already stored there. Once `file_history.content` is filled, its full text will be readable by other users too, which undoes this fix. → Create `.nb` as 0700 before storing notebook text, decide what to do with existing `.nb` folders, and test the mode.
 - [test-cleanup] kernel/kernel.py:446 No test notices if `user_code` stops resetting `interruptible` when it raises a held SIGINT. I moved the raise out of the `try` and all 103 kernel tests still passed. With a SIGINT on `result` and another inside `plt.close`, that broken version left both figures open, while the current code closes them. → Add a kernel test with a fake pyplot whose `close` raises SIGINT after a held one stopped the drawing. Assert that every figure is closed, only one `error` is sent and the next run ends as `ok`.
 - [audit-web] CLAUDE.md:1 CLAUDE.md is now 262 lines, against its own ~170 limit. → Prune it during the audit as planned.
 - [nb-open] packages/cli/src/new.ts:40 `nb new` ends with "Created <notebook>." and does not say how to open it. → When `nb` opens the web UI, make `nb new` print the next command or open the notebook itself.

@@ -12,7 +12,7 @@ export function parseOp(text: string): ClientOp | null {
   }
 }
 
-function isOp({ type, cellId, cellIds, entryId, after, kind, source, version, package: name, path, size }: Record<string, unknown>): boolean {
+function isOp({ type, cellId, cellIds, entryId, after, kind, source, version, package: name, path, size, id }: Record<string, unknown>): boolean {
   const hasAfter = after === null || typeof after === "string";
   const known = type as ClientOp["type"];
   switch (known) {
@@ -35,9 +35,12 @@ function isOp({ type, cellId, cellIds, entryId, after, kind, source, version, pa
       return typeof source === "string";
     case "promote":
       return typeof entryId === "string";
+    case "restore":
+      return Number.isInteger(id);
     case "interrupt":
     case "cancel":
     case "restart":
+    case "fileHistory":
       return true;
     default:
       known satisfies never; // a new operation without a case fails the typecheck

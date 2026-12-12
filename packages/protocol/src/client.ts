@@ -2,7 +2,7 @@
 // session's WebSocket, tagged by `type`. Clients send operations; the server
 // applies them (last edit wins), then broadcasts the result to every client,
 // the sender included. Clients render broadcasts and never assume an op worked.
-// A `history` op changes nothing, so only its sender gets the answer.
+// A `history` or `fileHistory` op changes nothing, so only its sender gets the answer.
 // A client connects to one notebook: `/ws?project=<absolute folder>&path=<notebook,
 // relative to the project>`. A message that isn't an operation closes the connection.
 // `&headless=1` is for a client that runs the cells itself, as `nb run` does: cells
@@ -15,9 +15,9 @@ import type { DoneMessage, ErrorMessage, OutputData, RunStatus, VarInfo } from "
 
 /**
  * Raise it when a client message changes in a way that the other side of an older nb would misread
- * or wait for. A server that predates it sends none. 1: `joined`. 2: `&fresh=1`.
+ * or wait for. A server that predates it sends none. 1: `joined`. 2: `&fresh=1`. 3: `fileHistory` and `restore`.
  */
-export const PROTOCOL_VERSION = 2;
+export const PROTOCOL_VERSION = 3;
 
 /** Server-assigned id of a cell. Lives in memory only, never in the file. */
 export type CellId = string;
@@ -180,6 +180,22 @@ export interface HistoryOp {
   readonly cellId: CellId;
 }
 
+/** Ask for the saved versions of the notebook file. Only the sender gets the `fileHistory`. */
+export interface FileHistoryOp {
+  readonly type: "fileHistory";
+}
+
+/**
+ * Make the notebook a saved version again, as edits would: a `snapshot` follows. Cells keep their ids, and so
+ * their outputs, where they match, and nothing runs. The text it replaces is kept as a version first, and a
+ * `rejected` comes instead if it can't be.
+ */
+export interface RestoreOp {
+  readonly type: "restore";
+  /** A `SavedVersion`'s. */
+  readonly id: number;
+}
+
 export type ClientOp =
   | EditOp
   | InsertOp
@@ -193,7 +209,9 @@ export type ClientOp =
   | InstallOp
   | ScratchOp
   | PromoteOp
-  | HistoryOp;
+  | HistoryOp
+  | FileHistoryOp
+  | RestoreOp;
 
 // ── server → clients ─────────────────────────────────────────────────────────
 
@@ -390,6 +408,19 @@ export interface HistoryBroadcast {
   readonly versions: readonly Version[];
 }
 
+/** A text of the notebook file that nb kept: one for each minute of saves, and each text that a save or restore replaced. */
+export interface SavedVersion {
+  readonly id: number;
+  /** When it was last saved, in unix milliseconds. */
+  readonly at: number;
+}
+
+/** The answer to a `FileHistoryOp`, sent to its sender only. Oldest first. */
+export interface FileHistoryBroadcast {
+  readonly type: "fileHistory";
+  readonly versions: readonly SavedVersion[];
+}
+
 /** Ends what a joining client is sent at once (see `SnapshotBroadcast`): what comes later is news. */
 export interface JoinedBroadcast {
   readonly type: "joined";
@@ -444,4 +475,5 @@ export type ServerBroadcast =
   | OpenFailedBroadcast
   | JoinedBroadcast
   | HistoryBroadcast
+  | FileHistoryBroadcast
   | RejectedBroadcast;

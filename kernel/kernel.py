@@ -46,11 +46,14 @@ File reads: while a cell runs, every file it opens for reading through
 `open`, `io.open` (and so pathlib) or a pandas `read_*` function is recorded
 by absolute path, and the list goes out in `done` as `reads`. Only paths that
 exist are kept, so URLs, SQL and inline text passed to pandas are ignored.
-Reads made while a module imports (config, fonts, time zones), files under
-the Python installation (sys.prefix and friends, and their real paths) and
-/proc, /sys and /dev are not data and are left out. The files it opens for
-writing through `open` go out as `writes` by the same rules, if there are any,
-so a cell's own write doesn't make it stale.
+Reads made while a module imports in the same thread (config, fonts, time
+zones), files under the Python installation (sys.prefix and friends, and their
+real paths) and /proc, /sys and /dev are not data and are left out. Of the
+`+` modes only `r+` reads, as `w+` and `x+` start empty and `a+` at the end.
+The files it opens for writing through `open`, moves onto with `os.rename` or
+`os.replace`, or writes with pandas' `to_parquet` or `to_hdf`, which skip
+`open`, go out as `writes` by the same rules, if there are any, so a cell's
+own write doesn't make it stale. The kernel's own blobs and pins are not.
 pandas is wrapped when a cell imports it; the kernel never imports it.
 
 Variables: after each run (before `done`) a `vars` message lists the globals
@@ -102,6 +105,7 @@ import threading
 import traceback
 import types
 import warnings
+from os import replace  # by name, so the kernel's own blobs and pins aren't recorded as the cell's writes
 from time import sleep  # by name, so a cell that patches time.sleep can't reach end_flusher
 
 # Sources are named by run, not by cell: cells move, and a function defined in
@@ -316,7 +320,7 @@ class BlobStore:
             try:
                 with os.fdopen(fd, "wb") as f:
                     f.write(data)
-                os.replace(tmp, target)
+                replace(tmp, target)
             except BaseException:
                 os.unlink(tmp)
                 raise
@@ -325,7 +329,9 @@ class BlobStore:
 
 # pandas readers whose first argument is not a file path.
 PANDAS_NOT_FILES = {"read_sql", "read_sql_query", "read_sql_table", "read_clipboard", "read_gbq"}
-# Keyword names pandas readers use for their path argument.
+# DataFrame and Series writers that write from native code, not through `open`: pyarrow and PyTables.
+PANDAS_NATIVE_WRITERS = ("to_parquet", "to_hdf")
+# Keyword names pandas readers and writers use for their path argument.
 PANDAS_PATH_KWARGS = ("filepath_or_buffer", "path_or_buf", "path_or_buffer", "path", "io")
 
 
@@ -336,7 +342,7 @@ class ReadTracker:
         self.kernel = kernel
         self.paths = {}  # an ordered set
         self.writes = {}
-        self.importing = 0  # depth of `import` statements in progress
+        self.importing = threading.local()  # `depth`: `import` statements in progress in this thread
         prefixes = {sys.prefix, sys.base_prefix, sys.exec_prefix, sys.base_exec_prefix}
         # Both forms: Homebrew's prefix is a symlink, and its library files open by their real path.
         installed = tuple(os.path.join(form(p), "") for p in prefixes if p
@@ -358,53 +364,72 @@ class ReadTracker:
 
         # pathlib calls io.open, cells call the builtin; they are the same function.
         builtins.open = io.open = tracked_open
+        # pathlib and shutil.move call these too.
+        os.rename, os.replace = self.wrap_move(os.rename), self.wrap_move(os.replace)
 
         real_import = builtins.__import__
 
         def tracked_import(name, globals=None, locals=None, fromlist=(), level=0):
-            self.importing += 1
+            depth = getattr(self.importing, "depth", 0)
+            self.importing.depth = depth + 1
             try:
                 module = real_import(name, globals, locals, fromlist, level)
             finally:
-                self.importing -= 1
+                self.importing.depth = depth
             if level == 0 and name.partition(".")[0] == "pandas":
                 self.wrap_pandas()
             return module
 
         builtins.__import__ = tracked_import
 
+    def wrap_move(self, move):
+        @functools.wraps(move)
+        def tracked_move(src, dst, **kwargs):
+            move(src, dst, **kwargs)
+            if kwargs.get("dst_dir_fd") is None:  # else `dst` doesn't start at the working folder
+                self.record(dst, self.writes)
+
+        return tracked_move
+
     def wrap_pandas(self):
-        """Wrap pandas' top-level read_* functions, once each. Safe to call
-        again, e.g. while pandas is still importing itself."""
+        """Wrap pandas' top-level read_* functions and its native writers, once
+        each. Safe to call again, e.g. while pandas is still importing itself."""
         try:
             pd = sys.modules.get("pandas")
             if pd is None:
                 return
             for name, func in list(vars(pd).items()):
-                if name.startswith("read_") and name not in PANDAS_NOT_FILES and callable(func) \
-                        and not getattr(func, "_nb_tracked", False):
-                    setattr(pd, name, self.wrap_reader(func))
+                if name.startswith("read_") and name not in PANDAS_NOT_FILES:
+                    self.wrap_pandas_function(pd, name, func, args_before=0, paths=self.paths)
+            for owner in (getattr(pd, "DataFrame", None), getattr(pd, "Series", None)):
+                for name in PANDAS_NATIVE_WRITERS:
+                    self.wrap_pandas_function(owner, name, getattr(owner, name, None), args_before=1, paths=self.writes)
         except Exception:
             pass  # tracking must never break a cell or an import
 
-    def wrap_reader(self, func):
+    def wrap_pandas_function(self, owner, name, func, args_before, paths):
+        """Make `owner.name` record its path argument, which follows `args_before` others, in `paths`."""
+        if not callable(func) or getattr(func, "_nb_tracked", False):
+            return
+
         @functools.wraps(func)
         def tracked(*args, **kwargs):
             result = func(*args, **kwargs)
-            source = args[0] if args else next((kwargs[k] for k in PANDAS_PATH_KWARGS if k in kwargs), None)
+            given = args[args_before:]
+            source = given[0] if given else next((kwargs[k] for k in PANDAS_PATH_KWARGS if k in kwargs), None)
             if source is not None:
-                self.record(source)
+                self.record(source, paths)
             return result
 
         tracked._nb_tracked = True
-        return tracked
+        setattr(owner, name, tracked)
 
     def record(self, file, paths=None):
         """Remember a path read during a run, or written if `paths` is `writes`.
         Anything else (a file descriptor, a buffer, a URL, a path that doesn't
-        exist, a read during an import or under the Python installation, a read
-        from a thread after the run ended) is ignored."""
-        if self.kernel.exec_id is None or self.importing or isinstance(file, int):
+        exist, a read during an import in the same thread or under the Python
+        installation, a read from a thread after the run ended) is ignored."""
+        if self.kernel.exec_id is None or getattr(self.importing, "depth", 0) or isinstance(file, int):
             return
         try:
             path = os.fspath(file)
@@ -417,7 +442,7 @@ class ReadTracker:
             pass
 
     def take(self):
-        """The paths read and written since the last call. A written file renamed since, as a pin's is, is left out."""
+        """The paths read and written since the last call. A written file renamed since, as a pin's temporary file is, is left out."""
         reads, writes = list(self.paths), [p for p in self.writes if os.path.exists(p)]
         self.paths.clear()
         self.writes.clear()
@@ -1036,7 +1061,7 @@ def replace_file(path, data):
     try:
         with open(tmp, "xb") as f:  # not tempfile, which makes it private
             f.write(data)
-        os.replace(tmp, target)
+        replace(tmp, target)
     except BaseException:
         with contextlib.suppress(OSError):
             os.unlink(tmp)

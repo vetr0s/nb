@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { matchCells, parse, similarity, type CellMatch, type MatchCell } from "../src/index.ts";
+import { WINDOW, matchCells, parse, similarity, type CellMatch, type MatchCell } from "../src/index.ts";
 
 // Cells are written as their sources; the test hash is the source itself,
 // which is what a content hash distinguishes.
@@ -128,6 +128,30 @@ describe("matchCells", () => {
       ["edited", 2],
       ["kept", 1],
     ]);
+  });
+
+  test(`similarity pairs only cells at most WINDOW (${WINDOW}) places apart`, () => {
+    const B2 = 'df = pd.read_csv("iris2.csv")\n';
+    const fillers = (n: number): string[] => Array.from({ length: n }, (_, k) => `x${k} = ${k}\n`);
+    const near = fillers(WINDOW);
+    expect(matchCells(cells(B, ...near), cells(...near, B2)).at(-1)).toEqual(edited(0, WINDOW, B, B2));
+    expect(matchCells(cells(...near, B), cells(B2, ...near))[0]).toEqual(edited(WINDOW, 0, B, B2));
+    const far = fillers(WINDOW + 1);
+    expect(matchCells(cells(B, ...far), cells(...far, B2)).slice(-2)).toEqual([added(WINDOW + 1, B2), removed(0, B)]);
+    expect(matchCells(cells(...far, B), cells(B2, ...far))[0]).toEqual(added(0, B2));
+  });
+
+  test("a 300-cell notebook with every cell edited matches in under 300 ms", () => {
+    const source = (k: number, value: number): string =>
+      Array.from({ length: 16 }, (_, line) => `result_${k}_${line} = compute(df["col_${k}"], window=${line}) + ${value}\n`).join("");
+    const old = Array.from({ length: 300 }, (_, k) => ({ hash: `old${k}`, source: source(k, 1) }));
+    const now = Array.from({ length: 300 }, (_, k) => ({ hash: `new${k}`, source: source(k, 2) }));
+    const started = performance.now();
+    const result = matchCells(old, now);
+    const took = performance.now() - started;
+    expect(result).toEqual(now.map((cell, k) => edited(k, k, `old${k}`, cell.hash)));
+    // 40 ms on a Mac. Rebuilding bigrams for each pair took 0.7 s, and scoring every pair 6 s.
+    expect(took).toBeLessThan(300);
   });
 
   test("every old and new cell appears exactly once", () => {

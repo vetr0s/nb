@@ -132,6 +132,7 @@ One line per decision that the code and its comments can't show, with its reason
   A restart, crash or idle stop marks all outputs `order`, as their state is gone. A run after it is judged as on open.
 - **Saving:** edits are saved at once, and an outside edit is merged by cell. Where both changed a cell, the file's
   version stays and the client's goes in a new cell below (#89, #95). A save never opens a private notebook to others.
+  Similarity pairs only cells 20 places apart or less, as all pairs of 300 edited cells took 6 s to score (#51).
 - **Sessions:** one per notebook real path. A notebook outside its project, or open in another, is refused (#79).
 - **Security:** `?token=` works only on a page load and becomes a cookie that every 127.0.0.1 port shares, so Origin is
   checked on all but GETs, which never change state (#108). Blobs are octet-stream (#57). Vite keeps the Origin (#110).

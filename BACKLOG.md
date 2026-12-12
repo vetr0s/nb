@@ -734,6 +734,33 @@ finds that is not a bug goes to `IDEAS.md`.
   touched no CLI code. A flaky test can block any item in its last round. Find the race
   and fix its cause, in the test or in the CLI. deps: none. Accept: The test passes 50
   runs in a row, with the rest of the suite running beside it.
+- [ ] `hint-same-value` **Report the names a run assigns even when their value is
+  unchanged.** `send_vars` in kernel/kernel.py:726 reports a global only when its `(id,
+  type, summary)` key differs from `self.reported`. The server keeps vars per cell and
+  deletes them with the cell (session.ts:741 on delete, session.ts:983 on vars). So when
+  a run rebinds a name to the object the kernel already reported, that cell gets no
+  hint. Small ints and interned strings are always the same object. Three ordinary ways
+  to hit it: c2 runs `x = 1` after c1 ran `x = 1`; a user deletes a cell and retypes it;
+  a user moves `x = 1` from one cell into a new one. The new cell shows no hint even
+  after the old cell is gone. The fix: `run` already parses the cell with `ast.parse`
+  (kernel.py:595). Collect the names that the tree's top-level `Assign`/`AnnAssign`
+  targets bind, tuple and starred targets included. `send_vars` then reports those names
+  in `vars` whatever their key. Every other name keeps the changed-only rule. deps:
+  none. Accept: A kernel unittest runs `x = 1` as exec A and then `x = 1` as exec B, and
+  B's `vars` message lists `x`. A server session test runs a cell with `x = 1`, deletes
+  it, inserts and runs a new cell with `x = 1`, and the new cell's broadcast `vars`
+  holds `x`.
+- [ ] `hint-paren-unpack` **Show hints for parenthesized and bracketed unpacking
+  targets.** `hintLines` in packages/web/src/hints.ts:16 collects only the
+  `VariableName` nodes directly under an `AssignStatement`. In `(a, b) = t` and `[a, b]
+  = t` the names sit inside a `TupleExpression` or `ArrayExpression`, so neither name
+  gets a hint, even though the kernel reports both. I checked this with `hintLines`: `a,
+  b = t` and `a, *rest = xs` get hints, and `(a, b) = t` and `[a, b] = t` get none. The
+  fix: also collect the `VariableName`s nested in `TupleExpression` and
+  `ArrayExpression` targets that end before the last `AssignOp`. Nesting such as `(a,
+  (b, c)) = t` counts too. deps: none. Accept: hints.test.ts cases: `(a, b) = t`, `[a,
+  b] = t` and `(a,\n b) = t` each give line 1 a hint for both `a` and `b`, and `x = (a,
+  b)` gives no hint for `a` or `b`.
 
 ## Phase 0: Scaffold
 
@@ -918,7 +945,7 @@ Every item here adds or updates its scenes in `packages/web/test/scenes.ts`.
   deps: minibuffer. Accept: a scene for each tab.
 - [x] `follow-ui` (spec) **Follow mode UI.** External edits appear live with stale and order
   chips. deps: document-column, ui-primitives. Accept: a scene edits the file on disk.
-- [ ] `var-hints` **Inline var hints.** `--fg-dim` hint after the first assignment line.
+- [x] `var-hints` **Inline var hints.** `--fg-dim` hint after the first assignment line.
   deps: code-editing. Accept: scene.
 - [ ] `column-actions` **Column actions.** Table column menu inserts a code cell (core
   rule 5). deps: outputs. Accept: a scene inserts one.
@@ -1005,8 +1032,6 @@ Every item here adds or updates its scenes in `packages/web/test/scenes.ts`.
 Review notes. The loop handles a note with the item it is tagged with. It sorts the
 `[standalone]` ones into Bugs and `IDEAS.md`. Keep this section last.
 
-- [var-hints] kernel.py:300 `vars` never reports a deleted global. → Decide between a removed
-  list and a full snapshot, protocol first (#59).
 - [restart-freshness] session.ts `Session.stopIdleKernel` also loses the kernel and leaves its
   outputs `fresh`. → Give an idle stop the same freshness as a restart or crash, with a test.
 - [test-cleanup] packages/format/test/export.test.ts:108 The exported-iris test starts Python with pandas and matplotlib twice within Bun's default 5 s limit, and times out on a busy machine. → Give it a longer timeout.
@@ -1014,7 +1039,6 @@ Review notes. The loop handles a note with the item it is tagged with. It sorts 
 - [file-history] packages/server/src/db/db.ts:26 `.nb` is created 0755 and `nb.db` 0644 under umask 022 (checked by calling `openDb`). Outputs of a 0600 notebook are already stored there. Once `file_history.content` is filled, its full text will be readable by other users too, which undoes this fix. → Create `.nb` as 0700 before storing notebook text, decide what to do with existing `.nb` folders, and test the mode.
 - [test-cleanup] kernel/kernel.py:446 No test notices if `user_code` stops resetting `interruptible` when it raises a held SIGINT. I moved the raise out of the `try` and all 103 kernel tests still passed. With a SIGINT on `result` and another inside `plt.close`, that broken version left both figures open, while the current code closes them. → Add a kernel test with a fake pyplot whose `close` raises SIGINT after a held one stopped the drawing. Assert that every figure is closed, only one `error` is sent and the next run ends as `ok`.
 - [audit-web] CLAUDE.md:1 CLAUDE.md is now 262 lines, against its own ~170 limit. → Prune it during the audit as planned.
-- [var-hints] packages/web/src/store.ts:108 `runStarted` replaces a cell's run but keeps its old `vars`. The kernel sends `vars` only for changed globals (kernel.py:668), so a re-run that changes nothing sends none. The server's new run then has no `vars` and the replay sends none. The result is that a live client shows the earlier run's vars and a client that joins shows nothing. Repro: a store test that applies snapshot, runStarted 1, vars, runStarted 2 ends with vars for c1. A store fed the replay (snapshot, runStarted 2) has none. → Decide whether a cell's hints survive a re-run that reports nothing. Then make the store and the replay agree, with a test.
 - [nb-open] packages/cli/src/new.ts:40 `nb new` ends with "Created <notebook>." and does not say how to open it. → When `nb` opens the web UI, make `nb new` print the next command or open the notebook itself.
 - [nb-open] packages/cli/src/new.ts:40 On success it prints only "Created <notebook>." and doesn't say how to open the notebook. → When `nb-open` lands, end the message with the command that opens it, e.g. `cd <project> && nb`.
 - [kernel-reads] kernel/kernel.py:388 A cell that writes a file and reads it back is marked stale after every run from the second on (reproduced) → Leave files that the same run first opened with mode `w` or `x` out of `reads`.

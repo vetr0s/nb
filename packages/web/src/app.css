@@ -115,6 +115,11 @@ body {
   padding: 0 14px;
 }
 
+.cell-code .var-hint {
+  margin-left: var(--space-40);
+  color: var(--fg-dim);
+}
+
 .cell-prose {
   min-height: 1lh; /* to click, if it renders as nothing */
   outline-offset: var(--space-4);

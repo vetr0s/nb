@@ -1074,6 +1074,17 @@ class Vars(KernelTest):
         msgs = self.execute("a", "e6")
         self.assertNotIn("vars", [m["type"] for m in msgs])
 
+    def test_deleted_globals_are_listed_as_removed_once(self):
+        self.vars("a = 1\nb = 2\nc = 3")
+        self.assertEqual(self.execute("del a, b", "e2")[0], {"type": "vars", "exec_id": "e2", "vars": [], "removed": ["a", "b"]})
+        self.assertNotIn("vars", [m["type"] for m in self.execute("c", "e3")])
+        self.assertEqual(self.vars("a = 1", "e4"), {"a": ("int", "1")})  # new again
+
+    def test_a_global_that_can_no_longer_be_shown_is_removed(self):
+        self.vars("f = 1\nm = 2\nbig = 3\nkept = 4")
+        msgs = self.execute("import sys\ndef f(): pass\nimport os as m\nbig = 10 ** (sys.get_int_max_str_digits() + 1)", "e2")
+        self.assertEqual(msgs[0], {"type": "vars", "exec_id": "e2", "vars": [], "removed": ["f", "m", "big"]})
+
     def test_private_names_modules_functions_and_classes_are_left_out(self):
         got = self.vars("import os\n_hidden = 1\ndef f(): pass\nclass K: pass\ng = len\nshown = 2")
         self.assertEqual(got, {"shown": ("int", "2")})

@@ -100,11 +100,16 @@ const cases: Record<ServerBroadcast["type"], readonly [string, () => void]> = {
     },
   ],
   runStarted: [
-    "runStarted starts an empty run that replaces the cell's last one",
+    "runStarted starts an empty run that replaces the cell's last one, and keeps its vars",
     () => {
-      const store = storeWith([started("c1", 6), { type: "output", cellId: "c1", seq: 6, output: { kind: "stream", name: "stdout", text: "6\n" } }]);
+      const store = storeWith([
+        started("c1", 6),
+        { type: "output", cellId: "c1", seq: 6, output: { kind: "stream", name: "stdout", text: "6\n" } },
+        { type: "vars", cellId: "c1", vars: VARS },
+      ]);
       applyBroadcast(store, started("c1", 7));
       expect(store.runs.value.get("c1")).toEqual({ seq: 7, outputs: [] });
+      expect(store.vars.value.get("c1")).toBe(VARS); // the kernel sends only those that changed
     },
   ],
   output: [

@@ -56,8 +56,8 @@ that are new or whose type, identity or summary changed, for the inline hints.
 Names starting with `_`, modules, functions and classes are left out.
 Summaries are short and never call user code: a shape and dtype for numpy
 arrays and pandas objects, `len N` for built-in containers, a clipped repr
-for built-in scalars and strings, and nothing for other objects. A deleted
-global is not reported.
+for built-in scalars and strings, and nothing for other objects. A reported
+global that was deleted, or can no longer be shown, is listed in `removed`.
 
 Rich output: a cell's value is sent as every representation it offers
 (`_repr_html_`, `_repr_svg_`, `_repr_png_`, CSV for a pandas DataFrame, and
@@ -724,8 +724,8 @@ class Kernel:
     # ── vars ─────────────────────────────────────────────────────────────────
 
     def send_vars(self, exec_id):
-        """Report globals that are new or changed since the last report."""
-        changed = []
+        """Report globals that are new, changed or gone since the last report."""
+        changed, shown = [], set()
         for name, value in list(self.ns.items()):
             if not isinstance(name, str) or name.startswith("_") or is_a(value, HIDDEN_VARS):
                 continue
@@ -733,12 +733,16 @@ class Kernel:
                 info = {"name": name, "type": TYPE_QUALNAME.__get__(type(value)), "summary": summarize(value)}
             except Exception:
                 continue
+            shown.add(name)
             key = (id(value), info["type"], info["summary"])
             if self.reported.get(name) != key:
                 self.reported[name] = key
                 changed.append(info)
-        if changed:
-            self.chan.send({"type": "vars", "exec_id": exec_id, "vars": changed})
+        removed = [name for name in self.reported if name not in shown]
+        for name in removed:
+            del self.reported[name]
+        if changed or removed:
+            self.chan.send({"type": "vars", "exec_id": exec_id, "vars": changed, **({"removed": removed} if removed else {})})
 
     # ── complete and inspect ─────────────────────────────────────────────────
     # A failure here sends an empty reply, so the server can always pair a

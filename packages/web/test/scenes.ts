@@ -63,10 +63,13 @@ async function expectTexts(view: Bun.WebView, selector: string, texts: readonly 
   await expectValue(view, `[...document.querySelectorAll(${JSON.stringify(selector)})].map((element) => element.textContent)`, texts);
 }
 
-/** Throws unless the editors in the elements that match `selector` show exactly these texts, in order. */
+/** Throws unless the editors in the elements that match `selector` show exactly these texts, in order, besides their variable hints. */
 async function expectCode(view: Bun.WebView, selector: string, texts: readonly string[]): Promise<void> {
   await expectValue(view, `[...document.querySelectorAll(${JSON.stringify(selector)})].map((element) =>
-    [...element.querySelectorAll(".cm-line")].map((line) => line.textContent))`, texts.map((text) => text.split("\n")));
+    [...element.querySelectorAll(".cm-line")].map((line) => {
+      const hint = line.querySelector(".var-hint");
+      return hint === null ? line.textContent : line.textContent.slice(0, -hint.textContent.length);
+    }))`, texts.map((text) => text.split("\n")));
 }
 
 /** Throws unless the file at `path` has `text` within 2 s. */
@@ -647,6 +650,52 @@ async function editCode(view: Bun.WebView): Promise<void> {
   await expectValue(view, "getSelection().toString()", "pass");
   await expectStyle(view, ".cm-line", { color: "var(--fg)", "background-color": "var(--bg-accent)" }, "::selection");
   await expectCode(view, focused, [merged]);
+}
+
+const HINTED = [
+  `import csv\nrows = list(csv.DictReader(open("data/iris.csv")))`,
+  `petals = [float(row["petal_length"]) for row in rows]\nmax(petals)`,
+  `a, b = 1, "two"\nn: int = 3\nn = 4`,
+  "del b",
+];
+
+/** Each variable hint, with the code of its line before it. */
+const HINTS = `[...document.querySelectorAll(".var-hint")].map((hint) =>
+  [hint.closest(".cm-line").textContent.slice(0, -hint.textContent.length), hint.textContent])`;
+
+/** Runs cells that set variables, re-runs one that changes none, deletes one, and edits above a hint. */
+async function showVarHints(view: Bun.WebView): Promise<void> {
+  await openNotebook(view, "hints.nb.py", HINTED.map((source) => `# %%\n${source}\n`).join("\n"));
+  await sendOps(view, { type: "run", cellIds: ["c1", "c2", "c3"] });
+  await expectModeLine(view, "nb", "iris/hints.nb.py", "● 3 fresh", "uv · py3.12", "idle");
+  const hints = (b: string): string[][] => [
+    [`rows = list(csv.DictReader(open("data/iris.csv")))`, "rows · list len 150"],
+    [`petals = [float(row["petal_length"]) for row in rows]`, "petals · list len 150"],
+    [`a, b = 1, "two"`, `a · int 1${b}`],
+    ["n: int = 3", "n · int 4"],
+  ];
+  await expectValue(view, HINTS, hints("  b · str 'two'"));
+  await expectStyle(view, ".var-hint", { color: "var(--fg-dim)", "margin-left": "var(--space-40)", "font-family": "var(--font-code)", "font-size": "var(--size-code)" });
+  await view.click(".var-hint");
+  await view.press("Home", { modifiers: ["Shift"] });
+  await expectValue(view, "getSelection().toString()", hints("")[0]![0]);
+
+  // The third cell's re-run reports nothing, as no value changed, and the fourth deletes `b`.
+  await sendOps(view, { type: "run", cellIds: ["c3", "c4"] });
+  await expectModeLine(view, "nb", "iris/hints.nb.py", "● 4 fresh", "uv · py3.12", "idle");
+  await expectValue(view, HINTS, hints(""));
+  await view.navigate(view.url);
+  await connected(view);
+  await expectValue(view, HINTS, hints(""));
+
+  await view.click('.cell-code[data-cell="c3"]');
+  await press(view, "ArrowUp", "Home", "Enter");
+  await expectValue(view, `[...document.querySelectorAll('[data-cell="c3"] .cm-line')].map((line) => line.textContent)`, ["", ...hints("").slice(2).map((pair) => pair.join("")), "n = 4"]);
+  await expectModeLine(view, "nb", "iris/hints.nb.py", "● 2 fresh ◆ 1 stale ◆ 1 order", "uv · py3.12", "idle");
+  await pressUndo(view);
+  // The fourth cell stays `◆ order`, as the third changed after it ran.
+  await expectModeLine(view, "nb", "iris/hints.nb.py", "● 3 fresh ◆ 1 order", "uv · py3.12", "idle");
+  await expectValue(view, HINTS, hints(""));
 }
 
 /** Presses ⌘Z, or ⌘⇧Z. `view.press` sends no key code, and without one CodeMirror takes ⌘⇧Z for ⌘Z. */
@@ -2856,6 +2905,7 @@ export const SCENES: readonly Scene[] = [
   { name: "long-notebook", steps: showLongNotebook },
   { name: "connection-lost", steps: loseConnection },
   { name: "code-editing", steps: editCode },
+  { name: "var-hints", steps: showVarHints },
   { name: "markdown", steps: showProse },
   { name: "markdown-editing", steps: editProse },
   { name: "markdown-clicks", steps: clickProse },

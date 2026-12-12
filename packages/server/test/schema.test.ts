@@ -1,17 +1,21 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import { Database } from "bun:sqlite";
 import { migrate, openDb, schemaVersion, type Migration } from "../src/db/db.ts";
+import { MIGRATIONS } from "../src/db/migrations/index.ts";
+import { RunStore } from "../src/session/runs.ts";
 
 const open: Database[] = [];
 afterEach(() => {
   for (const db of open.splice(0)) db.close();
 });
 
-function fresh(): Database {
-  const db = openDb(":memory:");
+function fresh(migrations: readonly Migration[] = MIGRATIONS): Database {
+  const db = openDb(":memory:", migrations);
   open.push(db);
   return db;
 }
+
+const V1 = MIGRATIONS.slice(0, 1);
 
 function tables(db: Database): string[] {
   return db
@@ -33,14 +37,14 @@ function addRun(db: Database, seq = 1): void {
 
 describe("schema v1", () => {
   test("creates the v1 tables", () => {
-    const db = fresh();
+    const db = fresh(V1);
     expect(schemaVersion(db)).toBe(1);
     // sqlite_sequence is SQLite's own table behind AUTOINCREMENT.
     expect(tables(db)).toEqual(["file_history", "lineage", "output_data", "outputs", "pins", "runs", "sqlite_sequence"]);
   });
 
   test("runs round-trip", () => {
-    const db = fresh();
+    const db = fresh(V1);
     addRun(db);
     db.run("INSERT INTO runs (seq, notebook, cell_hash, started_at, status) VALUES (2, 'a.nb.py', 'h2', 5, 'running')");
     expect(db.query("SELECT * FROM runs ORDER BY seq").all()).toEqual([
@@ -129,6 +133,19 @@ describe("schema v1", () => {
     bad.push("INSERT INTO output_data (run, idx, pos, mime, text, blob) VALUES (1, 5, 0, 'image/png', 'x', 'y')");
     bad.push("INSERT INTO output_data (run, idx, pos, mime) VALUES (1, 5, 0, 'image/png')");
     for (const sql of bad) expect(() => db.run(sql), sql).toThrow();
+  });
+});
+
+describe("schema v2", () => {
+  test("a run keeps the code it ran, and a run from before has none", () => {
+    const db = fresh(V1);
+    addRun(db);
+    migrate(db, MIGRATIONS);
+    expect(schemaVersion(db)).toBe(2);
+    expect(db.query("SELECT source FROM runs WHERE seq = 1").get()).toEqual({ source: null });
+    const seq = new RunStore(db).start("iris.nb.py", "h2", 5, "x = 1\n");
+    expect(db.query("SELECT source FROM runs WHERE seq = ?").get(seq)).toEqual({ source: "x = 1\n" });
+    expect(db.query("SELECT source FROM runs WHERE seq = ?").get(new RunStore(db).start("iris.nb.py", "h3", 6))).toEqual({ source: null });
   });
 });
 

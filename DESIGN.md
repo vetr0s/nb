@@ -61,6 +61,8 @@ Syntax highlighting should follow Modus's own mapping for Python.
 - Radius: 3px (chips), 4px (cells, inputs, buttons), 8px (popovers and dialogs).
 - One shadow, for floating layers only: `0 8px 24px rgba(0,0,0,.18)`.
 - Document column: max 760px wide, centered. Sidebar: 260–300px, hidden by default.
+- History view: max 1120px wide (`--history-width`), centered. Its panes scroll past
+  260px (`--history-pane-height`).
 
 ## Layout
 
@@ -69,10 +71,15 @@ Syntax highlighting should follow Modus's own mapping for Python.
 │ [sidebar ⌘B]   document column (≤760, centered)│
 │                                                │
 ├────────────────────────────────────────────────┤
-│ mode line: nb · path · freshness · pins · editor · env · kernel · terms · theme │
+│ mode line: nb · path · history · freshness · pins · editor · env · kernel · terms · theme │
 │ minibuffer / echo area (⌘K opens completions upward)                            │
 └────────────────────────────────────────────────┘
 ```
+
+The history view of a cell (`compare`, ⌘⇧H) takes the place of the document column
+until Esc. From the top: the title line with the version count, the strip of
+versions, the selected version's outputs beside the last one's, the source diff
+between the two, and `Restore vN code`.
 
 ## Primitives (`packages/web/src/ui/`)
 
@@ -97,8 +104,7 @@ Syntax highlighting should follow Modus's own mapping for Python.
   out. It renders again on Esc, or when focus leaves.
 - Output: below the code, no box (figures get a 1px `--border` frame). The
   toolbar row below a figure or a table is always visible, in quiet buttons: copy ·
-  format(s) · pin… on the right, and history (‹ v4/6 › compare) plus the pin chip on
-  the left. Text and HTML have none. HTML is as tall as its content, up to 80% of the
+  format(s) · pin… on the right, and `compare` plus the pin chip on the left. Text and HTML have none. HTML is as tall as its content, up to 80% of the
   window, and scrolls past that. Tab stops at one that scrolls, with a focused cell's
   outline.
 - Inline variable hint: `--fg-dim` text after the first assignment line,

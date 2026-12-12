@@ -532,6 +532,8 @@ test("a message that isn't an operation closes that connection and changes nothi
     '{"type":"pin","cellId":"c1","path":1,"size":null}',
     '{"type":"pin","cellId":"c1","path":"a.svg"}',
     '{"type":"pin","cellId":"c1","path":"a.svg","size":800}',
+    '{"type":"history"}',
+    '{"type":"history","cellId":1}',
   ];
   for (const message of bad) {
     const client = new WsClient("demo.nb.py");

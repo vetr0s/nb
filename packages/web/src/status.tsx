@@ -23,11 +23,15 @@ interface StatusProps {
   readonly project: string;
   readonly theme: Signal<Theme>;
   readonly sidebar: Signal<boolean>;
+  /** The cell whose history is open, if any. */
+  readonly history: CellId | null;
+  /** Opens a cell's history. */
+  readonly compare: (cellId: CellId) => void;
 }
 
 const MAC = /Mac/.test(navigator.platform);
 
-export function Status({ store, send, project, theme, sidebar }: StatusProps) {
+export function Status({ store, send, project, theme, sidebar, history, compare }: StatusProps) {
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState("");
   const [cellId, setCellId] = useState<CellId | null>(null);
@@ -38,7 +42,7 @@ export function Status({ store, send, project, theme, sidebar }: StatusProps) {
   };
   // The sidebar and the theme are the page's, so they work without a notebook too.
   const commandsOf = (id: CellId | null): Command[] => [
-    ...commands(store, sendOp, id, pinOf(id)),
+    ...commands(store, sendOp, id, pinOf(id), id === null ? undefined : () => compare(id)),
     sidebarCommand(sidebar),
     themeCommand(theme, localStorage),
   ];
@@ -83,7 +87,7 @@ export function Status({ store, send, project, theme, sidebar }: StatusProps) {
     return () => removeEventListener("keydown", onKeyDown, true);
   });
 
-  const modeLine = <ModeLine left={leftSegments(store, project)} right={rightSegments(store, theme.value)} />;
+  const modeLine = <ModeLine left={leftSegments(store, project, history)} right={rightSegments(store, theme.value)} />;
   if (open) {
     const options = matching(commandsOf(cellId), query).map((command) => ({ ...command, onRun: () => run(command) }));
     return (
@@ -127,8 +131,8 @@ function pinOf(cellId: CellId | null): (() => void) | undefined {
   return button() === undefined ? undefined : () => button()?.click();
 }
 
-/** nb, the notebook's path, how many code cells that have run are in each state of freshness, and how many are pinned. */
-export function leftSegments(store: Store, project: string): ComponentChildren[] {
+/** nb, the notebook's path, the cell whose history is open, how many code cells that have run are in each state of freshness, and how many are pinned. */
+export function leftSegments(store: Store, project: string, history: CellId | null = null): ComponentChildren[] {
   const path = store.path.value;
   if (path === null) return ["nb"];
   const folder = project.replace(/\/+$/, "").split("/").at(-1);
@@ -140,7 +144,14 @@ export function leftSegments(store: Store, project: string): ComponentChildren[]
   const pinned = store.cells.value.filter(({ kind, attrs }) => kind === "code" && attrs.some(({ key }) => key === "pin"));
   const stale = pinned.filter(({ id }) => store.pins.value.get(id) === "stale").length;
   const pins = `⌖ ${pinned.length} ${pinned.length === 1 ? "pin" : "pins"}${stale === 0 ? "" : ` · ${stale} stale`}`;
-  return ["nb", `${folder}/${path}`, ...(counts.length === 0 ? [] : [counts.join(" ")]), ...(pinned.length === 0 ? [] : [pins])];
+  const cell = actingOn(store, history);
+  return [
+    "nb",
+    `${folder}/${path}`,
+    ...(cell === undefined ? [] : [`history · ${cell}`]),
+    ...(counts.length === 0 ? [] : [counts.join(" ")]),
+    ...(pinned.length === 0 ? [] : [pins]),
+  ];
 }
 
 /** Whether an outside editor is followed, the environment, the kernel's state and the theme. */

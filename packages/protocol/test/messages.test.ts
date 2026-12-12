@@ -87,6 +87,7 @@ const clientOps: Samples<ClientOp> = {
   install: [{ type: "install", package: "pyyaml" }],
   scratch: [{ type: "scratch", source: "df.head()\n" }],
   promote: [{ type: "promote", entryId: "c4" }],
+  history: [{ type: "history", cellId: "c2" }],
 };
 
 const broadcasts: Samples<ServerBroadcast> = {
@@ -196,6 +197,22 @@ const broadcasts: Samples<ServerBroadcast> = {
   ],
   openFailed: [{ type: "openFailed", message: "/p/a.nb.py could not be read. Check that the file exists, then open it again." }],
   joined: [{ type: "joined" }],
+  history: [
+    {
+      type: "history",
+      cellId: "c2",
+      versions: [
+        { seq: 3, at: 1781190000000, source: null, outputs: [{ kind: "stream", name: "stdout", text: "1\n" }] },
+        {
+          seq: 7,
+          at: 1781190300000,
+          source: "Picture(480, 200)\n",
+          outputs: [{ kind: "display", data: [{ mime: "image/png", blob: "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08" }] }],
+        },
+      ],
+    },
+    { type: "history", cellId: "c3", versions: [] },
+  ],
   rejected: [
     { type: "rejected", op: { type: "edit", cellId: "gone", source: "", version: 1 }, message: "That cell was deleted by another client. Reload to see the current notebook." },
     { type: "rejected", op: { type: "run", cellIds: ["c2"] }, message: "The code was not run, because the kernel was restarted first. Run it again." },

@@ -13,9 +13,9 @@ export interface Command {
 
 /**
  * What can be done to the notebook and the kernel, for the code cell `cellId` or for none.
- * `pin` opens that cell's pin dialog, and is given only when its outputs have one.
+ * `pin` opens that cell's pin dialog, and is given only when its outputs have one. `compare` opens its history.
  */
-export function commands(store: Store, send: (op: ClientOp) => void, cellId: CellId | null, pin?: () => void): Command[] {
+export function commands(store: Store, send: (op: ClientOp) => void, cellId: CellId | null, pin?: () => void, compare?: () => void): Command[] {
   if (store.path.value === null || store.closed.value !== null) return [];
   const cells = store.cells.value;
   const at = cells.findIndex(({ id, kind }) => id === cellId && kind === "code");
@@ -31,6 +31,7 @@ export function commands(store: Store, send: (op: ClientOp) => void, cellId: Cel
     const below = cells[at + 1];
     if (below !== undefined) list.push({ label: "Move cell down", run: () => send({ type: "move", cellId: cell.id, after: below.id }) });
     if (pin !== undefined) list.push({ label: "Pin output to file…", keys: "⌘⇧P", run: pin });
+    if (compare !== undefined) list.push({ label: "Compare output versions", keys: "⌘⇧H", run: compare });
   }
   const entry = store.scratch.value.at(-1);
   if (entry !== undefined) list.push({ label: "Promote latest scratch entry", run: () => send({ type: "promote", entryId: entry.id }) });

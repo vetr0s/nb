@@ -326,8 +326,13 @@ body {
 
 .output-toolbar > .chip {
   align-self: center;
-  margin-right: auto;
   overflow-wrap: anywhere;
+}
+
+/* `compare` and the pin chip are at the left, the other buttons at the right. */
+.output-toolbar > .chip,
+.output-toolbar-compare > .button:first-child:not(:has(+ .chip)) {
+  margin-right: auto;
 }
 
 .pin-formats {
@@ -415,6 +420,138 @@ body {
   flex: 1;
   min-width: 0;
   white-space: pre-wrap;
+}
+
+/* In place of the document column, which is hidden meanwhile. Focus is on it until there is a version to focus. */
+.history {
+  flex-grow: 1;
+  overflow-y: auto;
+  padding: var(--space-28) var(--space-28) var(--space-20);
+  outline: none;
+}
+
+.history > * {
+  box-sizing: border-box;
+  max-width: var(--history-width);
+  margin: 0 auto;
+}
+
+.history > * + * {
+  margin-top: var(--space-20);
+}
+
+.history-head {
+  display: flex;
+  align-items: baseline;
+  gap: var(--space-12);
+}
+
+.history-head > h2 {
+  flex-shrink: 0;
+  margin: 0;
+  font-size: var(--size-h3);
+  font-weight: 600;
+}
+
+.history-head > code {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  color: var(--fg-dim);
+  font: var(--size-code) / var(--line-height) var(--font-code);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.history-count,
+.history-keys {
+  flex-shrink: 0;
+  margin-left: auto;
+  color: var(--fg-dim);
+  font-size: var(--size-small);
+}
+
+.history-strip {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-8);
+  font-size: var(--size-small);
+}
+
+.history-strip > .button:last-child:not([aria-pressed="true"]) {
+  border-color: var(--keyword);
+}
+
+.history-panes {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--space-20);
+}
+
+/* Both panes are as tall as the taller one. */
+.history-side {
+  display: flex;
+  flex-direction: column;
+}
+
+.history-label {
+  margin: 0 0 var(--space-8);
+  font: var(--size-small) / var(--line-height) var(--font-code);
+}
+
+.history-label-selected {
+  color: var(--accent);
+}
+
+.history-label-last {
+  color: var(--keyword);
+}
+
+.history-pane {
+  flex-grow: 1;
+  max-height: var(--history-pane-height);
+  overflow: auto;
+  padding: var(--space-12);
+  border: 1px solid var(--border);
+  overflow-wrap: break-word; /* as `.document > *` wraps outputs in the notebook */
+}
+
+.history-none {
+  margin: 0;
+  color: var(--fg-dim);
+  font: var(--size-code) / var(--line-height) var(--font-code);
+}
+
+.history-diff {
+  padding: var(--space-12) 14px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-control);
+  font: var(--size-code) / var(--line-height) var(--font-code);
+}
+
+.history-diff > p {
+  margin: 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.history-diff-title {
+  color: var(--fg-dim);
+}
+
+.history-diff-removed {
+  color: var(--err);
+}
+
+.history-diff-added {
+  color: var(--ok);
+}
+
+.history-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-12);
 }
 
 /* --fg-dim is under 7:1 on --bg-dim, so text here is --fg. */

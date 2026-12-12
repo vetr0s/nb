@@ -23,6 +23,7 @@ function isOp({ type, cellId, cellIds, entryId, after, kind, source, version, pa
     case "move":
       return typeof cellId === "string" && hasAfter;
     case "delete":
+    case "history":
       return typeof cellId === "string";
     case "pin":
       return typeof cellId === "string" && (path === null || typeof path === "string") && (size === null || typeof size === "string");

@@ -162,7 +162,7 @@ adding one. Entries are from 2026-12-06 unless dated.
 - **Editing** (2026-12-10)**:** an editor shows the server's text only while none of its own edits are on their way, as a
   late echo would undo typing. Tab moves between cells, so nobody gets stuck. Completion is out, as no wireframe has it.
 - **Hints** (2026-12-11)**:** a hint follows the first top-level `=` statement of its cell that binds the name, as a line that
-  only changes a value didn't make it. A cell keeps what its own runs reported, also through a run that reports
+  only changes a value didn't make it. Names in a tuple, list or parenthesized target count, as Python binds them all. A cell keeps what its own runs reported, also through a run that reports
   nothing, as the kernel sends only changes. It adds the names that the run's top-level `=` statements bound, unless a
   statement raised, as a line it never reached would show another cell's value. Another cell's change to the name doesn't touch it. A global that the kernel
   deleted or can't show is in `vars.removed` and leaves every cell. Hints are `--fg` at size 12, not the item's and v2Notebook's

@@ -125,9 +125,9 @@ describe("Session with two clients", () => {
       const yours = client === a ? { yours: true as const } : {}; // only the client that asked
       expect(client.got.filter((m) => m.type !== "vars")).toEqual([
         { type: "kernel", state: "busy" },
-        { type: "runStarted", cellId: "c1", seq: 1, ...yours },
+        { type: "runStarted", cellId: "c1", seq: 1, source: "x = 1\n", ...yours },
         { type: "runFinished", cellId: "c1", seq: 1, status: "ok", reads: [] },
-        { type: "runStarted", cellId: "c3", seq: 2, ...yours },
+        { type: "runStarted", cellId: "c3", seq: 2, source: "print(x)\n", ...yours },
         { type: "output", cellId: "c3", seq: 2, output: { kind: "stream", name: "stdout", text: "1\n" } },
         { type: "runFinished", cellId: "c3", seq: 2, status: "ok", reads: [] },
         { type: "kernel", state: "idle" },
@@ -168,8 +168,8 @@ describe("Session with two clients", () => {
     const later = new FakeClient();
     session.join(later);
     expect(later.got.filter((m) => m.type === "runStarted")).toEqual([
-      { type: "runStarted", cellId: "c1", seq: 3 },
-      { type: "runStarted", cellId: "c3", seq: 2 },
+      { type: "runStarted", cellId: "c1", seq: 3, source: "x = 1\n" },
+      { type: "runStarted", cellId: "c3", seq: 2, source: "print(x)\n" },
     ]);
   });
 
@@ -190,8 +190,8 @@ describe("Session with two clients", () => {
     session.join(late);
     expect(late.got.some((m) => "cellId" in m && m.cellId === "c2")).toBe(false);
     expect(late.got.filter((m) => m.type === "runStarted")).toEqual([
-      { type: "runStarted", cellId: "c1", seq: 2 },
-      { type: "runStarted", cellId: "c3", seq: 3 },
+      { type: "runStarted", cellId: "c1", seq: 2, source: "import time\nprint('go')\ntime.sleep(0.3)\n" },
+      { type: "runStarted", cellId: "c3", seq: 3, source: "y = 2\n" },
     ]);
   });
 
@@ -562,7 +562,7 @@ json.loads = load_slowly`;
         expect(client.got.filter((m) => m.type !== "vars")).toEqual([
           { type: "scratch", entries: [{ id: "c4", source: "x + 1\n", at: expect.any(Number) }] },
           { type: "kernel", state: "busy" },
-          { type: "runStarted", cellId: "c4", seq: 2, ...(client === a ? { yours: true } : {}) },
+          { type: "runStarted", cellId: "c4", seq: 2, source: "x + 1\n", ...(client === a ? { yours: true } : {}) },
           { type: "output", cellId: "c4", seq: 2, output: { kind: "result", data: [{ mime: "text/plain", text: "2" }] } },
           { type: "runFinished", cellId: "c4", seq: 2, status: "ok", reads: [] },
           { type: "kernel", state: "idle" },

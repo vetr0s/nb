@@ -29,6 +29,8 @@ import {
 /** A cell's latest run. */
 export interface Run {
   readonly seq: number;
+  /** The code it runs. */
+  readonly source: string;
   /** Neighbouring pieces of printed text are one. */
   readonly outputs: readonly Output[];
   /** Absent while it runs. */
@@ -134,7 +136,7 @@ export function applyBroadcast(store: Store, message: ServerBroadcast): void {
     }
     case "runStarted":
       if (!store.cells.value.some((cell) => cell.id === message.cellId && cell.kind === "code")) return;
-      store.runs.value = new Map(store.runs.value).set(message.cellId, { seq: message.seq, outputs: [] });
+      store.runs.value = new Map(store.runs.value).set(message.cellId, { seq: message.seq, source: message.source, outputs: [] });
       return;
     case "output": {
       const run = store.runs.value.get(message.cellId);

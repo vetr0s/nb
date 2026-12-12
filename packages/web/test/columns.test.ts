@@ -1,6 +1,6 @@
 // The code that a table's column menu inserts, and where in its cell it finds the table's frame.
 import { expect, test } from "bun:test";
-import { histogram, scatter, valueCode } from "../src/columns.tsx";
+import { histogram, numeric, scatter, valueCode } from "../src/columns.tsx";
 
 test("a cell's value is its last statement, if that is an expression", () => {
   expect(valueCode('import pandas as pd\ndf = pd.read_csv("data/iris.csv")\ndf')).toBe("df");
@@ -33,19 +33,27 @@ test("a histogram and a scatter plot name their columns", () => {
   expect(histogram("(a + b)", header, 0)).toBe('fig = (a + b)["sepal_length"].plot.hist()');
 });
 
-test("a name is written as Python reads it back", () => {
-  const header = ['say "hi"', "back\\slash", "two\nlines", "ünï 😀"];
-  expect(header.map((_, at) => histogram("df", header, at))).toEqual([
-    'fig = df["say \\"hi\\""].plot.hist()',
-    'fig = df["back\\\\slash"].plot.hist()',
-    'fig = df["two\\nlines"].plot.hist()',
-    'fig = df["ünï 😀"].plot.hist()',
-  ]);
+test("a column whose name looks like a name is taken by it", () => {
+  const header = ["ünï", "_x", "class", "Truth", "x2"];
+  expect(header.map((_, at) => histogram("df", header, at))).toEqual(header.map((name) => `fig = df["${name}"].plot.hist()`));
 });
 
-test("a column whose name could be a number's is taken by its place", () => {
-  // The CSV of a frame made from an array names its columns 0, 1, …, which are numbers, not text.
-  const header = ["0", "1", "a"];
-  expect(histogram("df", header, 1)).toBe("fig = df[df.columns[1]].plot.hist()");
-  expect(scatter("df", header, 0, 2)).toBe('fig = df.plot.scatter(x=df.columns[0], y="a")');
+test("a column whose name could be a number's, a date's or another label's that isn't a string is taken by its place", () => {
+  // In the CSV, the label 0 reads "0", 1.5 "1.5", True "True" and float("inf") "inf", and no string can be told from them.
+  const header = ["0", "1.5", "-1", "True", "False", "None", "inf", "2020-01-01 00:00:00", "sepal length", 'say "hi"', "two\nlines", "", "a"];
+  expect(header.map((_, at) => histogram("df", header, at))).toEqual([
+    ...header.slice(0, -1).map((_, at) => `fig = df[df.columns[${at}]].plot.hist()`),
+    'fig = df["a"].plot.hist()',
+  ]);
+  expect(scatter("df", header, 0, 12)).toBe('fig = df.plot.scatter(x=df.columns[0], y="a")');
+  expect(scatter("df", header, 3, 6)).toBe("fig = df.plot.scatter(x=df.columns[3], y=df.columns[6])");
+});
+
+test("a histogram is only of a column that shows numbers, some of which may be missing", () => {
+  const rows = [
+    ["5.1", "setosa", "3", "", "1e-05", "inf", "True", "0x10", "", "2020-01-01"],
+    ["-4.9", "versicolor", "", "", ".5", "1", "False", "1", "1 ", "2020-01-02"],
+  ];
+  expect(rows[0]!.map((_, at) => numeric(rows, at))).toEqual([true, false, true, false, true, false, false, false, false, false]);
+  expect(numeric([], 0)).toBe(false);
 });

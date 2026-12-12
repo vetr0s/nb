@@ -693,8 +693,8 @@ export class Session {
       if (run === undefined || cell.kind !== "code") continue;
       const lost = this.dbLost();
       if (lost !== undefined) throw new Error(`The notebook's outputs could not be read, because ${lost}`);
-      const { seq, vars, finished } = run;
-      messages.push({ type: "runStarted", cellId, seq });
+      const { seq, code, vars, finished } = run;
+      messages.push({ type: "runStarted", cellId, seq, source: code });
       try {
         for (const output of this.runs.outputs(seq)) messages.push({ type: "output", cellId, seq, output: withModuleAdvice(output, this.project, this.path) });
       } catch (err) {
@@ -1067,7 +1067,7 @@ export class Session {
     else this.setKernelState("busy");
     if (this.find(next.cellId) !== undefined) this.runOf.set(next.cellId, this.active); // nothing would remove a scratch entry's
     for (const client of this.clients) {
-      client.send({ type: "runStarted", cellId: next.cellId, seq, ...(client === next.from ? { yours: true } : {}) });
+      client.send({ type: "runStarted", cellId: next.cellId, seq, source: next.code, ...(client === next.from ? { yours: true } : {}) });
     }
     this.recordPin(this.active, { status: "pending" }); // in case the server ends before the run
     this.updateFreshness();

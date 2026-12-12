@@ -4,11 +4,13 @@
 // on the window, in the capture phase so CodeMirror never sees them, runs the app's shortcuts.
 // Every command runs through `run`, which first closes the minibuffer, so the focus it sets stays.
 // `Restore from file history…` opens it again on the file's saved versions, of which one is picked.
-// What all of it says comes from plain functions of the store, here and in commands.ts.
+// What all of it says comes from plain functions of the store, here and in commands.ts. Opened on a
+// table column's button, it lists that column's actions first, which columns.tsx gives.
 import type { ComponentChildren } from "preact";
 import { useLayoutEffect, useRef, useState } from "preact/hooks";
 import type { Signal } from "@preact/signals";
 import type { CellId, ClientOp } from "@nb/protocol";
+import { focusedColumn, type FocusedColumn } from "./columns.tsx";
 import { actingOn, commands, keysOf, matching, savedVersions, type Command } from "./commands.ts";
 import { sidebarCommand } from "./sidebar.tsx";
 import type { Store } from "./store.ts";
@@ -36,6 +38,7 @@ export function Status({ store, send, project, theme, sidebar, history, compare 
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState("");
   const [cellId, setCellId] = useState<CellId | null>(null);
+  const [column, setColumn] = useState<FocusedColumn | undefined>(undefined);
   /** It lists the saved versions of the file instead of the commands. */
   const [versions, setVersions] = useState(false);
   const pending = useRef<Command | null>(null);
@@ -82,6 +85,7 @@ export function Status({ store, send, project, theme, sidebar, history, compare 
         event.stopPropagation();
         if (open) return document.querySelector<HTMLElement>(".minibuffer [role=combobox]")?.focus();
         setCellId(focusedCell());
+        setColumn(focusedColumn());
         return setOpen(true);
       }
       if (target.closest(".minibuffer") !== null) return;
@@ -98,9 +102,10 @@ export function Status({ store, send, project, theme, sidebar, history, compare 
 
   const modeLine = <ModeLine left={leftSegments(store, project, history)} right={rightSegments(store, theme.value)} />;
   if (open) {
-    const list = versions ? savedVersions(store, sendOp) : commandsOf(cellId);
+    const list = versions ? savedVersions(store, sendOp) : [...(column?.commands ?? []), ...commandsOf(cellId)];
     const options = matching(list, query).map((command) => ({ ...command, onRun: () => run(command) }));
-    const target = versions ? (store.path.value ?? undefined) : actingOn(store, cellId);
+    const cell = actingOn(store, cellId);
+    const target = versions ? (store.path.value ?? undefined) : column === undefined ? cell : `${cell} · column ${column.name}`;
     return (
       <Minibuffer value={query} onInput={setQuery} options={options} onClose={close} actingOn={target}>
         {modeLine}

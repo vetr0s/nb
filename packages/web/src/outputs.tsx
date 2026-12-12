@@ -5,7 +5,7 @@ import { useSignalEffect } from "@preact/signals";
 import type { ComponentChildren, VNode } from "preact";
 import { useEffect, useLayoutEffect, useRef, useState } from "preact/hooks";
 import { asTerminal, chomp, errorText, joinStreams, type CellId, type ClientOp, type InstallOffer, type Output, type OutputData } from "@nb/protocol";
-import { ColumnMenu, useValueCode, type TableCell } from "./columns.tsx";
+import { ColumnHead, ColumnMenu, useColumns, type TableCell } from "./columns.tsx";
 import { PinButton, PinChip, type PinProps } from "./pin.tsx";
 import type { Run, Store } from "./store.ts";
 import { cellText, markdownOf, tableOf, type Table } from "./table.ts";
@@ -31,7 +31,7 @@ export function Outputs({ cellId, store, send, read, compare }: OutputsProps) {
   if (run === undefined || outputs.length === 0) return null;
   return (
     <div class="outputs" data-cell={cellId}>
-      <OutputList key={run.seq} outputs={outputs} store={store} send={send} read={read} cell={{ id: cellId, compare }} />
+      <OutputList key={run.seq} outputs={outputs} store={store} send={send} read={read} cell={{ id: cellId, compare, source: run.source }} />
     </div>
   );
 }
@@ -42,8 +42,8 @@ interface OutputListProps {
   readonly store: Store;
   readonly send: (op: ClientOp) => void;
   readonly read: Read;
-  /** The cell whose latest run they are, which their toolbars pin and compare. Null in the history view. */
-  readonly cell: { readonly id: CellId; readonly compare: () => void } | null;
+  /** The cell whose latest run they are, which their toolbars pin and compare, and that run's code. Null in the history view. */
+  readonly cell: { readonly id: CellId; readonly compare: () => void; readonly source: string } | null;
 }
 
 /** The outputs of one run. */
@@ -61,7 +61,7 @@ export function OutputList({ outputs, store, send, read, cell }: OutputListProps
           read={read}
           pin={cell === null || (isImage(output) && i !== lastImage) ? null : { cellId: cell.id, store, send, formats: pinFormats(output) }}
           compare={cell?.compare}
-          cell={cell === null ? null : { id: cell.id, store, send }}
+          cell={cell === null ? null : { id: cell.id, source: cell.source, send }}
         />
       )}
     </div>
@@ -340,37 +340,18 @@ interface FrameProps {
 }
 
 /** A DataFrame. A long one shows only its first rows. Below a cell, a column's name opens its menu, unless the frame has an index of its own. */
-function Frame({ table: { header, rows, index }, cut, read, pin, compare, cell }: FrameProps) {
+function Frame({ table, cut, read, pin, compare, cell }: FrameProps) {
+  const { header, rows } = table;
   const all = !cut && rows.length <= 60;
   const markdown = async (): Promise<Blob> => new Blob([markdownOf(tableOf(await (await read()).text(), false))]);
-  const frame = useValueCode(index ? null : cell);
-  const [menu, setMenu] = useState<{ readonly at: number; readonly button: HTMLElement } | null>(null);
+  const columns = useColumns(cell, table);
   return (
     <>
       <div class="output-table">
         <table>
           <thead>
             <tr>
-              {header.map((name, at) => (
-                <th scope="col">
-                  {frame === null ? (
-                    name
-                  ) : (
-                    <Button
-                      variant="quiet"
-                      aria-haspopup="menu"
-                      aria-expanded={menu?.at === at}
-                      onClick={({ currentTarget }) => {
-                        currentTarget.focus(); // Safari doesn't when it is clicked, and the menu gives focus back to what had it
-                        setMenu((open) => (open?.at === at ? null : { at, button: currentTarget }));
-                      }}
-                    >
-                      {name}
-                      <span aria-hidden="true"> ▾</span>
-                    </Button>
-                  )}
-                </th>
-              ))}
+              {header.map((name, at) => (columns === null ? <th scope="col">{name}</th> : <ColumnHead columns={columns} at={at} />))}
             </tr>
           </thead>
           <tbody>
@@ -391,17 +372,7 @@ function Frame({ table: { header, rows, index }, cut, read, pin, compare, cell }
           </tbody>
         </table>
       </div>
-      {menu !== null && frame !== null && cell !== null && (
-        <ColumnMenu
-          key={menu.at}
-          frame={frame}
-          header={header}
-          at={menu.at}
-          button={menu.button}
-          insert={(source) => cell.send({ type: "insert", after: cell.id, kind: "code", source })}
-          onClose={() => setMenu(null)}
-        />
-      )}
+      {columns?.menu != null && <ColumnMenu key={columns.menu.at} columns={columns} menu={columns.menu} />}
       <Toolbar pin={pin} compare={compare}>
         <Tool label="copy csv" done="copied" run={() => copy(read(), "text/plain")} />
         <Tool label="copy md" done="copied" run={() => copy(markdown(), "text/plain")} />

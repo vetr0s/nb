@@ -128,7 +128,12 @@ test("opening a notebook twice over WS reuses the session, and its live run goes
   await a.see((m) => m.type === "output");
 
   const b = new WsClient("./link.nb.py"); // the same file under another name
-  expect(await b.see((m) => m.type === "runStarted")).toEqual({ type: "runStarted", cellId: "c1", seq: 1 });
+  expect(await b.see((m) => m.type === "runStarted")).toEqual({
+    type: "runStarted",
+    cellId: "c1",
+    seq: 1,
+    source: "import time\nprint('go')\nwhile True: time.sleep(0.01)\n",
+  });
   expect(b.got[0]).toEqual(a.got[0] as ServerBroadcast);
   const db = openDb(dbPath(project));
   expect(db.query("SELECT seq, notebook, status FROM runs").all()).toEqual([{ seq: 1, notebook: "demo.nb.py", status: "running" }]);
@@ -177,8 +182,9 @@ test("a client that joins after a run with more output than Bun buffers by defau
   first.op({ type: "run", cellIds: ["c1"] });
   await first.see(finished);
   const run = first.got.filter(ofRun);
-  expect(run[0]).toEqual({ type: "runStarted", cellId: "c1", seq: 1, yours: true });
-  run[0] = { type: "runStarted", cellId: "c1", seq: 1 }; // a replayed run is nobody's
+  const source = "for i in range(300): print(str(i) + 'x' * 100_000)\n";
+  expect(run[0]).toEqual({ type: "runStarted", cellId: "c1", seq: 1, source, yours: true });
+  run[0] = { type: "runStarted", cellId: "c1", seq: 1, source }; // a replayed run is nobody's
   expect(JSON.stringify(run).length).toBeGreaterThan(16 * 1024 * 1024);
 
   const second = new WsClient("demo.nb.py");

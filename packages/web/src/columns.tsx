@@ -1,18 +1,22 @@
 // The menus of a table's columns. Each action inserts a code cell below the table's cell, as every GUI
 // action writes code, and runs nothing. A table is the value of its cell's last statement, so the code
-// starts with that expression, as the cell's source has it now. The menu sits in the table's output, not
-// in the table, whose box scrolls sideways and would cut it off. Its looks are in app.css.
+// starts with that expression, as the run that drew the table had it: the cell's code now may give
+// another frame. The menu sits in the table's output, not in the table, whose box scrolls sideways and
+// would cut it off. While a column's button has focus, the minibuffer lists the same actions, so each
+// header cell is kept in a WeakMap with them. Their looks are in app.css.
 import { pythonLanguage } from "@codemirror/lang-python";
-import { useComputed } from "@preact/signals";
-import { useLayoutEffect, useRef, useState } from "preact/hooks";
+import { useLayoutEffect, useMemo, useRef, useState } from "preact/hooks";
 import type { CellId, ClientOp } from "@nb/protocol";
-import type { Store } from "./store.ts";
+import type { Command } from "./commands.ts";
+import type { Table } from "./table.ts";
+import { Button } from "./ui/button.tsx";
 import { Menu, type MenuItem } from "./ui/menu.tsx";
 
 /** The cell whose latest run shows a table. */
 export interface TableCell {
   readonly id: CellId;
-  readonly store: Store;
+  /** The code of that run. */
+  readonly source: string;
   readonly send: (op: ClientOp) => void;
 }
 
@@ -42,10 +46,13 @@ export function valueCode(source: string): string | null {
   return value !== null && value.nextSibling === null && PRIMARY.has(value.name) ? code : `(${code})`;
 }
 
-/** A column of the frame that `frame` gives, in code. A header such as `0` may be the number's, so that one goes by place. */
+/** Headers that look like names but that pandas also writes for labels that aren't strings. */
+const NOT_STRINGS = new Set(["True", "False", "None", "inf"]);
+
+/** A column of the frame that `frame` gives, in code. A header that isn't a name may be a number's or a date's, so that one goes by place. */
 function columnCode(frame: string, header: readonly string[], at: number): string {
   const name = header[at]!;
-  return /^\d+$/.test(name) ? `${frame}.columns[${at}]` : JSON.stringify(name); // JSON's escapes are Python's too
+  return /^[\p{L}_][\p{L}\p{N}_]*$/u.test(name) && !NOT_STRINGS.has(name) ? `"${name}"` : `${frame}.columns[${at}]`;
 }
 
 export function histogram(frame: string, header: readonly string[], at: number): string {
@@ -56,29 +63,127 @@ export function scatter(frame: string, header: readonly string[], x: number, y: 
   return `fig = ${frame}.plot.scatter(x=${columnCode(frame, header, x)}, y=${columnCode(frame, header, y)})`;
 }
 
-/** The code of the value that `cell` shows, as `valueCode` finds it. Typing in another cell doesn't parse this one's source again. */
-export function useValueCode(cell: TableCell | null): string | null {
-  const source = useComputed(() => cell?.store.cells.value.find(({ id }) => id === cell.id)?.source ?? "");
-  return useComputed(() => valueCode(source.value)).value;
+/** A number as pandas writes one. Infinity is left out, as a histogram can't have it. */
+const NUMBER = /^[-+]?(\d+\.?\d*|\.\d+)(e[-+]?\d+)?$/i;
+
+/** Whether column `at` shows numbers, some of which may be missing, as a histogram needs. */
+export function numeric(rows: readonly (readonly string[])[], at: number): boolean {
+  const values = rows.map((row) => row[at] ?? "").filter((value) => value !== "");
+  return values.length > 0 && values.every((value) => NUMBER.test(value));
 }
 
-interface ColumnMenuProps {
+/** A column's open menu: the column, its button, and whether it lists the columns to plot that one against. */
+interface OpenMenu {
+  readonly at: number;
+  readonly button: Element;
+  readonly against: boolean;
+}
+
+/** The columns of a table that a cell's latest run drew, and their open menu. */
+export interface Columns {
   /** The code of the table's frame. */
   readonly frame: string;
   readonly header: readonly string[];
-  /** The column's place in `header`. */
-  readonly at: number;
-  /** The column's button, which opened it. */
-  readonly button: HTMLElement;
+  /** Whether each column shows numbers. */
+  readonly numbers: readonly boolean[];
+  readonly menu: OpenMenu | null;
+  readonly setMenu: (menu: OpenMenu | null) => void;
   /** Inserts a code cell below the table's cell. */
   readonly insert: (source: string) => void;
-  readonly onClose: () => void;
+}
+
+/** The columns of `table`, if `cell`'s latest run drew it. Null in the history view, and for a frame with an index of its own. */
+export function useColumns(cell: TableCell | null, table: Table): Columns | null {
+  const frame = useMemo(() => (cell === null || table.index ? null : valueCode(cell.source)), [cell?.source, table]);
+  const numbers = useMemo(() => (frame === null ? [] : table.header.map((_, at) => numeric(table.rows, at))), [frame, table]);
+  const [menu, setMenu] = useState<OpenMenu | null>(null);
+  if (frame === null || cell === null) return null;
+  const insert = (source: string): void => cell.send({ type: "insert", after: cell.id, kind: "code", source });
+  return { frame, header: table.header, numbers, menu, setMenu, insert };
+}
+
+/** One of a column's actions, given the column's button. Its menu lists it by `label`, and the minibuffer by `command`. */
+interface Action {
+  readonly label: string;
+  readonly command: string;
+  readonly run: (button: Element) => void;
+}
+
+/** What column `at` offers: a histogram of numbers, and a scatter plot against another column, which its menu lists. */
+function actionsOf({ frame, header, numbers, setMenu, insert }: Columns, at: number): Action[] {
+  const name = header[at]!;
+  const plot = (): void => {
+    insert(histogram(frame, header, at));
+    setMenu(null);
+  };
+  const against = (button: Element): void => setMenu({ at, button, against: true });
+  return [
+    ...(numbers[at] === true ? [{ label: "Plot histogram", command: `Plot histogram of ${name}`, run: plot }] : []),
+    ...(header.length > 1 ? [{ label: "Plot against column…", command: `Plot ${name} against…`, run: against }] : []),
+  ];
+}
+
+/** A column, as the minibuffer acts on it. */
+export interface FocusedColumn {
+  readonly name: string;
+  readonly commands: readonly Command[];
+}
+
+/** The column of each header cell that has a button. */
+const heads = new WeakMap<Element, { readonly name: string; readonly actions: readonly Action[] }>();
+
+/** The column whose button has focus, if one does. */
+export function focusedColumn(): FocusedColumn | undefined {
+  const button = document.activeElement;
+  const head = button?.closest("th");
+  const column = head == null ? undefined : heads.get(head);
+  if (button == null || column === undefined) return undefined;
+  return { name: column.name, commands: column.actions.map(({ command, run }) => ({ label: command, hint: "inserts code", run: () => run(button) })) };
+}
+
+interface ColumnHeadProps {
+  readonly columns: Columns;
+  readonly at: number;
+}
+
+/** A column's name in the table's header. If the column has actions, it is a button that opens their menu. */
+export function ColumnHead({ columns, at }: ColumnHeadProps) {
+  const { header, menu, setMenu } = columns;
+  const name = header[at]!;
+  const actions = actionsOf(columns, at);
+  if (actions.length === 0) return <th scope="col">{name}</th>;
+  const keep = (head: Element | null): void => {
+    if (head !== null) heads.set(head, { name, actions });
+  };
+  return (
+    <th scope="col" ref={keep}>
+      <Button
+        variant="quiet"
+        aria-haspopup="menu"
+        aria-expanded={menu?.at === at}
+        onClick={({ currentTarget }) => {
+          currentTarget.focus(); // Safari doesn't when it is clicked, and the menu gives focus back to what had it
+          setMenu(menu?.at === at ? null : { at, button: currentTarget, against: false });
+        }}
+      >
+        {name}
+        <span aria-hidden="true"> ▾</span>
+      </Button>
+    </th>
+  );
+}
+
+interface ColumnMenuProps {
+  readonly columns: Columns;
+  readonly menu: OpenMenu;
 }
 
 /** A column's actions, under its button. `Plot against column…` swaps them for the other columns. A click or focus elsewhere closes it. */
-export function ColumnMenu({ frame, header, at, button, insert, onClose }: ColumnMenuProps) {
+export function ColumnMenu({ columns, menu }: ColumnMenuProps) {
+  const { frame, header, setMenu, insert } = columns;
+  const { at, button, against } = menu;
   const place = useRef<HTMLDivElement>(null);
-  const [against, setAgainst] = useState(false);
+  const close = (): void => setMenu(null);
   // Each time it is drawn, as the second menu is wider. It stays in its output, which can be narrower than the table.
   useLayoutEffect(() => {
     const box = place.current!;
@@ -90,7 +195,7 @@ export function ColumnMenu({ frame, header, at, button, insert, onClose }: Colum
   // Not a useEffect, which waits for the next frame and so could miss the first click elsewhere.
   useLayoutEffect(() => {
     const away = ({ target }: Event): void => {
-      if (target instanceof Node && !place.current?.contains(target) && !button.contains(target)) onClose();
+      if (target instanceof Node && !place.current?.contains(target) && !button.contains(target)) close();
     };
     addEventListener("pointerdown", away, true);
     addEventListener("focusin", away, true);
@@ -100,26 +205,22 @@ export function ColumnMenu({ frame, header, at, button, insert, onClose }: Colum
     };
   }, []);
 
-  const act = (source: string) => (): void => {
-    insert(source);
-    onClose();
+  const plot = (y: number) => (): void => {
+    insert(scatter(frame, header, at, y));
+    close();
   };
-  const name = header[at]!;
   const items: MenuItem[] = against
-    ? header.flatMap((other, y) => (y === at ? [] : [{ label: other, onSelect: act(scatter(frame, header, at, y)) }]))
-    : [
-        { label: "Plot histogram", onSelect: act(histogram(frame, header, at)) },
-        ...(header.length > 1 ? [{ label: "Plot against column…", onSelect: () => setAgainst(true) }] : []),
-      ];
+    ? header.flatMap((other, y) => (y === at ? [] : [{ label: other, onSelect: plot(y) }]))
+    : actionsOf(columns, at).map(({ label, run }) => ({ label, onSelect: () => run(button) }));
   return (
     <div ref={place} class="column-menu">
       {/* A new menu, so it focuses its first item */}
       <Menu
         key={String(against)}
-        label={against ? `Plot ${name} against` : "Column actions"}
+        label={against ? `Plot ${header[at]} against` : "Column actions"}
         items={items}
         footer="Each action inserts a code cell below"
-        onClose={onClose}
+        onClose={close}
       />
     </div>
   );

@@ -280,6 +280,8 @@ export interface RunStartedBroadcast {
   readonly type: "runStarted";
   readonly cellId: CellId;
   readonly seq: number;
+  /** The code it runs. The cell may have other code by now. */
+  readonly source: string;
   /** Only in the copy for the client that asked for this run, and never in a replay. */
   readonly yours?: true;
 }

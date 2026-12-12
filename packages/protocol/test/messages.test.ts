@@ -128,8 +128,8 @@ const broadcasts: Samples<ServerBroadcast> = {
   cellMoved: [{ type: "cellMoved", cellId: "c3", after: null }],
   cellDeleted: [{ type: "cellDeleted", cellId: "c3" }],
   runStarted: [
-    { type: "runStarted", cellId: "c1", seq: 7 },
-    { type: "runStarted", cellId: "c1", seq: 8, yours: true },
+    { type: "runStarted", cellId: "c1", seq: 7, source: "x = 1\n" },
+    { type: "runStarted", cellId: "c1", seq: 8, source: "x = 2\n", yours: true },
   ],
   output: [
     { type: "output", cellId: "c1", seq: 7, output: { kind: "stream", name: "stdout", text: "hi\n" } },

@@ -6,13 +6,22 @@ import { blockSpan, renderMarkdown } from "./markdown.ts";
 
 /**
  * A click on the rendered text: its x, its height below the nearest block's top, that block's place in `.prose`, else
- * -1, and the row it was on if the block is code, else null. Code rows are shorter than source lines.
+ * -1, and if the block is code or a table, its source line below the block's first shown line, as rows aren't lines.
  */
 interface Click {
   readonly x: number;
   readonly y: number;
   readonly block: number;
   readonly row: number | null;
+}
+
+/** The place of the element nearest this height in the window, else -1. */
+function nearest(elements: readonly Element[], y: number): number {
+  const distances = elements.map((element) => {
+    const { top, bottom } = element.getBoundingClientRect();
+    return Math.max(top - y, y - bottom, 0);
+  });
+  return distances.indexOf(Math.min(...distances));
 }
 
 /** Where a click goes in the source: its row, or its height below the block's first shown line, kept inside the block. */
@@ -95,13 +104,18 @@ export function ProseCell({ cell, store, send }: EditorProps) {
         if (editing || (target as Element).closest("a") !== null || !getSelection()!.isCollapsed) return;
         // A click in the margin between two blocks goes to the nearer one.
         const blocks = [...currentTarget.querySelector(".prose")!.children];
-        const rects = blocks.map((block) => block.getBoundingClientRect());
-        const distances = rects.map(({ top, bottom }) => Math.max(top - y, y - bottom, 0));
-        const block = distances.indexOf(Math.min(...distances));
-        const below = y - (rects[block]?.top ?? 0);
-        const pre = blocks[block];
-        const style = pre instanceof HTMLPreElement ? getComputedStyle(pre) : null;
-        const row = style && Math.max(Math.floor((below - parseFloat(style.paddingTop)) / parseFloat(style.lineHeight)), 0);
+        const block = nearest(blocks, y);
+        const element = blocks[block];
+        const below = y - (element?.getBoundingClientRect().top ?? 0);
+        let row: number | null = null;
+        if (element instanceof HTMLPreElement) {
+          const style = getComputedStyle(element);
+          row = Math.max(Math.floor((below - parseFloat(style.paddingTop)) / parseFloat(style.lineHeight)), 0);
+        } else if (element instanceof HTMLTableElement) {
+          // The table is a block, so a click right of short rows is on no row. The `|---|` line shows no row.
+          const index = nearest([...element.rows], y);
+          row = index === 0 ? 0 : index + 1;
+        }
         edit({ x, y: below, block, row });
       }}
       onKeyDown={(event) => {

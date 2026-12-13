@@ -12,11 +12,13 @@ import { newCommand } from "./new.ts";
 import { openCommand } from "./open.ts";
 import { ownLine, runCommand } from "./run.ts";
 import { serverCommand } from "./server.ts";
+import { statusCommand } from "./status.ts";
 
 const usage = `usage:
   nb                         open the web UI for the current folder's notebook
   nb new [name]              scratch project + notebook
   nb run <file> [--cell N|name]   headless run; prints text outputs
+  nb status <file> [--json]  each code cell's freshness, status and output; runs nothing
   nb attach <file>           REPL on the live kernel; entries land in Scratch
   nb add <pkg...>            install into the project env
   nb export <file> --to html|md [--hide-code]   report with outputs, to stdout
@@ -38,6 +40,7 @@ async function main(args: string[]): Promise<number> {
       "hide-code": { type: "boolean" },
       "no-markdown": { type: "boolean" },
       restore: { type: "string" },
+      json: { type: "boolean" },
     },
     allowPositionals: true,
   });
@@ -57,6 +60,9 @@ async function main(args: string[]): Promise<number> {
     case "run":
       if (target === undefined || rest.length > 0) throw new Error('"nb run" takes one notebook. Run nb run <file> [--cell N|name].');
       return runCommand(target, values.cell);
+    case "status":
+      if (target === undefined || rest.length > 0) throw new Error('"nb status" takes one notebook. Run nb status <file> [--json].');
+      return statusCommand(target, values.json === true);
     case "attach":
       if (target === undefined || rest.length > 0) throw new Error('"nb attach" takes one notebook. Run nb attach <file>.');
       return attachCommand(target);

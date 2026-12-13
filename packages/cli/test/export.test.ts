@@ -1,7 +1,8 @@
 // `nb export`. Reports are checked against the snapshots in fixtures/export, made from
 // report.nb.py with the outputs below. The command itself runs against its own server.
+// Typst reports are also compiled where `typst` is on the PATH.
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { parse } from "@nb/format";
@@ -23,8 +24,9 @@ function cellsOf(text: string): CellView[] {
 const PNG = "a".repeat(64);
 const HTML = "b".repeat(64);
 const TEXT = "c".repeat(64);
+const PNG_BYTES = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAAAAAA6fptVAAAACklEQVR4nGNgAAAAAgABSK+kcQAAAABJRU5ErkJggg==", "base64"); // 1×1, so typst reads it
 const BLOBS = new Map([
-  [PNG, new Uint8Array([0x89, 0x50, 0x4e, 0x47])],
+  [PNG, new Uint8Array(PNG_BYTES)],
   [HTML, new TextEncoder().encode("<p>big html</p>")],
   [TEXT, new TextEncoder().encode("big text")],
 ]);
@@ -52,14 +54,109 @@ const OUTPUTS = new Map<string, Output[]>([
 
 const REPORT: Report = { path: "report.nb.py", cells: cellsOf(readFileSync(NOTEBOOK, "utf8")), outputs: OUTPUTS };
 
+/** One markdown cell with each kind of block and inline, and text full of Typst's marks. */
+const PROSE: Report = {
+  path: "prose.nb.py",
+  outputs: new Map(),
+  cells: cellsOf(
+    [
+      "# %% [md]",
+      "# Results: *all* of them",
+      "",
+      String.raw`Marks stay text: \#1, $5, a\_b, \[x\], <i>, @me, = - + / ~ and 3.14`,
+      "Soft breaks join lines.",
+      "",
+      String.raw`1\. is no list.`,
+      "",
+      "1. first",
+      "2. second",
+      String.raw`   - nested ${"`"}a \ b${"`"}`,
+      "",
+      "> quoted **bold**",
+      "",
+      "| a | b |",
+      "|---|---|",
+      "| = | 1. |",
+      "",
+      "```py",
+      'x = "1"',
+      "```",
+      "",
+      "<div>",
+      "raw",
+      "</div>",
+      "",
+      "[a link](https://example.com/a_b?c=1), [no target]() and ![a plot](plot.png) and ~~gone~~.",
+      "",
+      "---",
+    ]
+      .map((line, i) => (i === 0 ? line : `# ${line}`.trimEnd()))
+      .join("\n"),
+  ),
+};
+
+const typst = Bun.which("typst");
+
+/** Compile a typst report in a folder of its own, with its files beside it. */
+function compiles(report: string, files: ReadonlyMap<string, Uint8Array>): { code: number; err: string } {
+  const dir = mkdtempSync(join(root, "typst-"));
+  for (const [name, bytes] of files) writeFileSync(join(dir, name), bytes);
+  writeFileSync(join(dir, "report.typ"), report);
+  const { exitCode, stderr } = Bun.spawnSync([typst!, "compile", join(dir, "report.typ")], { stdin: "ignore" });
+  return { code: exitCode, err: stderr.toString() };
+}
+
 describe("reports", () => {
   test.each(["html", "md"] as const)("--to %s matches its snapshot", async (to) => {
     expect(await renderReport(REPORT, to, false, readBlob)).toBe(snapshot(`report.${to}`));
   });
 
+  test("--to typst matches its snapshot, and keeps a frame's CSV and each image as files beside it", async () => {
+    const files = new Map<string, Uint8Array>();
+    expect(await renderReport(REPORT, "typst", false, readBlob, files)).toBe(snapshot("report.typ"));
+    const text = (s: string) => new TextEncoder().encode(s);
+    expect(files).toEqual(new Map([["report-1.csv", text("species,x\nsetosa,5.0\n")], ["report-2.png", new Uint8Array(PNG_BYTES)], ["report-3.svg", text(SVG)]]));
+  });
+
+  test("typst prose shows markdown as Typst markup, and every other mark as text", async () => {
+    const typ = await renderReport(PROSE, "typst", false, readBlob);
+    expect(typ.slice(typ.indexOf("\n\n") + 2)).toBe(
+      [
+        "= Results: #emph[all]; of them",
+        "",
+        String.raw`Marks stay text: \#1, \$5, a\_b, \[x\], \<i\>, \@me, \= \- \+ \/ \~ and 3\.14 Soft breaks join lines.`,
+        "",
+        String.raw`1\. is no list.`,
+        "",
+        "1. first",
+        "2. second",
+        String.raw`  - nested #raw("a \\ b");`,
+        "",
+        "#quote(block: true)[quoted #strong[bold];]",
+        "",
+        String.raw`#table(columns: 2, table.header([a], [b]), [\=], [1\.])`,
+        "",
+        String.raw`#raw("x = \"1\"", block: true, lang: "py")`,
+        "",
+        String.raw`\<div\> raw \<\/div\>`,
+        "",
+        String.raw`#link("https://example.com/a_b?c=1")[a link];, no target and a plot and #strike[gone];\.`,
+        "",
+        "#line(length: 100%)",
+        "",
+      ].join("\n"),
+    );
+  });
+
+  test.skipIf(typst === null)("typst compiles the typst reports without a warning", async () => {
+    const files = new Map<string, Uint8Array>();
+    expect(compiles(await renderReport(REPORT, "typst", false, readBlob, files), files)).toEqual({ code: 0, err: "" });
+    expect(compiles(await renderReport(PROSE, "typst", false, readBlob), new Map())).toEqual({ code: 0, err: "" });
+  });
+
   test("a cell marked hide shows its outputs and not its source", async () => {
     const draft: Report = { path: "a.nb.py", cells: cellsOf("# %% [md] hide\n# Draft notes\n"), outputs: new Map() };
-    for (const to of ["html", "md"] as const) {
+    for (const to of ["html", "md", "typst"] as const) {
       const report = await renderReport(REPORT, to, false, readBlob);
       expect(report).not.toContain("code kept out of reports");
       expect(report).toContain("output kept in reports");
@@ -79,6 +176,9 @@ describe("reports", () => {
     const md = await renderReport(iris, "md", false, readBlob);
     expect(md).toContain("![Figure](data:image/svg+xml;base64,");
     expect(md).not.toContain("df.plot.scatter");
+    const typ = await renderReport(iris, "typst", false, readBlob);
+    expect(typ).toContain('\n#image("iris-1.svg", alt: "Figure")\n');
+    expect(typ).not.toContain("df.plot.scatter");
   });
 
   test("--hide-code keeps the prose and the outputs", async () => {
@@ -101,7 +201,7 @@ describe("reports", () => {
     const red: Output = { kind: "stream", name: "stderr", text: "\u001b[31mred\u001b[0m\n" };
     const outputs = [stdout("progress\r50%\r"), stdout("100%\n"), red, stdout("a\r\nb\n")];
     const report: Report = { path: "a.nb.py", cells: cellsOf("# %%\nrun()\n"), outputs: new Map([["c1", outputs]]) };
-    for (const to of ["html", "md"] as const) {
+    for (const to of ["html", "md", "typst"] as const) {
       const text = await renderReport(report, to, true, readBlob);
       for (const kept of ["100%", "red", "a", "b"]) expect(text).toContain(kept);
       for (const gone of ["50%", "\u001b", "\r"]) expect(text).not.toContain(gone);
@@ -154,11 +254,11 @@ interface Result {
 }
 
 /** Run `nb` with its state in `state`, under the test folder. */
-async function nbWith(state: string, args: string[]): Promise<Result> {
+async function nbWith(state: string, args: string[], env: Record<string, string> = {}): Promise<Result> {
   const proxy = "http://127.0.0.1:9"; // nothing may go through it
   const child = Bun.spawn([...NB, ...args], {
     cwd: root,
-    env: { ...process.env, XDG_STATE_HOME: join(root, state), NB_PORT: "0", HTTP_PROXY: proxy, http_proxy: proxy, NO_PROXY: "", no_proxy: "" },
+    env: { ...process.env, XDG_STATE_HOME: join(root, state), NB_PORT: "0", HTTP_PROXY: proxy, http_proxy: proxy, NO_PROXY: "", no_proxy: "", ...env },
     stdin: "ignore",
     stdout: "pipe",
     stderr: "pipe",
@@ -186,10 +286,10 @@ test("--to py refuses a file that isn't UTF-8, as the script would lose its char
 });
 
 test.each<[args: string[], error: string]>([
-  [["export", NOTEBOOK], '"nb export" needs --to html, md or py.'],
-  [["export", NOTEBOOK, "--to", "pdf"], "nb can't export to pdf. Give --to html, md or py."],
+  [["export", NOTEBOOK], '"nb export" needs --to html, md, typst, pdf or py.'],
+  [["export", NOTEBOOK, "--to", "docx"], "nb can't export to docx. Give --to html, md, typst, pdf or py."],
   [["export", "--to", "md"], '"nb export" takes one notebook.'],
-  [["export", NOTEBOOK, "--to", "py", "--hide-code"], "--hide-code is for html and md. A script needs its code."],
+  [["export", NOTEBOOK, "--to", "py", "--hide-code"], "--hide-code is for reports. A script needs its code."],
   [["export", NOTEBOOK, "--to", "html", "--no-markdown"], "--no-markdown is for py. Reports keep their prose."],
   [["export", "missing.nb.py", "--to", "py"], "missing.nb.py could not be opened"],
 ])("nb %p says what to do", async (args, error) => {
@@ -240,6 +340,57 @@ test("a notebook that isn't open is exported without making a .venv or starting 
   });
   expect(readdirSync(project).sort()).toEqual(["demo.nb.py", "pyproject.toml"]);
 }, 30_000);
+
+test("--to pdf without typst on the PATH says how to install it, and writes nothing", async () => {
+  const project = join(root, "no-typst");
+  mkdirSync(project);
+  writeFileSync(join(project, "demo.nb.py"), "# %%\nprint('out')\n");
+  expect(await nbWith("no-typst-state", ["export", join(project, "demo.nb.py"), "--to", "pdf"], { PATH: join(root, "no-such-bin") })).toEqual({
+    code: 1,
+    out: "",
+    err: "nb: --to pdf needs typst, which is not on the PATH. Install it (https://github.com/typst/typst#installation), then try again. --to typst writes the .typ file without it.\n",
+  });
+  expect(readdirSync(project)).toEqual(["demo.nb.py"]);
+  expect(existsSync(join(root, "no-typst-state"))).toBe(false);
+});
+
+const hasDeps = python !== null && Bun.spawnSync([python, "-c", "import pandas, matplotlib"]).exitCode === 0;
+
+/** How many times the PDF name `name` is in `text`, not counting longer names that start with it. */
+const count = (text: string, name: string): number => text.match(new RegExp(`${name}\\b`, "g"))?.length ?? 0;
+
+// It runs where typst, pandas and matplotlib are installed (set NB_TEST_PYTHON to such a python).
+test.skipIf(!hasDeps || typst === null)("iris exports to a .typ that compiles, and to a PDF with the plot and the table", async () => {
+  const iris = join(root, "iris");
+  cpSync(join(REPO, "examples", "iris"), iris, { recursive: true, filter: (path) => !/\/\.(venv|nb)$/.test(path) });
+  mkdirSync(join(iris, ".venv", "bin"), { recursive: true });
+  writeFileSync(join(iris, ".venv", "bin", "python"), `#!/bin/sh\nexec '${python}' "$@"\n`, { mode: 0o755 });
+  const path = join(iris, "iris.nb.py");
+  expect((await nb("run", path)).code).toBe(0);
+
+  expect(await nb("export", path, "--to", "typst")).toEqual({ code: 0, out: `${join(iris, "iris.typ")}\n`, err: "" });
+  const typ = readFileSync(join(iris, "iris.typ"), "utf8");
+  expect(typ).toContain('\n#csv-table("iris-1.csv")\n');
+  expect(typ).toContain('\n#image("iris-2.png", alt: "Figure")\n');
+  expect(typ).not.toContain("df.plot.scatter");
+  const check = Bun.spawnSync([typst!, "compile", join(iris, "iris.typ"), join(root, "iris-check.pdf")], { stdin: "ignore" });
+  expect({ code: check.exitCode, err: check.stderr.toString() }).toEqual({ code: 0, err: "" });
+  // The table's first row, its means rounded as in the web's table: pandas writes 5.005999999999999.
+  const row = Bun.spawnSync([typst!, "eval", "--in", join(iris, "iris.typ"), "query(table).first().children.slice(1, 6).map(c => c.body.text)"]);
+  expect(JSON.parse(row.stdout.toString())).toEqual(["setosa", "5.006", "3.428", "1.462", "0.246"]);
+
+  expect(await nb("export", path, "--to", "pdf")).toEqual({ code: 0, out: `${join(iris, "iris.pdf")}\n`, err: "" });
+  const pdf = readFileSync(join(iris, "iris.pdf")).toString("latin1");
+  // The plot is an image of the figure's size. Typst writes its dictionaries uncompressed.
+  const png = readFileSync(join(iris, "iris-2.png"));
+  expect(pdf).toMatch(new RegExp(`/Subtype\\s*/Image\\b[^>]*/Width ${png.readUInt32BE(16)}\\s*/Height ${png.readUInt32BE(20)}\\b`));
+  // The table is tagged as one, with a row per CSV line and a cell per value.
+  const rows = readFileSync(join(iris, "iris-1.csv"), "utf8").trimEnd().split("\n").map((line) => line.split(","));
+  expect(rows.map((row) => row[0])).toEqual(["species", "setosa", "versicolor", "virginica"]);
+  expect(count(pdf, "/S/Table")).toBe(1);
+  expect(count(pdf, "/S/TR")).toBe(rows.length);
+  expect(count(pdf, "/S/TH") + count(pdf, "/S/TD")).toBe(rows.length * rows[0]!.length);
+}, 60_000);
 
 test("a server of an older nb, which never says the replay is over, is reported instead of waited for", async () => {
   const server = Bun.serve({

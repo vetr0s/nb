@@ -5,8 +5,9 @@
 // the cell. The exit code and the cells after it don't change.
 //
 // With --json, stdout gets one line per cell as its run ends instead, with the cell's
-// outputs in the protocol's form. An image or table too long for a message is the path of
-// its blob, which an agent can read, and HTML and a frame's shape are left out.
+// outputs in the protocol's form and each run of one stream's chunks joined. A PNG, and
+// an SVG or CSV over 256 KiB, is the path of its blob, which an agent can read. A frame's
+// shape follows its CSV, so a cut one shows, and HTML is left out.
 //
 // Cells are requested one at a time. A cell that fails then stops the run, and if
 // this process is killed, the server runs no more than the cell it was asked for.
@@ -22,7 +23,7 @@ import { realpath } from "node:fs/promises";
 import { constants } from "node:os";
 import { dirname, join, relative, resolve } from "node:path";
 import { buffer } from "node:stream/consumers";
-import { PROTOCOL_VERSION, errorText, type BlobHash, type CellId, type CellView, type ClientOp, type Freshness, type KernelBroadcast, type Output, type RunOp, type RunStatus, type ScratchOp, type ServerBroadcast, type SnapshotBroadcast } from "@nb/protocol";
+import { FRAME_SHAPE, PROTOCOL_VERSION, errorText, type BlobHash, type CellId, type CellView, type ClientOp, type Freshness, type KernelBroadcast, type Output, type RunOp, type RunStatus, type ScratchOp, type ServerBroadcast, type SnapshotBroadcast } from "@nb/protocol";
 import { blobDir } from "@nb/server/blobs";
 import { askServer, type ServerInfo } from "@nb/server/state";
 import { startServer } from "./server.ts";
@@ -65,8 +66,8 @@ type JsonOutput =
   | { readonly kind: "display" | "result"; readonly data: readonly ({ readonly mime: string; readonly text: string } | { readonly mime: string; readonly path: string })[] }
   | (Omit<Extract<Output, { kind: "error" }>, "traceback"> & { readonly traceback: string });
 
-/** The images and tables that `--json` keeps of a value, besides its text/plain. */
-const FILE_TYPES = new Set(["image/png", "image/svg+xml", "text/csv"]);
+/** What `--json` keeps of a value besides its text/plain: images, and a frame's CSV and shape. */
+const KEPT_TYPES = new Set(["image/png", "image/svg+xml", "text/csv", FRAME_SHAPE]);
 
 /** The server refused to run code, or dropped it from the queue. */
 export class Rejected extends Error {}
@@ -87,7 +88,7 @@ export async function runCommand(file: string, cell: string | undefined, json: b
     const signals = endSignals();
     for (const { id, number, name } of chooseCells(snapshot.cells, cell)) {
       const outputs: Output[] = [];
-      const show = json ? async (output: Output) => void outputs.push(output) : (output: Output) => print(output, session);
+      const show = json ? async (output: Output) => addOutput(outputs, output) : (output: Output) => print(output, session);
       const status = await runCode(session, { type: "run", cellIds: [id] }, `Cell ${number}: `, signals, show);
       if (json) {
         const run: CellRun = { number, name, status, freshness: freshness.get(id) ?? "fresh", outputs: await Promise.all(outputs.map((o) => jsonOutput(o, session))) };
@@ -257,14 +258,21 @@ export async function print(output: Output, session: Connection): Promise<void> 
   }
 }
 
+/** Add an output, joined to the last one if both are of one stream. Unlike `joinStreams`, stdout and stderr stay apart. */
+function addOutput(outputs: Output[], output: Output): void {
+  const last = outputs.at(-1);
+  if (output.kind === "stream" && last?.kind === "stream" && last.name === output.name) outputs[outputs.length - 1] = { ...last, text: last.text + output.text };
+  else outputs.push(output);
+}
+
 async function jsonOutput(output: Output, session: Connection): Promise<JsonOutput> {
   if (output.kind === "stream") return output;
   if (output.kind === "error") return { ...output, traceback: errorText(output) };
   const data = [];
   for (const d of output.data) {
     if (d.mime === "text/plain") data.push({ mime: d.mime, text: d.text ?? (await session.blob(d.blob)).toString() });
-    // Only data too long for a message has a file. Shorter data stays text.
-    else if (FILE_TYPES.has(d.mime)) data.push(d.text === undefined ? { mime: d.mime, path: session.blobPath(d.blob) } : { mime: d.mime, text: d.text });
+    // Bytes, as a PNG's, always have a file. Text has one only past 256 KiB.
+    else if (KEPT_TYPES.has(d.mime)) data.push(d.text === undefined ? { mime: d.mime, path: session.blobPath(d.blob) } : { mime: d.mime, text: d.text });
   }
   return { kind: output.kind, data };
 }

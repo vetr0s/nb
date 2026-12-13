@@ -5,7 +5,7 @@ import { Database } from "bun:sqlite";
 import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
-import { PROTOCOL_VERSION, type ServerBroadcast } from "@nb/protocol";
+import { FRAME_SHAPE, PROTOCOL_VERSION, type ServerBroadcast } from "@nb/protocol";
 import { readServerInfo, writeServerInfo } from "@nb/server/state";
 import { FakeClient } from "../../server/test/fixtures/fake-client.ts";
 
@@ -679,18 +679,19 @@ const blobOf = (dir: string, bytes: string | Uint8Array): string => join(dir, ".
 
 const SVG = '<svg xmlns="http://www.w3.org/2000/svg"><text>é</text></svg>';
 const PNG = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, ...Array.from({ length: 256 }, (_, i) => i)]);
-const CSV = `a\n${"1\n".repeat(150_000)}`; // over 256 KiB, so it arrives as a blob
+const CSV = `a\n${`${"y".repeat(300)}\n`.repeat(1000)}`; // the first 1000 rows, over 256 KiB, so it arrives as a blob
 
 test("--json prints an object per cell run, with text outputs as text and an image or table as its blob's path", async () => {
   const path = notebook(
     " [md]\n# # Title",
-    " name=load\nimport sys\nprint('out')\nprint('err', file=sys.stderr)\n'value'",
+    " name=load\nimport sys\nfor i in range(3): print(i, end='', flush=True)\nprint('out')\nprint('err', end='', file=sys.stderr, flush=True)\nprint('!', file=sys.stderr)\nprint('again')\n'value'",
     " skip\nprint('skipped')",
     `class Png:\n    def _repr_png_(self): return bytes(${JSON.stringify([...PNG])})\n    def __repr__(self): return 'png'\nPng()`,
     `class Svg:\n    def _repr_svg_(self): return ${JSON.stringify(SVG)}\n    def _repr_html_(self): return '<b>html</b>'\n    def __repr__(self): return 'svg'\nSvg()`,
-    // The kernel tells a pandas frame by its type's name and module.
-    "class DataFrame:\n    __module__ = 'pandas'\n    shape = (150000, 1)\n    iloc = property(lambda self: self)\n" +
-      "    def __getitem__(self, key): return self\n    def to_csv(self): return 'a\\n' + '1\\n' * 150_000\n    def __repr__(self): return 'frame'\nDataFrame()",
+    // The kernel tells a pandas frame by its type's name and module, and cuts it with iloc.
+    "class DataFrame:\n    __module__ = 'pandas'\n    def __init__(self, rows): self.shape = (rows, 1)\n    iloc = property(lambda self: self)\n" +
+      "    def __getitem__(self, key): return DataFrame(min(self.shape[0], key[0].stop))\n" +
+      "    def to_csv(self): return 'a\\n' + ('y' * 300 + '\\n') * self.shape[0]\n    def __repr__(self): return 'frame'\nDataFrame(200_000)",
     "'x' * 300_000", // its text/plain is a blob too
   );
   const { code, out, err } = await nbRun(path, "--json");
@@ -703,14 +704,17 @@ test("--json prints an object per cell run, with text outputs as text and an ima
     status: "ok",
     freshness: "fresh",
     outputs: [
-      { kind: "stream", name: "stdout", text: "out\n" },
-      { kind: "stream", name: "stderr", text: "err\n" },
+      { kind: "stream", name: "stdout", text: "012out\n" },
+      { kind: "stream", name: "stderr", text: "err!\n" },
+      { kind: "stream", name: "stdout", text: "again\n" },
       { kind: "result", data: [{ mime: "text/plain", text: "'value'" }] },
     ],
   });
   expect(png).toEqual({ number: 3, ...ok, outputs: [{ kind: "result", data: [{ mime: "image/png", path: blobOf(project, PNG) }, { mime: "text/plain", text: "png" }] }] });
   expect(svg).toEqual({ number: 4, ...ok, outputs: [{ kind: "result", data: [{ mime: "image/svg+xml", text: SVG }, { mime: "text/plain", text: "svg" }] }] });
-  expect(frame).toEqual({ number: 5, ...ok, outputs: [{ kind: "result", data: [{ mime: "text/csv", path: blobOf(project, CSV) }, { mime: "text/plain", text: "frame" }] }] });
+  // The shape shows that the CSV was cut.
+  const frameData = [{ mime: "text/csv", path: blobOf(project, CSV) }, { mime: FRAME_SHAPE, text: "200000×1" }, { mime: "text/plain", text: "frame" }];
+  expect(frame).toEqual({ number: 5, ...ok, outputs: [{ kind: "result", data: frameData }] });
   const value = { number: 6, ...ok, outputs: [{ kind: "result", data: [{ mime: "text/plain", text: `'${"x".repeat(300_000)}'` }] }] };
   expect(JSON.stringify(long) === JSON.stringify(value)).toBe(true); // not toEqual: a failure would print it all
   expect(rest).toEqual([]);
@@ -796,7 +800,12 @@ test.skipIf(!hasDeps)("the iris example runs with --json, an object per code cel
   const ok = { name: null, status: "ok", freshness: "fresh" };
   expect(cells).toMatchObject([{ number: 1, ...ok }, { number: 2, ...ok }, { number: 3, ...ok }]);
   expect(cells[1]).toMatchObject({
-    outputs: [{ kind: "result", data: [{ mime: "text/csv", text: expect.stringMatching(/^species,sepal_length,/) }, { mime: "text/plain", text: expect.stringContaining("setosa") }] }],
+    outputs: [
+      {
+        kind: "result",
+        data: [{ mime: "text/csv", text: expect.stringMatching(/^species,sepal_length,/) }, { mime: FRAME_SHAPE, text: "3×4" }, { mime: "text/plain", text: expect.stringContaining("setosa") }],
+      },
+    ],
   });
   // matplotlib can print about its font cache before the figure
   const [figure] = (cells[2] as { outputs: { kind: string; data?: { mime: string; path: string }[] }[] }).outputs.filter((o) => o.kind === "display");

@@ -70,7 +70,8 @@ library, router, icon pack, utility belt, date library or ORM.
 |---|---|---|
 | preact, @preact/signals | web | small rendering and state |
 | @codemirror/*, @lezer/highlight | web | code editing, and the tags that its colors are set by |
-| marked | web | markdown cells |
+| marked | web | tables in markdown cells |
+| @lezer/markdown | web | markdown's syntax tree with positions, which live preview draws |
 | vite | web (dev) | dev server and bundling |
 | typescript | root (dev) | `bun run typecheck` |
 | @types/bun | root (dev) | Bun API types for typecheck |
@@ -155,9 +156,12 @@ One line per decision that the code and its comments can't show, with its reason
   cell below, as CodeMirror's inserts a line, so it doesn't run in place as Jupyter's does. A markdown cell is a code cell
   switched with ⌘⇧M, as in Jupyter. A switch is an insert and a delete, so the cell drops its outputs, history and marker.
 - **Hints:** `--fg` at size 12 after the first top-level `=` binding the name, as `--fg-dim` is under 7:1 on `--bg-dim`.
-- **Prose:** raw HTML shows as text and only web and mail links work, as a script in the app's page could run code. A
-  click keeps its line: its row in any code or table, else its height below the last code or table above it in its
-  block, or below the block's top. A gap goes to the nearer block.
+- **Prose:** a markdown cell is always its editor, drawn as in Obsidian's live preview, so a click lands where it points.
+  Syntax shows only on the caret's lines while the cell has focus, and a press shows it only once released, else a
+  reveal moves text under the pointer. Only top-level code blocks and tables are drawn, as a list's or quote's prefix
+  splits their lines. A table is marked's HTML until the caret enters it. Raw HTML shows as text and only web and mail
+  links open, in a drawn table too, as a script in the app's page could run code. Headings have no margin, unlike v2Notebook's title, as a
+  blank line is the gap.
 - **Mode line:** `env` is read from `.venv/pyvenv.cfg`. Unlike v2Notebook, `idle` shows no time and `following editor` no
   program, as no message has them. `terms` waits for its own item.
 - **Outputs:** a table is drawn from the CSV, as HTML runs only in the sandboxed iframe. Images are `data:` URLs, as an

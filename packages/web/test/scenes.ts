@@ -479,7 +479,7 @@ const IRIS_CODE = IRIS.slice(1).map((source) => source.trimEnd());
 async function showColumn(view: Bun.WebView): Promise<void> {
   await connected(view);
   await expectValue(view, eachCell("cell.className"), ["cell cell-prose", ...IRIS_CODE.map(() => "cell cell-code")]);
-  await expectTexts(view, ".document > div.cell.cell-prose > .prose > *", ["Iris quick look", "Load the sample data and plot petal sizes."]);
+  await expectTexts(view, ".cell-prose .cm-line", ["Iris quick look", "Load the sample data and plot petal sizes."]);
   await expectCode(view, ".document > div.cell.cell-code", IRIS_CODE);
   await expectValue(view, `${eachCell("cell.getBoundingClientRect()")}.every((cell, i, cells) =>
     i === 0 || Math.abs(cell.top - cells[i - 1].bottom - 28) <= 0.5)`, true);
@@ -505,10 +505,10 @@ async function showColumn(view: Bun.WebView): Promise<void> {
     "background-color": "transparent", color: "var(--fg)",
     "font-family": "var(--font-ui)", "font-size": "var(--size-prose)", "line-height": "var(--line-height)",
   });
-  await expectStyle(view, ".prose h1", { "font-size": "var(--size-h1)", "font-weight": "600", margin: "0 0 var(--space-8)" });
+  await expectStyle(view, ".cell-prose .md-h1", { "font-size": "var(--size-h1)", "font-weight": "600" });
   await watchFonts(view);
   await expectFont(view, ".cell-code .cm-line", "JetBrains Mono");
-  await expectFont(view, ".prose > p", "Inter");
+  await expectFont(view, ".cell-prose .cm-line:not(.md-h1)", "Inter");
   await expectFont(view, ".mode-line-left > :first-child", "JetBrains Mono"); // the font lacks ☀ and ☾
   await expectModeLineAtBottom(view);
   await expectModeLine(view, "nb", "iris/iris.nb.py", "⌖ 1 pin", "uv · py3.12", "idle"); // of a cell that hasn't run
@@ -538,9 +538,9 @@ async function showLongNotebook(view: Bun.WebView): Promise<void> {
   const project = await openNotebook(view, "long.nb.py", LONG);
   await expectValue(view, eachCell("cell.scrollHeight - cell.clientHeight"), [0, 0, 0]);
   await expectValue(view, eachCell("cell.scrollWidth - cell.clientWidth"), [0, 0, 0]);
-  await expectValue(view, `[...document.querySelectorAll(".cm-scroller")].map((line) => line.scrollWidth > line.clientWidth)`, [true, false]);
+  await expectValue(view, `[...document.querySelectorAll(".cm-scroller")].map((line) => line.scrollWidth > line.clientWidth)`, [false, true, false]);
   await expectNoSidewaysScroll(view, ".document");
-  const lineHeight = `document.querySelector(".cm-line").getBoundingClientRect().height`;
+  const lineHeight = `document.querySelector(".cell-code .cm-line").getBoundingClientRect().height`;
   await expectValue(view, `Math.abs(${box(".cell:last-child")}.height - 60 * ${lineHeight} - 24) <= 1`, true);
   await expectValue(view, `${box(".cell-prose")}.width`, 760);
   await expectValue(view, `${box(".cell-prose")}.height >= 2 * parseFloat(getComputedStyle(document.querySelector(".cell-prose")).lineHeight)`, true);
@@ -832,157 +832,199 @@ async function drag(view: Bun.WebView, selector: string): Promise<void> {
   }
 }
 
-/** Checks what markdown renders as, and that reading it doesn't open its editor. */
+/** Presses the mouse at this point in the window, moves it `slide` px right, and releases it there. */
+async function clickAt(view: Bun.WebView, x: number, y: number, slide = 0): Promise<void> {
+  const steps: [string, number][] = [["mousePressed", 0], ...(slide === 0 ? [] : [["mouseMoved", slide] as [string, number]]), ["mouseReleased", slide]];
+  for (const [type, right] of steps) {
+    await view.cdp("Input.dispatchMouseEvent", { type, x: x + right, y, button: "left", buttons: type === "mouseReleased" ? 0 : 1, clickCount: 1 });
+  }
+}
+
+/** An expression for the texts of the lines of the nth cell, from 1, as drawn. */
+function linesOf(n: number): string {
+  return `[...document.querySelectorAll(".document > .cell:nth-child(${n}) .cm-line")].map((line) => line.textContent)`;
+}
+
+/** An expression for the first line in the page whose text is `text`. */
+function lineOf(text: string): string {
+  return `[...document.querySelectorAll(".cm-line")].find((line) => line.textContent === ${JSON.stringify(text)})`;
+}
+
+/** An expression for the box of the text of `element`, an expression, or of the first `word` in it. */
+function textBox(element: string, word?: string): string {
+  return `((element, word) => {
+    const range = document.createRange();
+    range.selectNodeContents(element);
+    for (const texts = document.createTreeWalker(element, NodeFilter.SHOW_TEXT); word !== null && texts.nextNode();) {
+      const at = texts.currentNode.data.indexOf(word);
+      if (at === -1) continue;
+      range.setStart(texts.currentNode, at);
+      range.setEnd(texts.currentNode, at + word.length);
+      break;
+    }
+    return range.getBoundingClientRect();
+  })(${element}, ${JSON.stringify(word ?? null)})`;
+}
+
+/** Checks how markdown is drawn in place in cells that don't have focus. */
 async function showProse(view: Bun.WebView): Promise<void> {
   await connected(view);
   const title = await view.evaluate<string>("document.title");
   // The first cell is empty, and still has a line to click.
   await openNotebook(view, "prose.nb.py", `# %% [md]\n\n${markdownCell(SAMPLE)}\n# %%\nx = 1\n`);
-  await expectTexts(view, ".prose > h1", ["Iris quick look at df"]);
+  await expectTexts(view, ".md-h1", ["Iris quick look at df"]);
   await expectValue(view, `${box(".cell-prose")}.height`, 24);
+  await expectTexts(view, ".cell-prose .prose", []);
+  await expectValue(view, `[...document.querySelectorAll(".cell-prose")].map((cell) => cell.querySelectorAll(".cm-editor").length)`, [1, 1]);
 
-  for (const [element, size, weight] of [["h1", "h1", "600"], ["h2", "h2", "600"], ["h3", "h3", "600"], ["p", "prose", "400"]] as const) {
-    await expectStyle(view, `.prose ${element}`, { "font-size": `var(--size-${size})`, "font-weight": weight });
-  }
-  await expectStyle(view, ".prose a", { color: "var(--accent)" });
-  await expectStyle(view, ".prose p > code", { "background-color": "var(--bg-dim)", "font-size": "var(--size-code)" });
-  await expectStyle(view, ".prose pre", { "background-color": "var(--bg-dim)", "border-radius": "var(--radius-control)" });
-  await expectStyle(view, ".prose li:has(input)", { "list-style-type": "none" });
-  for (const [state, background] of [[":checked", "var(--fg)"], [":not(:checked)", "transparent"]] as const) {
-    await expectStyle(view, `.prose input${state}`, { "background-color": background, border: "1px solid var(--fg)" });
-  }
-  await expectStyle(view, ".prose th", { "border-bottom": "1px solid var(--border)", "text-align": "left" });
-  await expectStyle(view, ".prose th:last-child", { "text-align": "-webkit-right" });
+  // Headings keep their size, and no drawn line shows its `#` or `>`.
+  await expectTexts(view, ":is(.md-h1, .md-h2, .md-h3)", ["Iris quick look at df", "Species", "Sizes"]);
+  for (const level of ["h1", "h2", "h3"]) await expectStyle(view, `.md-${level}`, { "font-size": `var(--size-${level})`, "font-weight": "600" });
+  await expectValue(view, `${linesOf(2)}.filter((line) => /^[#>]/.test(line))`, []);
+
+  await expectTexts(view, ".md-em", ["quick", "emphasis", "emphasized code", "Iris setosa", "Iris versicolor"]);
+  await expectStyle(view, ".md-em", { "font-style": "italic", "font-family": "var(--font-ui)" });
+  await expectTexts(view, ".md-strong", ["strong"]);
+  await expectStyle(view, ".md-strong", { "font-weight": "700" });
+  const paragraphCode = ".cm-line:not(.md-h1) > .md-code-span";
+  await expectStyle(view, paragraphCode, { "font-family": "var(--font-code)", "font-size": "var(--size-code)", "background-color": "var(--bg-dim)" });
+  await expectStyle(view, ".md-h1 .md-code-span", { "font-size": "var(--size-h1)" });
+  await expectStyle(view, ".md-em .md-code-span", { "font-style": "normal" });
   await watchFonts(view);
-  await expectFont(view, ".prose p > em", "Inter");
-  await expectFont(view, ".prose p > code", "JetBrains Mono");
+  await expectFont(view, ".md-em", "Inter");
+  await expectFont(view, paragraphCode, "JetBrains Mono");
   // The browser would slant the upright face if there were no other. JetBrains Mono has no italic one here.
   await expectValue(view, `[...document.fonts].filter((font) => font.style === "italic" && font.status === "loaded").length`, 1);
-  await expectStyle(view, ".prose em > code", { "font-style": "normal" });
 
-  await expectTexts(view, ".prose :is(script, b)", []);
-  await expectValue(view, "document.title", title);
-  await expectValue(view, `[...document.querySelectorAll(".prose a")].map((link) => [link.href, link.target])`, [["https://example.com/", "_blank"]]);
+  // Only the web link is a link, and a click on it opens its page and leaves the cell alone.
+  await expectTexts(view, ".md-link", ["a link"]);
+  await expectStyle(view, ".md-link", { color: "var(--accent)", "text-decoration-line": "underline" });
+  await expectValue(view, `${linesOf(2)}.filter((line) => line.includes("a script")).map((line) => line.includes("javascript"))`, [false]);
+  await view.evaluate(`(window.opened = [], window.open = (...args) => void window.opened.push(args))`);
+  await view.click(".md-link");
+  await expectValue(view, "window.opened", [["https://example.com", "_blank", "noreferrer"]]);
+  await expectValue(view, `document.querySelector(".cm-focused")`, null);
+  await expectTexts(view, ".md-h1", ["Iris quick look at df"]);
 
+  // Bullets are drawn, numbers and task boxes are as typed, and a quote is indented.
+  await expectValue(view, `${linesOf(2)}.filter((line) => line.includes("•"))`, [
+    "• Iris setosa", "• Iris versicolor", "  • found in the north", "• [x] load the data", "• [ ] plot it",
+  ]);
+  await expectValue(view, `${linesOf(2)}.includes("10. first")`, true);
+  await expectTexts(view, ".md-quote", ["Petals are measured at their widest."]);
+  await expectStyle(view, ".md-quote", { "padding-left": "var(--space-28)" });
+
+  // The code block is drawn without its fences, and its long line wraps. CodeMirror draws only the lines near the window.
+  await view.evaluate(SCROLL_TO_END);
+  const code = `df.groupby("species").mean()  # ${"as wide as it gets, ".repeat(6)}`;
+  await expectTexts(view, ".md-code", ["", code, ""]);
+  await expectStyle(view, ".md-code", {
+    "font-family": "var(--font-code)", "font-size": "var(--size-code)", "background-color": "var(--bg-dim)", "border-top-left-radius": "var(--radius-control)",
+  });
+  await expectStyle(view, ".md-code:last-child", { "border-bottom-left-radius": "var(--radius-control)" });
+  await expectValue(view, `${box(".md-code:nth-last-child(2)")}.height > ${box(".md-code")}.height`, true);
+  await expectNoSidewaysScroll(view, ".document");
+
+  // The table is marked's, and scrolls by itself when it is too wide.
+  await expectTexts(view, ".md-table th", ["species", "petal length", "petal width of the flower", "count"]);
+  await expectStyle(view, ".md-table th", { "border-bottom": "1px solid var(--border)", "text-align": "left" });
+  await expectStyle(view, ".md-table th:last-child", { "text-align": "-webkit-right" });
   const wide = (part: string): string => `((part) => part.scrollWidth > part.clientWidth)(document.querySelector("${part}"))`;
-  await expectValue(view, `[${wide(".prose pre")}, ${wide(".document")}]`, [true, false]);
   await resize(view, 240);
-  await expectValue(view, `[${wide(".prose table")}, ${wide(".document")}]`, [true, false]);
+  await view.evaluate(SCROLL_TO_END);
+  await waitFor(view, `document.querySelector(".md-table") !== null`, "the table at 240px");
+  await view.scrollTo(".md-table");
+  await expectValue(view, `[${wide(".md-table")}, ${wide(".document")}]`, [true, false]);
   await resize(view, 1280);
 
-  await view.evaluate(`document.addEventListener("click", (event) => event.preventDefault(), { capture: true, once: true })`);
-  await view.click(".prose a");
-  await expectTexts(view, ".cell-prose .cm-content", []);
-  await drag(view, ".prose > p");
+  // The rest is as typed, and raw HTML is text.
+  await expectTexts(view, ".cell-prose :is(script, b)", []);
+  await expectValue(view, "document.title", title);
+  await view.evaluate(SCROLL_TO_START);
+  for (const typed of ["<b onclick=", "~~struck~~", "---"]) await expectValue(view, `${linesOf(2)}.some((line) => line.includes(${JSON.stringify(typed)}))`, true);
+
+  // A drag selects the text it went over, though the line shows its syntax once the button is up.
+  await drag(view, ".cell-prose:nth-child(2) .cm-line:nth-child(2)");
   await expectValue(view, `getSelection().toString().startsWith("Load")`, true);
-  await expectTexts(view, ".cell-prose .cm-content", []);
-  await expectStyle(view, ".prose p", { color: "var(--fg)", "background-color": "var(--bg-accent)" }, "::selection");
+  await expectStyle(view, ".cell-prose .cm-line", { color: "var(--fg)", "background-color": "var(--bg-accent)" }, "::selection");
   await view.evaluate(`(getSelection().removeAllRanges(), document.activeElement.blur())`);
 }
 
-const PROSE = "# Title\n\nOne.\n\nTwo.\n\nThree.";
+const PROSE = "# Title\n\nOne [link](https://example.com).\n\n## Sub";
 const BELOW = "[Below](https://example.com).";
-// A save tidies the first marker. The second cell moves by more than its height when the first one's editor closes.
+// A save tidies the first marker.
 const PROSE_NOTEBOOK = `${markdownCell(PROSE).replace("%% ", "%%   ")}\n${markdownCell(BELOW)}\n# %% [md]\n\n# %%\nx = 1\n`;
 
-/** Edits prose on a slow server, by mouse and by keyboard, and leaves an editor open. */
+/** Edits drawn markdown on a slow server, by mouse and by keyboard, and leaves the code cell's editor with focus. */
 async function editProse(view: Bun.WebView): Promise<void> {
   await view.cdp("Page.addScriptToEvaluateOnNewDocument", { source: SLOW_SERVER });
   const file = join(await openNotebook(view, "prose.nb.py", PROSE_NOTEBOOK), "prose.nb.py");
-  await expectTexts(view, ".cell-prose", ["Title\nOne.\nTwo.\nThree.\n", "Below.\n", ""]);
-  // The editor in use, if there is one.
-  const open = ".cell-prose:focus-within:has(.cm-focused)";
+  await expectValue(view, linesOf(1), ["Title", "", "One link.", "", "Sub"]);
+  await expectNoSave(file, PROSE_NOTEBOOK);
 
-  // A click opens the source in place, with the caret where the click was.
-  await view.click(".prose > h1");
-  await expectCode(view, open, [PROSE]);
-  await expectTexts(view, ".prose", ["Below.\n", ""]);
-  await expectStyle(view, open, { outline: "1.5px solid var(--accent)", "background-color": "transparent" });
-  await expectStyle(view, `${open} .cm-line`, {
+  // A click right of the heading puts the caret at its end. Its line shows its `#`, and keeps its size.
+  const title = await view.evaluate<{ x: number; y: number }>(`(({ right, top, height }) => ({ x: right + 4, y: top + height / 2 }))(${textBox(`document.querySelector(".md-h1")`)})`);
+  await clickAt(view, title.x, title.y);
+  await view.type("s");
+  await expectTexts(view, ".md-h1", ["# Titles"]);
+  await expectStyle(view, ".md-h1", { "font-size": "var(--size-h1)" });
+  await expectTexts(view, ".md-h2", ["Sub"]);
+  await expectInFile(file, "\n# # Titles\n#\n# One");
+
+  const focused = ".cell-prose:focus-within";
+  await expectStyle(view, focused, { outline: "1.5px solid var(--accent)", "outline-offset": "var(--space-4)", "background-color": "transparent" });
+  await expectStyle(view, ".cell-prose:nth-child(2)", { "outline-style": "none" });
+  const paragraph = `${focused} .cm-line:nth-child(3)`;
+  await expectStyle(view, paragraph, {
     color: "var(--fg)", "font-family": "var(--font-ui)", "font-size": "var(--size-prose)", "line-height": "var(--line-height)",
   });
-  await expectValue(view, `[${box(`${open} .cm-line`)}.left, ${box(`${open} .cm-line`)}.width]`, [260, 760]);
-  await expectNoSave(file, PROSE_NOTEBOOK);
-  await view.type("s");
-  await expectInFile(file, "\n# # Titles\n#\n# One.\n");
+  await expectValue(view, `[${box(paragraph)}.left, ${box(paragraph)}.width]`, [260, 760]);
 
-  // A window that loses focus keeps the editor open. Its blur is like this one.
-  await view.evaluate(`document.activeElement.dispatchEvent(new FocusEvent("focusout", { bubbles: true }))`);
-  await expectTexts(view, ".prose", ["Below.\n", ""]);
+  // Only the lines that the caret or the selection touches show their syntax.
+  await press(view, "ArrowDown", "ArrowDown");
+  await expectValue(view, linesOf(1), ["Titles", "", "One [link](https://example.com).", "", "Sub"]);
+  await view.press("ArrowUp", { modifiers: ["Shift"] });
+  await view.press("ArrowUp", { modifiers: ["Shift"] });
+  await expectValue(view, linesOf(1), ["# Titles", "", "One [link](https://example.com).", "", "Sub"]);
+  await press(view, "ArrowRight");
+  await expectValue(view, linesOf(1), ["Titles", "", "One [link](https://example.com).", "", "Sub"]);
 
-  // Keys open and close it, before the server's answers, and lose no letter and no undo.
-  await view.type("!");
+  // Enter breaks the line, and Esc changes nothing.
+  await press(view, "End", "Enter");
+  await view.type("Two.");
+  await expectValue(view, linesOf(1), ["Titles", "", "One link.", "Two.", "", "Sub"]);
+  await view.evaluate(`(window.editor = document.activeElement, true)`);
   await press(view, "Escape");
-  await expectTexts(view, ".cell-prose:focus > .prose > h1", ["Titles!"]);
-  await expectStyle(view, ".cell-prose:focus", { outline: "1.5px solid var(--accent)" });
-  await press(view, "Enter");
-  await view.type("?");
-  await press(view, "Escape", "Enter");
-  await view.type("?");
-  const typed = PROSE.replace("Title", "Titles!??");
-  for (const wait of [0, 700]) {
-    await Bun.sleep(wait);
-    await expectCode(view, open, [typed]);
-    await expectInFile(file, "\n# # Titles!??\n#\n# One.\n");
-  }
-  await undoUntil(view, "Titles", false);
-  await expectInFile(file, "\n# # Title\n#\n# One.\n");
-  await undoUntil(view, "Titles!??", true, true);
+  await expectValue(view, `document.activeElement === window.editor && window.editor.matches(".cell-prose:nth-child(1) .cm-content")`, true);
+  await expectValue(view, linesOf(1), ["Titles", "", "One link.", "Two.", "", "Sub"]);
 
-  // Dragging a link of another cell closes the editor, though that ends without a `mouseup`. Selecting its text doesn't.
-  await drag(view, ".prose a");
-  await expectTexts(view, ".prose", ["Titles!??\nOne.\nTwo.\nThree.\n", "Below.\n", ""]);
-  await view.click(".prose > h1");
-  await expectCode(view, open, [typed]);
-  await drag(view, `${open} .cm-line`);
-  await Bun.sleep(100);
-  await expectCode(view, open, [typed]);
-  await expectValue(view, `getSelection().toString().startsWith("# T")`, true);
-
-  // A click on another cell gets there, though that cell moves when this editor closes.
-  await view.click(".cell-prose:nth-child(2)");
-  await expectCode(view, open, [BELOW]);
-  await expectTexts(view, ".prose", ["Titles!??\nOne.\nTwo.\nThree.\n", ""]);
-
-  // Tab leaves an editor, and passes rendered cells as it does others, and their links.
+  // Tab goes from editor to editor, and every line of a cell without focus is drawn. A link is no Tab stop.
+  await press(view, "Tab");
+  await expectFocusIn(view, ".cell-prose", 1);
+  await expectValue(view, linesOf(1), ["Titles", "", "One link.", "Two.", "", "Sub"]);
   await view.press("Tab", { modifiers: ["Shift"] });
-  await expectTexts(view, ".cell-prose:focus > .prose > h1", ["Titles!??"]);
-  const rendered = ["Titles!??\nOne.\nTwo.\nThree.\n", "Below.\n", ""];
-  await expectTexts(view, ".prose", rendered); // a Tab before the editor closes would go into it
+  await expectFocusIn(view, ".cell-prose", 0);
   await press(view, "Tab", "Tab", "Tab");
-  await expectTexts(view, ".cell-prose:focus", [""]);
-  await expectTexts(view, ".prose", rendered);
-  await press(view, "Enter");
-  await expectCode(view, open, [""]);
-  await view.type("New");
-  await expectInFile(file, "\n# %% [md]\n# New\n");
+  await expectFocusIn(view, ".cell-code", 0);
+  await expectInFile(file, "\n# One [link](https://example.com).\n# Two.\n");
 
-  // Changes of others show in an editor and in rendered text.
+  // A change from the file is drawn too.
   await Bun.sleep(700);
-  const outside = (await Bun.file(file).text()).replace("# New", "# *New*").replace("Below", "**Below**");
+  const outside = (await Bun.file(file).text()).replace("Below", "**Below**");
   await Bun.write(file, outside);
-  await expectCode(view, open, ["*New*"]);
-  await expectTexts(view, ".prose strong", ["Below"]);
+  await expectTexts(view, ".cell-prose:nth-child(2) .md-strong", ["Below"]);
+  await expectValue(view, linesOf(2), ["Below."]);
   await expectNoSave(file, outside);
-
-  await view.click(".cell-prose");
-  await expectCode(view, open, [typed]);
-  await expectTexts(view, ".prose em", ["New"]);
 }
 
-/** Markdown whose source is taller than its text. */
+/** Markdown of `count` one-line paragraphs. */
 function paragraphs(count: number): string {
   return Array.from({ length: count }, (_, i) => `Paragraph ${i + 1}.`).join("\n\n");
 }
 
-/** Markdown whose source is as tall as its text, so a click on a line should put the caret in that line. */
-function lines(count: number): string {
-  return Array.from({ length: count }, (_, i) => `line ${i + 1}  `).join("\n");
-}
-
 const SCROLL_TOP = `document.querySelector(".document").scrollTop`;
 
-// Counts the page's edits and the server's answers, as rendered text is the server's and lags behind them.
+// Counts the page's edits and the server's answers, so a scene can wait until the server has answered each edit.
 const COUNT_EDITS = `window.WebSocket = class extends WebSocket {
   edits = 0;
   edited = 0;
@@ -997,177 +1039,108 @@ const COUNT_EDITS = `window.WebSocket = class extends WebSocket {
   }
 };`;
 
-/**
- * Clicks rendered text at this point in the window, and throws unless typing goes into its source line, or into `line`.
- * Waits for the server's answers, else a "!" that split a block could still show, so the next click finds another block.
- */
+/** Waits until the server has answered each edit, so a late answer can't move the text under the next click. */
+async function edited(view: Bun.WebView): Promise<void> {
+  await expectValue(view, "nbSocket.edited === nbSocket.edits", true);
+}
+
+/** Clicks at this point in the window, and throws unless typing goes into the line `line`, else the text under the point. */
 async function clickLine(view: Bun.WebView, y: number, line?: string, x = 270): Promise<void> {
   line ??= await view.evaluate<string>(`document.caretPositionFromPoint(${x}, ${y}).offsetNode.textContent.trim()`);
   await view.click(x, y);
   await view.type("!");
   await expectValue(view, `[...document.querySelectorAll(".cm-line")].map((line) => line.textContent.trim()).filter((line) => line.includes("!")).map((line) => line.replace("!", "").replace(/^- /, ""))`, [line]);
   await press(view, "Backspace");
-  await expectValue(view, "nbSocket.edited === nbSocket.edits", true);
+  await edited(view);
 }
 
-const TALL = [
-  markdownCell(paragraphs(7)), markdownCell(lines(12)), markdownCell(paragraphs(30)), "# %%\nx = 1\n", markdownCell(lines(60)), "# %%\nx = 1\n",
-].join("\n");
+/** An expression for the point `[x, y]` in the middle of `rect`, an expression. */
+function middleOf(rect: string): string {
+  return `(({ left, width, top, height }) => [left + width / 2, top + height / 2])(${rect})`;
+}
 
-/** Clicks in and around long markdown cells, and leaves an editor open at the notebook's end. */
+/** Scrolls the notebook to its end, where CodeMirror draws `element`, an expression, then that to the window's middle. */
+async function scrollToEnd(view: Bun.WebView, element: string): Promise<void> {
+  await view.evaluate(SCROLL_TO_END);
+  await waitFor(view, `(${element}) != null`, element);
+  await view.evaluate(`(${element}).scrollIntoView({ block: "center" })`);
+  await view.evaluate("new Promise(requestAnimationFrame)"); // CodeMirror measures what came into view
+}
+
+/** Clicks drawn lines of markdown cells, and leaves a drawn table at the end of the last. */
 async function clickProse(view: Bun.WebView): Promise<void> {
   await view.cdp("Page.addScriptToEvaluateOnNewDocument", { source: COUNT_EDITS });
-  // A click goes to the source of the paragraph it was on, though the source is taller than the text.
+  // A click on a wrapped paragraph's third line lands before the word under it, though the line shows its `**` after.
+  await openNotebook(view, "wrapped.nb.py", markdownCell(`**Bold** start ${"word ".repeat(45)}WORD3 ${"word ".repeat(20)}end.`));
+  const line = `document.querySelector(".cell-prose .cm-line")`;
+  await expectValue(view, `((line, word) => {
+    const range = document.createRange();
+    range.selectNodeContents(line);
+    const tops = [...new Set([...range.getClientRects()].map((rect) => Math.round(rect.top)))];
+    return [tops.length >= 3, tops.indexOf(Math.round(word.top))];
+  })(${line}, ${textBox(line, "WORD3")})`, [true, 2]);
+  const leftOf = (word: string): Promise<[number, number]> => view.evaluate(`(({ left, top, height }) => [left + 1, top + height / 2])(${textBox(line, word)})`);
+  await clickAt(view, ...(await leftOf("WORD3")));
+  await view.type("!");
+  await expectValue(view, `${line}.textContent.includes("!WORD3")`, true);
+  await press(view, "Backspace");
+  await edited(view);
+
+  // A press and a release a pixel apart leave the caret where the press was, though the line shows its `**` after.
+  await view.evaluate("document.activeElement.blur()");
+  await expectValue(view, `${line}.textContent.startsWith("Bold start")`, true);
+  const [x, y] = await leftOf("start");
+  await clickAt(view, x, y, 1);
+  await expectValue(view, "getSelection().isCollapsed", true);
+  await view.type("!");
+  await expectValue(view, `${line}.textContent.startsWith("**Bold** !start")`, true);
+  await press(view, "Backspace");
+  await edited(view);
+
+  // A click goes to the line it is on, far down a cell, and on a blank line too.
   await openNotebook(view, "paragraphs.nb.py", markdownCell(paragraphs(30)));
-  for (const paragraph of [".prose > p:nth-child(24)", ".prose > p:first-child"]) {
-    await view.scrollTo(paragraph);
-    await clickLine(view, await view.evaluate<number>(`${box(paragraph)}.top + 12`));
-    await press(view, "Escape");
-  }
-  // A click in the margin below a paragraph goes to that paragraph, not to the cell's start.
-  await view.scrollTo(".prose > p:nth-child(24)");
-  await clickLine(view, await view.evaluate<number>(`${box(".prose > p:nth-child(24)")}.bottom + 3`), "Paragraph 24.");
-  await press(view, "Escape");
+  await scrollToEnd(view, lineOf("Paragraph 24."));
+  const [middle, row] = await view.evaluate<[number, number]>(middleOf(textBox(lineOf("Paragraph 24."))));
+  await clickLine(view, row, "Paragraph 24.", middle);
+  await clickLine(view, await view.evaluate<number>(`${middleOf(`${lineOf("Paragraph 24.")}.nextElementSibling.getBoundingClientRect()`)}[1]`), "");
 
-  // A click inside a block keeps its line, though the blocks above it moved its source down.
-  const items = Array.from({ length: 20 }, (_, i) => `- item ${i + 1}`).join("\n");
-  await openNotebook(view, "blocks.nb.py", markdownCell(`${paragraphs(30)}\n\n${lines(30)}\n\n${items}`));
-  await view.scrollTo(".prose > p:nth-child(31)", { block: "end" });
-  await clickLine(view, await view.evaluate<number>(`${box(".prose > p:nth-child(31)")}.top + 24.5 * 24`), "line 25");
-  await press(view, "Escape");
-  await view.scrollTo(".prose li:nth-child(15)");
-  await clickLine(view, await view.evaluate<number>(`${box(".prose li:nth-child(15)")}.top + 12`), "item 15");
-  await press(view, "Escape");
-
-  // A click in a fenced code block keeps its line, though the fence shows no row and code rows are shorter than lines.
+  // So does a click in a code block.
   const code = Array.from({ length: 15 }, (_, i) => `c${i + 1} = 1`);
   await openNotebook(view, "fence.nb.py", markdownCell(`${paragraphs(30)}\n\n\`\`\`\n${code.join("\n")}\n\`\`\``));
-  for (const [row, part] of [[4, 0.5], [0, 0.5], [0, 0.9], [14, 0.1], [14, 0.9]] as const) {
-    await view.scrollTo(".prose > pre");
-    const rect = `document.querySelector(".prose > pre > code").getClientRects()[${row}]`;
-    await clickLine(view, await view.evaluate<number>(`${rect}.top + ${rect}.height * ${part}`), code[row]);
-    await press(view, "Escape");
+  for (const text of [code[0]!, code[4]!, code[14]!]) {
+    await scrollToEnd(view, lineOf(text));
+    const [x, y] = await view.evaluate<[number, number]>(middleOf(`${lineOf(text)}.getBoundingClientRect()`));
+    await clickLine(view, y, text, x);
   }
 
-  // A click in a table keeps its row, though rows are taller than lines and the `|---|` line shows no row.
+  // A click on a table's row puts the caret at the start of that row's line, and the table shows as typed until it is left.
   const table = ["| name | value |", "|---|---|", ...Array.from({ length: 12 }, (_, i) => `| row ${i + 1} | ${i + 1} |`)];
-  await openNotebook(view, "table.nb.py", markdownCell(`${paragraphs(30)}\n\n${table.join("\n")}`));
-  for (const [row, part] of [[1, 0.1], [1, 0.9], [4, 0.5], [12, 0.1], [12, 0.9], [0, 0.1], [0, 0.9]] as const) {
-    await view.scrollTo(".prose > table");
-    const rect = `document.querySelector(".prose > table").rows[${row}].getBoundingClientRect()`;
-    await clickLine(view, await view.evaluate<number>(`${rect}.top + ${rect}.height * ${part}`), table[row === 0 ? 0 : row + 1]);
-    await press(view, "Escape");
+  await openNotebook(view, "table.nb.py", markdownCell(`${paragraphs(30)}\n\n${table.join("\n")}\n\nafter.`));
+  const typed = `[...document.querySelectorAll(".cm-line")].map((line) => line.textContent).filter((line) => line.includes("!"))`;
+  const leave = async (): Promise<void> => {
+    await press(view, "Backspace");
+    await edited(view);
+    await view.evaluate("document.activeElement.blur()");
+    await expectValue(view, `document.querySelector(".md-table") !== null`, true);
+  };
+  const drawn = `document.querySelector(".md-table")`;
+  for (const row of [0, 1, 12]) {
+    await scrollToEnd(view, drawn);
+    await clickAt(view, ...(await view.evaluate<[number, number]>(middleOf(`document.querySelector(".md-table table").rows[${row}].getBoundingClientRect()`))));
+    await view.type("!");
+    await expectValue(view, typed, [`!${table[row === 0 ? 0 : row + 1]}`]);
+    await expectValue(view, `document.querySelector(".md-table")`, null);
+    await leave();
   }
-  // The table is as wide as the cell, so a click right of its rows is on no row, but it is level with one.
-  await view.scrollTo(".prose > table");
-  const fifth = `document.querySelector(".prose > table").rows[5].getBoundingClientRect()`;
-  const [right, middle] = await view.evaluate<[number, number]>(`[${box(".prose > table")}.right - 12, ${fifth}.top + ${fifth}.height / 2]`);
-  await expectValue(view, `document.elementFromPoint(${right}, ${middle}).tagName`, "TABLE");
-  await clickLine(view, middle, table[6], right);
-  await press(view, "Escape");
-
-  // A code block or table inside a list item or quote keeps its line too, though the block's first line is above it.
-  // The list and quote indent them, so each click is in the middle of the row.
-  const fence = ["```", ...code.slice(0, 5), "```"];
-  const quoted = table.slice(0, 8);
-  const quote = (lines: readonly string[]): string => lines.map((line) => `> ${line}`).join("\n");
-  await openNotebook(view, "nested.nb.py", markdownCell(`${paragraphs(30)}\n\n- item\n${fence.map((line) => `  ${line}`).join("\n")}\n\n${quote(fence)}\n\n${quote(quoted)}`));
-  const middleOf = (rect: string): Promise<[number, number]> => view.evaluate(`[${rect}.left + ${rect}.width / 2, ${rect}.top + ${rect}.height / 2]`);
-  for (const [pre, prefix] of [[".prose > ul pre", ""], [".prose > blockquote pre", "> "]] as const) {
-    for (const row of [0, 4]) {
-      await view.scrollTo(pre);
-      const [x, y] = await middleOf(`document.querySelector("${pre} > code").getClientRects()[${row}]`);
-      await clickLine(view, y, `${prefix}${code[row]}`, x);
-      await press(view, "Escape");
-    }
-  }
-  for (const row of [1, 6, 0]) {
-    await view.scrollTo(".prose > blockquote table");
-    const [x, y] = await middleOf(`document.querySelector(".prose > blockquote table").rows[${row}].getBoundingClientRect()`);
-    await clickLine(view, y, `> ${quoted[row === 0 ? 0 : row + 1]}`, x);
-    await press(view, "Escape");
-  }
-  // A click in a code block's bottom padding, below its last row, goes to that row and not to the closing fence.
-  await openNotebook(view, "padding.nb.py", markdownCell(`${paragraphs(30)}\n\n${fence.join("\n")}\n\n- item\n${fence.map((line) => `  ${line}`).join("\n")}`));
-  for (const pre of [".prose > pre", ".prose > ul pre"]) {
-    await view.scrollTo(pre);
-    const [x] = await middleOf(`document.querySelector("${pre} > code").getClientRects()[4]`);
-    const y = await view.evaluate<number>(`${box(pre)}.bottom - parseFloat(getComputedStyle(document.querySelector("${pre}")).paddingBottom) / 2`);
-    await expectValue(view, `document.elementFromPoint(${x}, ${y}).tagName`, "PRE");
-    await clickLine(view, y, code[4], x);
-    await press(view, "Escape");
-  }
-  // Text below a code block or table in a list or quote keeps its line, though the fences, rows and blank or `>` lines
-  // above it show no row. A loose list and a table in a quote need those blank lines.
-  const indent = (lines: readonly string[]): string => lines.map((line) => `  ${line}`).join("\n");
-  await openNotebook(view, "below.nb.py", markdownCell([
-    paragraphs(30), "", "- item", indent(fence), "- after", "", quote(fence), "> after", "",
-    "- item", "", indent(fence), "", "- after", "", quote(fence), ">", "> after", "", quote(quoted), ">", "> after", "",
-    "- item", indent(fence), "", "  after",
-  ].join("\n")));
-  for (const [text, line] of [
-    [".prose > ul:nth-of-type(1) > li:nth-child(2)", "after"],
-    [".prose > blockquote:nth-of-type(1) > p", "> after"],
-    [".prose > ul:nth-of-type(2) > li:nth-child(2) > p", "after"],
-    [".prose > blockquote:nth-of-type(2) > p", "> after"],
-    [".prose > blockquote:nth-of-type(3) > p", "> after"],
-    [".prose > ul:nth-of-type(3) > li > p:last-child", "after"],
-  ] as const) {
-    await view.scrollTo(text);
-    const [x, y] = await middleOf(`(() => { const range = document.createRange(); range.selectNodeContents(document.querySelector("${text}")); return range.getBoundingClientRect(); })()`);
-    await expectValue(view, `document.elementFromPoint(${x}, ${y}).textContent`, "after");
-    await clickLine(view, y, line, x);
-    await press(view, "Escape");
-  }
-
-  // Esc leaves a cell that is taller than the window where it was.
-  await openNotebook(view, "esc.nb.py", markdownCell(paragraphs(40)));
-  await view.click(".prose > p");
-  await expectTexts(view, ".prose", []);
-  await view.evaluate("new Promise(requestAnimationFrame)"); // the editor scrolls to its caret
-  await expectValue(view, SCROLL_TOP, 0);
-  await press(view, "Escape");
-  await expectTexts(view, ".cell-prose:focus > .prose > p:first-child", ["Paragraph 1."]);
-  await view.evaluate("new Promise(requestAnimationFrame)");
-  await expectValue(view, SCROLL_TOP, 0);
-
-  // The Scratch section stays under the click that opens it, though the editor above it closes.
-  await openNotebook(view, "scratch.nb.py", markdownCell(paragraphs(30)));
-  await sendOps(view, { type: "scratch", source: "x\n".repeat(40) });
-  await view.click(".prose > p");
-  await expectTexts(view, ".prose", []);
-  await view.evaluate("new Promise(requestAnimationFrame)"); // the editor scrolls to its caret
-  await view.evaluate(SCROLL_TO_END);
-  const top = await view.evaluate<number>(`${box(".scratch")}.top`);
-  await view.click(".scratch > summary");
-  await expectTexts(view, ".prose > p:first-child", ["Paragraph 1."]);
-  await expectValue(view, `[document.querySelector(".scratch").open, ${box(".scratch")}.top]`, [true, top]);
-
-  await openNotebook(view, "tall.nb.py", TALL);
-
-  // The clicked cell moves up when the editor above it closes. The caret goes where the click was before that.
-  await view.click(".prose > p");
-  await clickLine(view, await view.evaluate<number>(`${box(".cell:nth-child(2)")}.top + 5.5 * 24`));
-
-  // The notebook scrolls with it, where it can.
-  await view.click(".cell:nth-child(3) p:nth-child(2)");
-  await view.evaluate("new Promise(requestAnimationFrame)"); // the editor scrolls to its caret
-  await view.evaluate(`${SCROLL_TOP} += ${box(".cell-code")}.top - 250`);
-  await view.click(270, 265);
-  await expectValue(view, `document.querySelectorAll(".prose").length`, 4);
-  await expectValue(view, `Math.round(${box(".cell-code:focus-within")}.top)`, 250);
-
-  // Opening an editor scrolls nothing, though a new one is short until it has measured its lines.
-  await view.evaluate(SCROLL_TO_END);
-  const scrollTop = await view.evaluate<number>(SCROLL_TOP);
-  await clickLine(view, 200);
-  await expectValue(view, SCROLL_TOP, scrollTop);
-
-  // The same clicks work in an editor that was open before, at the place that had the caret and at others.
-  for (const y of [200, 200, 600, 600, 400]) {
-    await press(view, "Escape");
-    await Bun.sleep(100);
-    await clickLine(view, y);
+  // The arrow keys go into a table from the line above or below it, and don't pass over it.
+  for (const [side, key, first] of [["previousElementSibling", "ArrowDown", table[0]], ["nextElementSibling", "ArrowUp", table.at(-1)]] as const) {
+    await scrollToEnd(view, drawn);
+    await clickAt(view, 270, await view.evaluate<number>(`${middleOf(`document.querySelector(".md-table").${side}.getBoundingClientRect()`)}[1]`));
+    await press(view, key);
+    await expectValue(view, `document.querySelector(".md-table")`, null);
+    await view.type("!");
+    await expectValue(view, typed, [`!${first}`]);
+    await leave();
   }
 }
 
@@ -1269,7 +1242,7 @@ async function expectKept(view: Bun.WebView, ...files: readonly (readonly [strin
 async function showText(view: Bun.WebView): Promise<void> {
   await openNotebook(view, "below.nb.py", `# %%\nprint("above")\n\n${markdownCell("Below.")}`);
   await sendOps(view, { type: "run", cellIds: ["c1"] });
-  await expectValue(view, `document.querySelector(".outputs + .cell-prose > .prose > p")?.textContent`, "Below.", 10_000);
+  await expectValue(view, `document.querySelector(".outputs + .cell-prose .cm-line")?.textContent`, "Below.", 10_000);
   await expectGap(view, ".outputs", ".cell-prose", 28);
 
   await runCells(
@@ -2979,18 +2952,12 @@ async function expectFocusIn(view: Bun.WebView, selector: string, n: number): Pr
   await expectValue(view, `document.activeElement === ${nthOf(selector, n)}?.querySelector(".cm-content")`, true);
 }
 
-/** Throws unless the nth markdown cell, from 0, is rendered and has focus. */
-async function expectProseFocus(view: Bun.WebView, n: number): Promise<void> {
-  const cell = nthOf(".cell-prose", n);
-  await expectValue(view, `document.activeElement === ${cell} && ${cell}.querySelector(":scope > .prose") !== null`, true);
-}
-
 /** Throws unless the editor of the nth cell, from 0, shows these lines. */
 async function expectLines(view: Bun.WebView, n: number, lines: readonly string[]): Promise<void> {
   await expectValue(view, `[...${nthOf(".document > .cell", n)}.querySelectorAll(".cm-line")].map((line) => line.textContent)`, lines);
 }
 
-const HEADING = `${nthOf(".cell-prose", 0)}.querySelector(":scope > .prose > h1")?.textContent`;
+const HEADING = `${nthOf(".cell-prose", 0)}.querySelector(".md-h1")?.textContent`;
 
 /** Writes a report from an empty notebook with keys only, then moves, deletes and switches its cells, and leaves it as it was written. */
 async function writeReport(view: Bun.WebView): Promise<void> {
@@ -3040,13 +3007,12 @@ async function writeReport(view: Bun.WebView): Promise<void> {
   await view.type(" together.");
   await expectLines(view, 3, ["Petals grow together."]);
 
-  await press(view, "Escape");
   await expectValue(view, KINDS, ["md", "md", "code", "md"]);
-  await expectTexts(view, ".cell-prose h1", ["Iris"]);
+  await expectTexts(view, ".cell-prose .md-h1", ["Iris"]);
   await expectValue(view, `document.querySelector(".outputs img.output-image") !== null`, true, 20_000);
   await expectFile(file, (text) => text, REPORT);
 
-  await expectProseFocus(view, 2);
+  await expectFocusIn(view, ".cell-prose", 2);
   await pressChord(view, "k");
   await expectTexts(view, ".minibuffer-acting-on", ["ACTING ON · markdown cell"]);
   const toggle = SWITCH_FROM[await shownTheme(view)];
@@ -3058,16 +3024,16 @@ async function writeReport(view: Bun.WebView): Promise<void> {
     "⇧↵", "Run all cells", "⌘↵", "⌘⇧↵", "⌘⇧M", "⌘⇧⌫", "⌘⇧↑", "Restore from file history…", "Interrupt kernel", "loses variables", "⌘B", "⌘⇧T",
   ]);
   await press(view, "Escape");
-  await expectProseFocus(view, 2);
+  await expectFocusIn(view, ".cell-prose", 2);
 
   await pressWithMod(view, "ArrowUp", true);
   await expectValue(view, KINDS, ["md", "md", "md", "code"]);
-  await expectProseFocus(view, 2);
+  await expectFocusIn(view, ".cell-prose", 2);
   await expectFile(file, (text) => text.indexOf("# Petals grow") < text.indexOf("import pandas"), true);
   await pressWithMod(view, "ArrowDown", true);
   await expectFile(file, (text) => text, REPORT);
   await expectValue(view, KINDS, ["md", "md", "code", "md"]);
-  await expectProseFocus(view, 2);
+  await expectFocusIn(view, ".cell-prose", 2);
 
   await pressWithMod(view, "Enter", true);
   await expectValue(view, KINDS, ["md", "md", "code", "code", "md"]);
@@ -3075,28 +3041,27 @@ async function writeReport(view: Bun.WebView): Promise<void> {
   await expectFocusIn(view, ".cell-code", 1);
   await pressWithMod(view, "Backspace", true);
   await expectValue(view, KINDS, ["md", "md", "code", "md"]);
-  await expectProseFocus(view, 2);
+  await expectFocusIn(view, ".cell-prose", 2);
   await expectFile(file, (text) => text, REPORT);
 
-  // ⇧↵ goes through markdown without running or opening it.
-  await view.evaluate(`${nthOf(".cell-prose", 0)}.focus()`);
-  await press(view, "Enter");
+  // ⇧↵ goes through markdown without running it.
+  await view.evaluate(`${nthOf(".cell-prose", 0)}.querySelector(".cm-content").focus()`);
   await expectFocusIn(view, ".cell-prose", 0);
   const sent = await view.evaluate<number>("window.sent.length");
   await pressShiftEnter(view);
   await expectValue(view, HEADING, "Iris");
-  await expectProseFocus(view, 1);
+  await expectFocusIn(view, ".cell-prose", 1);
   await expectFile(file, (text) => text, REPORT);
   await pressShiftEnter(view);
   await expectFocusIn(view, ".cell-code", 0);
   await expectValue(view, "window.sent.length", sent);
   await pressShiftEnter(view);
   await expectValue(view, "window.sent.at(-1)", { type: "run", cellIds: [code] });
-  await expectProseFocus(view, 2);
+  await expectFocusIn(view, ".cell-prose", 2);
   await expectValue(view, KINDS, ["md", "md", "code", "md"]);
 
   // A heading switched to code and back.
-  await view.evaluate(`${nthOf(".cell-prose", 0)}.focus()`);
+  await view.evaluate(`${nthOf(".cell-prose", 0)}.querySelector(".cm-content").focus()`);
   await pressChord(view, "m", true);
   await expectValue(view, KINDS, ["code", "md", "code", "md"]);
   await expectLines(view, 0, ["# Iris"]);
@@ -3107,9 +3072,9 @@ async function writeReport(view: Bun.WebView): Promise<void> {
   await pressChord(view, "m", true);
   await expectValue(view, KINDS, ["md", "md", "code", "md"]);
   await expectFocusIn(view, ".cell", 0);
-  await press(view, "Escape");
   await expectFile(file, (text) => text, REPORT);
-  await expectTexts(view, ".cell-prose h1", ["Iris"]);
+  // Its caret is at the end of the heading, so the line shows its `#`.
+  await expectTexts(view, ".cell-prose .md-h1", ["# Iris"]);
   await expectValue(view, `document.querySelector(".outputs img.output-image") !== null`, true);
   await resize(view, 1280, 920); // so the shot has the closing paragraph below the plot
   await view.evaluate(SCROLL_TO_START);

@@ -49,7 +49,7 @@ export function Status({ store, send, project, theme, sidebar, history, compare 
     setVersions(true);
     setOpen(true);
   };
-  const page: Page = { focus: focusCell, source: (id) => sourceOfCell(store, id) };
+  const page: Page = { focus: focusCell, source: sourceOfCell };
   // The sidebar and the theme are the page's, so they work without a notebook too.
   const commandsOf = (id: CellId | null): Command[] => [
     ...commands(store, send, page, id, pinOf(id), id === null ? undefined : () => compare(id), listVersions),
@@ -128,24 +128,22 @@ export function Status({ store, send, project, theme, sidebar, history, compare 
   );
 }
 
-/** The id of the cell that has focus in its editor, its outputs or its rendered markdown. */
+/** The id of the cell that has focus in its editor or its outputs. */
 function focusedCell(): CellId | null {
   return document.activeElement?.closest("[data-cell]")?.getAttribute("data-cell") ?? null;
 }
 
-/** Focuses a code cell's editor or a markdown cell's rendered text, and brings the whole cell into view. */
+/** Focuses a cell's editor, and brings the whole cell into view. */
 function focusCell(cellId: CellId): void {
-  const id = CSS.escape(cellId);
-  const target = document.querySelector<HTMLElement>(`.cell-code[data-cell="${id}"] .cm-content, .cell-prose[data-cell="${id}"]`);
+  const target = document.querySelector<HTMLElement>(`.cell[data-cell="${CSS.escape(cellId)}"] .cm-content`);
   target?.focus();
   target?.closest(".cell")?.scrollIntoView({ block: "nearest" }); // the focus shows only the caret
 }
 
-/** A cell's text as its editor shows it, as a source. A markdown cell that was never opened has no editor. */
-function sourceOfCell(store: Store, cellId: CellId): string {
-  const editor = document.querySelector<HTMLElement>(`.cell[data-cell="${CSS.escape(cellId)}"] .cm-editor`);
-  const view = editor === null ? null : EditorView.findFromDOM(editor);
-  return view === null ? (store.cells.value.find(({ id }) => id === cellId)?.source ?? "") : sourceOf(view.state.doc.toString());
+/** A cell's text as its editor shows it, as a source. */
+function sourceOfCell(cellId: CellId): string {
+  const editor = document.querySelector<HTMLElement>(`.cell[data-cell="${CSS.escape(cellId)}"] .cm-editor`)!;
+  return sourceOf(EditorView.findFromDOM(editor)!.state.doc.toString());
 }
 
 /** What clicks the last `pin…` in a cell's outputs, if they have one. */

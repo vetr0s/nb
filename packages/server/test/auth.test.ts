@@ -53,6 +53,28 @@ test("the first page load may carry the token: it becomes an HttpOnly cookie and
   expect(withCookie.status).toBe(200);
 });
 
+/** The body of a GET sent as written, as fetch would resolve `//host` against another host. */
+async function rawBody(target: string): Promise<string> {
+  const { promise, resolve } = Promise.withResolvers<string>();
+  let got = "";
+  const socket = await Bun.connect({
+    hostname: "127.0.0.1",
+    port: server.port ?? 0,
+    socket: {
+      data: (_, chunk) => void (got += chunk.toString()),
+      close: () => resolve(got.split("\r\n\r\n").slice(1).join("\r\n\r\n")),
+    },
+  });
+  socket.write(`GET ${target} HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\n\r\n`);
+  return promise;
+}
+
+test("a token load of a path that a browser reads as another host moves on to a path of this server", async () => {
+  for (const target of ["//evil.example/x", "///evil.example/x", "/\\evil.example/x"]) {
+    expect(await rawBody(`${target}?token=secret&path=a.nb.py`)).toContain('content="0;url=/evil.example/x?path=a.nb.py"');
+  }
+});
+
 test("a wrong token in the URL is refused, and the API never takes the token from the URL", async () => {
   expect((await fetch(page("/?token=nope"), { redirect: "manual" })).status).toBe(401);
   expect((await fetch(page("/api/health?token=secret"))).status).toBe(401);

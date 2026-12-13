@@ -12,7 +12,8 @@ import { createServer, type ServerOptions } from "./server.ts";
 import { SessionRegistry } from "./session/registry.ts";
 import { findServer, readServerInfo, removeOpenPages, removeServerInfo, stateDir, writeServerInfo, type ServerInfo } from "./state.ts";
 
-export async function serve(allowedOrigins: readonly string[] = []): Promise<ServerInfo> {
+/** `page` is the origin that `nb` opens notebooks on, when it isn't this server's. */
+export async function serve(allowedOrigins: readonly string[] = [], page?: string): Promise<ServerInfo> {
   const dir = stateDir();
   // shortcut: two servers started in the same instant on different ports both pass, lock a file if that happens
   const found = (await readServerInfo(dir))?.pid === Number(process.env.NB_SILENT_PID) ? undefined : await findServer(dir);
@@ -23,7 +24,7 @@ export async function serve(allowedOrigins: readonly string[] = []): Promise<Ser
   const sessions = new SessionRegistry(openIndexOrMemory(indexPath(dir)));
   const server = listen({ port: wantedPort(), token, allowedOrigins, sessions });
   await unpackKernel();
-  const info: ServerInfo = { port: server.port ?? 0, token, pid: process.pid };
+  const info: ServerInfo = { port: server.port ?? 0, token, pid: process.pid, page };
   await removeOpenPages(dir); // before server.json, as no page can hold our token yet
   await writeServerInfo(dir, info);
   console.log(`nb server on ${server.url} (token in ${dir}/server.json)`);

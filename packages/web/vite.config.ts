@@ -16,5 +16,6 @@ export function nbProxy(port: number | string): Record<string, ProxyOptions> {
 export default defineConfig({
   oxc: { jsx: { runtime: "automatic", importSource: "preact" } },
   // Vite's default `localhost` is ::1 on macOS, which the printed 127.0.0.1 link can't reach.
-  server: { host: "127.0.0.1", proxy: nbProxy(process.env.NB_PORT ?? 7878) },
+  // The port is the one in the link and allowed origins of packages/server/src/main.ts, so Vite must not move off it.
+  server: { host: "127.0.0.1", port: 5173, strictPort: true, proxy: nbProxy(process.env.NB_PORT ?? 7878) },
 });

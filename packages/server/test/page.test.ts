@@ -19,8 +19,8 @@ afterAll(() => {
   rmSync(root, { recursive: true, force: true });
 });
 
-function get(path: string, { from = server, cookie = "nb_token=secret" } = {}): Promise<Response> {
-  return fetch(new URL(path, from.url), { headers: { cookie } });
+function get(path: string, { from = server, cookie = "nb_token=secret", method = "GET" } = {}): Promise<Response> {
+  return fetch(new URL(path, from.url), { method, headers: { cookie } });
 }
 
 /** The status line of a GET that no client tidied up, as fetch would with `..`. */
@@ -42,6 +42,20 @@ async function rawStatus(path: string): Promise<string> {
 test("the page and its assets need the token", async () => {
   expect((await get("/?project=/p&path=a.nb.py", { cookie: "" })).status).toBe(401);
   expect((await get("/assets/index-Cc_jEj98.js", { cookie: "nb_token=nope" })).status).toBe(401);
+  expect((await get("/", { cookie: "", method: "HEAD" })).status).toBe(401);
+});
+
+test("a HEAD request gets the headers that a GET of the page or an asset gets, and no body", async () => {
+  for (const path of ["/?project=/p&path=a.nb.py", "/assets/index-Cc_jEj98.js"]) {
+    const [head, full] = [await get(path, { method: "HEAD" }), await get(path)];
+    expect({ status: head.status, type: head.headers.get("content-type"), cache: head.headers.get("cache-control") }).toEqual({
+      status: 200,
+      type: full.headers.get("content-type"),
+      cache: full.headers.get("cache-control"),
+    });
+    expect(head.headers.get("content-length")).toBe(String((await full.arrayBuffer()).byteLength));
+    expect(await head.text()).toBe("");
+  }
 });
 
 test("the page is the built index.html for any notebook, and a browser asks for a newer one on each load", async () => {

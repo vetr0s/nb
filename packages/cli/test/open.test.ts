@@ -157,6 +157,41 @@ test("when the browser can't be opened, nb gives the link to open by hand", asyn
   expect({ code, out, err }).toEqual({ code: 1, out: "", err: `nb: The browser could not be opened (${name} exited with code 3). Open this link in it: ${url}\n` });
 });
 
+test("an opener that runs the browser in the foreground, as xdg-open does without a desktop, doesn't keep nb waiting", async () => {
+  const pid = join(root, "opener.pid");
+  opener(`printf '%s\\n' "$@" >> '${opened}'\necho $$ > '${pid}'\nexec sleep 30`);
+  notebook(join(project, "a.nb.py"));
+  await nb(["server", "start"]);
+  const start = Date.now();
+  try {
+    const { code, out, err } = await nb([]);
+    expect({ code, out, err }).toEqual({ code: 0, out: `Opened a.nb.py in the browser. If it shows no notebook, open ${link()}\n`, err: "" });
+    expect(Date.now() - start).toBeLessThan(5000);
+  } finally {
+    process.kill(Number(readFileSync(pid, "utf8")));
+  }
+}, 15_000);
+
+test("under bun run dev, nb opens the notebook on the page that Vite serves, not the server's built one", async () => {
+  notebook(join(project, "a.nb.py"));
+  // The server's own page is old or missing under dev, and doesn't matter.
+  const server = Bun.serve({
+    hostname: "127.0.0.1",
+    port: 0,
+    fetch: (req) => (new URL(req.url).pathname === "/api/health" ? Response.json({ ok: true, pid: process.pid, version: PROTOCOL_VERSION }) : new Response("not found", { status: 404 })),
+  });
+  const state = join(root, "state", "nb");
+  await writeServerInfo(state, { port: server.port ?? 0, token: "t", pid: process.pid, page: "http://127.0.0.1:5173" });
+  try {
+    const url = `http://127.0.0.1:5173/?${new URLSearchParams({ token: "t", project, path: "a.nb.py" })}`;
+    expect(await nb([])).toEqual({ code: 0, out: `Opened a.nb.py in the browser. If it shows no notebook, open ${url}\n`, err: "" });
+    expect(link()).toBe(url);
+  } finally {
+    await server.stop(true);
+    rmSync(state, { recursive: true }); // it names this process, which "nb server stop" must not end
+  }
+});
+
 test("a server that can't show the page is reported, and no browser opens", async () => {
   notebook(join(project, "a.nb.py"));
   const unbuilt = 'The web app has not been built. Run "bun run build:web", then try again.';

@@ -40,6 +40,23 @@ function socket(origin: string): WebSocket {
   return new WebSocket(url, { headers: { cookie: COOKIE, origin } } as unknown as string[]);
 }
 
+test("Vite fails rather than move off the port that the dev server's link and allowed origins name", async () => {
+  expect(config.server?.port).toBe(5173);
+  let held: ReturnType<typeof Bun.serve> | undefined;
+  try {
+    held = Bun.serve({ hostname: "127.0.0.1", port: 5173, fetch: () => new Response() });
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code !== "EADDRINUSE") throw err; // taken already, as by a running bun run dev
+  }
+  const dev = await createVite({ root: join(import.meta.dir, ".."), configFile: false, logLevel: "silent", server: config.server });
+  try {
+    await expect(dev.listen()).rejects.toThrow("Port 5173 is already in use");
+  } finally {
+    await dev.close();
+    await held?.stop(true);
+  }
+});
+
 test("through Vite, a token page load sets the cookie and drops the token from the URL", async () => {
   const res = await fetch(`${page}/?token=${TOKEN}&project=%2Fp`);
   expect(res.status).toBe(200);

@@ -32,15 +32,20 @@ export async function varsCommand(file: string, json: boolean): Promise<number> 
 
 /** A line for each global, with names and types in columns, and below a DataFrame a line for each of its columns. */
 function listing(globals: readonly GlobalInfo[]): string {
-  const width = Math.max(...globals.map(({ name }) => name.length));
+  const width = Math.max(...globals.map(({ name }) => Bun.stringWidth(name)));
   const lines = globals.flatMap(({ name, type, shape, columns = [] }) => {
-    const labels = Math.max(...columns.map((column) => column.name.length));
+    const labels = Math.max(...columns.map((column) => Bun.stringWidth(column.name)));
     return [
-      `${name.padEnd(width)}  ${type}${shape === undefined ? "" : `  ${pythonTuple(shape)}`}`,
-      ...columns.map(({ name, dtype }) => `  ${name.padEnd(labels)}  ${dtype}`),
+      `${pad(name, width)}  ${type}${shape === undefined ? "" : `  ${pythonTuple(shape)}`}`,
+      ...columns.map(({ name, dtype }) => `  ${pad(name, labels)}  ${dtype}`),
     ];
   });
   return lines.map((line) => `${line}\n`).join("");
+}
+
+/** The text padded with spaces to `width` terminal columns, as a CJK character or an emoji takes two. */
+function pad(text: string, width: number): string {
+  return text + " ".repeat(width - Bun.stringWidth(text));
 }
 
 /** A shape as Python writes it, as `(150, 5)` or `(3,)`. */

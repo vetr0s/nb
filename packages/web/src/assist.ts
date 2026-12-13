@@ -3,7 +3,7 @@
 // from the store. Completion opens by itself only after a `.` in code, as Enter takes a match: a list on every name
 // typed, or in a comment or string, would take Enter at the ends of lines. Ctrl-Space opens it anywhere. Help opens
 // below the caret, and closes on Escape, on any change to the text or the caret, and when focus moves to another cell.
-import { autocompletion, type CompletionContext, type CompletionSource } from "@codemirror/autocomplete";
+import { autocompletion, type CompletionContext, type CompletionResult, type CompletionSource } from "@codemirror/autocomplete";
 import { syntaxTree } from "@codemirror/language";
 import { StateEffect, StateField, type Extension } from "@codemirror/state";
 import { EditorView, keymap, showTooltip } from "@codemirror/view";
@@ -44,7 +44,16 @@ export function completionSource(store: Store, send: (op: ClientOp) => void): Co
     const code = context.state.doc.toString();
     const answer = await ask(store.completion, (reqId) => send({ type: "complete", reqId, code, cursor: context.pos }), context);
     if (answer === null || answer.matches.length === 0) return null;
-    return { from: answer.start, to: answer.end, options: answer.matches.map((label) => ({ label })), validFor: /^\w*$/ };
+    const options = answer.matches.map((label) => ({ label }));
+    const partial = code.slice(answer.start, answer.end);
+    // CodeMirror's own filter would keep `T` after `t`. An answer holds only names that start with its partial, and private
+    // names only if that starts with `_`, so other text asks again.
+    const update: CompletionResult["update"] = (current, from, to, { state }) => {
+      const typed = state.sliceDoc(from, to);
+      if (!/^\w*$/.test(typed) || !typed.startsWith(partial) || (typed.startsWith("_") && !partial.startsWith("_"))) return null;
+      return { ...current, from, to, options: options.filter(({ label }) => label.startsWith(typed)) };
+    };
+    return { from: answer.start, to: answer.end, options, update };
   };
 }
 
@@ -106,8 +115,8 @@ export async function showHelp(view: EditorView, store: Store, send: (op: Client
 /** Completion and help for a code cell's editor. */
 export function assist(store: Store, send: (op: ClientOp) => void): Extension {
   return [
-    // Ties keep the kernel's order, as the sort is stable. Strict filtering narrows an open list by prefix, as the kernel does.
-    autocompletion({ override: [completionSource(store, send)], icons: false, compareCompletions: () => 0, filterStrict: true }),
+    // Ties keep the kernel's order, as the sort is stable.
+    autocompletion({ override: [completionSource(store, send)], icons: false, compareCompletions: () => 0 }),
     help,
     keymap.of([{ key: "Escape", run: closeHelp }]),
     EditorView.domEventHandlers({

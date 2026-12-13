@@ -1,9 +1,12 @@
 // What the minibuffer lists for a place in the notebook, and what each command sends. The scenes check
 // the keys, the focus and what reaches the file.
 import { expect, test } from "bun:test";
-import { PROTOCOL_VERSION, type CellView, type ClientOp, type ServerBroadcast } from "@nb/protocol";
-import { actingOn, commands, keysOf, matching, savedVersions, type Command } from "../src/commands.ts";
+import { signal } from "@preact/signals";
+import { PROTOCOL_VERSION, type CellId, type CellView, type ClientOp, type InsertOp, type ServerBroadcast } from "@nb/protocol";
+import { actingOn, commands, keysOf, matching, savedVersions, type Command, type Page } from "../src/commands.ts";
+import { sidebarCommand } from "../src/sidebar.tsx";
 import { applyBroadcast, createStore, type Store } from "../src/store.ts";
+import { themeCommand } from "../src/theme.ts";
 
 const cell = (id: string, kind: CellView["kind"] = "code"): CellView => ({ id, kind, source: "", attrs: [] });
 /** c1, c3 and c4 are the code cells 1, 2 and 3. */
@@ -17,61 +20,90 @@ function storeWith(...messages: readonly ServerBroadcast[]): Store {
   return store;
 }
 
-/** The commands for `cellId`, and the ops that they send. */
-function listed(store: Store, cellId: string | null, pin?: () => void, compare?: () => void): { list: Command[]; sent: ClientOp[] } {
+/** What a command run did: the ops it sent and the cells it focused. Each cell's editor shows `typed`. */
+interface Done {
+  readonly sent: ClientOp[];
+  readonly focused: CellId[];
+}
+
+/** The commands for `cellId`, and what they do. */
+function listed(store: Store, cellId: string | null, pin?: () => void, compare?: () => void): Done & { list: Command[] } {
   const sent: ClientOp[] = [];
-  return { list: commands(store, (op) => sent.push(op), cellId, pin, compare), sent };
+  const focused: CellId[] = [];
+  const page: Page = { focus: (id) => void focused.push(id), source: () => "typed\n" };
+  return { list: commands(store, (op) => sent.push(op), page, cellId, pin, compare), sent, focused };
 }
 
 const shown = (list: readonly Command[]): (readonly [string, string?, string?])[] => list.map(({ label, keys, hint }) => [label, keys, hint]);
 const labels = (list: readonly Command[]): string[] => list.map(({ label }) => label);
 
-/** Runs the command labelled `label` and returns what it sent. */
-function sends(store: Store, cellId: string | null, label: string): ClientOp[] {
-  const { list, sent } = listed(store, cellId);
+/** Runs the command labelled `label` and returns what it did. */
+function ran(store: Store, cellId: string | null, label: string): Done {
+  const { list, ...done } = listed(store, cellId);
   list.find((command) => command.label === label)!.run();
-  return sent;
+  return done;
 }
+
+const sends = (store: Store, cellId: string | null, label: string): ClientOp[] => ran(store, cellId, label).sent;
 
 const NO_CELL = ["Run all cells", "Insert code cell below", "Interrupt kernel", "Restart kernel"];
 
 test("a cell in the middle gets every cell command, in order", () => {
   const store = storeWith();
   expect(shown(listed(store, "c3").list)).toEqual([
-    ["Run cell", "⇧↵", undefined],
+    ["Run cell", undefined, undefined],
+    ["Run cell and go to next", "⇧↵", undefined],
     ["Run all cells", undefined, undefined],
-    ["Insert code cell below", undefined, undefined],
-    ["Delete cell", undefined, undefined],
-    ["Move cell up", undefined, undefined],
-    ["Move cell down", undefined, undefined],
+    ["Insert code cell below", "⌘↵", undefined],
+    ["Insert code cell above", "⌘⇧↵", undefined],
+    ["Switch cell to markdown", "⌘⇧M", undefined],
+    ["Delete cell", "⌘⇧⌫", undefined],
+    ["Move cell up", "⌘⇧↑", undefined],
+    ["Move cell down", "⌘⇧↓", undefined],
     ["Interrupt kernel", undefined, undefined],
     ["Restart kernel", undefined, "loses variables"],
   ]);
   let pinned = 0;
   const { list } = listed(store, "c3", () => pinned++);
-  expect(shown(list.slice(5, 7))).toEqual([
-    ["Move cell down", undefined, undefined],
+  expect(shown(list.slice(8, 10))).toEqual([
+    ["Move cell down", "⌘⇧↓", undefined],
     ["Pin output to file…", "⌘⇧P", undefined],
   ]);
-  list[6]!.run();
+  list[9]!.run();
   expect(pinned).toBe(1);
   let compared = 0;
   const compare = (): void => void compared++;
   const both = listed(store, "c3", () => pinned++, compare).list;
-  expect(shown(both.slice(5, 9))).toEqual([
-    ["Move cell down", undefined, undefined],
+  expect(shown(both.slice(8, 12))).toEqual([
+    ["Move cell down", "⌘⇧↓", undefined],
     ["Pin output to file…", "⌘⇧P", undefined],
     ["Compare output versions", "⌘⇧H", undefined],
     ["Interrupt kernel", undefined, undefined],
   ]);
   const unpinned = listed(store, "c3", undefined, compare).list;
-  expect(shown(unpinned.slice(5, 7))).toEqual([
-    ["Move cell down", undefined, undefined],
+  expect(shown(unpinned.slice(8, 10))).toEqual([
+    ["Move cell down", "⌘⇧↓", undefined],
     ["Compare output versions", "⌘⇧H", undefined],
   ]);
-  unpinned[6]!.run();
+  unpinned[9]!.run();
   expect(compared).toBe(1);
   expect(labels(listed(store, null, undefined, compare).list)).toEqual(NO_CELL);
+});
+
+test("a markdown cell gets the commands that fit it", () => {
+  const { list } = listed(storeWith(), "c2", () => {}, () => {});
+  expect(shown(list)).toEqual([
+    ["Go to next cell", "⇧↵", undefined],
+    ["Run all cells", undefined, undefined],
+    ["Insert code cell below", "⌘↵", undefined],
+    ["Insert code cell above", "⌘⇧↵", undefined],
+    ["Switch cell to code", "⌘⇧M", undefined],
+    ["Delete cell", "⌘⇧⌫", undefined],
+    ["Move cell up", "⌘⇧↑", undefined],
+    ["Move cell down", "⌘⇧↓", undefined],
+    ["Interrupt kernel", undefined, undefined],
+    ["Restart kernel", undefined, "loses variables"],
+  ]);
 });
 
 test("the first cell can't move up and the last can't move down", () => {
@@ -80,6 +112,9 @@ test("the first cell can't move up and the last can't move down", () => {
   expect(labels(listed(store, "c1").list)).toContain("Move cell down");
   expect(labels(listed(store, "c4").list)).not.toContain("Move cell down");
   expect(labels(listed(store, "c4").list)).toContain("Move cell up");
+  const first = storeWith(snapshot([cell("c2", "md"), cell("c1"), cell("c3")]));
+  expect(labels(listed(first, "c2").list)).not.toContain("Move cell up");
+  expect(labels(listed(first, "c2").list)).toContain("Move cell down");
 });
 
 test("without a cell, only the commands that need none", () => {
@@ -99,7 +134,7 @@ test("the file history command opens the saved versions, newest first, and each 
   const store = storeWith({ type: "scratch", entries: [{ id: "s1", source: "a\n", at: 1 }] });
   let opened = 0;
   for (const cellId of ["c3", null]) {
-    const list = commands(store, () => {}, cellId, undefined, undefined, () => void opened++);
+    const list = commands(store, () => {}, { focus: () => {}, source: () => "" }, cellId, undefined, undefined, () => void opened++);
     expect(labels(list).slice(-4)).toEqual(["Promote latest scratch entry", "Restore from file history…", "Interrupt kernel", "Restart kernel"]);
     list.at(-3)!.run();
   }
@@ -135,6 +170,53 @@ test("each command sends its op", () => {
   expect(sends(short, "c3", "Move cell up")).toEqual([{ type: "move", cellId: "c3", after: null }]);
   const empty = storeWith(snapshot([]));
   expect(sends(empty, null, "Insert code cell below")).toEqual([{ type: "insert", after: null, kind: "code", source: "" }]);
+
+  expect(sends(store, "c3", "Insert code cell above")).toEqual([{ type: "insert", after: "c2", kind: "code", source: "" }]);
+  expect(sends(store, "c1", "Insert code cell above")).toEqual([{ type: "insert", after: null, kind: "code", source: "" }]);
+  expect(sends(store, "c3", "Switch cell to markdown")).toEqual([
+    { type: "insert", after: "c3", kind: "md", source: "typed\n" },
+    { type: "delete", cellId: "c3" },
+  ]);
+  expect(sends(store, "c2", "Switch cell to code")).toEqual([
+    { type: "insert", after: "c2", kind: "code", source: "typed\n" },
+    { type: "delete", cellId: "c2" },
+  ]);
+  expect(sends(store, "c2", "Delete cell")).toEqual([{ type: "delete", cellId: "c2" }]);
+  expect(sends(store, "c2", "Move cell up")).toEqual([{ type: "move", cellId: "c2", after: null }]);
+  expect(sends(store, "c2", "Move cell down")).toEqual([{ type: "move", cellId: "c2", after: "c3" }]);
+  expect(sends(store, "c2", "Go to next cell")).toEqual([]);
+});
+
+test("going to the next cell runs a code cell and focuses the next one", () => {
+  const store = storeWith();
+  expect(ran(store, "c1", "Run cell and go to next")).toEqual({ sent: [{ type: "run", cellIds: ["c1"] }], focused: ["c2"] });
+  expect(ran(store, "c2", "Go to next cell")).toEqual({ sent: [], focused: ["c3"] });
+  expect(store.inserting.value).toBeNull();
+  const last = ran(store, "c4", "Run cell and go to next");
+  const insert: InsertOp = { type: "insert", after: "c4", kind: "code", source: "" };
+  expect(last).toEqual({ sent: [{ type: "run", cellIds: ["c4"] }, insert], focused: [] });
+  expect(store.inserting.value).toEqual(insert);
+  expect(ran(store, "c3", "Run cell")).toEqual({ sent: [{ type: "run", cellIds: ["c3"] }], focused: [] });
+});
+
+test("inserts and switches wait for their cell", () => {
+  for (const label of ["Insert code cell below", "Insert code cell above", "Switch cell to markdown"]) {
+    const store = storeWith();
+    const { sent, focused } = ran(store, "c3", label);
+    expect(sent[0]?.type).toBe("insert");
+    expect(sent[0]).toEqual(store.inserting.value!);
+    expect(focused).toEqual([]);
+    const waiting = store.inserting.value;
+    ran(store, "c3", "Move cell up");
+    expect(store.inserting.value).toBe(waiting);
+  }
+});
+
+test("a delete focuses the next cell, else the one above", () => {
+  const store = storeWith();
+  expect(ran(store, "c3", "Delete cell").focused).toEqual(["c4"]);
+  expect(ran(store, "c4", "Delete cell").focused).toEqual(["c3"]);
+  expect(ran(storeWith(snapshot([cell("c1")])), "c1", "Delete cell").focused).toEqual([]);
 });
 
 test("run all sends the code cells from the top in one run, without `skip` ones, and needs one to run", () => {
@@ -158,7 +240,8 @@ test("acting on names the code cell's number", () => {
   const store = storeWith();
   expect(actingOn(store, "c3")).toBe("cell 2");
   expect(actingOn(store, "c1")).toBe("cell 1");
-  for (const id of ["c2", null, "nope"]) expect(actingOn(store, id)).toBeUndefined();
+  expect(actingOn(store, "c2")).toBe("markdown cell");
+  for (const id of [null, "nope"]) expect(actingOn(store, id)).toBeUndefined();
 });
 
 test("matching ignores case", () => {
@@ -182,6 +265,29 @@ test("keys read as the minibuffer shows them", () => {
   expect(keysOf(key("k", { ctrlKey: true }), false)).toBe("⌘K");
   expect(keysOf(key("k", { metaKey: true }), false)).not.toBe("⌘K");
   expect(keysOf(key("Enter", { altKey: true, shiftKey: true }), true)).toBeNull();
+  expect(keysOf(key("ArrowUp", { metaKey: true, shiftKey: true }), true)).toBe("⌘⇧↑");
+  expect(keysOf(key("ArrowDown", { metaKey: true, shiftKey: true }), true)).toBe("⌘⇧↓");
+  expect(keysOf(key("Backspace", { ctrlKey: true, shiftKey: true }), false)).toBe("⌘⇧⌫");
+  expect(keysOf(key("Enter", { ctrlKey: true }), false)).toBe("⌘↵");
+  expect(keysOf(key("Enter", { metaKey: true, shiftKey: true }), true)).toBe("⌘⇧↵");
+  expect(keysOf(key("m", { metaKey: true, shiftKey: true }), true)).toBe("⌘⇧M");
+});
+
+test("every key the minibuffer shows is in DESIGN.md", async () => {
+  const design = await Bun.file(new URL("../../../DESIGN.md", import.meta.url)).text();
+  const start = design.indexOf("\n## Keys\n");
+  expect(start).toBeGreaterThan(-1);
+  const end = design.indexOf("\n## ", start + 1);
+  const section = design.slice(start, end === -1 ? undefined : end);
+  const store = storeWith();
+  const shownKeys = [
+    ...listed(store, "c3", () => {}, () => {}).list,
+    ...listed(store, "c2", () => {}, () => {}).list,
+    sidebarCommand(signal(false)),
+    themeCommand(signal("operandi"), { setItem: () => {} }),
+  ].flatMap(({ keys }) => keys ?? []);
+  expect(shownKeys).toContain("⌘⇧P");
+  for (const keys of ["⌘K", ...shownKeys]) expect(section).toContain(`\`${keys}\``);
 });
 
 test("a character of another script reads as the Latin letter of its key", () => {

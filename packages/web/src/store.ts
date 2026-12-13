@@ -206,6 +206,7 @@ export function applyBroadcast(store: Store, message: ServerBroadcast): void {
       store.fileHistory.value = message;
       return;
     case "joined": // the page shows each message as it comes, so it needs no end to the replay
+    case "globals": // the answer to an op that only the CLI sends
       return;
     default:
       message satisfies never; // a new broadcast without a case fails the typecheck

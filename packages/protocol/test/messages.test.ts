@@ -1,10 +1,16 @@
 import { expect, test } from "bun:test";
-import type { ClientOp, KernelMessage, KernelRequest, OutputData, ServerBroadcast } from "../src/index.ts";
+import type { ClientOp, GlobalInfo, KernelMessage, KernelRequest, OutputData, ServerBroadcast } from "../src/index.ts";
 
 // At least one sample per message type. Keyed by `type`, so adding a variant
 // to a union without a sample here fails the typecheck, and a sample with a
 // wrong or missing field fails it too.
 type Samples<U extends { type: string }> = { [T in U["type"]]: Extract<U, { type: T }>[] };
+
+const GLOBALS: GlobalInfo[] = [
+  { name: "df", type: "DataFrame", shape: [150, 5], columns: [{ name: "sepal_length", dtype: "float64" }, { name: "species", dtype: "object" }] },
+  { name: "a", type: "ndarray", shape: [3, 4] },
+  { name: "n", type: "int" },
+];
 
 const kernelRequests: Samples<KernelRequest> = {
   execute: [
@@ -14,6 +20,7 @@ const kernelRequests: Samples<KernelRequest> = {
   ],
   complete: [{ type: "complete", req_id: "c1", code: "import o", cursor: 8 }],
   inspect: [{ type: "inspect", req_id: "i1", code: "len(", cursor: 3 }],
+  globals: [{ type: "globals", req_id: "g1" }],
   shutdown: [{ type: "shutdown" }],
 };
 
@@ -70,6 +77,10 @@ const kernelMessages: Samples<KernelMessage> = {
     { type: "inspect_reply", req_id: "i1", text: "Return the number of items in a container." },
     { type: "inspect_reply", req_id: "i2", text: null },
   ],
+  globals_reply: [
+    { type: "globals_reply", req_id: "g1", globals: GLOBALS },
+    { type: "globals_reply", req_id: "g2", globals: [] },
+  ],
 };
 
 const clientOps: Samples<ClientOp> = {
@@ -95,6 +106,7 @@ const clientOps: Samples<ClientOp> = {
   history: [{ type: "history", cellId: "c2" }],
   fileHistory: [{ type: "fileHistory" }],
   restore: [{ type: "restore", id: 3 }],
+  globals: [{ type: "globals" }],
 };
 
 const broadcasts: Samples<ServerBroadcast> = {
@@ -224,6 +236,10 @@ const broadcasts: Samples<ServerBroadcast> = {
   fileHistory: [
     { type: "fileHistory", versions: [{ id: 3, at: 1781190000000 }, { id: 7, at: 1781190300000 }] },
     { type: "fileHistory", versions: [] },
+  ],
+  globals: [
+    { type: "globals", globals: GLOBALS },
+    { type: "globals", globals: [] },
   ],
   rejected: [
     { type: "rejected", op: { type: "edit", cellId: "gone", source: "", version: 1 }, message: "That cell was deleted by another client. Reload to see the current notebook." },

@@ -1298,6 +1298,81 @@ class Vars(KernelTest):
         self.assertEqual(got, {"df": ("DataFrame", "2×2"), "s": ("Series", "2 float64")})
 
 
+class Globals(KernelTest):
+    def globals(self, req_id="g1"):
+        self.send({"type": "globals", "req_id": req_id})
+        reply = self.recv()
+        self.assertEqual((reply["type"], reply["req_id"]), ("globals_reply", req_id))
+        return reply["globals"]
+
+    def test_globals_are_listed_with_their_types(self):
+        self.assertEqual(self.globals(), [])
+        self.execute("n = 1\ns = 'x'\nclass Point: pass\np = Point()\nimport os\n_hidden = 1\ndef f(): pass\ng = len")
+        self.assertEqual(self.globals("g2"), [{"name": "n", "type": "int"}, {"name": "s", "type": "str"}, {"name": "p", "type": "Point"}])
+
+    def test_a_global_whose_repr_raises_is_listed_by_its_type(self):
+        self.execute("class Bad:\n    def __repr__(self):\n        raise RuntimeError('no')\n    __str__ = __repr__\nbad = Bad()")
+        self.assertEqual(self.globals(), [{"name": "bad", "type": "Bad"}])
+
+    def test_listing_runs_no_cell_and_no_user_code(self):
+        self.execute(
+            "class Loud:\n    def __repr__(self):\n        print('RAN repr')\n        return 'loud'\n"
+            "class DataFrame(Loud):\n"
+            "    __module__ = 'pandas'\n"
+            "    @property\n"
+            "    def shape(self): print('RAN shape'); return (1, 1)\n"
+            "class ndarray(Loud):\n"
+            "    __module__ = 'numpy'\n"
+            "    @property\n"
+            "    def shape(self): print('RAN shape'); return (1,)\n"
+            "try:\n"
+            "    import pandas, numpy  # the spoofs must not pass for the real classes\n"
+            "except ImportError:\n"
+            "    pass\n"
+            "loud, frame, array = Loud(), DataFrame(), ndarray()")
+        self.assertEqual(self.globals(), [{"name": "loud", "type": "Loud"}, {"name": "frame", "type": "DataFrame"}, {"name": "array", "type": "ndarray"}])
+        self.shutdown()
+        self.assertEqual(self.proc.stdout.read(), b"")
+
+    def test_a_global_whose_name_is_no_string_is_left_out(self):
+        self.execute("globals().update({2024: 'sales'})\nok = 1")
+        self.assertEqual(self.globals(), [{"name": "ok", "type": "int"}])
+
+    def test_a_request_without_a_req_id_gets_an_error(self):
+        self.send({"type": "globals"})
+        reply = self.recv()
+        self.assertEqual((reply["type"], reply["exec_id"], reply["evalue"]), ("error", None, "globals needs a string req_id"))
+        self.assertEqual(self.globals(), [])
+
+    @unittest.skipUnless(importlib.util.find_spec("numpy"), "numpy is not installed")
+    def test_an_array_has_its_shape(self):
+        self.execute("import numpy as np\na = np.zeros((3, 4))\nv = np.arange(5)\nz = np.float64(1)")
+        self.assertEqual(self.globals(), [
+            {"name": "a", "type": "ndarray", "shape": [3, 4]},
+            {"name": "v", "type": "ndarray", "shape": [5]},
+            {"name": "z", "type": "float64"},
+        ])
+
+    @unittest.skipUnless(importlib.util.find_spec("pandas"), "pandas is not installed")
+    def test_a_frame_has_its_shape_and_its_columns_with_dtypes(self):
+        self.allow_cold_import()
+        self.execute(
+            "import pandas as pd\n"
+            "class Label:\n    def __repr__(self):\n        print('RAN repr')\n        return 'label'\n    __str__ = __repr__\n"
+            "df = pd.DataFrame({'a': [1, 2], 'b': [3.0, 4.0]})\n"
+            "s = df['b']\n"
+            "numbered = pd.DataFrame([[1, 2.5]])\n"
+            "odd = pd.DataFrame({('t', 1): [True], Label(): [1]})")
+        self.assertEqual(self.globals(), [
+            {"name": "df", "type": "DataFrame", "shape": [2, 2], "columns": [{"name": "a", "dtype": "int64"}, {"name": "b", "dtype": "float64"}]},
+            {"name": "s", "type": "Series"},
+            {"name": "numbered", "type": "DataFrame", "shape": [1, 2], "columns": [{"name": "0", "dtype": "int64"}, {"name": "1", "dtype": "float64"}]},
+            {"name": "odd", "type": "DataFrame", "shape": [1, 2], "columns": [{"name": "('t', 1)", "dtype": "bool"}, {"name": "<Label>", "dtype": "int64"}]},
+        ])
+        self.shutdown()
+        self.assertEqual(self.proc.stdout.read(), b"")
+
+
 class FileReads(KernelTest):
     def setUp(self):
         super().setUp()

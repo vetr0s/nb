@@ -29,11 +29,11 @@ queue is one step, and the next send goes on where the last one stopped. The
 flusher thread lives only while text waits and is ended before a fork, because
 Python warns about a fork in a process with threads.
 
-Every request gets an answer: `execute` always ends with `done`, `complete`
-and `inspect` always get their `*_reply` (empty when anything goes wrong), and
-a line that is not a valid request (including one without a string `exec_id`
-or `req_id`) gets an `error` with `exec_id: null`. Completion and inspection
-never run user code.
+Every request gets an answer: `execute` always ends with `done`, `complete`,
+`inspect` and `globals` always get their `*_reply` (empty when anything goes
+wrong), and a line that is not a valid request (including one without a string
+`exec_id` or `req_id`) gets an `error` with `exec_id: null`. Completion,
+inspection and the list of globals never run user code.
 
 Imports: Python puts the folder of this file first on sys.path. Before the
 first request the kernel replaces it with the starting directory, which is the
@@ -65,6 +65,10 @@ Summaries are short and never call user code: a shape and dtype for numpy
 arrays and pandas objects, `len N` for built-in containers, a clipped repr
 for built-in scalars and strings, and nothing for other objects. A reported
 global that was deleted, or can no longer be shown, is listed in `removed`.
+A `globals` request lists the globals but the names and kinds left out above,
+each by its type, with the shape of an exact numpy array or pandas DataFrame,
+and a DataFrame's columns and dtypes. A column label that isn't a plain
+built-in value is shown by its type, so no repr runs.
 
 Rich output: a cell's value is sent as every representation it offers
 (`_repr_html_`, `_repr_svg_`, `_repr_png_`, CSV of a pandas DataFrame's first
@@ -536,6 +540,8 @@ class Kernel:
             self.complete(msg)
         elif kind == "inspect":
             self.inspect(msg)
+        elif kind == "globals":
+            self.list_globals(msg)
         else:
             self.protocol_error(f"unknown message type {kind!r}")
 
@@ -795,6 +801,21 @@ class Kernel:
         if changed or removed:
             self.chan.send({"type": "vars", "exec_id": exec_id, "vars": changed, **({"removed": removed} if removed else {})})
 
+    def list_globals(self, msg):
+        """Reply with each global the hints would show, by its type, and the shape and columns of arrays and frames."""
+        req_id = self.req_id(msg)
+        if req_id is None:
+            return
+        found = []
+        for name, value in list(self.ns.items()):
+            if not isinstance(name, str) or name.startswith("_") or is_a(value, HIDDEN_VARS):
+                continue
+            info = {"name": name, "type": TYPE_QUALNAME.__get__(type(value))}
+            with contextlib.suppress(Exception):  # a frame pandas can't describe is still listed by its type
+                info.update(layout(value))
+            found.append(info)
+        self.chan.send({"type": "globals_reply", "req_id": req_id, "globals": found})
+
     # ── complete and inspect ─────────────────────────────────────────────────
     # A failure here sends an empty reply, so the server can always pair a
     # request with its answer by req_id.
@@ -1008,6 +1029,24 @@ def summarize(value):
     if klass is library_class("pandas", "Series"):
         return f"{len(value)} {value.dtype}"
     return ""
+
+
+def layout(value):
+    """The shape of an exact numpy array or pandas DataFrame, and a DataFrame's columns with their dtypes. Else empty."""
+    klass = type(value)
+    if klass is library_class("numpy", "ndarray"):
+        return {"shape": list(value.shape)}
+    if klass is library_class("pandas", "DataFrame"):
+        columns = [{"name": label_text(label), "dtype": str(dtype)} for label, dtype in value.dtypes.items()]
+        return {"shape": list(value.shape), "columns": columns}
+    return {}
+
+
+def label_text(label):
+    """A column label as text. One that isn't a plain built-in value is named by its type, as its str is user code."""
+    if type(label) is str:
+        return label
+    return repr(label) if has_plain_repr(label) else f"<{TYPE_QUALNAME.__get__(type(label))}>"
 
 
 def library_class(module, name):

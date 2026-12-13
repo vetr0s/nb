@@ -12,12 +12,14 @@ import { newCommand } from "./new.ts";
 import { openCommand } from "./open.ts";
 import { ownLine, runCommand } from "./run.ts";
 import { serverCommand } from "./server.ts";
+import { varsCommand } from "./vars.ts";
 
 const usage = `usage:
   nb                         open the web UI for the current folder's notebook
   nb new [name]              scratch project + notebook
   nb run <file> [--cell N]   headless run; prints text outputs
   nb attach <file>           REPL on the live kernel; entries land in Scratch
+  nb vars <file> [--json]    the live kernel's globals and their types; runs nothing
   nb add <pkg...>            install into the project env
   nb export <file> --to html|md [--hide-code]   report with outputs, to stdout
   nb export <file> --to py [--no-markdown]      plain script, to stdout
@@ -38,6 +40,7 @@ async function main(args: string[]): Promise<number> {
       "hide-code": { type: "boolean" },
       "no-markdown": { type: "boolean" },
       restore: { type: "string" },
+      json: { type: "boolean" },
     },
     allowPositionals: true,
   });
@@ -60,6 +63,9 @@ async function main(args: string[]): Promise<number> {
     case "attach":
       if (target === undefined || rest.length > 0) throw new Error('"nb attach" takes one notebook. Run nb attach <file>.');
       return attachCommand(target);
+    case "vars":
+      if (target === undefined || rest.length > 0) throw new Error('"nb vars" takes one notebook. Run nb vars <file> [--json].');
+      return varsCommand(target, values.json === true);
     case "add":
       if (target === undefined) throw new Error('"nb add" needs at least one package. Run nb add <pkg...>.');
       return addCommand([target, ...rest]);

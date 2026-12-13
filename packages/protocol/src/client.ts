@@ -2,7 +2,7 @@
 // session's WebSocket, tagged by `type`. Clients send operations; the server
 // applies them (last edit wins), then broadcasts the result to every client,
 // the sender included. Clients render broadcasts and never assume an op worked.
-// A `history` or `fileHistory` op changes nothing, so only its sender gets the answer.
+// A `history`, `fileHistory` or `globals` op changes nothing, so only its sender gets the answer.
 // A client connects to one notebook: `/ws?project=<absolute folder>&path=<notebook,
 // relative to the project>`. A message that isn't an operation closes the connection.
 // `&headless=1` is for a client that runs the cells itself, as `nb run` does: cells
@@ -11,13 +11,14 @@
 // open, it gets the file's cells, a `stopped` kernel and `joined`, and the connection closes.
 // `&fresh=1` is for `nb check`: the client gets a session of its own, of the file as it is now,
 // with a new kernel. It records no runs and saves no edits, and it ends with the connection.
-import type { DoneMessage, ErrorMessage, OutputData, RunStatus, VarInfo } from "./kernel.ts";
+import type { DoneMessage, ErrorMessage, GlobalInfo, OutputData, RunStatus, VarInfo } from "./kernel.ts";
 
 /**
  * Raise it when a client message changes in a way that the other side of an older nb would misread
  * or wait for. A server that predates it sends none. 1: `joined`. 2: `&fresh=1`. 3: `fileHistory` and `restore`.
+ * 4: `globals`.
  */
-export const PROTOCOL_VERSION = 3;
+export const PROTOCOL_VERSION = 4;
 
 /** Server-assigned id of a cell. Lives in memory only, never in the file. */
 export type CellId = string;
@@ -201,6 +202,11 @@ export interface RestoreOp {
   readonly id: number;
 }
 
+/** Ask for the live kernel's globals. Runs no cell. Only the sender gets the `globals`, once the running cell ends. */
+export interface GlobalsOp {
+  readonly type: "globals";
+}
+
 export type ClientOp =
   | EditOp
   | InsertOp
@@ -216,7 +222,8 @@ export type ClientOp =
   | PromoteOp
   | HistoryOp
   | FileHistoryOp
-  | RestoreOp;
+  | RestoreOp
+  | GlobalsOp;
 
 // ── server → clients ─────────────────────────────────────────────────────────
 
@@ -428,6 +435,12 @@ export interface FileHistoryBroadcast {
   readonly versions: readonly SavedVersion[];
 }
 
+/** The answer to a `GlobalsOp`, sent to its sender only. Empty when no kernel runs, or it stopped before it answered. */
+export interface GlobalsBroadcast {
+  readonly type: "globals";
+  readonly globals: readonly GlobalInfo[];
+}
+
 /** Ends what a joining client is sent at once (see `SnapshotBroadcast`): what comes later is news. */
 export interface JoinedBroadcast {
   readonly type: "joined";
@@ -483,4 +496,5 @@ export type ServerBroadcast =
   | JoinedBroadcast
   | HistoryBroadcast
   | FileHistoryBroadcast
+  | GlobalsBroadcast
   | RejectedBroadcast;

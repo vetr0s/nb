@@ -52,6 +52,16 @@ export class RunStore {
       .all(hash, notebook);
   }
 
+  /** The latest finished run of each hash in a notebook. `source` is null for a run from before migration 2. */
+  latestRuns(notebook: string): { seq: number; hash: string; status: RunStatus; source: string | null }[] {
+    // SQLite takes the bare columns from the row that max() picked.
+    return this.db
+      .query<{ seq: number; hash: string; status: RunStatus; source: string | null }, [string]>(
+        "SELECT max(seq) AS seq, cell_hash AS hash, status, source FROM runs WHERE notebook = ? AND status != 'running' GROUP BY cell_hash",
+      )
+      .all(notebook);
+  }
+
   /** Store the `idx`-th output of a run. */
   addOutput(seq: number, idx: number, output: Output): void {
     this.db.transaction(() => {

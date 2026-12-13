@@ -8,7 +8,7 @@ import { join } from "node:path";
 import type { KernelBroadcast, KernelMessage, KernelRequest, Output, RunFinishedBroadcast, RunStatus, ServerBroadcast } from "@nb/protocol";
 import { dbPath, openDb } from "../src/db/db.ts";
 import { RunStore } from "../src/session/runs.ts";
-import { Session, type SessionKernel } from "../src/session/session.ts";
+import { cellHash, Session, type SessionKernel } from "../src/session/session.ts";
 import { FakeClient } from "./fixtures/fake-client.ts";
 
 const cleanups: (() => void)[] = [];
@@ -66,10 +66,10 @@ interface Setup {
   run: (cellId: string, seq: number, text: string) => void;
 }
 
-function setup(db: Database = openDb(":memory:")): Setup {
+function setup(db: Database = openDb(":memory:"), text = NOTEBOOK): Setup {
   cleanups.push(() => db.close());
   const kernel = new FakeKernel();
-  const session = new Session({ project: tmpdir(), path: "demo.nb.py", text: NOTEBOOK, kernel, db });
+  const session = new Session({ project: tmpdir(), path: "demo.nb.py", text, kernel, db });
   cleanups.push(() => session.stopWatching());
   const client = new FakeClient();
   session.join(client);
@@ -368,6 +368,114 @@ describe("replay to a client that joins late", () => {
     expect(() => session.join(late)).toThrow(/outputs could not be read.*Fix this, then open the notebook again/);
     session.apply(client, { type: "edit", cellId: "c2", source: "y\n", version: 0 });
     expect(late.got).toEqual([]); // no snapshot either: the server sends openFailed instead
+  });
+});
+
+// A second session on the same database stands in for the restarted server.
+describe("outputs restored after a server restart", () => {
+  const order = (...cellIds: string[]): ServerBroadcast => ({ type: "freshness", cells: cellIds.map((cellId) => ({ cellId, state: "order" })) });
+  const hash = (source: string): string => cellHash({ kind: "code", source, attrs: [] });
+
+  test("each code cell shows its hash's latest run, marked order", () => {
+    const { db, run } = setup();
+    run("c1", 1, "old");
+    run("c1", 2, "new");
+    run("c2", 3, "two");
+    expect(replay(setup(db).session)).toEqual([
+      started("c1", 2),
+      printed("c1", 2, "new"),
+      finished("c1", 2),
+      started("c2", 3),
+      printed("c2", 3, "two"),
+      finished("c2", 3),
+      order("c1", "c2"),
+    ]);
+  });
+
+  test("a run of another notebook or of other code is not shown", () => {
+    const { db, run } = setup();
+    run("c1", 1, "one");
+    run("c2", 2, "two");
+    const store = new RunStore(db);
+    store.finish(store.start("other.nb.py", hash(SOURCES.c1!), 0, SOURCES.c1), "ok", 0);
+    store.finish(store.start("demo.nb.py", hash("x = 2\n"), 0, "x = 2\n"), "ok", 0);
+    const { session } = setup(db, NOTEBOOK.replace("print(x)", "print(x + 1)"));
+    expect(replay(session)).toEqual([started("c1", 1), printed("c1", 1, "one"), finished("c1", 1), order("c1")]);
+  });
+
+  test("a run left running by a dead server replays as interrupted", () => {
+    const { session, client, kernel, db } = setup();
+    session.apply(client, { type: "run", cellIds: ["c1"] });
+    kernel.say({ type: "stream", exec_id: "run-1", name: "stdout", text: "one" });
+    expect(replay(setup(db).session)).toEqual([
+      started("c1", 1),
+      printed("c1", 1, "one"),
+      { type: "runFinished", cellId: "c1", seq: 1, status: "interrupted", reads: [] },
+      order("c1"),
+    ]);
+  });
+
+  test("a run recorded without its code carries the cell's source", () => {
+    const db = openDb(":memory:");
+    const store = new RunStore(db);
+    store.finish(store.start("demo.nb.py", hash(SOURCES.c1!), 0), "ok", 0);
+    expect(replay(setup(db).session)).toEqual([started("c1", 1, "x = 1\n"), finished("c1", 1), order("c1")]);
+  });
+
+  test("two cells of one text both show its latest run, each under its own id", () => {
+    const twice = "# %%\nprint(1)\n\n# %%\nprint(1)\n";
+    const { db, run } = setup(undefined, twice);
+    run("c2", 1, "1\n");
+    const shown = (cellId: string): ServerBroadcast[] => [started(cellId, 1, "print(1)\n"), printed(cellId, 1, "1\n"), finished(cellId, 1)];
+    expect(replay(setup(db, twice).session)).toEqual([...shown("c1"), ...shown("c2"), order("c1", "c2")]);
+  });
+
+  test("a blank code cell shows no restored run", () => {
+    const blank = "# %%\n\n# %%\nx = 1\n";
+    const { db, run } = setup(undefined, blank);
+    run("c1", 1, "");
+    run("c2", 2, "two");
+    expect(replay(setup(db, blank).session)).toEqual([started("c2", 2, "x = 1\n"), printed("c2", 2, "two"), finished("c2", 2), order("c2")]);
+  });
+
+  test("a run after the reopen is judged as after a lost kernel", () => {
+    const { db, run } = setup();
+    run("c1", 1, "one");
+    run("c2", 2, "two");
+    const below = setup(db);
+    below.run("c2", 3, "three");
+    expect(replay(below.session)).toEqual([
+      started("c1", 1),
+      printed("c1", 1, "one"),
+      finished("c1", 1),
+      started("c2", 3),
+      printed("c2", 3, "three"),
+      vars("c2"),
+      finished("c2", 3),
+      order("c1"),
+    ]);
+    const above = setup(db);
+    above.run("c1", 4, "four");
+    expect(replay(above.session)).toEqual([
+      started("c1", 4),
+      printed("c1", 4, "four"),
+      vars("c1"),
+      finished("c1", 4),
+      started("c2", 3),
+      printed("c2", 3, "three"),
+      finished("c2", 3),
+      order("c2"),
+    ]);
+  });
+
+  test("editing a restored cell marks it stale", () => {
+    const { db, run } = setup();
+    run("c1", 1, "one");
+    const { session, client } = setup(db);
+    session.apply(client, { type: "edit", cellId: "c1", source: "x = 2\n", version: 0 });
+    const stale: ServerBroadcast = { type: "freshness", cells: [{ cellId: "c1", state: "stale" }] };
+    expect(client.got.at(-1)).toEqual(stale);
+    expect(replay(session)).toEqual([started("c1", 1), printed("c1", 1, "one"), finished("c1", 1), stale]);
   });
 });
 

@@ -681,6 +681,28 @@ test("a pin goes stale when another notebook writes its file, and still is after
   expect([a2.state(), b2.state()]).toEqual(["stale", "synced"]);
 });
 
+test("a notebook opened after a server restart shows each cell's last output, marked order", async () => {
+  const session = await sessions.open(project, "demo.nb.py");
+  const client = new FakeClient();
+  session.join(client);
+  const last = client.next((m) => m.type === "runFinished" && m.cellId === "c2");
+  session.apply(client, { type: "run", cellIds: ["c1", "c2"] });
+  await last;
+
+  await sessions.close();
+  sessions = new SessionRegistry();
+  const reopened = new FakeClient();
+  (await sessions.open(project, "demo.nb.py")).join(reopened);
+  const got = reopened.got.slice(0, reopened.types().indexOf("joined"));
+  for (const cellId of ["c1", "c2"]) {
+    expect(got).toContainEqual(expect.objectContaining({ type: "runStarted", cellId }));
+    expect(got).toContainEqual(expect.objectContaining({ type: "runFinished", cellId, status: "ok" }));
+  }
+  expect(got).toContainEqual(expect.objectContaining({ type: "output", cellId: "c2", output: { kind: "stream", name: "stdout", text: "1\n" } }));
+  expect(got).toContainEqual({ type: "freshness", cells: [{ cellId: "c1", state: "order" }, { cellId: "c2", state: "order" }] });
+  expect(got.map(({ type }) => type)).not.toContain("vars");
+});
+
 test("a fresh session sends outputs but doesn't keep them, as that would be in the server's memory", async () => {
   writeFileSync(join(project, "demo.nb.py"), "# %%\nprint('x')\n1\n");
   const { session, close } = await sessions.openFresh(project, "demo.nb.py");

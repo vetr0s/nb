@@ -953,7 +953,7 @@ finds that is not a bug goes to `IDEAS.md`.
   then a DataFrame with columns `名前` and `a`. In the text output of `nb vars`, the type
   on the `データ` row and on the `x` row starts at the same display column, measured with
   `Bun.stringWidth` of the text before it. The dtypes of `名前` and `a` also line up.
-- [ ] `delete-lost-run-order` **Deleting a cell whose only run came before a restart
+- [x] `delete-lost-run-order` **Deleting a cell whose only run came before a restart
   marks the cells below order.** `kernelGone`
   (packages/server/src/session/session.ts:1321-1325) clears only `vars` from each
   `runOf` entry and keeps the entry itself. The delete op at session.ts:778 counts a

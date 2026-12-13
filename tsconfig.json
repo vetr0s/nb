@@ -14,5 +14,5 @@
     "noEmit": true,
     "skipLibCheck": true
   },
-  "include": ["packages/*/src", "packages/*/test", "packages/web/vite.config.ts"]
+  "include": ["packages/*/src", "packages/*/test", "editors/*/test", "packages/web/vite.config.ts"]
 }

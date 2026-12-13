@@ -202,6 +202,70 @@ describe("malformed markers", () => {
   });
 });
 
+describe("spans", () => {
+  const spans = (text: string): [number, number][] => parse(text).spans.map(({ first, last }) => [first, last]);
+
+  test("an empty file has none", () => {
+    expect(parse("").spans).toEqual([]);
+  });
+
+  test("a leading cell starts on line 1", () => {
+    expect(spans("\n# %%\nx = 1\n")).toEqual([
+      [1, 1],
+      [2, 3],
+    ]);
+    expect(spans("import os\nimport re\n\n# %%\nx = 1\n")).toEqual([
+      [1, 3],
+      [4, 5],
+    ]);
+  });
+
+  test("markdown and code cells end before the next marker", () => {
+    expect(parse("# %% [md]\n# a\n\n# %%\nx = 1\n").spans).toEqual([
+      { first: 1, last: 3 },
+      { first: 4, last: 5 },
+    ]);
+    expect(spans("# %%\n# %%\na\n\n\n# %%\nb\n")).toEqual([
+      [1, 1],
+      [2, 5],
+      [6, 7],
+    ]);
+  });
+
+  test("the last cell ends on the last line, with or without a final newline", () => {
+    expect(spans("# %%\nx = 1")).toEqual([[1, 2]]);
+    expect(spans("# %%\nx = 1\n")).toEqual([[1, 2]]);
+    expect(spans("# %%\nx = 1\n\n\n")).toEqual([[1, 4]]);
+    expect(spans("# %%\na\n\n# %%")).toEqual([
+      [1, 3],
+      [4, 4],
+    ]);
+  });
+
+  test("CRLF and a BOM give the same spans", () => {
+    const text = "# %% [md]\n# a\n\n# %%\nx = 1\n";
+    const expected: [number, number][] = [
+      [1, 3],
+      [4, 5],
+    ];
+    expect(spans(text.replaceAll("\n", "\r\n"))).toEqual(expected);
+    expect(spans(`﻿${text}`)).toEqual(expected);
+    expect(spans(`﻿${text.replaceAll("\n", "\r\n")}`)).toEqual(expected);
+    expect(spans("﻿x = 1\n# %%\ny\n")).toEqual([
+      [1, 1],
+      [2, 3],
+    ]);
+  });
+
+  test("a malformed marker starts a span", () => {
+    expect(spans("# %%\na = 1\n\n# %% pin=\nb = 2\n\n# %%\nc = 3\n")).toEqual([
+      [1, 3],
+      [4, 6],
+      [7, 8],
+    ]);
+  });
+});
+
 test("the iris example parses into its four cells", async () => {
   const text = await Bun.file(new URL("../../../examples/iris/iris.nb.py", import.meta.url)).text();
   const result = parse(text);

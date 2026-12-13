@@ -1020,7 +1020,7 @@ finds that is not a bug goes to `IDEAS.md`.
   packages/web/test/assist.test.ts answers `df.` with matches `T`, `abs` and `to_csv`.
   Typing `t` then shows only `to_csv`. Typing `_` right after `df.` sends a new
   `complete` op, and the list shows the private names in that answer.
-- [ ] `changed-queued-advice` **An auto re-run cell is still told to run again.** When
+- [x] `changed-queued-advice` **An auto re-run cell is still told to run again.** When
   an outside save changes a cell whose run is queued, session.ts:675 rejects that run
   with "The cell was not run, because it changed in the file first. Run the cell again."
   Lines 682-687 then queue the cell's re-run themselves whenever a client that isn't

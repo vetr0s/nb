@@ -179,6 +179,7 @@ describe("pruning", () => {
     expect(seqs(db)).toEqual([7, 8]);
   });
 
+  // Only the prune is timed. The 40,000 rows before it can pass bun's 5 s default on a busy machine.
   test("stays fast with years of edits", () => {
     db.transaction(() => {
       for (let i = 0; i < 20_000; i++) {
@@ -189,7 +190,7 @@ describe("pruning", () => {
     const start = performance.now();
     expect(prune(20)).toBe(20_000 - 20);
     expect(performance.now() - start).toBeLessThan(2000);
-  });
+  }, 20_000);
 
   test("stays fast with years of deleted cells", () => {
     db.transaction(() => {
@@ -201,7 +202,7 @@ describe("pruning", () => {
     const start = performance.now();
     expect(prune(20)).toBe(0);
     expect(performance.now() - start).toBeLessThan(2000);
-  });
+  }, 20_000);
 });
 
 describe("a session", () => {

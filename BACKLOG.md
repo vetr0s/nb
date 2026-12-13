@@ -1020,6 +1020,18 @@ finds that is not a bug goes to `IDEAS.md`.
   packages/web/test/assist.test.ts answers `df.` with matches `T`, `abs` and `to_csv`.
   Typing `t` then shows only `to_csv`. Typing `_` right after `df.` sends a new
   `complete` op, and the list shows the private names in that answer.
+- [ ] `changed-queued-advice` **An auto re-run cell is still told to run again.** When
+  an outside save changes a cell whose run is queued, session.ts:675 rejects that run
+  with "The cell was not run, because it changed in the file first. Run the cell again."
+  Lines 682-687 then queue the cell's re-run themselves whenever a client that isn't
+  headless is connected and the kernel is neither dead nor stopped. So the requester is
+  told to run a cell that is already queued with its new code, and following the advice
+  runs it twice. When the re-run is queued, the rejection should say the cell will run
+  with its new code and give no advice to run it. With no such client, or with a dead or
+  stopped kernel, keep the current advice. deps: none. Accept: A follow test connects a
+  client that isn't headless, queues a cell behind a running one, and changes that cell
+  in the file. The rejection does not say "Run the cell again", and the cell runs once
+  with the new code. The same test with only a headless client still gets the advice.
 
 ## Phase 0: Scaffold
 
@@ -1370,7 +1382,7 @@ Ideas promoted from IDEAS.md. Each item's notes in the Inbox have the details.
   temp file and `os.replace`, as pandas and pyarrow do, goes stale after every run.
   deps: none. Accept: a kernel test where `df.to_parquet` or `os.replace` writes the
   cell's own input, and the cell stays `fresh`.
-- [ ] `freshness-edges` **Freshness edge cases.** Coarse mtimes, relinked inputs,
+- [x] `freshness-edges` **Freshness edge cases.** Coarse mtimes, relinked inputs,
   unreadable folders, a crash during a run, import threads, Linux folder deletes, and an
   outside save during Run all. deps: none. Accept: a test for each note, or a logged
   decision.
@@ -1487,13 +1499,6 @@ leaving the keyboard, and edit prose as rendered text.
 Review notes. The loop handles a note with the item it is tagged with. It sorts the
 `[standalone]` ones into Bugs and `IDEAS.md`. Keep this section last.
 
-- [freshness-edges] packages/server/src/session/inputs.ts:113 The folder watches have no `error` listener, and neither does `NotebookFile`. If Bun on Linux emits `error` when a watched folder is deleted, the server would throw. I could not run Linux here and did not reproduce this → Delete a watched input folder on Linux and see what Bun emits.
-- [freshness-edges] packages/server/src/session/inputs.ts:41 `writtenSince` compares mtimes in whole ms. On filesystems that store mtime in whole seconds (HFS+, ext3, FAT), a write during the first second of a run is floored to before `since` and missed. → Count a coarse mtime that equals the start's second as changed, or check against the file's look at the start of the run.
-- [freshness-edges] packages/server/src/session/inputs.ts:73 Links are resolved only in `set`, which runs at a run's end and on cell changes. A test reproduced it: point `data.csv` at `store/v2.csv`, then edit `v2.csv` with no run. The relink was reported, but the edit was not reported until the next run started. → Resolve the file's links again when its watch reports a change, so the new target's folder gets watched.
-- [freshness-edges] packages/server/src/session/inputs.ts:94 If a folder exists but is unreadable when it is armed, the watch fails but `idOf` records its real dev/ino. Making the folder readable later keeps the same id, so `check` never arms it again. A file there is caught only by each run's `look` check, never by the watch. → When `watch` throws, store the id as "missing or unreadable" so the next `check` tries again.
-- [freshness-edges] packages/server/src/session/session.ts:1314 `inputChanged` now skips the running cell, and that cell is judged only in `finish`. A run that dies with the kernel never reaches `finish`, so an outside change made during it is lost for that cell. Round 1 marked it live. The engineer flagged this too. → Judge the active run's reads in `onKernelExit`, or keep a mark that was deferred.
-- [freshness-edges] kernel/kernel.py:373 Reads made by a thread that a module starts while it imports now count as the cell's reads. A `spawner.py` that starts and joins a thread reading `a.txt` reported `reads: [a.txt]` (reproduced). This follows from keeping the import depth per thread, which is what #62 asked for, and CLAUDE.md records it. The system folders that the server filters out hide most real cases. → If a library is found that reads config this way, mark threads started during an import as importing.
-- [freshness-edges] packages/server/src/session/session.ts:642 An outside save during Run all drops the changed queued cell from the op. The cells after it go on. The changed cell's re-run is pushed at the end of the queue (line 652), so it runs after the cells below it. I read this from the code and did not reproduce it. → Decide whether an outside save should re-queue the changed cell in place inside the Run all op, or drop the rest of the op as a failure does.
 - [stream-text-web] packages/web/src: the web app has no `\r` or ANSI handling. A grep for `\r`, `\u001b` and `\x1b` under packages/web/src finds nothing, so progress frames and colour codes reach the live output pane unchanged. → A later task should render stream text in the app the same way `asTerminal` does in reports. Ideally both use one shared helper.
 - [stream-text-web] packages/web/src/outputs.tsx:49 `shownOutputs` processes a run's whole text again for each message, so the cost grows with the square of what is printed. 9.8 MB in 110 messages took 8.2 s of blocking work in Bun. → Process only the last 1,000 lines, or only the new text.
 - [output-fallbacks] packages/web/src/outputs.tsx:226 A copy that the browser refuses shows its raw error, e.g. `Failed to execute 'write' on 'Clipboard': Document is not focused.`, with no next step. I reproduced it with a stubbed clipboard. → Say that the copy failed and to click the page and try again.
@@ -1543,3 +1548,5 @@ Review notes. The loop handles a note with the item it is tagged with. It sorts 
 - [audit-agent] packages/cli/src/guide.ts:24-28 The guide doesn't say that one cell run alone sees only what this kernel already ran. On a fresh server, `nb run iris.nb.py --cell plot` exits 1 with `NameError: name 'df' is not defined`. The test passes only because it runs `nb run iris.nb.py` first. → Add one sentence: a cell run alone uses the variables that earlier runs left in the kernel, so after a restart run from the top first.
 - [audit-agent] packages/cli/src/guide.ts:21-23 The naming example `# %% name=plot` doesn't say which iris cell to name. It also doesn't say that `name=` goes after the flags already on the line. An agent that copies the line over iris's `# %% pin="figures/petal.svg" hide` drops the pin and `hide`. → Show the example as `# %% pin="figures/petal.svg" hide name=plot`, or say that `name=` is added to the existing flags.
 - [audit-agent] packages/cli/test/help.test.ts:72 The test that runs each example command on iris is skipped without pandas and matplotlib. CI installs neither, so CI never runs the half of the criterion that needs exit 0. This matches the existing iris tests in check, status and vars. → Let the audit run `bun test packages/cli/test/help.test.ts` with NB_TEST_PYTHON pointing at a Python that has pandas, or add pandas and matplotlib to the CI job.
+- [standalone] CLAUDE.md:1 The file is 234 lines and its own rule says ~170. Main already had 229 and the branch 220 before this merge. → Shorten the decisions log.
+- [standalone] packages/server/test/follow.test.ts:222 No test covers a re-run taken over by `nb run` whose cell is then saved again from outside. → Add the test described below.

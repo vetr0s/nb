@@ -8,7 +8,8 @@ import { join, resolve } from "node:path";
 import type { Output, ServerBroadcast } from "@nb/protocol";
 import { readServerInfo } from "@nb/server/state";
 import { FakeClient } from "../../server/test/fixtures/fake-client.ts";
-import { outputLine } from "../src/status.ts";
+import type { CodeCell } from "../src/run.ts";
+import { codeLines, outputLine } from "../src/status.ts";
 
 const REPO = resolve(import.meta.dir, "../../..");
 const NB = [process.execPath, join(REPO, "packages/cli/src/main.ts")];
@@ -43,6 +44,26 @@ test.each<[what: string, outputs: Output[], line: string]>([
 test("a value too long for a message is read from its blob", async () => {
   const outputs: Output[] = [{ kind: "result", data: [{ mime: "text/plain", blob: "b".repeat(64) }] }];
   expect(await outputLine(outputs, async (hash) => new TextEncoder().encode(`from ${hash.slice(0, 2)}\n`))).toBe("from bb");
+});
+
+// ── the lines of code cells ──────────────────────────────────────────────────
+
+const LINES_FILE = "import os\n\n# %% [md]\n# Notes\n\n# %% name=load\nx = 1\n\n# %%\ny = 2\n";
+const codeCell = (number: number, source: string): CodeCell => ({ id: `c${number}`, number, name: null, skip: false, source });
+
+test("codeLines: a code cell's lines come from the file, and markdown cells are skipped", () => {
+  expect(codeLines(LINES_FILE, [codeCell(1, "import os\n"), codeCell(2, "x = 1\n"), codeCell(3, "y = 2\n")])).toEqual([
+    { first: 1, last: 2 },
+    { first: 6, last: 8 },
+    { first: 9, last: 10 },
+  ]);
+});
+
+test("codeLines: lines are null when the file's code cells differ from the session's", () => {
+  const cells = [codeCell(1, "import os\n"), codeCell(2, "x = 1\n"), codeCell(3, "y = 2\n")];
+  expect(codeLines(LINES_FILE, [...cells, codeCell(4, "z = 3\n")])).toBeNull();
+  expect(codeLines(LINES_FILE, cells.slice(0, 2))).toBeNull();
+  expect(codeLines(LINES_FILE, [codeCell(1, "import os\n"), codeCell(2, "x = 2\n"), codeCell(3, "y = 2\n")])).toBeNull();
 });
 
 // ── the command ──────────────────────────────────────────────────────────────
@@ -160,10 +181,10 @@ test("each code cell shows its number, name, first line, freshness, status and f
   const json = await nb("status", path, "--json");
   expect({ code: json.code, err: json.err }).toEqual({ code: 0, err: "" });
   expect(parsed(json.out)).toEqual([
-    { number: 1, name: "load", firstLine: "x = 1", freshness: "fresh", status: "ok", outputLine: "loaded" },
-    { number: 2, name: null, firstLine: "# sums", freshness: "order", status: "ok", outputLine: "2" },
-    { number: 3, name: null, firstLine: "1 / 0", freshness: "order", status: "error", outputLine: "ZeroDivisionError: division by zero" },
-    { number: 4, name: null, firstLine: "z = 3", freshness: null, status: null, outputLine: null },
+    { number: 1, name: "load", startLine: 4, endLine: 7, firstLine: "x = 1", freshness: "fresh", status: "ok", outputLine: "loaded" },
+    { number: 2, name: null, startLine: 8, endLine: 13, firstLine: "# sums", freshness: "order", status: "ok", outputLine: "2" },
+    { number: 3, name: null, startLine: 14, endLine: 16, firstLine: "1 / 0", freshness: "order", status: "error", outputLine: "ZeroDivisionError: division by zero" },
+    { number: 4, name: null, startLine: 17, endLine: 18, firstLine: "z = 3", freshness: null, status: null, outputLine: null },
   ]);
   expect(recordedRuns(project)).toBe(runs);
   expect(readFileSync(path, "utf8")).toBe(text);
@@ -175,7 +196,7 @@ test("a cell that still runs shows `running` and what it has printed so far", as
   await until(() => existsSync(join(project, "started")));
   await Bun.sleep(100); // for its output to reach the server
   expect(parsed((await nb("status", path, "--json")).out)).toEqual([
-    { number: 1, name: null, firstLine: "import os, time", freshness: "fresh", status: "running", outputLine: "waiting" },
+    { number: 1, name: null, startLine: 1, endLine: 5, firstLine: "import os, time", freshness: "fresh", status: "running", outputLine: "waiting" },
   ]);
   writeFileSync(join(project, "go"), "");
   expect((await run).code).toBe(0);
@@ -242,8 +263,8 @@ test.skipIf(!hasDeps)("iris: two cells run, the second edited in a tab, show fre
 
   const json = await nb("status", path, "--json");
   expect(parsed(json.out)).toEqual([
-    { number: 1, name: null, firstLine: "import pandas as pd", freshness: "fresh", status: "ok", outputLine: "" },
-    { number: 2, name: null, firstLine: 'df.groupby("species").median()', freshness: "stale", status: "ok", outputLine: header },
-    { number: 3, name: null, firstLine: scatter, freshness: null, status: null, outputLine: null },
+    { number: 1, name: null, startLine: 5, endLine: 8, firstLine: "import pandas as pd", freshness: "fresh", status: "ok", outputLine: "" },
+    { number: 2, name: null, startLine: 9, endLine: 11, firstLine: 'df.groupby("species").median()', freshness: "stale", status: "ok", outputLine: header },
+    { number: 3, name: null, startLine: 12, endLine: 13, firstLine: scatter, freshness: null, status: null, outputLine: null },
   ]);
 }, 120_000);

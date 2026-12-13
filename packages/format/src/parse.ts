@@ -24,6 +24,8 @@
 //   the problem is reported in `errors`. The file is never rejected.
 //   Its body is kept verbatim as code, with no markdown stripping, even when
 //   the marker says `[md]`, so the file still round-trips.
+// - `spans` holds each cell's lines: from its marker line, or line 1 for a
+//   leading cell, to the line before the next marker or the file's last line.
 
 import type { Cell, CellKind } from "./cell.ts";
 import { isMarkerLine, parseMarker } from "./marker.ts";
@@ -37,8 +39,16 @@ export interface ParseError {
   readonly message: string;
 }
 
+/** A cell's lines in the file, 1-based and inclusive. */
+export interface LineSpan {
+  readonly first: number;
+  readonly last: number;
+}
+
 export interface ParsedNotebook {
   readonly cells: readonly Cell[];
+  /** One per cell, in the same order. */
+  readonly spans: readonly LineSpan[];
   readonly eol: Eol;
   readonly bom: boolean;
   readonly errors: readonly ParseError[];
@@ -61,16 +71,20 @@ export function parse(file: string): ParsedNotebook {
 
   const errors: ParseError[] = [];
   const cells: Cell[] = [];
+  const spans: LineSpan[] = [];
   let header: Header | null = null;
   let body: string[] = [];
+  let first = 1;
 
-  const flush = (isLast: boolean): void => {
+  /** End the cell on the line `last`. */
+  const flush = (last: number): void => {
     if (header === null && body.length === 0) return; // no leading text
     const raw = body.join("");
-    const source = isLast ? raw : dropSeparator(raw);
+    const source = last === lines.length ? raw : dropSeparator(raw);
     const kind = header?.kind ?? "code";
     const base = header?.cell ?? { attrs: [], hasMarker: false };
     cells.push({ ...base, kind, source: kind === "md" ? stripMarkdown(source) : source });
+    spans.push({ first, last });
   };
 
   lines.forEach((line, index) => {
@@ -79,8 +93,9 @@ export function parse(file: string): ParsedNotebook {
       body.push(line);
       return;
     }
-    flush(false);
+    flush(index);
     body = [];
+    first = index + 1;
     const result = parseMarker(content);
     if (result !== null && result.ok) {
       const { ok: _, kind, ...marker } = result;
@@ -93,9 +108,9 @@ export function parse(file: string): ParsedNotebook {
       header = { kind: "code", cell: { attrs: [], hasMarker: true, invalidMarker: content } };
     }
   });
-  flush(true);
+  flush(lines.length);
 
-  return { cells, eol, bom, errors };
+  return { cells, spans, eol, bom, errors };
 }
 
 /** True when the text has line breaks and every one of them is "\r\n". */

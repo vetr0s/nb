@@ -17,6 +17,7 @@ packages/format     .nb.py parse/serialize + cell matching (pure, heavily tested
 packages/server     Bun HTTP + WS server: sessions, kernels, SQLite, blobs, pins
 packages/cli        `nb` command (bun build --compile)
 packages/web        Vite + Preact + CodeMirror 6 frontend
+editors/nvim        Neovim plugin, which uses only the CLI
 kernel/kernel.py    stdlib-only Python kernel, NDJSON over fd 3
 tools/              loop.sh: the unattended loop that builds BACKLOG.md (docs/LOOP.md). project.sh: what it knows of nb
 docs/brief.md       the full product spec that backlog items refer to
@@ -30,7 +31,7 @@ DESIGN.md           design system: Modus tokens, primitives, layout rules
 
 - Install: `bun install`
 - Dev (server + web): `bun run dev` (server 127.0.0.1:7878, web :5173; open the link it prints)
-- Tests: `bun test` and `python -m unittest discover kernel`
+- Tests: `bun test` and `python -m unittest discover kernel`. The Neovim tests skip unless `nvim` 0.10+ is on PATH
 - Typecheck: `bun run typecheck`
 - Screenshots: `bun run shots` (every scene in both themes, into `shots/`; runs a real server on a
   copy of `examples/iris` and needs `python3`)
@@ -173,7 +174,9 @@ One line per decision that the code and its comments can't show, with its reason
   after any run, as it showed it. `--to` writes the last output of its type, as a pin does, so it refuses a running cell
   and doesn't wait, as a run can take hours. A figure is stored as a PNG, so the iris test writes `fig.png` and `fig.svg`
   names `png`, the item's reverse. Status lines are each cell's first that isn't blank, cut at 60 characters, as a
-  value's can be all of it. An error's line is its type and message.
+  value's can be all of it. An error's line is its type and message. `nb status --json` gives each code cell's
+  `startLine` and `endLine`, null when the file's code cells differ from the session's, so an editor finds the cell
+  under its cursor without reading markers.
   `nb vars` lists the names and kinds the hints show, and a shape only for an ndarray or a DataFrame, as the item names
   only those. It waits for a running cell, as the kernel reads requests between cells. Its `--json` is a line per global.
   A column label that is a tuple holding a tuple or list shows as `<tuple>`, as the item named only scalars and dates.
@@ -230,6 +233,10 @@ One line per decision that the code and its comments can't show, with its reason
   v2Pins' tree. ⌘B moves focus in and back. A file is stale if any pin of it is, and has no chip if no pin has a state.
 - **Long-run notice:** a run this page asked for notifies if it ends after 30 s or more while the page lacks focus.
   Permission is asked with the first run, as browsers ask only after a key or click. The CLI bell isn't built.
+- **Neovim:** the plugin runs only `nb` commands. It saves the buffer before a run, as nb runs the file. Signs refresh
+  on read, write and run, as it holds no connection. `:NbPlot` writes a PNG, as figures are stored as PNG. It doesn't
+  save first, as only `:NbRun` was asked to. Both refuse a buffer that differs from the file, as nb's lines are the
+  file's and would point at another cell. A run whose outputs are only blank lines shows `(no output)`.
 - **Tests:** one that only Linux can fail says so. None sees `nb attach` keep every message, as only memory shows it.
 - **Loop:** it runs on the owner's Mac and merges its own PRs, gated by fresh reviewers and CI. The script owns git
   and GitHub and agents only edit files, so nothing written on a public repo can steer or approve a change.

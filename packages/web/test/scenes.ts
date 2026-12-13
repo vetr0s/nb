@@ -305,6 +305,20 @@ async function followFile(view: Bun.WebView): Promise<void> {
   await expectStyle(view, `${cellOf("c4")} > .chip-stale`, { color: "var(--warn)", "background-color": "var(--bg-warn)" });
 }
 
+/** Runs two cells, then gives their runs to a notebook that no session has opened, as a new server would see them, and opens it. */
+async function showRestoredOutputs(view: Bun.WebView): Promise<void> {
+  const project = await openNotebook(view, "before.nb.py", followNotebook(1));
+  await sendOps(view, { type: "run", cellIds: ["c2", "c3"] });
+  await expectTexts(view, OUTPUT_TEXTS, ["1", "2"]);
+  using db = new Database(join(project, ".nb", "nb.db"));
+  db.run("UPDATE runs SET notebook = 'restored.nb.py'");
+  await openNotebook(view, "restored.nb.py", followNotebook(1));
+  await expectTexts(view, OUTPUT_TEXTS, ["1", "2"]);
+  await expectValue(view, CHIPS, [["c2", "◆ order"], ["c3", "◆ order"]]);
+  await expectModeLine(view, "nb", "iris/restored.nb.py", "◆ 2 order", "uv · py3.12", "idle"); // c4 never ran, so it isn't counted
+  await expectValue(view, `document.querySelectorAll(".var-hint").length`, 0);
+}
+
 /** Runs two cells, of which only the first one's output can't be recorded, and leaves the notice of that. */
 async function showUnrecorded(view: Bun.WebView): Promise<void> {
   const project = await openNotebook(view, "two.nb.py", "# %%\nprint('one')\n\n# %%\nprint('two')\n");
@@ -3592,6 +3606,7 @@ export const SCENES: readonly Scene[] = [
   { name: "mode-line", steps: showModeLine },
   { name: "mode-line-narrow", steps: showNarrowModeLine },
   { name: "follow-mode", steps: followFile },
+  { name: "restored-outputs", steps: showRestoredOutputs },
   { name: "minibuffer", steps: showMinibuffer },
   { name: "commands", steps: useCommands },
   { name: "keyboard-report", steps: writeReport },

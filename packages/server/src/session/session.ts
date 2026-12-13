@@ -11,6 +11,8 @@
 // from SQLite. Variables are kept in memory and dropped when the kernel that
 // holds them restarts or dies (#83). A cell's next run keeps them, as the kernel
 // reports only those that changed or went. Markdown cells have no run to replay (#93).
+// A new session starts with the latest run in SQLite of each code cell's hash, blank cells
+// aside, and those runs show `order`, as no kernel of this session made them.
 //
 // Runs go one at a time, in the order requested; the code is taken when the
 // run is requested. A cell that doesn't end `ok` drops the rest of its `run` op's
@@ -363,8 +365,8 @@ export class Session {
   private readonly dropOutputs: boolean;
   private readonly env: PythonEnv | undefined;
   private idleTimer: ReturnType<typeof setTimeout> | undefined;
-  /** The run each cell's shown output came from. */
-  private readonly runOf = new Map<CellId, StartedRun>();
+  /** The run each cell's shown output came from. One restored from SQLite has only what SQLite keeps. */
+  private readonly runOf = new Map<CellId, Pick<StartedRun, "seq" | "hash" | "code" | "vars" | "finished">>();
   /** Freshness as last broadcast; cells not in it are fresh. */
   private freshness = new Map<CellId, Freshness>();
   private readonly others: () => readonly Session[];
@@ -374,7 +376,7 @@ export class Session {
   private pins: PinsBroadcast["cells"] = [];
   /** The newest run seq issued; changes are stamped with it. */
   private clock = 0;
-  /** The clock when the kernel was last restarted, crashed or stopped when idle. */
+  /** The clock when the kernel was last restarted, crashed or stopped when idle, or the server restarted. */
   private kernelLostAt = -Infinity;
   /** The edits whose link in SQLite is missing or out of date. */
   private readonly unlinked = new Set<Edit>();
@@ -409,7 +411,16 @@ export class Session {
     this.runs.closeStale(this.path);
     this.others = options.others ?? (() => []);
     this.pinTries = this.runs.pins();
-    this.updatePins();
+    const latest = new Map(this.runs.latestRuns(this.path).map((run) => [run.hash, run]));
+    for (const { id: cellId, cell } of this.cells) {
+      const run = cell.kind === "code" && !isBlank(cell) ? latest.get(cellHash(cell)) : undefined;
+      if (run === undefined) continue;
+      const { seq, hash, status, source } = run;
+      this.runOf.set(cellId, { seq, hash, code: source ?? cell.source, finished: { type: "runFinished", cellId, seq, status, reads: [] } });
+      this.clock = Math.max(this.clock, seq);
+      this.kernelLostAt = this.clock; // no kernel of this session holds what the restored runs left
+    }
+    this.updateFreshness();
     this.unsubscribe = [
       this.kernel.onMessage((message) => this.onKernelMessage(message)),
       this.kernel.onExit((code, signal, error) => this.onKernelExit(code, signal, error)),

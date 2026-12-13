@@ -3644,6 +3644,19 @@ const FILES_TAB = `${TABS}:first-child`;
 const PACKAGES_TAB = `${TABS}:last-child`;
 const PATHS = ".sidebar-files > li > :first-child";
 const STALE_NOTE = "A stale pin's file doesn't hold what its cell makes now. Run the cell to update it.";
+/** The Files tree's top-level names, with every folder closed, once the sidebar scenes wrote their files. */
+const ROOT = ["analysis.nb.py", "data/", "figures/", "frames.py", "iris.nb.py", "notes/", "pictures.py", "plots.py", "pyproject.toml", "tables/"];
+
+/** The selector of the Files tree's row whose name is `name`. */
+async function rowOf(view: Bun.WebView, name: string): Promise<string> {
+  const n = await view.evaluate<number>(`[...document.querySelectorAll(${JSON.stringify(PATHS)})].findIndex((name) => name.textContent === ${JSON.stringify(name)})`);
+  if (n === -1) throw new Error(`no row of the Files tree is named ${name}`);
+  return `.sidebar-files > li:nth-child(${n + 1})`;
+}
+
+async function expectFocusedRow(view: Bun.WebView, name: string): Promise<void> {
+  await expectTexts(view, ".sidebar-files > li:focus > :first-child", [name]);
+}
 
 /** Hides the sidebar by ⌘B and shows it again, so it asks for a new listing. */
 async function showAgain(view: Bun.WebView): Promise<void> {
@@ -3690,21 +3703,19 @@ async function showFilesTab(view: Bun.WebView): Promise<void> {
   await expectStyle(view, SIDEBAR, { width: "var(--sidebar-width)", "background-color": "var(--bg-dim)", "border-right": "1px solid var(--border)" });
   await expectModeLineAtBottom(view);
 
-  const paths = [
-    "analysis.nb.py", "data/iris.csv", "figures/petal.svg", "figures/sepal-hist.png", "frames.py", "iris.nb.py", long, "pictures.py", "plots.py", "pyproject.toml", "tables/summary.csv",
-  ];
-  await expectTexts(view, PATHS, paths);
+  await expectTexts(view, PATHS, ROOT);
   await expectTexts(view, ".sidebar-files > li[aria-current=true]", ["analysis.nb.py"]);
   await expectTexts(view, ".sidebar-more", []);
 
   const pins = ["figures/petal.svg ← cell 1", "figures/sepal-hist.png ← cell 2", "tables/summary.csv ← cell 3", "data/iris.csv ← cell 4"];
-  await expectTexts(view, ".sidebar-files .chip", ["● pinned", "● pinned", "● pinned"]);
-  await expectTexts(view, `.sidebar-files > li:nth-child(${paths.indexOf("data/iris.csv") + 1})`, ["data/iris.csv"]);
+  await expectTexts(view, ".sidebar-files .chip", ["● pinned", "● pinned"]);
+  await expectTexts(view, ".sidebar-files > li:has(.chip) > :first-child", ["figures/", "tables/"]);
+  await expectTexts(view, `.sidebar-files > li:nth-child(${ROOT.indexOf("data/") + 1})`, ["data/"]);
   await expectTexts(view, ".sidebar-heading", ["Pins · 4"]);
   await expectTexts(view, ".sidebar-pins > li", pins);
   await expectTexts(view, ".sidebar-note", []);
   await sendOps(view, { type: "edit", cellId: "c3", source: csv(`${MEANS}mean,3.758\n`), version: 0 });
-  await expectTexts(view, ".sidebar-files .chip", ["● pinned", "● pinned", "◆ stale"]);
+  await expectTexts(view, ".sidebar-files .chip", ["● pinned", "◆ stale"]);
   await expectTexts(view, ".sidebar-note", [STALE_NOTE]);
 
   const fg = { color: "var(--fg)" };
@@ -3731,13 +3742,19 @@ async function showFilesTab(view: Bun.WebView): Promise<void> {
   const many = join(project, "many");
   for (let i = 0; i < 1000; i++) await Bun.write(join(many, `${String(i).padStart(4, "0")}.txt`), "");
   await showAgain(view);
-  await expectValue(view, `document.querySelectorAll(".sidebar-files > li").length`, 1000);
+  const rows = `document.querySelectorAll(".sidebar-files > li").length`;
+  await expectValue(view, rows, 6);
+  await expectTexts(view, ".sidebar-files > li:last-child > :first-child", ["many/"]);
   await expectTexts(view, ".sidebar-more", ["Only the first 1000 files are listed."]);
+  await view.click(await rowOf(view, "many/"));
+  await expectValue(view, rows, 1000);
   rmSync(many, { recursive: true });
   await showAgain(view);
-  await expectValue(view, `document.querySelectorAll(".sidebar-files > li").length`, paths.length);
+  await expectValue(view, rows, ROOT.length);
   await expectTexts(view, ".sidebar-more", []);
 
+  await view.click(await rowOf(view, "notes/"));
+  await expectTexts(view, `.sidebar-files > li[aria-level="2"] > :first-child`, [long.slice("notes/".length)]);
   await resize(view, 1280, 400);
   await expectValue(view, `(({ scrollHeight, clientHeight }) => scrollHeight > clientHeight)(document.querySelector("${SIDEBAR}"))`, true);
   await expectNoSidewaysScroll(view, SIDEBAR);
@@ -3750,7 +3767,7 @@ async function showFilesTab(view: Bun.WebView): Promise<void> {
   await expectTexts(view, SIDEBAR, []);
   await scrollAndClick(view, cellOf("c2"));
   await pressChord(view, "b");
-  await expectTexts(view, ".sidebar-files .chip", ["● pinned", "● pinned", "◆ stale"]);
+  await expectTexts(view, ".sidebar-files .chip", ["● pinned", "◆ stale"]);
 }
 
 /** Shows Packages: without a notebook, after a reload, with no dependencies and with bad ones. Leaves the example's listed. */
@@ -3762,7 +3779,7 @@ async function showPackagesTab(view: Bun.WebView): Promise<void> {
   await expectTexts(view, OPTION_LABELS, ["Show sidebar", SWITCH_FROM[await shownTheme(view)]]);
   await press(view, "Escape");
   await pressChord(view, "b");
-  await expectTexts(view, PATHS, ["data/iris.csv", "iris.nb.py", "pyproject.toml"]);
+  await expectTexts(view, PATHS, ["data/", "iris.nb.py", "pyproject.toml"]);
   await expectTexts(view, ".sidebar-files > [aria-current]", []);
 
   await view.navigate(iris);
@@ -3799,6 +3816,202 @@ async function showPackagesTab(view: Bun.WebView): Promise<void> {
   await Bun.write(pyproject, example);
   await showAgain(view);
   await expectTexts(view, ".sidebar-packages > li", ["pandas", "matplotlib"]);
+}
+
+/** Throws unless the page is still the one that `window.stays` marks, at `href`, 300 ms after a key or click that should do nothing. */
+async function expectNoLoad(view: Bun.WebView, href: string): Promise<void> {
+  await Bun.sleep(300);
+  await expectValue(view, "[location.href, window.stays]", [href, true], 0);
+}
+
+/** Waits for the page that a key or click loads in place of the one that `window.stays` marks, and its notebook. */
+async function loaded(view: Bun.WebView, what: string): Promise<void> {
+  await waitFor(view, "window.stays === undefined", what);
+  await connected(view);
+}
+
+/** Moves through the Files tree by keys and clicks, opens iris.nb.py from it and comes back. Leaves iris.nb.py's row focused, with figures/ open. */
+async function browseFileTree(view: Bun.WebView): Promise<void> {
+  await connected(view);
+  const project = projectOf(view);
+  const files = [["pictures.py", PICTURES], ["plots.py", PLOTS], ["frames.py", FRAMES], ["notes/2026/june.md", "# June\n"], ["notes/todo.md", "# To do\n"]] as const;
+  for (const [path, text] of files) await Bun.write(join(project, path), text);
+  const cells = [`# %% pin="figures/petal.svg"\nfrom plots import plot\n\nplot()\n`, `# %% pin="tables/summary.csv"\n${csv(MEANS)}`];
+  await openNotebook(view, "analysis.nb.py", cells.join("\n"));
+  await sendOps(view, { type: "run", cellIds: ["c1", "c2"] });
+  await expectModeLine(view, "nb", "iris/analysis.nb.py", "● 2 fresh", "⌖ 2 pins", "uv · py3.12", "idle");
+  await expectInFile(join(project, "figures/petal.svg"), svgOf(800, 500, ""));
+  await expectInFile(join(project, "tables/summary.csv"), MEANS);
+
+  const rows = (attribute: string): string => `[...document.querySelectorAll(".sidebar-files > li")].map((row) => row.getAttribute(${JSON.stringify(attribute)}))`;
+  /** Throws unless the row named `name` has these attributes, where null is none. */
+  const expectRow = async (name: string, attributes: Readonly<Record<string, string | null>>): Promise<void> => {
+    const row = JSON.stringify(await rowOf(view, name));
+    await expectValue(view, `Object.fromEntries(${JSON.stringify(Object.keys(attributes))}.map((key) => [key, document.querySelector(${row}).getAttribute(key)]))`, attributes);
+  };
+  const chipRows = ".sidebar-files > li:has(.chip) > :first-child";
+  const tabStop = `.sidebar-files > li[tabindex="0"] > :first-child`;
+  const closed = ROOT.map((name) => (name.endsWith("/") ? "false" : null));
+  await view.click(editorOf("c1"));
+  await pressChord(view, "b");
+  await expectTexts(view, PATHS, ROOT);
+  await expectValue(view, `[...document.querySelectorAll(".sidebar-files")].map((tree) => [tree.getAttribute("role"), tree.getAttribute("aria-label")])`, [["tree", "Files"]]);
+  await expectValue(view, rows("role"), ROOT.map(() => "treeitem"));
+  await expectValue(view, rows("aria-level"), ROOT.map(() => "1"));
+  await expectValue(view, rows("aria-expanded"), closed);
+  await expectTexts(view, ".sidebar-files .chip", ["● pinned", "● pinned"]);
+  await expectTexts(view, chipRows, ["figures/", "tables/"]);
+  await expectTexts(view, tabStop, ["analysis.nb.py"]);
+
+  // Tab goes from Files to Packages, then to the tree.
+  await press(view, "Tab");
+  await expectTexts(view, `${TABS}:focus`, ["Packages"]);
+  await press(view, "Tab");
+  await expectFocusedRow(view, "analysis.nb.py");
+  await press(view, "ArrowUp");
+  await expectFocusedRow(view, "analysis.nb.py");
+
+  await press(view, "ArrowDown", "ArrowDown");
+  await expectFocusedRow(view, "figures/");
+  await expectTexts(view, tabStop, ["figures/"]);
+  await press(view, "ArrowRight");
+  const withPetal = [...ROOT.slice(0, 3), "petal.svg", ...ROOT.slice(3)];
+  await expectTexts(view, PATHS, withPetal);
+  await expectFocusedRow(view, "figures/");
+  await expectRow("figures/", { "aria-expanded": "true" });
+  await expectRow("petal.svg", { "aria-level": "2", "aria-expanded": null });
+  await expectTexts(view, ".sidebar-files .chip", ["● pinned", "● pinned"]);
+  await expectTexts(view, chipRows, ["petal.svg", "tables/"]);
+
+  await press(view, "ArrowRight");
+  await expectFocusedRow(view, "petal.svg");
+  await press(view, "ArrowRight");
+  await expectFocusedRow(view, "petal.svg");
+  await press(view, "ArrowLeft");
+  await expectFocusedRow(view, "figures/");
+  await expectRow("figures/", { "aria-expanded": "true" });
+  await press(view, "ArrowLeft");
+  await expectTexts(view, PATHS, ROOT);
+  await expectFocusedRow(view, "figures/");
+  await expectTexts(view, chipRows, ["figures/", "tables/"]);
+  await press(view, "Enter");
+  await expectTexts(view, PATHS, withPetal);
+
+  await press(view, "ArrowDown", "ArrowDown", "ArrowDown", "ArrowDown");
+  await expectFocusedRow(view, "notes/");
+  const notes = withPetal.indexOf("notes/") + 1;
+  const inNotes = (...names: string[]): string[] => [...withPetal.slice(0, notes), ...names, ...withPetal.slice(notes)];
+  await press(view, "ArrowRight");
+  await expectTexts(view, PATHS, inNotes("2026/", "todo.md"));
+  await expectValue(view, `${rows("aria-level")}.slice(${notes}, ${notes + 2})`, ["2", "2"]);
+  await press(view, "ArrowRight");
+  await expectFocusedRow(view, "2026/");
+  await press(view, "ArrowRight");
+  await expectTexts(view, PATHS, inNotes("2026/", "june.md", "todo.md"));
+  await expectRow("june.md", { "aria-level": "3" });
+  await press(view, "ArrowRight");
+  await expectFocusedRow(view, "june.md");
+  await press(view, "ArrowLeft");
+  await expectFocusedRow(view, "2026/");
+  await press(view, "ArrowLeft");
+  await expectTexts(view, PATHS, inNotes("2026/", "todo.md"));
+  await press(view, "ArrowLeft");
+  await expectFocusedRow(view, "notes/");
+  await press(view, "ArrowLeft");
+  await expectTexts(view, PATHS, withPetal);
+  await press(view, "ArrowLeft");
+  await expectFocusedRow(view, "notes/");
+  await expectTexts(view, PATHS, withPetal);
+
+  await view.press("Tab", { modifiers: ["Shift"] });
+  await expectTexts(view, `${TABS}:focus`, ["Packages"]);
+  await press(view, "Tab");
+  await expectFocusedRow(view, "notes/");
+
+  const analysis = await view.evaluate<string>("location.href");
+  await view.evaluate("window.stays = true");
+  await press(view, "ArrowDown", "ArrowDown");
+  await expectFocusedRow(view, "plots.py");
+  await press(view, "Enter");
+  await expectNoLoad(view, analysis);
+  await expectValue(view, `document.querySelector("${SIDEBAR}") !== null`, true);
+  await expectFocusedRow(view, "plots.py");
+  await view.press("ArrowDown", { modifiers: ["Shift"] });
+  await expectFocusedRow(view, "plots.py");
+  await press(view, "ArrowDown", "ArrowDown");
+  await expectFocusedRow(view, "tables/");
+  await press(view, "ArrowDown");
+  await expectFocusedRow(view, "tables/");
+
+  await sendOps(view, { type: "edit", cellId: "c2", source: csv(`${MEANS}mean,3.758\n`), version: 0 });
+  await expectTexts(view, `${await rowOf(view, "tables/")} > .chip`, ["◆ stale"]);
+  await view.click(await rowOf(view, "tables/"));
+  await expectRow("tables/", { "aria-expanded": "true" });
+  await expectFocusedRow(view, "tables/");
+  await expectTexts(view, PATHS, [...withPetal, "summary.csv"]);
+  await expectRow("summary.csv", { "aria-level": "2" });
+  await expectTexts(view, chipRows, ["petal.svg", "summary.csv"]);
+  await expectTexts(view, `${await rowOf(view, "summary.csv")} > .chip`, ["◆ stale"]);
+  await view.click(await rowOf(view, "tables/"));
+  await expectRow("tables/", { "aria-expanded": "false" });
+  await expectTexts(view, `${await rowOf(view, "tables/")} > .chip`, ["◆ stale"]);
+
+  await showAgain(view);
+  await expectTexts(view, PATHS, withPetal);
+  await expectTexts(view, `${TABS}:focus`, ["Files"]);
+  await press(view, "Tab", "Tab");
+  await expectFocusedRow(view, "tables/");
+
+  await view.click(await rowOf(view, "analysis.nb.py"));
+  await expectNoLoad(view, analysis);
+  await expectFocusedRow(view, "analysis.nb.py");
+  await press(view, "Enter");
+  await expectNoLoad(view, analysis);
+  await press(view, "ArrowDown", "ArrowDown", "ArrowDown", "ArrowDown", "ArrowDown");
+  await expectFocusedRow(view, "iris.nb.py");
+  await press(view, "Enter");
+  await loaded(view, "iris.nb.py to load");
+  const params = `(({ searchParams }) => [searchParams.get("path"), searchParams.get("project")])(new URL(location.href))`;
+  await expectValue(view, params, ["iris.nb.py", project]);
+  await expectValue(view, `document.querySelectorAll(".mode-line-left > span, .mode-line > span")[1].textContent.trim()`, "iris/iris.nb.py");
+  await expectTexts(view, SIDEBAR, []);
+
+  await pressChord(view, "b");
+  await expectTexts(view, PATHS, ROOT);
+  await expectValue(view, rows("aria-expanded"), closed);
+  await expectTexts(view, ".sidebar-files > li[aria-current=true] > :first-child", ["iris.nb.py"]);
+  await expectTexts(view, tabStop, ["iris.nb.py"]);
+  await press(view, "Tab", "Tab");
+  await expectFocusedRow(view, "iris.nb.py");
+
+  await view.evaluate("window.stays = true");
+  await view.click(await rowOf(view, "analysis.nb.py"));
+  await loaded(view, "analysis.nb.py to load");
+  await expectValue(view, params, ["analysis.nb.py", project]);
+
+  await pressChord(view, "b");
+  await expectTexts(view, PATHS, ROOT);
+  await press(view, "Tab", "Tab", "ArrowDown", "ArrowDown", "ArrowRight");
+  await expectTexts(view, PATHS, withPetal);
+  await press(view, "ArrowDown", "ArrowDown", "ArrowDown");
+  await expectFocusedRow(view, "iris.nb.py");
+  await expectTexts(view, ".sidebar-files .chip", ["● pinned", "◆ stale"]);
+  await expectTexts(view, ".sidebar-heading", ["Pins · 2"]);
+  await expectTexts(view, ".sidebar-note", [STALE_NOTE]);
+
+  const figures = await rowOf(view, "figures/");
+  const left = (selector: string): string => `${box(selector)}.left`;
+  const name = (row: string): string => left(`${row} > :first-child`);
+  await expectValue(view, `[${name(await rowOf(view, "petal.svg"))} - ${name(figures)}, ${name(figures)} - ${left(figures)}]`, [16, 24]);
+  const before = (row: string): string => `(({ content, rotate }) => [content, rotate])(getComputedStyle(document.querySelector(${JSON.stringify(row)}), "::before"))`;
+  await expectValue(view, before(figures), [`"›" / ""`, "90deg"]);
+  await expectValue(view, before(await rowOf(view, "notes/")), [`"›" / ""`, "none"]);
+  await expectValue(view, `${before(await rowOf(view, "frames.py"))}[0]`, `""`);
+  await expectStyle(view, ".sidebar-files > li:focus", { "outline-style": "solid", "outline-width": "1.5px", "outline-color": "var(--accent)" });
+  await expectStyle(view, PATHS, { color: "var(--fg)" });
+  await expectStyle(view, figures, { color: "var(--fg)" }, "::before");
+  await watchFonts(view);
+  await expectFont(view, await rowOf(view, "notes/"), "Inter");
 }
 
 /** Opens a cell's history, then the sidebar, which keeps its place on the left. Leaves both open. */
@@ -3850,6 +4063,7 @@ export const SCENES: readonly Scene[] = [
   { name: "theme-toggle", steps: toggleTheme },
   { name: "sidebar-files", steps: showFilesTab },
   { name: "sidebar-packages", steps: showPackagesTab },
+  { name: "file-tree", steps: browseFileTree },
   { name: "unrecorded", steps: showUnrecorded },
   { name: "changed-module", steps: showChangedModule },
   { name: "long-run-notice", steps: notifyLongRun },

@@ -1032,6 +1032,24 @@ finds that is not a bug goes to `IDEAS.md`.
   client that isn't headless, queues a cell behind a running one, and changes that cell
   in the file. The rejection does not say "Run the cell again", and the cell runs once
   with the new code. The same test with only a headless client still gets the advice.
+- [ ] `distutils-install-restart` **Say to restart the kernel after installing
+  setuptools for distutils.** An error for `No module named 'distutils'` offers
+  setuptools and says to restart the kernel, then run the cell again
+  (packages/server/src/session/missing.ts:56). The setuptools .pth file only takes
+  effect when Python starts. Once the install succeeds, Session.install
+  (packages/server/src/session/session.ts:1128) broadcasts the message from
+  installPackages (packages/server/src/kernel/env.ts:81). That message always says "Run
+  the cells that need this now". Offer in packages/web/src/outputs.tsx:549 shows the
+  install's message in place of the offer's, so the restart advice is gone. A person who
+  follows it reruns the cell on the same kernel, gets the same ModuleNotFoundError, and
+  only then sees the restart advice again. The success message should say to restart the
+  kernel and then run the cell again whenever the offer that led to the install said so
+  (today that means setuptools offered for distutils). Every other install keeps its
+  current message. deps: none. Accept: A server test sends `install` for setuptools
+  after a distutils ModuleNotFoundError, with the installer stubbed or real. It asserts
+  that the `installed` broadcast's message tells the user to restart the kernel and does
+  not contain "Run the cells that need this now". The same test with a package that
+  needs no restart, such as one offered for `yaml`, still gets the current message.
 
 ## Phase 0: Scaffold
 
@@ -1391,7 +1409,7 @@ Ideas promoted from IDEAS.md. Each item's notes in the Inbox have the details.
   only reprocess new text. deps: none. Accept: a scene with a tqdm bar shows one line at
   its final frame and colored text in both themes, and a test feeds 10 MB in 100 messages
   in under 1 s.
-- [ ] `output-fallbacks` **Outputs that fail to draw.** Fall back to the next type when an
+- [x] `output-fallbacks` **Outputs that fail to draw.** Fall back to the next type when an
   output is empty or its image won't load. Catch a markdown render that throws. Decide
   how images beside the notebook show. Word clipboard and install messages. deps: none.
   Accept: a test or scene for each note.
@@ -1499,11 +1517,6 @@ leaving the keyboard, and edit prose as rendered text.
 Review notes. The loop handles a note with the item it is tagged with. It sorts the
 `[standalone]` ones into Bugs and `IDEAS.md`. Keep this section last.
 
-- [output-fallbacks] packages/web/src/outputs.tsx:226 A copy that the browser refuses shows its raw error, e.g. `Failed to execute 'write' on 'Clipboard': Document is not focused.`, with no next step. I reproduced it with a stubbed clipboard. → Say that the copy failed and to click the page and try again.
-- [output-fallbacks] packages/web/src/outputs.tsx:285 Once a package's install succeeds, every later error that offers the same package reads `Installed X … Run the cells that need this now.` with a disabled button. If a guessed package doesn't have the module, running the cell again brings back the same advice. For `distutils`, the success message also replaces the advice to restart the kernel. I read this from the code and did not reproduce it. → Drop the install state when a new run fails with the same offer, or say that the package doesn't have the module.
-- [output-fallbacks] packages/web/src/outputs.tsx:55 An output that has a better type that can't be drawn never falls back to a worse one. Reproduced: `_repr_svg_` returning `""` shows nothing, though the value also has plain text. An SVG without `xmlns` (naturalWidth 0) and an invalid PNG show a broken image. → Skip empty data when choosing the type, and fall back to the next type when an `<img>` fails to load.
-- [output-fallbacks] packages/web/src/markdown.ts:18 `marked` throws a stack overflow on very deep nesting (3000 `>` in a row). It throws during render, so the whole page goes blank and that notebook can't be opened in the browser. → Catch it and show the cell's source as plain text.
-- [output-fallbacks] packages/web/src/markdown.ts:5 `![a](plot.png)` becomes `<img src="plot.png">`, which resolves against the app's page. The server has no route for project files, so images next to a notebook can't show. Images on other sites load as soon as the notebook opens, which tells that site. → Serve project images through an authorized GET, or show the alt text, and decide whether remote images load.
 - [html-frame-sizing] packages/web/src/outputs.tsx:196 A chart that resizes itself in a debounced `resize` handler, such as `setTimeout(fit, 50)` with half of `innerHeight`, still shrinks to about 1px. It did so before this round too, as its change comes after the frame's resize. → Don't let a page shrink its frame again and again after the frame's own resizes.
 - [html-frame-sizing] packages/web/src/outputs.tsx:196 A page that shrinks twice 16 ms apart (400px, then 200px, then 100px) often keeps a 200px frame around 100px of content. Out of 16 frames in view, it did so 3 times on HEAD, 6 on c115033 and 5 on 56df208. The second shrink comes while `followsFrame` is still true. With a 30 ms gap, all three commits end at 100px in 16 of 16. → Don't drop a shrink that comes before the frame's resize has been handled. Tell it once the resize settles.
 - [html-frame-sizing] packages/web/src/outputs.tsx:200 A page with `body { min-height: 100vh; padding: 20px }` still grows 40px at a time to the 80vh limit, however little it holds. It did so before this round too. The check covers only a page exactly as tall as its frame, and this one is taller. → Stop that growth as well, without cutting off a page that adds rows on every frame.

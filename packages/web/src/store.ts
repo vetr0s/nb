@@ -195,7 +195,16 @@ export function applyBroadcast(store: Store, message: ServerBroadcast): void {
       if (run?.seq !== message.seq) return;
       const outputs = [...run.outputs];
       append(outputs, message.output);
-      store.runs.value = new Map(store.runs.value).set(message.cellId, { ...run, outputs });
+      const offered = message.output.kind === "error" ? message.output.install?.package : undefined;
+      batch(() => {
+        store.runs.value = new Map(store.runs.value).set(message.cellId, { ...run, outputs });
+        // The installed package lacks the module, or the kernel needs a restart, so the offer shows again.
+        // A failed install's message says more than the offer.
+        if (offered === undefined || store.installs.value.get(offered)?.state !== "installed") return;
+        const installs = new Map(store.installs.value);
+        installs.delete(offered);
+        store.installs.value = installs;
+      });
       return;
     }
     case "runFinished": {

@@ -881,7 +881,7 @@ finds that is not a bug goes to `IDEAS.md`.
   `- after`, then a `>` quote holding the same fenced block followed by `> after`,
   clicks the rendered `after` in the list and in the quote. Each time the editor opens
   with its caret on that `after` source line.
-- [ ] `status-display-width` **nb status columns drift when a cell has CJK or combining
+- [x] `status-display-width` **nb status columns drift when a cell has CJK or combining
   characters.** `table()` in packages/cli/src/status.ts:76-78 measures each column with
   `String.length` and pads with `padEnd`, both counted in UTF-16 units. A terminal draws
   East Asian wide characters two columns wide and combining marks zero wide. A first
@@ -893,6 +893,23 @@ finds that is not a bug goes to `IDEAS.md`.
   status` text output, or the exported table helper, on two cells whose first lines are
   `print('日本語')` and `print('ab')`. In both rows the freshness column starts at the same
   display column as measured by `Bun.stringWidth` of the text before it.
+- [ ] `status-tab-width` **nb status columns drift when a first line or output line
+  holds a tab.** `table()` in packages/cli/src/status.ts:76-79 measures and pads each
+  value with `Bun.stringWidth`, which counts a tab as 0 columns
+  (`Bun.stringWidth("a\tb") === 2`). A terminal draws a tab up to the next multiple-of-8
+  stop. `firstLine` (status.ts:65) keeps tabs, so a cell whose code is `x = 1\t# note`
+  or whose output comes from `print("a\tb")` pads short, and every later column in that
+  row lands to the right of the others. Expanding to tab stops inside `firstLine` would
+  be wrong too, as the stop depends on where the column starts in the row. In the text
+  table only, replace each tab in a value with one space before measuring and padding,
+  so what is measured is what the terminal draws. `--json` keeps the original text.
+  Other control characters such as ESC belong to the escape-code note already in
+  IDEAS.md and are out of scope here. deps: none. Accept: A test in packages/cli/test
+  runs `nb status` text output, or the table helper, on two code cells whose first lines
+  are `print('a\tb')` and `print('ab')`. The output contains no tab character, and in
+  both rows the freshness column starts at the same display column as measured by
+  `Bun.stringWidth` of the text before it. `--json` for the first cell still has the tab
+  in `firstLine`.
 
 ## Phase 0: Scaffold
 

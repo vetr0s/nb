@@ -160,6 +160,9 @@ One line per decision that the code and its comments can't show, with its reason
   `nb vars` lists the names and kinds the hints show, and a shape only for an ndarray or a DataFrame, as the item names
   only those. It waits for a running cell, as the kernel reads requests between cells. Its `--json` is a line per global.
   A column label that is a tuple holding a tuple or list shows as `<tuple>`, as the item named only scalars and dates.
+  `nb run --json` outputs are the protocol's, with only text/plain, images, CSV and its shape, as the item names no more.
+  A PNG always gets a path, but an SVG or CSV only past 256 KiB, as shorter text has no blob. A stream's chunks are joined
+  but stdout and stderr stay apart. Other commands refuse `--json`, so text can't pass.
 - **Editing:** an editor shows the server's text only while none of its own edits are on their way, as a late echo would
   undo typing. Tab moves between cells, so nobody gets stuck. Completion is out, as no wireframe has it. ⌘↵ inserts a
   cell below, as CodeMirror's inserts a line, so it doesn't run in place as Jupyter's does. A markdown cell is a code cell

@@ -10,6 +10,7 @@ import { useLayoutEffect, useRef } from "preact/hooks";
 import type { CellView, ClientOp, VarInfo } from "@nb/protocol";
 import { difference, sourceOf, takes, textOf, type Sync } from "./edits.ts";
 import { hintLines } from "./hints.ts";
+import { livePreview } from "./live-markdown.ts";
 import type { Store } from "./store.ts";
 
 export interface EditorProps {
@@ -42,7 +43,7 @@ const CODE: Extension = [
   EditorView.cursorScrollMargin.of({ x: 14, y: 5 }),
 ];
 
-const MARKDOWN: Extension = [EditorView.lineWrapping, EditorView.contentAttributes.of({ "aria-label": "Markdown source" })];
+const MARKDOWN: Extension = [EditorView.lineWrapping, livePreview, EditorView.contentAttributes.of({ "aria-label": "Markdown cell" })];
 
 const readOnly = new Compartment();
 const hints = new Compartment();

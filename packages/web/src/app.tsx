@@ -5,7 +5,6 @@ import type { CellId, ClientOp, ProjectListing } from "@nb/protocol";
 import { Editor } from "./editor.tsx";
 import { History } from "./history.tsx";
 import { Outputs, type Read } from "./outputs.tsx";
-import { ProseCell } from "./prose-cell.tsx";
 import { Scratch } from "./scratch.tsx";
 import { Sidebar } from "./sidebar.tsx";
 import { Status } from "./status.tsx";
@@ -83,7 +82,9 @@ export function App({ store, send, read, project, theme, list }: AppProps) {
                 <Outputs cellId={cell.id} store={store} send={send} read={read} compare={() => compare(cell.id)} />
               </Fragment>
             ) : (
-              <ProseCell key={cell.id} cell={cell} store={store} send={send} />
+              <div key={cell.id} class="cell cell-prose" data-cell={cell.id}>
+                <Editor cell={cell} store={store} send={send} />
+              </div>
             ),
           )}
           {store.scratch.value.length > 0 && <Scratch store={store} send={send} />}

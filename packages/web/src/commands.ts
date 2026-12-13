@@ -14,7 +14,7 @@ export interface Command {
 
 /** What the commands need of the drawn cells. */
 export interface Page {
-  /** Gives a cell focus: a code cell's editor, or a markdown cell's rendered text. */
+  /** Gives a cell's editor focus. */
   readonly focus: (cellId: CellId) => void;
   /** A cell's text as its editor shows it, as a source. */
   readonly source: (cellId: CellId) => string;

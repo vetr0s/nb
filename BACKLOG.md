@@ -910,6 +910,21 @@ finds that is not a bug goes to `IDEAS.md`.
   both rows the freshness column starts at the same display column as measured by
   `Bun.stringWidth` of the text before it. `--json` for the first cell still has the tab
   in `firstLine`.
+- [ ] `delete-unrun-order` **Deleting a code cell that never ran marks the cells below
+  it order.** In packages/server/src/session/session.ts:778-780, the `delete` op sets
+  `orderedAt` on every cell below a deleted code cell, even when that cell never ran.
+  The outside-save merge does the same at session.ts:925 and session.ts:636-640. A cell
+  that never ran held no kernel state, so removing it cannot change what the cells below
+  it computed. This shows up in ordinary use. Inserting an empty code cell above code
+  that already ran and then deleting it marks every run cell below `◆ order`. So does
+  adding a heading with ⌘⇧↵ then ⌘⇧M, because the switch deletes the new empty code
+  cell. The keyboard-report shots show the iris cell as `◆ order` and the mode line as
+  `◆ 1 order` for this reason. The fix: mark the cells below only when the deleted cell
+  has an entry in `runOf`. Apply the same check in both outside-save paths. deps: none.
+  Accept: A test in packages/server/test/freshness.test.ts runs c1, inserts an empty
+  code cell above it, deletes that cell, and c1 stays fresh. The same holds when the
+  empty cell is removed by an outside save. Deleting a code cell that did run still
+  marks c1 `order`.
 
 ## Phase 0: Scaffold
 
@@ -1312,7 +1327,7 @@ Ideas promoted from IDEAS.md. Each item's notes in the Inbox have the details.
 From the owner's first try of the v1 web UI: write a whole report with outputs without
 leaving the keyboard, and edit prose as rendered text.
 
-- [ ] `keyboard-cells` (spec) **Build a report from the keyboard.** Keys insert a code or
+- [x] `keyboard-cells` (spec) **Build a report from the keyboard.** Keys insert a code or
   markdown cell above or below, switch a cell's kind, and delete or move it. ⇧↵ runs a
   cell and moves to the next one, adding a code cell at the end. Every key is in the
   minibuffer and DESIGN.md. deps: none. Accept: a scene starts from an empty notebook and,

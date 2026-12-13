@@ -2249,19 +2249,21 @@ async function showErrors(view: Bun.WebView): Promise<void> {
   await expectValue(view, `${box(`${nth(8)} .output-error`)}.top >= ${box(`${nth(8)} .button:last-child`)}.bottom`, true);
 }
 
-/** Leaves an offer to install a package in each of its four states. */
+/** Leaves an offer to install a package in each of its four states, and one whose install needs a restart. */
 async function showInstalls(view: Bun.WebView): Promise<void> {
   await view.cdp("Page.addScriptToEvaluateOnNewDocument", { source: KEEP_SOCKET });
-  await resize(view, 1280, 1200); // all four fit
+  await resize(view, 1280, 1480); // all five fit
   const names = ["nb_missing_a", "nb_missing_b", "nb_missing_c", "nb_missing_d"] as const;
-  await runCells(view, "missing.nb.py", ...names.map((name) => `import ${name}`));
+  // Raised, as a Python before 3.12 has distutils.
+  await runCells(view, "missing.nb.py", ...names.map((name) => `import ${name}`), `raise ModuleNotFoundError("No module named 'distutils'")`);
+  const restart = `The module distutils isn't in this project's environment. Install the package setuptools with "nb add setuptools", then restart the kernel and run the cell again.`;
   const offers = names.map((name) =>
     `The module ${name} isn't in this project's environment. Check its spelling and your local files first. nb can only guess that a package of the same name has it. ` +
     `Install the package ${name} with "nb add ${name}" if you know that this is right, then run the cell again.`);
   const advice = ".output > pre.output-error + .output-advice";
   const button = `${advice} + .button.button-outline`;
-  await expectTexts(view, advice, offers);
-  await expectTexts(view, button, names.map((name) => `Install ${name}`));
+  await expectTexts(view, advice, [...offers, restart]);
+  await expectTexts(view, button, [...names, "setuptools"].map((name) => `Install ${name}`));
   await expectStyle(view, advice, { color: "var(--fg)", "font-family": "var(--font-ui)", "white-space": "pre-wrap" });
 
   await view.evaluate("(window.sent = [], window.nbSocket.send = (message) => void window.sent.push(JSON.parse(message)), true)");
@@ -2277,11 +2279,13 @@ async function showInstalls(view: Bun.WebView): Promise<void> {
     const message = JSON.stringify({ type: "install", ...state } satisfies InstallBroadcast);
     await view.evaluate(`window.nbSocket.dispatchEvent(new MessageEvent("message", { data: ${JSON.stringify(message)} }))`);
   }
-  await expectTexts(view, advice, [offers[0]!, ...states.map(({ message }) => message)]);
-  await expectTexts(view, button, [`Install ${names[0]}`, `Installing ${names[1]}…`, `Installed ${names[2]}`, `Install ${names[3]}`]);
-  await expectValue(view, `[...document.querySelectorAll("${button}")].map((button) => button.disabled)`, [false, true, true, false]);
+  await expectTexts(view, advice, [offers[0]!, ...states.map(({ message }) => message), restart]);
+  await expectTexts(view, button, [`Install ${names[0]}`, `Installing ${names[1]}…`, `Installed ${names[2]}`, `Install ${names[3]}`, "Install setuptools"]);
+  await expectValue(view, `[...document.querySelectorAll("${button}")].map((button) => button.disabled)`, [false, true, true, false, false]);
   await view.click(`${nth(8)} .button`);
-  await expectValue(view, "window.sent", [names[0], names[3]].map((name) => ({ type: "install", package: name })));
+  await view.click(`${nth(10)} .button`);
+  const sent = [...[names[0], names[3]].map((name) => ({ type: "install", package: name })), { type: "install", package: "setuptools", restart: true }];
+  await expectValue(view, "window.sent", sent);
 }
 
 // Stands in for matplotlib, which python3 may lack. Drawing takes a while, so that figures reach the page one by one.

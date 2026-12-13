@@ -890,7 +890,7 @@ export class Session {
         return;
       }
       case "install": {
-        void this.install(op.package);
+        void this.install(op.package, op.restart === true);
         return;
       }
       case "scratch": {
@@ -1129,12 +1129,13 @@ export class Session {
     }
   }
 
-  private async install(name: string): Promise<void> {
+  private async install(name: string, restart: boolean): Promise<void> {
     if (this.installing.has(name)) return;
     const started: InstallBroadcast = { type: "install", package: name, state: "installing", message: `Installing ${name} in the project's environment.` };
     this.installing.set(name, started);
     this.broadcast(started);
-    const ended = await installPackages(this.project, [name], this.closing.signal).then(
+    const { signal } = this.closing;
+    const ended = await installPackages(this.project, [name], signal, signal, this.project, restart).then(
       (message) => ({ state: "installed", message }) as const,
       (err: Error) => ({ state: "failed", message: err.message }) as const,
     );

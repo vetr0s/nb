@@ -54,6 +54,8 @@ export interface InstallOffer {
   readonly package: string;
   /** What is missing and what to do, for people. */
   readonly message: string;
+  /** The module reaches only a kernel that starts after the install, so the message says to restart it. */
+  readonly restart?: true;
 }
 
 /** Code that was run without being in a cell. */
@@ -154,6 +156,8 @@ export interface RestartOp {
 export interface InstallOp {
   readonly type: "install";
   readonly package: string;
+  /** The `restart` of the offer it comes from, so that the message after the install says to restart too. */
+  readonly restart?: true;
 }
 
 /**

@@ -547,7 +547,7 @@ function Offer({ offer, store, send }: OfferProps) {
   return (
     <>
       <p class="output-advice">{(install ?? offer).message}</p>
-      <Button variant="outline" disabled={state !== "failed"} onClick={() => send({ type: "install", package: offer.package })}>
+      <Button variant="outline" disabled={state !== "failed"} onClick={() => send({ type: "install", package: offer.package, restart: offer.restart })}>
         {labels[state]}
       </Button>
     </>

@@ -65,6 +65,8 @@ test("the offer's message names the module and the package, and says what to do"
 
 test("setuptools only provides distutils to a Python that starts after the install, so its offer says to restart", () => {
   expect(advised("No module named 'distutils'").install?.message).toContain(`Install the package setuptools with "nb add setuptools", then restart the kernel and run the cell again.`);
+  expect(advised("No module named 'distutils'").install?.restart).toBe(true);
+  expect(advised("No module named 'setuptools'").install).toEqual({ package: "setuptools", message: expect.not.stringContaining("restart") });
 });
 
 test("a package name that nb doesn't know is worded as a guess", () => {

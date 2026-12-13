@@ -551,6 +551,7 @@ test("a message that isn't an operation closes that connection and changes nothi
     '{"type":"run","cellIds":[1]}',
     '{"type":"install"}',
     '{"type":"install","package":["numpy"]}',
+    '{"type":"install","package":"setuptools","restart":"yes"}',
     '{"type":"scratch"}',
     '{"type":"scratch","source":1}',
     '{"type":"promote"}',

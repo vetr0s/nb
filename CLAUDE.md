@@ -110,6 +110,9 @@ One line per decision that the code and its comments can't show, with its reason
 - **Stack:** Bun + TS server and CLI, Preact web, stdlib Python kernel: small, one language for app code.
 - **Environments:** uv, else `venv` + pip. A missing `.venv` is made on open, so a fresh clone runs. An existing one is
   the user's: nb only offers a missing module, and `nb add` says to list the package, as pip can't write it there.
+  An offer that says to restart, as setuptools' for distutils, has `restart`, and its `install` op sends it back, as
+  `import setuptools` gets an offer of the same package that needs none. Then the install's message says to restart.
+  `nb add` keeps its message, as it knows no offer.
 - **Format:** metadata is only on the marker line, so a notebook is valid Python. A bad marker still opens a cell. A
   title is Jupytext's, and nb's flags after it still count. `# %% hide [md]` is an error, as Jupytext would drop `hide`.
   Bare `{...}` metadata isn't read, as Jupytext writes `key=value`. Clients show the title only in the pin dialog.

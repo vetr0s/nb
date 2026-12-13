@@ -983,7 +983,7 @@ finds that is not a bug goes to `IDEAS.md`.
   `pivot_table(index='k', columns='d', values='v', dropna=False)`, `layout()` names the
   missing-date column `NaT`. With `values=['v']`, it names it `('v', NaT)`. Neither name
   contains `<NaTType>` or `<tuple>`.
-- [ ] `out-to-case` **nb out --to refuses an upper-case extension such as FIG.PNG.**
+- [x] `out-to-case` **nb out --to refuses an upper-case extension such as FIG.PNG.**
   packages/cli/src/out.ts:21 looks up `extname(to).slice(1)` in `TYPES` without changing
   its case. So `nb out <file> <cell> --to FIG.PNG` fails with "--to takes a path that
   ends in .png, .svg, .csv or .html." Pins already accept any case: pins.ts:27

@@ -18,7 +18,7 @@ const TYPES = new Map([
 
 /** Print the cell's latest outputs, or write the one that `to`'s extension names. Resolves to the exit code. */
 export async function outCommand(file: string, cell: string, to: string | undefined): Promise<number> {
-  const type = to === undefined ? "" : extname(to).slice(1);
+  const type = to === undefined ? "" : extname(to).slice(1).toLowerCase();
   const mime = TYPES.get(type);
   if (to !== undefined && mime === undefined) throw new Error("--to takes a path that ends in .png, .svg, .csv or .html.");
   const { session, snapshot } = await openNotebook(file, "readonly");

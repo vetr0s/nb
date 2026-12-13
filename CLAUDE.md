@@ -135,7 +135,8 @@ One line per decision that the code and its comments can't show, with its reason
   first read has no watch. A replaced folder is watched anew as a run starts, as on macOS its parent's watch gets every
   event below it. Chips read `◆ stale` or `◆ order` and take a row above the cell, as in v2Notebook, so a cell's first
   edit moves it down a row. v2Editor's re-run lines are out, as no message says which runs an outside save started.
-  A restart, crash or idle stop marks all outputs `order`, as their state is gone. A run after it is judged as on open.
+  A restart, crash, idle stop or server restart marks all outputs `order`, as their state is gone. A run after it is judged
+  as on open. On open, each code cell that isn't blank shows its hash's latest run, and cells of one hash share it.
 - **Saving:** edits are saved at once, and an outside edit is merged by cell. Where both changed a cell, the file's
   version stays and the client's goes in a new cell below (#89, #95). A save never opens a private notebook to others.
   Similarity compares a cell only within 20 places of where the exact pairs around it put it, as scoring all pairs

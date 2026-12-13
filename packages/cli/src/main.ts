@@ -33,6 +33,9 @@ const usage = `usage:
   nb gc                      delete old outputs of this project, and forget deleted projects
   nb server start|stop|status`;
 
+// The switch in main must handle exactly these, which tsc checks.
+const COMMANDS = ["server", "new", "run", "status", "out", "attach", "vars", "add", "export", "check", "history", "ls", "gc"] as const;
+
 /** Run the command line. Resolves to the exit code. */
 async function main(args: string[]): Promise<number> {
   const { values, positionals } = parseArgs({
@@ -48,11 +51,13 @@ async function main(args: string[]): Promise<number> {
     },
     allowPositionals: true,
   });
-  const [command, target, ...rest] = positionals;
+  const [first, target, ...rest] = positionals;
+  const command = COMMANDS.find((known) => known === first);
   if (values.help) {
     console.log(usage);
     return 0;
   }
+  if (first !== undefined && command === undefined) throw new Error(`unknown command "${first}". Run "nb --help" for the list.\n\n${usage}`);
   if (values.json === true && !["run", "status", "vars"].includes(command ?? "")) {
     const name = command === undefined ? "nb" : `nb ${command}`;
     throw new Error(`"${name}" has no --json form. Run it without --json. Only nb run, nb status and nb vars have one.`);
@@ -98,8 +103,6 @@ async function main(args: string[]): Promise<number> {
     case "gc":
       if (target !== undefined) throw new Error('"nb gc" takes no arguments. Run nb gc in the project\'s folder.');
       return gcCommand();
-    default:
-      throw new Error(`unknown command "${command}". Run "nb --help" for the list.\n\n${usage}`);
   }
 }
 

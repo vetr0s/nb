@@ -993,6 +993,18 @@ finds that is not a bug goes to `IDEAS.md`.
   cell's stored SVG with `--to FIG.SVG`. It exits 0 with empty stderr, and FIG.SVG
   matches the stored blob byte for byte. `--to fig.JPG` still exits 1 with the usage
   message.
+- [ ] `json-check-unknown-command` **nb <typo> --json reports a missing --json form
+  instead of an unknown command.** In packages/cli/src/main.ts the `--json` guard runs
+  before the `switch` that rejects unknown commands. The guard only checks whether the
+  command is in ["run", "status", "vars"]. So `nb stauts --json`, a typo an agent makes
+  easily, answers `"nb stauts" has no --json form. Run it without --json.` That message
+  points the reader at the wrong mistake. Dropping --json as told then gives `unknown
+  command`. An unknown command should get the unknown-command error and the usage text
+  whether or not --json is given. Only a known command that has no JSON form, such as
+  `nb ls --json`, should get the no-JSON message. deps: none. Accept: A CLI test runs
+  `nb bogus --json`. It exits 1, stderr contains `unknown command "bogus"`, and stderr
+  does not contain `--json form`. `nb ls --json` still exits 1 with the existing no-JSON
+  message.
 
 ## Phase 0: Scaffold
 
@@ -1280,7 +1292,7 @@ Core rule 10 holds this for every later change.
   Accept: a CLI test runs iris, then `nb out iris.nb.py 3 --to fig.svg` writes the stored
   SVG byte for byte, `--to fig.png` names `svg`, and a cell that never ran exits 1 and
   says to run it first.
-- [ ] `run-json` **`nb run --json`.** Prints one JSON object per cell as it ends: number,
+- [x] `run-json` **`nb run --json`.** Prints one JSON object per cell as it ends: number,
   name, status, freshness, its text outputs, and the blob path of each image or table.
   An error keeps its traceback text, and exit codes stay as they are. deps: nb-status.
   Accept: a CLI test parses each stdout line of `nb run --json` on iris into one object
@@ -1521,13 +1533,10 @@ Review notes. The loop handles a note with the item it is tagged with. It sorts 
 - [kernel-completion] kernel/kernel.py:805 `inspect` on many numpy functions gives no usable help, as `np.sum` and `np.linspace` show `_ArrayFunctionDispatcher` → Describe numpy's dispatcher by the function it wraps, read statically, before help is shown in the editor.
 - [kernel-completion] packages/protocol/src/kernel.ts:36 Nothing can reach `complete` or `inspect`: no client op carries them, and code editing left completion and help out as no wireframe shows them → Decide whether nb has completion and help. If so, add the ops protocol first, with offsets in UTF-16 units.
 - [agent-guide] docs/brief.md:184 The CLI list doesn't mention `nb status` → add it when the agent guide lists the commands.
-- [run-json] packages/cli/src/main.ts:43 `json` is parsed for every command, so `nb run x --json` gives no error and prints text. Other flags such as `--to` behave the same way today. → When `run-json` lands, make sure `--json` is honoured there. Reject the flag on commands that don't support it, so an agent can't mistake text for JSON.
-- [run-json] packages/cli/src/main.ts:43 `json` is a global `parseArgs` option, so `nb run x --json`, `nb check x --json` and `nb ls --json` exit 0 and print text with no warning. An agent that guesses at `--json` gets output it can't parse. → Until `run-json` lands, reject `--json` on commands that don't take it, or add `--json` to each command as it gains the form.
-- [run-json] packages/cli/src/main.ts:43 `--json` is now a shared option, so `nb run x --json` quietly prints text, as `--to` and `--restore` are quietly ignored elsewhere → have run-json use it, or reject `--json` on commands that don't take it.
-- [run-json] packages/cli/src/main.ts:43 `json` is now a global `parseArgs` option. Before this change, `nb run x --json`, `nb check x --json` and `nb ls --json` failed with an unknown-option error. Now they exit 0 and print text. → When `run-json` lands, reject `--json` on commands that have no JSON form.
-- [run-json] packages/cli/src/main.ts:43 `json` is now an option for every command. Until this change, `nb run a.nb.py --json` failed as an unknown option. Now it prints text and exits 0, so an agent that expects JSON gets no error. → When run-json lands, make `--json` mean something for `run`. Reject it for commands that don't support it.
 - [restore-outputs] packages/server/src/session/session.ts:582,778,925 The new guard asks only whether the cell has an entry in `runOf`. That entry survives a kernel restart, crash or idle stop: line 1322 clears only `vars`. So a cell that last ran before the kernel was lost still counts as having left state. Deleting it marks cells that ran after the restart `order`, though the kernel no longer holds anything from it. Once `restore-outputs` fills `runOf` from SQLite on reopen, this will happen on every reopened notebook. → Count a cell as having run only when its run's `seq > this.kernelLostAt`, in one shared helper that all three paths call. Test it with: run A, restart, run c1, delete A, c1 stays fresh.
 - [table-cap-edges] packages/cli/src/out.ts:33 `--to x.csv` writes the stored CSV, which holds only the first 1,000 rows and 100 columns of a larger frame, and says nothing → print a notice on stderr when the frame's stored shape shows it was cut, and say that a .csv pin writes all of it.
 - [agent-guide] packages/cli/src/out.ts:28 `nb out` of a cell that only shows a figure prints nothing and exits 0, as `nb run` does, so an agent can't tell a plot is there → have the guide say to check `nb status` for `Figure` and use `--to fig.png`, or print a hint on stderr.
 - [agent-guide] docs/brief.md:175 still lists `nb out <file> <cell> > fig.png` under Later, and the CLI list at line 181 lacks `nb out` → update both when the guide lists the commands.
-- [standalone] CLAUDE.md:1 The file is 207 lines and its "Maintaining this file" rule caps it at about 170 → prune old detail from the decisions log, starting with the longest entries (CLI, Freshness, Outputs).
+- [agent-guide] docs/brief.md:184 The `nb run` line lacks `[--json]` → add it when the guide lists the commands.
+- [table-cap-edges] packages/cli/src/run.ts:69 `--json` drops `application/vnd.nb.shape`. An agent that reads a CSV `text` or `path` from a frame over 1,000 rows or 100 columns cannot tell the table was cut. `nb out` says so in text mode. → When cap notices land, give `nb run --json` the frame's real shape, or a `cut` flag on the CSV entry.
+- [table-cap-edges] packages/cli/src/run.ts:267 `--json` gives a frame's `text/csv` and drops `FRAME_SHAPE`. On a real 2000-row frame, the CSV in the JSON line had 1000 data rows and nothing said it was cut. Only pandas' own text/plain line `[2000 rows x 2 columns]` hints at it. → When the stored shape shows the CSV was cut, add a field such as `"cut": {"rows": true}` or the shape itself, as the fix planned for `nb out --to` does.

@@ -181,10 +181,11 @@ One line per decision that the code and its comments can't show, with its reason
   knows a frame's columns. Completion opens after a `.` outside comments and strings, or on Ctrl-Space, as Enter takes a
   match. Help is ⌘I, as Tab moves between cells. Both answer nothing while a cell runs, as the kernel reads requests
   only between runs. The list keeps the kernel's order among equal matches, and narrows by prefix as the kernel's does:
-  case-sensitively, and a leading `_` asks again unless the answer's own partial had one, as only then does it hold
-  private names. Help closes when focus moves to another cell, not to the minibuffer. ⌘↵ inserts a cell below, as
-  CodeMirror's inserts a line, so it doesn't run in place as Jupyter's does. A markdown cell is a code cell switched with
-  ⌘⇧M, as in Jupyter. A switch is an insert and a delete, so the cell drops its outputs, history and marker.
+  case-sensitively. It asks again once the text stops starting with the answer's partial, or starts with a `_` the
+  partial lacked, as the answer holds no other names. Help closes when focus moves to another cell, not to the
+  minibuffer. ⌘↵ inserts a cell below, as CodeMirror's inserts a line, so it doesn't run in place as Jupyter's does. A
+  markdown cell is a code cell switched with ⌘⇧M, as in Jupyter. A switch is an insert and a delete, so the cell drops
+  its outputs, history and marker.
 - **Hints:** `--fg` at size 12 after the first top-level `=` binding the name, as `--fg-dim` is under 7:1 on `--bg-dim`.
 - **Prose:** raw HTML shows as text and only web and mail links work, as a script in the app's page could run code. A
   click keeps its line: its row in any code or table, else its height below the last code or table above it in its

@@ -17,16 +17,12 @@ function setup(): { store: Store; sent: ClientOp[]; complete: (doc: string, expl
   return { store, sent, complete };
 }
 
-/** The labels CodeMirror lists once the text of an open `result` is `doc`, or null where it asks the source again. Its own
- * filter keeps each label that starts with the typed text in any case. */
+/** The labels CodeMirror lists once the text of an open `result` is `doc`, or null where it asks the source again. Its
+ * fuzzy filter keeps every label that starts with the typed text, so these are `update`'s options as they come. */
 function shown(result: CompletionResult, doc: string): string[] | null {
   const state = EditorState.create({ doc, extensions: pythonLanguage });
-  const { from, validFor } = result;
-  const to = doc.length;
-  const typed = doc.slice(from);
-  const valid = validFor instanceof RegExp ? validFor.test(typed) : (validFor?.(typed, from, to, state) ?? false);
-  const open = valid ? result : (result.update?.(result, from, to, new CompletionContext(state, to, false)) ?? null);
-  return open && open.options.map(({ label }) => label).filter((label) => label.slice(0, typed.length).toLowerCase() === typed.toLowerCase());
+  const open = result.update?.(result, result.from, doc.length, new CompletionContext(state, doc.length, false)) ?? null;
+  return open && open.options.map(({ label }) => label);
 }
 
 /** Whether the promise has settled once pending callbacks ran. */
@@ -92,6 +88,7 @@ test("an open list narrows as the kernel would answer", async () => {
   const answer = (await first)!;
   expect(shown(answer, "df.t")).toEqual(["to_csv"]);
   expect(shown(answer, "df.to_")).toEqual(["to_csv"]);
+  expect(shown(answer, "df.s")).toEqual([]);
 
   // The kernel left private names out of that answer, so a leading `_` asks again.
   expect(shown(answer, "df._")).toBeNull();
@@ -101,6 +98,15 @@ test("an open list narrows as the kernel would answer", async () => {
   const privates = (await again)!;
   expect(shown(privates, "df._")).toEqual(["_data", "_mgr"]);
   expect(shown(privates, "df._d")).toEqual(["_data"]);
+
+  // An answer holds only names that start with its partial, so text that no longer does asks again.
+  expect(shown(privates, "df.")).toBeNull();
+  const narrow = complete("df.t", true);
+  applyBroadcast(store, { type: "complete", reqId: (sent[2] as CompleteOp).reqId, matches: ["take", "to_csv"], start: 3, end: 4 });
+  const ts = (await narrow)!;
+  expect(shown(ts, "df.ta")).toEqual(["take"]);
+  expect(shown(ts, "df.")).toBeNull();
+  expect(shown(ts, "df.T")).toBeNull();
 });
 
 test("no matches show no list", async () => {

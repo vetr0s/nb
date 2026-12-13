@@ -46,10 +46,11 @@ export function completionSource(store: Store, send: (op: ClientOp) => void): Co
     if (answer === null || answer.matches.length === 0) return null;
     const options = answer.matches.map((label) => ({ label }));
     const partial = code.slice(answer.start, answer.end);
-    // CodeMirror's own filter would keep `T` after `t`, and an answer to a partial without `_` has no private names.
+    // CodeMirror's own filter would keep `T` after `t`. An answer holds only names that start with its partial, and private
+    // names only if that starts with `_`, so other text asks again.
     const update: CompletionResult["update"] = (current, from, to, { state }) => {
       const typed = state.sliceDoc(from, to);
-      if (!/^\w*$/.test(typed) || (typed.startsWith("_") && !partial.startsWith("_"))) return null;
+      if (!/^\w*$/.test(typed) || !typed.startsWith(partial) || (typed.startsWith("_") && !partial.startsWith("_"))) return null;
       return { ...current, from, to, options: options.filter(({ label }) => label.startsWith(typed)) };
     };
     return { from: answer.start, to: answer.end, options, update };

@@ -816,10 +816,22 @@ async function completeFromKernel(view: Bun.WebView): Promise<void> {
     ["number", { type: "complete", code: second, cursor: second.length }],
     ["number", { type: "complete", code: `${second}_`, cursor: second.length + 1 }],
   ]);
-  await press(view, "Escape", "Backspace", "Backspace", "Backspace", "Backspace", "Backspace");
+  // Ctrl-Space at `df.t` gets only the `t` names, so Backspace to `df.` asks again.
+  const lastAsk = `(({ reqId, ...op }) => [typeof reqId, op])(window.sent.at(-1))`;
+  await press(view, "Escape", "Backspace");
+  await view.type("t");
+  await expectValue(view, `${options}.includes("to_csv")`, true);
+  await press(view, "Escape");
+  await view.press("Space", { modifiers: ["Control"] });
+  await expectValue(view, lastAsk, ["number", { type: "complete", code: `${second}t`, cursor: second.length + 1 }]);
+  await expectValue(view, `${options}.includes("to_csv") && !${options}.includes("T")`, true);
+  await press(view, "Backspace");
+  await expectValue(view, lastAsk, ["number", { type: "complete", code: second, cursor: second.length }]);
+  await expectValue(view, `${options}.includes("T") && ${options}.includes("abs")`, true);
+  await press(view, "Escape", "Backspace", "Backspace", "Backspace", "Backspace");
   await expectCode(view, cellOf("c3"), [`${first}\ndf.petal_length`]);
 
-  const toGroupby =(): Promise<void> => press(view, "Home", "ArrowRight", "ArrowRight", "ArrowRight", "ArrowRight", "ArrowRight");
+  const toGroupby = (): Promise<void> => press(view, "Home", "ArrowRight", "ArrowRight", "ArrowRight", "ArrowRight", "ArrowRight");
   const helpStarts = `document.querySelector(${JSON.stringify(HELP)})?.textContent.startsWith("DataFrame.groupby(self, by=None")`;
   await press(view, "ArrowUp", "ArrowUp");
   await toGroupby();

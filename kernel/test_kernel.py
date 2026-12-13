@@ -408,6 +408,32 @@ class Streams(KernelTest):
         self.chan.close()
         self.proc.wait(timeout=5)
 
+    def leave_mid_run(self, code):
+        """Close the server's end while `code` runs, and give the kernel 5 s to end."""
+        self.begin(code)
+        self.lines.close()
+        self.chan.close()
+        try:
+            self.proc.wait(timeout=5)
+        except subprocess.TimeoutExpired:
+            self.fail("the kernel outlived the server")
+
+    def test_a_busy_cell_ends_when_the_server_is_gone(self):
+        self.leave_mid_run("while True: pass")
+
+    def test_a_sleeping_cell_ends_when_the_server_is_gone(self):
+        self.leave_mid_run("import time\ntime.sleep(60)")
+
+    def test_an_idle_kernel_still_ends_normally_when_the_server_is_gone(self):
+        # Python flushes files and runs atexit handlers only at a normal exit.
+        with tempfile.TemporaryDirectory() as folder:
+            mark = Path(folder) / "mark"
+            self.execute(f"import atexit\n_ = atexit.register(open({str(mark)!r}, 'w').close)")
+            self.lines.close()
+            self.chan.close()
+            self.assertEqual(self.proc.wait(timeout=5), 0)
+            self.assertTrue(mark.exists())
+
     def test_rebinding_the_streams_lasts_for_one_run(self):
         msgs = self.execute("import io, sys\nsys.stdout = io.StringIO()\nsys.stderr = None\nprint('kept by the cell')")
         self.assertEqual([m["type"] for m in msgs], ["done"])

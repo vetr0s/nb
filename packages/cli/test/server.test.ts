@@ -1,4 +1,5 @@
 // Drives the real `nb server` command, each test with its own state folder and port.
+import { Database } from "bun:sqlite";
 import { afterEach, beforeEach, expect, test } from "bun:test";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -226,6 +227,62 @@ test("two starts at once beside a recorded server that never answers end with on
   }
   await hung.stop(true);
 }, 60_000);
+
+test("a start beside a recorded server that never answers waits for it once, not twice", async () => {
+  const hung = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch: () => new Promise<Response>(() => {}) });
+  await writeServerInfo(state, { port: hung.port ?? 0, token: "old", pid: bystander() });
+  try {
+    const begun = performance.now();
+    expect(await nbServer("start")).toMatchObject({ code: 0, err: "" });
+    expect(performance.now() - begun).toBeLessThan(9000); // one 6 s look, then the new server's start
+  } finally {
+    await hung.stop(true);
+  }
+}, 30_000);
+
+test("a start ends at its deadline while it asks a server that wrote server.json late", async () => {
+  const hung = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch: () => new Promise<Response>(() => {}) });
+  const port = hung.port ?? 0;
+  const start = nbServer("start", { port });
+  const log = join(state, "server.log");
+  while (!existsSync(log) || !readFileSync(log, "utf8").includes("is in use")) await Bun.sleep(10);
+  await writeServerInfo(state, { port, token: "new", pid: bystander() });
+  const lost = performance.now();
+  try {
+    const { code, err } = await start;
+    expect({ code, lost: err.includes(`Port ${port} is in use`) }).toEqual({ code: 1, lost: true });
+    // Losing the port leaves 3 s for the winner to answer, and a 6 s look must not outlast them.
+    expect(performance.now() - lost).toBeLessThan(4000);
+  } finally {
+    await hung.stop(true);
+  }
+}, 15_000);
+
+test("a start that finds a server of another version ends the server it started", async () => {
+  let answering = false;
+  const pid = bystander();
+  const health = Response.json({ ok: true, pid, version: PROTOCOL_VERSION + 1 });
+  const other = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch: () => (answering ? health.clone() : new Promise<Response>(() => {})) });
+  await writeServerInfo(state, { port: other.port ?? 0, token: "old", pid });
+  // Ours waits for the locked index.db while the other server begins to answer.
+  const index = new Database(join(state, "index.db"));
+  index.exec("BEGIN EXCLUSIVE");
+  const start = nbServer("start");
+  const log = join(state, "server.log");
+  try {
+    while (!existsSync(log)) await Bun.sleep(10);
+    answering = true;
+    const { code, err } = await start;
+    expect({ code, other: err.includes(`nb version ${PROTOCOL_VERSION + 1}`) }).toEqual({ code: 1, other: true });
+    index.exec("ROLLBACK");
+    await Bun.sleep(1000); // long enough for a server left running to record itself
+    expect((await readServerInfo(state))?.pid).toBe(pid);
+    expect(readFileSync(log, "utf8")).not.toContain("nb server on");
+  } finally {
+    index.close();
+    await other.stop(true);
+  }
+}, 20_000);
 
 test.each([
   ["write server.json", 1500, 0],

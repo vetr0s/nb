@@ -17,6 +17,11 @@ A SIGINT before the handler is installed ends the process. So the kernel sends
 `started` once SIGINT can interrupt it, just before its code runs. The server
 holds an interrupt until then, as an earlier SIGINT would be lost.
 
+A run reads no requests. So fd 3 raises SIGIO when it has news, and a run whose
+server hung up ends the process at once, as the SIGKILL of a stop would. A
+thread would make each fork in a cell warn. Idle, the kernel reads EOF and
+exits normally, so a cell's atexit handlers still run.
+
 Streams: each run starts with the kernel's own sys.stdout and sys.stderr. Their
 writes are queued and neighbours of one stream are sent as one `stream`
 message: before any other message, on `flush()`, at STREAM_LIMIT characters,
@@ -88,6 +93,7 @@ import ast
 import base64
 import builtins
 import contextlib
+import fcntl
 import functools
 import hashlib
 import importlib
@@ -99,6 +105,7 @@ import keyword
 import linecache
 import os
 import queue
+import select
 import signal
 import sys
 import tempfile
@@ -155,6 +162,17 @@ class Channel:
     def flush(self):
         self.hold(self.drain)
 
+    def watch_hangup(self):
+        """Have fd 3 raise SIGIO in this process when a request or a hang-up arrives."""
+        fcntl.fcntl(3, fcntl.F_SETOWN, os.getpid())
+        fcntl.fcntl(3, fcntl.F_SETFL, fcntl.fcntl(3, fcntl.F_GETFL) | os.O_ASYNC)
+
+    def hung_up(self):
+        """True once the server's end of fd 3 is closed, even with requests left unread."""
+        poll = select.poll()  # one per call, as a signal handler may call this inside another call
+        poll.register(3, select.POLLIN)
+        return any(events & select.POLLHUP for _, events in poll.poll(0))
+
     def hold(self, action, *args):
         """Call `action` under the lock. A SIGINT waits until it is over."""
         main = threading.get_ident() == threading.main_thread().ident
@@ -193,6 +211,8 @@ class Channel:
             return  # called from a signal handler: the drain it interrupted sends the rest
         try:
             self.draining = True
+            # Held, as SIGIO comes each time the server makes room, and would cut a long write into thousands.
+            signal.pthread_sigmask(signal.SIG_BLOCK, [signal.SIGIO])
             while self.queue:
                 stream, item = self.queue[0]
                 if stream is not None:
@@ -208,7 +228,9 @@ class Channel:
                 del self.queue[0]
             self.queued_text = 0
         finally:
-            self.draining = False
+            self.draining = False  # first, as a cell's signal handler may raise in the calls below
+            if threading.get_ident() == threading.main_thread().ident:  # the flusher blocks every signal
+                signal.pthread_sigmask(signal.SIG_UNBLOCK, [signal.SIGIO])
 
     def start_flusher(self):
         hurry = queue.SimpleQueue()  # its put is safe in a signal handler
@@ -509,9 +531,17 @@ class Kernel:
         finally:
             self.interruptible = False
 
+    def end_if_orphaned(self, *_):
+        """End the process mid-run once the server is gone, as nothing could stop the run."""
+        if self.exec_id is not None and self.chan.hung_up():
+            os._exit(1)
+
     def serve(self):
         self.reads.install()
         signal.signal(signal.SIGINT, self.on_sigint)
+        signal.signal(signal.SIGIO, self.end_if_orphaned)
+        signal.siginterrupt(signal.SIGIO, False)  # a C extension in a cell may not retry a call that SIGIO cuts short
+        self.chan.watch_hangup()  # after the handler, as SIGIO ends a process by default on Linux
         self.chan.send({"type": "ready"})
         for line in self.chan.rx:
             if not line.strip():
@@ -569,6 +599,7 @@ class Kernel:
             self.chan.send({"type": "done", "exec_id": exec_id, "status": "error", "reads": []})
             return
         self.exec_id = exec_id
+        self.end_if_orphaned()  # its SIGIO may have come while the kernel was idle
         sys.stdout, sys.stderr = self.stdout, self.stderr  # an earlier cell may have rebound them
         self.reads.take()  # start the run with empty lists
         self.reads.wrap_pandas()  # in case pandas came in without an import statement

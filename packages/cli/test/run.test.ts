@@ -147,7 +147,7 @@ test("an unknown name exits 1, lists the code cells' names and runs nothing", as
 
 test("a name on two cells runs neither and says so, and a number beats a name that looks like one", async () => {
   const path = notebook(" name=load\nprint('first')", " name=load\nprint('second')", " name=1\nprint('named 1')");
-  expect(await nbRun(path, "--cell", "load")).toEqual({ code: 1, out: "", err: expect.stringContaining("Cells 1, 2 are all named load. Rename all but one, or give --cell a number.") });
+  expect(await nbRun(path, "--cell", "load")).toEqual({ code: 1, out: "", err: expect.stringContaining("Cells 1, 2 are all named load. Rename all but one, or give a number.") });
   expect(await nbRun(path, "--cell", "1")).toEqual({ code: 0, out: "first\n", err: "" });
 });
 

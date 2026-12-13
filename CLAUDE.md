@@ -141,6 +141,9 @@ One line per decision that the code and its comments can't show, with its reason
   edit moves it down a row. v2Editor's re-run lines are out, as no message says which runs an outside save started.
   A restart, crash, idle stop or server restart marks all outputs `order`, as their state is gone. A run after it is judged
   as on open. On open, each code cell that isn't blank shows its hash's latest run, and cells of one hash share it.
+  A project module that a cell's `import` names counts as an input. A run whose import finds it changed since this kernel
+  imported it stays stale and says to restart, as the kernel keeps the old code. Only a cell's own imports count: those
+  run with the cell's globals, so a module's import inside one of its functions doesn't.
 - **Saving:** edits are saved at once, and an outside edit is merged by cell. Where both changed a cell, the file's
   version stays and the client's goes in a new cell below (#89, #95). A save never opens a private notebook to others.
   Similarity compares a cell only within 20 places of where the exact pairs around it put it, as scoring all pairs
@@ -165,6 +168,9 @@ One line per decision that the code and its comments can't show, with its reason
   `nb vars` lists the names and kinds the hints show, and a shape only for an ndarray or a DataFrame, as the item names
   only those. It waits for a running cell, as the kernel reads requests between cells. Its `--json` is a line per global.
   A column label that is a tuple holding a tuple or list shows as `<tuple>`, as the item named only scalars and dates.
+  `nb interrupt` sends the web's `interrupt`, so it also drops queued runs. It waits 5 s, then points to `nb restart`.
+  `nb restart` starts no kernel for a notebook that has none. `nb run` names the cell it waits for by the going run's
+  cell id, so a scratch entry's run is `another run`.
   `nb run --json` outputs are the protocol's, with only text/plain, images, CSV and its shape, as the item names no more.
   A PNG always gets a path, but an SVG or CSV only past 256 KiB, as shorter text has no blob. A stream's chunks are joined
   but stdout and stderr stay apart. Other commands refuse `--json`, so text can't pass.

@@ -63,6 +63,12 @@ The files it opens for writing through `open`, moves onto with `os.rename` or
 `open`, go out as `writes` by the same rules, if there are any, so a cell's
 own write doesn't make it stale. The kernel's own blobs and pins are not.
 pandas is wrapped when a cell imports it; the kernel never imports it.
+The files of the modules that a cell's own `import` statements name, and of
+the submodules a `from` import names, go out as `imports` by the same rules,
+whether this run loaded them or an earlier one did. Each time a .py loads, by
+any import or a reload, its inode, size and mtime are taken just before and
+kept for the kernel's life. A file that differs at the run's end, or is gone,
+is also in `old_imports`: the cell ran code that the file no longer has.
 
 Variables: after each run (before `done`) a `vars` message lists the globals
 that are new or whose type, identity or summary changed, for the inline hints.
@@ -103,7 +109,7 @@ import contextlib
 import fcntl
 import functools
 import hashlib
-import importlib
+import importlib.machinery
 import inspect
 import io
 import itertools
@@ -374,6 +380,8 @@ class ReadTracker:
         self.kernel = kernel
         self.paths = {}  # an ordered set
         self.writes = {}
+        self.imports = {}
+        self.looks = {}  # module file -> its `look` just before its last load, for the kernel's life
         self.importing = threading.local()  # `depth`: `import` statements in progress in this thread
         prefixes = {sys.prefix, sys.base_prefix, sys.exec_prefix, sys.base_exec_prefix}
         # Both forms: Homebrew's prefix is a symlink, and its library files open by their real path.
@@ -410,9 +418,23 @@ class ReadTracker:
                 self.importing.depth = depth
             if level == 0 and name.partition(".")[0] == "pandas":
                 self.wrap_pandas()
+            if level == 0 and depth == 0 and globals is self.kernel.ns:  # a cell's own statement
+                self.record_import(name, fromlist)
             return module
 
         builtins.__import__ = tracked_import
+        # Every load of a .py runs this: an `import` at any depth, `importlib.import_module`, a reload.
+        real_exec_module = importlib.machinery.SourceFileLoader.exec_module
+
+        @functools.wraps(real_exec_module)
+        def tracked_exec_module(loader, module):
+            path = os.path.abspath(loader.path)
+            before = look(path)
+            real_exec_module(loader, module)
+            if not path.startswith(self.ignored):
+                self.looks[path] = before
+
+        importlib.machinery.SourceFileLoader.exec_module = tracked_exec_module
 
     def wrap_move(self, move):
         @functools.wraps(move)
@@ -474,12 +496,40 @@ class ReadTracker:
         except Exception:
             pass
 
+    def record_import(self, name, fromlist):
+        """Remember the files of `name` and of each `fromlist` entry that is a submodule, and how each looked if no load
+        of it was seen. Only sys.modules and module dicts are read, so no user code runs."""
+        try:
+            for module in (name, *(f"{name}.{entry}" for entry in fromlist or () if isinstance(entry, str))):
+                path = vars(sys.modules[module]).get("__file__") if module in sys.modules else None
+                if isinstance(path, str) and os.path.abspath(path) in self.looks:  # kept even once the file is gone
+                    self.imports[os.path.abspath(path)] = None
+                elif isinstance(path, str):
+                    self.record(path, self.imports)
+            for path in self.imports:
+                self.looks.setdefault(path, look(path))
+        except Exception:
+            pass  # tracking must never break an import
+
     def take(self):
-        """The paths read and written since the last call. A written file renamed since, as a pin's temporary file is, is left out."""
+        """The paths read, written and imported since the last call, and those imported whose file changed or went since
+        the kernel first imported it. A written file renamed since, as a pin's temporary file is, is left out."""
         reads, writes = list(self.paths), [p for p in self.writes if os.path.exists(p)]
+        imports = list(self.imports)
+        old = [p for p in imports if look(p) != self.looks.get(p)]
         self.paths.clear()
         self.writes.clear()
-        return reads, writes
+        self.imports.clear()
+        return reads, writes, imports, old
+
+
+def look(path):
+    """How a file is now, as a change to it changes this. None if it is gone."""
+    try:
+        stat = os.stat(path)
+        return stat.st_ino, stat.st_size, stat.st_mtime_ns
+    except OSError:
+        return None
 
 
 class PinError(Exception):
@@ -654,10 +704,14 @@ class Kernel:
             self.interruptible = False
             flush_streams()
             self.exec_id = None
-            reads, writes = self.reads.take()
+            reads, writes, imports, old_imports = self.reads.take()
             done = {"type": "done", "exec_id": exec_id, "status": status, "reads": reads}
             if writes:
                 done["writes"] = writes
+            if imports:
+                done["imports"] = imports
+            if old_imports:
+                done["old_imports"] = old_imports
             if pin_error is not None and status == "ok":
                 done["pin_error"] = pin_error
             self.chan.send(done)

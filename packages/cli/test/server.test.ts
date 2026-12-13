@@ -387,7 +387,7 @@ test("a first run says that it installs packages, stop ends the install, and the
 test("the help lists only commands that nb has", async () => {
   const { out } = await run([...SOURCE, "--help"]);
   const listed = new Set([...out.matchAll(/^  nb (\w+)/gm)].map(([, name]) => name));
-  expect([...listed]).toEqual(["new", "run", "status", "out", "attach", "vars", "add", "export", "check", "history", "ls", "gc", "server"]);
+  expect([...listed]).toEqual(["new", "run", "status", "out", "attach", "vars", "restart", "interrupt", "add","export", "check", "history", "ls", "gc", "server"]);
   expect(out).toStartWith("usage:\n  nb                         open the web UI for the current folder's notebook\n");
   expect((await run([...SOURCE, "cp"])).err).toStartWith('nb: unknown command "cp".');
 });

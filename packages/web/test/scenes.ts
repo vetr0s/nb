@@ -364,6 +364,22 @@ async function showUnrecorded(view: Bun.WebView): Promise<void> {
   await expectTexts(view, ".mode-line + .echo-area > .toast", [notice]);
 }
 
+/** Runs a cell that imports a project module, edits the module, and runs the cell again, which keeps the old code. */
+async function showChangedModule(view: Bun.WebView): Promise<void> {
+  const project = projectOf(view);
+  await Bun.write(join(project, "helper.py"), "answer = 1\n");
+  await openNotebook(view, "mod.nb.py", "# %%\nimport helper\nprint(helper.answer)\n");
+  await sendOps(view, { type: "run", cellIds: ["c1"] });
+  await expectTexts(view, OUTPUT_TEXTS, ["1"]);
+  await Bun.write(join(project, "helper.py"), "answer = 22\n"); // a new size, as a .pyc of the same size and second would be trusted
+  await expectValue(view, CHIPS, [["c1", "◆ stale"]]);
+  await sendOps(view, { type: "run", cellIds: ["c1"] });
+  const notice = "cell 1 · helper.py changed after the kernel imported it, so this run used the old code. Restart the kernel, then run the cell again.";
+  await expectTexts(view, ".toast", [notice]);
+  await expectValue(view, CHIPS, [["c1", "◆ stale"]]);
+  await expectTexts(view, OUTPUT_TEXTS, ["1"]);
+}
+
 // Stands in for the browser's notifications, which a headless page can't show: grants them when asked, and records them.
 const FAKE_NOTIFICATIONS = `window.nbAsked = 0;
 window.nbNotices = [];
@@ -1790,12 +1806,12 @@ async function showColumnCommands(view: Bun.WebView): Promise<void> {
   ]);
 }
 
-// Keeps the lists that the scripts of HTML outputs send to the page, and counts the heights.
+// Keeps the lists that the scripts of HTML outputs send to the page, and when the last height came.
 const KEEP_TOLD = `window.told = [];
-window.heightsTold = 0;
+window.heightAt = 0;
 addEventListener("message", ({ data }) => {
   if (Array.isArray(data)) window.told.push(data);
-  if (typeof data === "number") window.heightsTold++;
+  if (typeof data === "number") window.heightAt = performance.now();
 });`;
 
 /** HTML with a script that tries to get at the token, or to use it, and tells the page what came of each try. */
@@ -1923,9 +1939,9 @@ async function showHtml(view: Bun.WebView): Promise<void> {
   // From the fourth one on, they start out below the window.
   await expectValue(view, `${box(nth(8))}.top >= innerHeight`, true);
   await expectValue(view, frames("frame.clientHeight"), [174, ...HTML_HEIGHTS, 24], 10_000);
-  const heightsTold = await view.evaluate("window.heightsTold");
-  await Bun.sleep(500);
-  await expectValue(view, "window.heightsTold", heightsTold, 0); // and they stay so
+  // A frame at its max-height still tells one more height, which changes nothing and can come after this.
+  await expectValue(view, "performance.now() - window.heightAt >= 500", true, 5_000);
+  await expectValue(view, frames("frame.clientHeight"), [174, ...HTML_HEIGHTS, 24], 0); // and they stay so
   // It loaded the library, and can't tell where the project is.
   await expectValue(view, `window.told.find(([what]) => what === "drawn")`, ["drawn", "http://nb.invalid/"]);
   await expectGap(view, nth(1), `${nth(2)} iframe`, 12);
@@ -3645,6 +3661,7 @@ export const SCENES: readonly Scene[] = [
   { name: "sidebar-files", steps: showFilesTab },
   { name: "sidebar-packages", steps: showPackagesTab },
   { name: "unrecorded", steps: showUnrecorded },
+  { name: "changed-module", steps: showChangedModule },
   { name: "long-run-notice", steps: notifyLongRun },
   { name: "scratch", steps: showScratch },
   { name: "outputs-text", steps: showText },

@@ -67,6 +67,7 @@ const kernelMessages: Samples<KernelMessage> = {
     { type: "done", exec_id: "e2", status: "interrupted", reads: [] },
     { type: "done", exec_id: "e3", status: "ok", reads: [], pin_error: "figures/a.svg was not written, because the cell shows no figure. Show one, or change its pin." },
     { type: "done", exec_id: "e4", status: "ok", reads: ["/p/out.csv"], writes: ["/p/out.csv", "/p/log.txt"] },
+    { type: "done", exec_id: "e5", status: "ok", reads: [], imports: ["/p/helper.py", "/p/util.py"], old_imports: ["/p/helper.py"] },
   ],
   vars: [
     { type: "vars", exec_id: "e1", vars: [{ name: "df", type: "DataFrame", summary: "150×5" }] },
@@ -192,6 +193,14 @@ const broadcasts: Samples<ServerBroadcast> = {
     { type: "runFinished", cellId: "c1", seq: 7, status: "error", reads: [] },
     { type: "runFinished", cellId: "c1", seq: 8, status: "ok", reads: [], unrecorded: "The cell's run was not fully recorded: disk is full. Fix this, then run the cell again to record it." },
     { type: "runFinished", cellId: "c1", seq: 9, status: "ok", reads: [], pinError: "nb can't pin to a.txt. Pin to a .svg, .png, .pdf or .csv file." },
+    {
+      type: "runFinished",
+      cellId: "c1",
+      seq: 10,
+      status: "ok",
+      reads: [],
+      oldImports: "helper.py changed after the kernel imported it, so this run used the old code. Restart the kernel, then run the cell again.",
+    },
   ],
   pins: [
     { type: "pins", cells: [{ cellId: "c2", state: "synced" }, { cellId: "c3", state: "stale" }] },

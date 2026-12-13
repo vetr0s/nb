@@ -131,9 +131,11 @@ One line per decision that the code and its comments can't show, with its reason
   A run whose server is gone ends the kernel at once, as a stop's SIGKILL would, so a cell can't catch it and go on.
 - **Freshness:** markers replace execution counts. Reads during imports or of system folders don't count, as config and
   fonts aren't data. A run's own writes don't make its cell stale, even if another program wrote too, else a cell that
-  saves and reads back is never fresh. A read file changed during its run if its mtime is past the run's start, as a
-  first read has no watch. A replaced folder is watched anew as a run starts, as on macOS its parent's watch gets every
-  event below it. Chips read `◆ stale` or `◆ order` and take a row above the cell, as in v2Notebook, so a cell's first
+  saves and reads back is never fresh. A write is a file opened to write or renamed onto, or a path given to pandas'
+  `to_parquet` or `to_hdf`, as its other writers use `open` and the brief names only pandas. A read file changed
+  during its run if its mtime is past the run's start, as a first read has no watch. A replaced folder is watched
+  anew as a run starts, as on macOS its parent's watch gets every event below it.
+  Chips read `◆ stale` or `◆ order` and take a row above the cell, as in v2Notebook, so a cell's first
   edit moves it down a row. v2Editor's re-run lines are out, as no message says which runs an outside save started.
   A restart, crash, idle stop or server restart marks all outputs `order`, as their state is gone. A run after it is judged
   as on open. On open, each code cell that isn't blank shows its hash's latest run, and cells of one hash share it.

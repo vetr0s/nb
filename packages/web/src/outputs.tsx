@@ -247,15 +247,17 @@ function Html({ html }: { readonly html: string }) {
       if (typeof data === "boolean") setFocused(data);
     };
     addEventListener("message", hear);
+    // The page starts once the frame has a size, else a chart that fits itself at the start fits 0px.
+    void frame.current!.offsetWidth;
+    frame.current!.srcdoc = pageStart() + html;
     return () => removeEventListener("message", hear);
-  }, []);
+  }, [html]);
   // Never `allow-same-origin`: scripts in the HTML could then use the app, and the token's cookie with it.
   return (
     <iframe
       ref={frame}
       class={focused ? "output-html output-html-focused" : "output-html"}
       sandbox="allow-scripts"
-      srcdoc={pageStart() + html}
       height={height}
       title="HTML output"
     />
@@ -294,37 +296,50 @@ function pageStart(): string {
 <style>body { margin: 0; font: ${size}/${lineHeight} ${font}; outline: none }</style>
 <script>{
   // Taken now, as the output's own scripts can give these names to something else.
-  const app = parent, later = setTimeout, styleOf = getComputedStyle;
-  const [frameWidth, frameHeight] = ["innerWidth", "innerHeight"].map((name) => Object.getOwnPropertyDescriptor(window, name).get);
+  const app = parent, later = setTimeout, nextFrame = requestAnimationFrame, styleOf = getComputedStyle;
+  const [frameWidth, frameHeight, eventOf] = ["innerWidth", "innerHeight", "event"].map((name) => Object.getOwnPropertyDescriptor(window, name).get);
   const page = document.documentElement;
-  let told = -1, last = {}, settled = {}, resized, due;
-  const tell = () => {
+  let told = -1, last = {}, resizing = false, fitting = 0, due;
+  // Content can be as tall as a part of its frame, or taller by a margin. What the frame's own resizes make the page
+  // do, in its layout or its scripts, only fits it to the frame: following that, both would shrink or grow without end.
+  const fits = () => fitting > 0 || (resizing && eventOf()?.type === "resize");
+  // \`cause\` is "fit" for what fits the page to its frame, "change" for what its scripts change on their own, "end" for
+  // a transition's end, else unknown.
+  const tell = (cause) => {
     if (document.readyState === "loading") return; // too early to tell
-    if (page.offsetWidth === 0) return later(tell, 50); // not laid out yet
+    const frame = frameHeight(), width = frameWidth(); // scrollbars don't change these
+    if (width === 0) return; // hidden, as under the history view, until a resize shows it
     const { body } = document;
     const { scrollWidth, scrollHeight, clientWidth, clientHeight } = page;
     const tall = scrollHeight > clientHeight;
-    // Tab stops at a page that scrolls, so that keys can scroll it.
-    if (tall || scrollWidth > clientWidth) body.tabIndex = 0;
-    else body.removeAttribute("tabindex");
+    // Tab stops at a page that scrolls, so that keys can scroll it. Set only on a change, as the observer below sees each.
+    if (!(tall || scrollWidth > clientWidth)) body.removeAttribute("tabindex");
+    else if (body.tabIndex !== 0) body.tabIndex = 0;
 
-    const frame = frameHeight(), width = frameWidth(); // scrollbars don't change these
     // With what sticks out of the page, and the sideways scrollbar.
     const height = Math.max(tall ? scrollHeight : page.offsetHeight, body.scrollHeight) + frame - clientHeight;
     // All it shows is out of the flow, such as a map that fills the frame, so the frame stays as tall as it is.
     if (height === 0 && [...body.querySelectorAll("*")].some((element) => /absolute|fixed/.test(styleOf(element).position))) return;
-    // Content can be as tall as a part of its frame. Both would shrink to nothing if each followed the other.
-    const followsFrame = frame !== settled.frame && width === settled.width;
-    if (height > told || (height < last.height && !followsFrame)) {
-      told = height;
-      // A page that is as tall as its frame, and grew just as much, will never fit into it.
-      if (page.offsetHeight !== clientHeight || height - last.height !== frame - last.frame) app.postMessage(height, "*");
-    }
+    // Seen first here, a resize of the frame alone can only have changed the layout.
+    const fitted = cause === "fit" || (cause === undefined && frame !== last.frame && width === last.width);
+    const since = cause === "end" ? told : last.height;
+    if (!fitted && height !== since && height !== told) app.postMessage(told = height, "*");
     last = { height, frame, width };
-    // Until the page's own handlers of a resize have run, what it changes can be the resize's doing.
-    if (frame === resized || width !== settled.width) settled = last;
   };
-  const sizes = new ResizeObserver(tell);
+  // Timers and frames that code run by such a resize asks for fit the page too, as a chart's debounced redraw does.
+  for (const name of ["setTimeout", "requestAnimationFrame"]) {
+    const ask = window[name];
+    window[name] = (callback, ...rest) => typeof callback !== "function" || !fits() ? ask(callback, ...rest) : ask((...given) => {
+      fitting++;
+      try {
+        return callback(...given);
+      } finally {
+        fitting--;
+        tell("fit");
+      }
+    }, ...rest);
+  }
+  const sizes = new ResizeObserver(() => tell());
   const watch = () => {
     due = undefined;
     // A page as tall as its frame doesn't grow with its content.
@@ -333,15 +348,23 @@ function pageStart(): string {
   };
   addEventListener("DOMContentLoaded", () => {
     watch();
-    new MutationObserver(() => due ??= later(watch, 16)).observe(page, { childList: true, subtree: true });
+    // At once, so that a change the page makes isn't first seen once the frame's resize has mixed in.
+    new MutationObserver(() => {
+      tell(fits() ? "fit" : "change");
+      due ??= later(watch, 16);
+    }).observe(page, { childList: true, subtree: true, attributes: true, characterData: true });
   });
-  // At once, so that a row the page adds in the same frame doesn't look like the resize's doing.
+  // One that keeps the frame's width is its own, or its return from being hidden.
   addEventListener("resize", () => {
-    tell();
-    resized = frameHeight();
+    resizing = frameWidth() === last.width;
+    nextFrame(() => (resizing = false));
+    tell(resizing ? "fit" : "change");
   });
-  // Out of view, Chrome observes no sizes, and knows the right one only after these events.
-  for (const event of ["load", "resize"]) addEventListener(event, () => later(tell));
+  // A transition steps before a resize in the same frame, so its last step can be taken for the resize's doing.
+  // Its end comes before the next frame's callbacks.
+  for (const event of ["transitionend", "animationend"]) addEventListener(event, () => resizing && tell("end"), true);
+  // Out of view, Chrome observes no sizes, and knows the right one only after this.
+  addEventListener("load", () => later(tell));
   for (const event of ["focusin", "focusout"]) {
     addEventListener(event, () => app.postMessage(event === "focusin" && document.body.matches(":focus-visible"), "*"));
   }

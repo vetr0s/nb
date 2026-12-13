@@ -2026,7 +2026,7 @@ setInterval(() => {
 <script>setTimeout(() => grown.setAttribute("height", 200), 300)</script>`,
   // Too long for a message, and wider than the column. Its scrollbar takes up room, as it does with a mouse on a Mac.
   `<!--${"x".repeat(300_000)}--><style>::-webkit-scrollbar { height: 20px }</style><div style="width: 2000px; height: 60px"></div>`,
-  // Always taller than its frame.
+  // Always a paragraph taller than its frame, so it fits the frame it starts in and scrolls.
   `<div style="height: 100vh"></div><p>The end</p>${TELL_SCROLL}`,
   // A link within a long page. The frame's middle is in it.
   `<a href="#end" style="display: block; height: 2000px">To the end</a><p id="end">The end</p>${TELL_SCROLL}`,
@@ -2056,7 +2056,7 @@ setInterval(() => {
 <script>const fit = () => chart.setAttribute("height", Math.max(0, innerHeight - 40)); fit(); addEventListener("resize", fit);</script>`,
   `<div id="chart"></div><script>window.onresize = () => (chart.style.height = innerHeight * 0.8 + "px"); onresize();</script>`,
 ];
-const HTML_HEIGHTS = [96, 200, 80, 640, 640, 75, 240, 300, 150, 0, 400, 600, 300, 252, 170, 400, 110, 120];
+const HTML_HEIGHTS = [96, 200, 80, 204, 640, 75, 240, 300, 150, 0, 400, 600, 300, 252, 170, 400, 110, 120];
 
 /** Shows HTML outputs, and throws if one of them can get at the app. */
 async function showHtml(view: Bun.WebView): Promise<void> {
@@ -2100,7 +2100,7 @@ async function showHtml(view: Bun.WebView): Promise<void> {
   // From the fourth one on, they start out below the window.
   await expectValue(view, `${box(nth(8))}.top >= innerHeight`, true);
   await expectValue(view, frames("frame.clientHeight"), [174, ...HTML_HEIGHTS, 24], 10_000);
-  // A frame at its max-height still tells one more height, which changes nothing and can come after this.
+  // Until no frame has told a height for 500 ms, as one can tell a height that its max-height keeps from changing it.
   await expectValue(view, "performance.now() - window.heightAt >= 500", true, 5_000);
   await expectValue(view, frames("frame.clientHeight"), [174, ...HTML_HEIGHTS, 24], 0); // and they stay so
   // It loaded the library, and can't tell where the project is.
@@ -2181,6 +2181,94 @@ async function clickHtmlLinks(view: Bun.WebView): Promise<void> {
     await expectValue(view, `${frame}.clientHeight`, 240, 0);
   }
   await expectValue(view, `window.told.findLast(([, where]) => where === "frame")[2] > 0`, true);
+}
+
+// Pages whose height changes after they start, as charts and animations change theirs, each with the height its frame ends at.
+const SIZING_HTML = {
+  // Charts that fit their frames, once a resize has been quiet for 50 ms or in the frame after it. Each fits the frame it starts in.
+  debounced: [`<svg id="chart" style="display: block"></svg>
+<script>const fit = () => chart.setAttribute("height", innerHeight / 2); fit(); addEventListener("resize", () => setTimeout(fit, 50));</script>`, 75],
+  nextFrame: [`<div id="chart"></div>
+<script>const fit = () => (chart.style.height = innerHeight * 0.8 + "px"); fit(); onresize = () => requestAnimationFrame(fit);</script>`, 120],
+  // It shrinks twice, 16 ms apart.
+  twice: [`<div id="box" style="height: 400px"></div>
+<script>addEventListener("load", () => setTimeout(() => { box.style.height = "200px"; setTimeout(() => (box.style.height = "100px"), 16); }, 300));</script>`, 100],
+  // Always 40px taller than its frame.
+  padded: [`<style>body { min-height: 100vh; padding: 20px; }</style><p>Short</p>`, 190],
+  // It adds a row on every frame.
+  rows: [`<div id="rows"></div>
+<script>const add = () => rows.children.length < 20 && (rows.append(Object.assign(document.createElement("div"), { style: "height: 20px" })), requestAnimationFrame(add)); requestAnimationFrame(add);</script>`, 400],
+  // They collapse after they load: in a transition, and in steps.
+  transition: [`<div id="box" style="height: 400px; transition: height 300ms"></div>
+<script>addEventListener("load", () => setTimeout(() => (box.style.height = "100px"), 100));</script>`, 100],
+  steps: [`<div id="box" style="height: 400px"></div>
+<script>addEventListener("load", () => { const step = setInterval(() => { box.style.height = box.offsetHeight - 50 + "px"; if (box.offsetHeight <= 100) clearInterval(step); }, 30); });</script>`, 100],
+} as const;
+type Sizing = keyof typeof SIZING_HTML;
+// In view, the race of `twice` with its frame's resize goes either way, so it runs often.
+const IN_VIEW: readonly Sizing[] = ["debounced", "nextFrame", ...Array.from({ length: 8 }, (): Sizing => "twice"), "padded", "rows", "transition", "steps"];
+const OUT_OF_VIEW: readonly Sizing[] = ["debounced", "nextFrame", "nextFrame", "nextFrame", "nextFrame", "twice", "padded", "rows", "transition", "steps"];
+// It counts how often it is measured, as a frame's script reads its size each time.
+const MEASURED = `<p>Measured</p><script>{
+  const page = document.documentElement;
+  let reads = 0;
+  for (const name of ["offsetWidth", "offsetHeight", "scrollWidth", "scrollHeight", "clientWidth", "clientHeight"]) {
+    const { get } = Object.getOwnPropertyDescriptor(Element.prototype, name) ?? Object.getOwnPropertyDescriptor(HTMLElement.prototype, name);
+    Object.defineProperty(page, name, { get() { reads++; return get.call(this); } });
+  }
+  setInterval(() => parent.postMessage(["reads", reads], "*"), 100);
+}</script>`;
+
+/** Shows HTML outputs whose height changes, in view and below the window, and throws unless each frame ends as tall as its page. */
+async function sizeHtml(view: Bun.WebView): Promise<void> {
+  await view.cdp("Page.addScriptToEvaluateOnNewDocument", { source: KEEP_TOLD });
+  await resize(view, 1280, 6000); // so the first ones start in view, the tallest at 400px each
+  const project = projectOf(view);
+  const pages = [...IN_VIEW.map((name) => SIZING_HTML[name][0]), ...OUT_OF_VIEW.map((name) => SIZING_HTML[name][0]), MEASURED];
+  await Bun.write(join(project, "page.py"), `class Page:\n    def __init__(self, n):\n        self.n = n\n\n    def _repr_html_(self):\n        with open(f"{self.n}.html") as file:\n            return file.read()\n`);
+  // Filled, so the shot shows how much of each frame they take.
+  for (const [i, html] of pages.entries()) await Bun.write(join(project, `${i}.html`), `<style>#chart, #box, #rows { background: #0031a9; }</style>${html}`);
+  const cells = pages.map((_, i) => `${i === 0 ? "from page import Page\n\n" : ""}Page(${i})`);
+  // Text taller than the window, which is drawn before the frames below it.
+  cells.splice(IN_VIEW.length, 0, "for n in range(300):\n    print(n)");
+  await runCells(view, "sizing.nb.py", ...cells);
+  const frame = (i: number): string => `document.querySelectorAll("iframe.output-html")[${i}]`;
+  const heights = `[...document.querySelectorAll("iframe.output-html")].map((frame) => frame.clientHeight)`;
+  const below = IN_VIEW.length;
+  const outOfView = `${frame(below)}?.getBoundingClientRect().top >= innerHeight`;
+  await expectValue(view, outOfView, true);
+  await expectValue(view, `${heights}.slice(0, ${below})`, IN_VIEW.map((name) => SIZING_HTML[name][1]), 10_000);
+  await Bun.sleep(1_000);
+  await expectValue(view, `${heights}.slice(0, ${below})`, IN_VIEW.map((name) => SIZING_HTML[name][1]), 0); // and they stay so
+  await expectValue(view, outOfView, true);
+  // The last was in view even while the frames above it were at their tallest: 75 + 30 + 8 × 300 + 300px taller in all.
+  await expectValue(view, `${frame(below - 1)}.getBoundingClientRect().top + 2805 < innerHeight`, true);
+
+  await resize(view, 1280);
+  for (const [i, name] of OUT_OF_VIEW.entries()) {
+    await view.evaluate(`${frame(below + i)}.scrollIntoView({ block: "center" })`);
+    await expectValue(view, `${frame(below + i)}.clientHeight`, SIZING_HTML[name][1], 5_000);
+  }
+  await Bun.sleep(1_000);
+  await expectValue(view, `${heights}.slice(${below}, ${below + OUT_OF_VIEW.length})`, OUT_OF_VIEW.map((name) => SIZING_HTML[name][1]), 0);
+
+  // While the history hides the notebook, its frames are measured no more.
+  const reads = `window.told.findLast(([what]) => what === "reads")?.[1]`;
+  await expectValue(view, `${reads} > 0`, true);
+  await view.evaluate(`document.querySelector("${nth(1)} .cm-content").focus()`);
+  await pressChord(view, "h", true);
+  await expectValue(view, `document.querySelector(".document").hidden`, true);
+  await Bun.sleep(1_500);
+  const hidden = await view.evaluate<number>(reads);
+  await Bun.sleep(2_500);
+  await expectValue(view, reads, hidden, 0);
+  await press(view, "Escape");
+  await expectValue(view, `document.querySelector(".document").hidden`, false);
+  // Shown again, they keep their heights, though the charts fitted themselves to no frame at all.
+  await Bun.sleep(1_000);
+  await expectValue(view, `${heights}.slice(0, ${pages.length - 1})`, [...IN_VIEW, ...OUT_OF_VIEW].map((name) => SIZING_HTML[name][1]), 0);
+  await view.evaluate(SCROLL_TO_START);
+  await Bun.sleep(300); // until Chrome draws the frames, as it doesn't while they are out of view
 }
 
 // Answers each request for a blob as the server does when it is gone. A real refusal would be a console error.
@@ -3833,6 +3921,7 @@ export const SCENES: readonly Scene[] = [
   { name: "column-commands", steps: showColumnCommands },
   { name: "outputs-html", steps: showHtml },
   { name: "outputs-html-links", steps: clickHtmlLinks },
+  { name: "outputs-html-sizing", steps: sizeHtml },
   { name: "outputs-error", steps: showErrors },
   { name: "install-offer", steps: showInstalls },
   { name: "pins", steps: showPins },

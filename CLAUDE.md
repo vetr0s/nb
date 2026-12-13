@@ -205,11 +205,14 @@ One line per decision that the code and its comments can't show, with its reason
   they don't know. A narrow window shows `⇄ 1`, as it shows only `⌁`.
 - **Outputs:** a table is drawn from the CSV, as HTML runs only in the sandboxed iframe. Images are `data:` URLs, as an
   SVG's object URL in a tab of its own would run as the app. HTML may run scripts and load from the network, but not
-  open tabs or download, as the item asked for no more. Only `#` links work. It follows the theme. A frame's CSV has its
-  first 1,000 rows and 100 columns, as all of it took seconds to make (#55). Copy, save and `nb out --to` get only
-  those, and `nb out` says so. Its shape is a mime of its own, as a field needs an output_data column. Only a .csv pin
-  writes all of it, as `nb export` has no CSV. Printed text keeps only SGR colours with a token: red, green, yellow, blue
-  and magenta, bright ones as those. Bold, backgrounds and other colours show plain, as DESIGN.md has no token for them.
+  open tabs or download, as the item asked for no more. Only `#` links work. It follows the theme. Its frame ignores what
+  its own resize makes the page do: in layout, in `resize` handlers, and in the timers and frames those ask for, as a
+  page that fits its frame has no height of its own. So `100vh` and a margin stop at the first fit. Promises a handler
+  waits on aren't tracked, as the item names only timers and frames. A frame's CSV has its first 1,000 rows and 100
+  columns, as all of it took seconds to make (#55). Copy, save and `nb out --to` get only those, and `nb out` says so.
+  Its shape is a mime of its own, as a field needs an output_data column. Only a .csv pin writes all of it, as
+  `nb export` has no CSV. Printed text keeps only SGR colours with a token: red, green, yellow, blue and magenta, bright
+  ones as those. Bold, backgrounds and other colours show plain, as DESIGN.md has no token for them.
 - **Columns:** a column's menu inserts code below its cell and runs nothing. Only a frame whose index counts its rows
   gets menus. `Sort · Filter…` is out, as no wireframe shows its input. The minibuffer lists a focused column's actions.
 - **Pins:** the kernel writes the file, as only it has the figure. Pinning runs nothing, as a run can take hours.

@@ -2219,6 +2219,48 @@ async function clickHtmlLinks(view: Bun.WebView): Promise<void> {
   await expectValue(view, `window.told.findLast(([, where]) => where === "frame")[2] > 0`, true);
 }
 
+/** Pages that leave by themselves, each at another point of its loading, and one that rewrites itself, by what each tells on its start. */
+function leavingPages(slowImage: string): Record<string, string> {
+  const boot = (name: string): string => `<script>parent.postMessage(["boot", "${name}"], "*")</script>`;
+  return {
+    parse: `${boot("parse")}<p>parse</p><script>location.href = "elsewhere.html"</script>`,
+    jump: `${boot("jump")}<p>jump</p><script>location.href = "#top"</script>`,
+    loading: `${boot("loading")}<p>loading</p><script>setTimeout(() => location.href = "elsewhere.html", 100)</script><img src="${slowImage}">`,
+    loaded: `${boot("loaded")}<script>addEventListener("load", () => setTimeout(() => location.href = "elsewhere.html", 0))</script>`,
+    later: `${boot("later")}<p>later</p><script>setTimeout(() => location.href = "elsewhere.html", 300)</script>`,
+    rewrite: `${boot("rewrite")}<p>rewrite</p><script>setTimeout(() => {
+  document.open();
+  document.write("<p>rewritten</p><script>parent.postMessage(['boot', 'rewritten'], '*')</" + "script>");
+  document.close();
+}, 300)</script>`,
+    nested: `${boot("nested")}<iframe srcdoc="<script>top.postMessage(['boot', 'frame'], '*'); addEventListener('load', () => setTimeout(() => location.href = 'elsewhere.html', 0))</script>"></iframe>`,
+  };
+}
+
+/** Shows pages that leave by themselves, and throws unless each starts again just once, and the page that rewrites itself never does. */
+async function leaveHtml(view: Bun.WebView): Promise<void> {
+  await view.cdp("Page.addScriptToEvaluateOnNewDocument", { source: KEEP_TOLD });
+  // Answers after the pages have left, so `loading` leaves before its load event.
+  const slow = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch: () => Bun.sleep(3000).then(() => new Response()) });
+  try {
+    const pages = leavingPages(`http://127.0.0.1:${slow.port}/slow`);
+    for (const [name, html] of Object.entries(pages)) await Bun.write(join(projectOf(view), `${name}.html`), html);
+    const page = `class Page:\n    def __init__(self, name):\n        self.name = name\n\n    def _repr_html_(self):\n        with open(f"{self.name}.html") as file:\n            return file.read()`;
+    await runCells(view, "leaving.nb.py", page, ...Object.keys(pages).map((name) => `Page("${name}")`));
+    const boots = `Object.groupBy(window.told.filter(([what]) => what === "boot"), ([, name]) => name)`;
+    const counts = `Object.fromEntries(Object.entries(${boots}).map(([name, told]) => [name, told.length]))`;
+    const started = { parse: 2, jump: 2, loading: 2, loaded: 2, later: 2, rewrite: 1, rewritten: 1, nested: 1, frame: 2 };
+    await expectValue(view, counts, started, 5_000);
+    await Bun.sleep(1000); // a page that went on leaving would have started again by now
+    await expectValue(view, counts, started, 0);
+    await expectTexts(view, ".output-advice", Array(5).fill("This output keeps loading another page in its place. Run its cell again to show it."));
+    await expectValue(view, `document.querySelectorAll("iframe.output-html").length`, 2, 0);
+  } finally {
+    void slow.stop(true);
+  }
+  await view.evaluate(SCROLL_TO_START);
+}
+
 // Answers each request for a blob as the server does when it is gone. A real refusal would be a console error.
 const NO_BLOBS = `{
   const { fetch } = window;
@@ -3873,6 +3915,7 @@ export const SCENES: readonly Scene[] = [
   { name: "column-commands", steps: showColumnCommands },
   { name: "outputs-html", steps: showHtml },
   { name: "outputs-html-links", steps: clickHtmlLinks },
+  { name: "outputs-html-leaving", steps: leaveHtml },
   { name: "outputs-error", steps: showErrors },
   { name: "install-offer", steps: showInstalls },
   { name: "pins", steps: showPins },

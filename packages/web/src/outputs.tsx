@@ -243,35 +243,38 @@ function Html({ html }: { readonly html: string }) {
   const frame = useRef<HTMLIFrameElement>(null);
   const [height, setHeight] = useState<number>();
   const [focused, setFocused] = useState(false);
-  const [restarts, setRestarts] = useState(0);
-  const loaded = useRef(false);
+  // A page that leaves gives its name, as its message comes from no window. A new name starts a new frame.
+  const [name, setName] = useState(() => crypto.randomUUID());
+  const [gone, setGone] = useState(false);
+  const unprompted = useRef(false); // whether the page is a restart of one that left with no click or key in it
   // A layout effect, so it listens before the frame's page can start. It hears no keys to forward to the
   // app's shortcuts, as the frame's scripts could send those too.
   useLayoutEffect(() => {
     const hear = ({ source, data }: MessageEvent<unknown>): void => {
+      if (Array.isArray(data) && data[0] === name) return leave(data[1] === true);
       if (source !== frame.current?.contentWindow) return;
       if (typeof data === "number") setHeight(data);
       if (typeof data === "boolean") setFocused(data);
     };
+    // A page that left by itself twice in a row would go on leaving, and each time load its scripts and the other page.
+    const leave = (followed: boolean): void => {
+      if (!followed && unprompted.current) return setGone(true);
+      unprompted.current = !followed;
+      setFocused(false);
+      setName(crypto.randomUUID());
+    };
     addEventListener("message", hear);
     return () => removeEventListener("message", hear);
-  }, []);
-  // A later load is another page, from a script or a link that `pageStart` can't stop, so a new frame shows the output again.
-  const load = (): void => {
-    loaded.current = !loaded.current;
-    if (loaded.current) return;
-    setFocused(false);
-    setRestarts((count) => count + 1);
-  };
+  }, [name]);
+  if (gone) return <p class="output-advice">This output keeps loading another page in its place. Run its cell again to show it.</p>;
   // Never `allow-same-origin`: scripts in the HTML could then use the app, and the token's cookie with it.
   return (
     <iframe
-      key={restarts}
+      key={name}
       ref={frame}
-      onLoad={load}
       class={focused ? "output-html output-html-focused" : "output-html"}
       sandbox="allow-scripts"
-      srcdoc={pageStart() + html}
+      srcdoc={pageStart(name) + html}
       height={height}
       title="HTML output"
     />
@@ -279,18 +282,23 @@ function Html({ html }: { readonly html: string }) {
 }
 
 /**
- * What each HTML output's page starts with: a script that keeps it and its frames' pages in place, the app's look, and a
- * script that tells the app the page's height, as a number, and whether the keyboard's focus is on it, as a boolean.
+ * What the page of the HTML output `name` starts with: a script that keeps it and its frames' pages in place and tells the
+ * app when it leaves, as its name and whether a click or key led there, the app's look, and a script that tells the app the
+ * page's height, as a number, and whether the keyboard's focus is on it, as a boolean.
  */
-function pageStart(): string {
+function pageStart(name: string): string {
   const tokens = getComputedStyle(document.documentElement);
-  const [size, lineHeight, font] = ["--size-prose", "--line-height", "--font-ui"].map((name) => tokens.getPropertyValue(name));
+  const [size, lineHeight, font] = ["--size-prose", "--line-height", "--font-ui"].map((token) => tokens.getPropertyValue(token));
   // Without a `base`, the page would get the app's, which names the project's folder. This one leads nowhere.
   return `<!doctype html>
-<base href="http://nb.invalid/">
+<base href="http://nb.invalid/" data-name="${name}">
 <script>{
-  const later = setTimeout, base = document.querySelector("base"), address = base.href;
-  const start = "<!doctype html>" + base.outerHTML + document.currentScript.outerHTML;
+  const later = setTimeout, app = parent, activation = navigator.userActivation, script = document.currentScript.outerHTML;
+  const base = document.querySelector("base"), address = base.href, ownName = base.dataset.name;
+  const start = (name) => '<!doctype html><base href="' + address + '" data-name="' + name + '">' + script;
+  // A page that loads in place of this one, by a script or a link that the guard below can't stop, is undone by whoever
+  // started this one. It says whether a click or key led to it, as a page that leaves by itself would do so forever.
+  addEventListener("pagehide", ({ persisted }) => persisted || app.postMessage([ownName, activation.hasBeenActive], "*"));
   // A link to a part of the page works only with its real address as the base, and \`//\` addresses only without.
   // Any other link would load its page in place of the output, so it does nothing.
   addEventListener("click", (event) => {
@@ -302,13 +310,27 @@ function pageStart(): string {
     later(() => base.href = address);
   }, true);
   // A frame's page has an origin of its own, so it can't be reached from here. It starts as this one does instead.
+  const names = new WeakMap();
   new MutationObserver(() => {
-    for (const frame of document.querySelectorAll("iframe[srcdoc]")) if (!frame.srcdoc.startsWith(start)) frame.srcdoc = start + frame.srcdoc;
+    for (const frame of document.querySelectorAll("iframe[srcdoc]")) {
+      if (!names.has(frame)) names.set(frame, String(Math.random()));
+      const first = start(names.get(frame));
+      if (!frame.srcdoc.startsWith(first)) frame.srcdoc = first + frame.srcdoc;
+    }
   }).observe(document, { childList: true, subtree: true, attributeFilter: ["srcdoc"] });
-  // A frame without scripts can't stop its links, so as in the app, a later load shows its page again.
+  // So it says when it leaves, and as the app does, this page starts it again, unless it left by itself twice in a row.
+  const unprompted = new WeakSet();
+  addEventListener("message", ({ data }) => {
+    const frame = Array.isArray(data) && [...document.querySelectorAll("iframe[srcdoc]")].find((frame) => names.get(frame) === data[0]);
+    if (!frame || (!data[1] && unprompted.has(frame))) return;
+    if (data[1]) unprompted.delete(frame);
+    else unprompted.add(frame);
+    frame.srcdoc = frame.srcdoc;
+  });
+  // A frame without scripts can't say so, but it leaves only by a link, so a later load shows its page again.
   const loaded = new WeakSet();
   document.addEventListener("load", ({ target }) => {
-    if (!target.matches("iframe[srcdoc]")) return;
+    if (!target.matches("iframe[srcdoc][sandbox]:not([sandbox~=allow-scripts i])")) return;
     if (loaded.delete(target)) target.srcdoc = target.srcdoc;
     else loaded.add(target);
   }, true);

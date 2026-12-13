@@ -18,6 +18,8 @@ const hasNvim = version !== null && (Number(version[1]) > 0 || Number(version[2]
 
 const NO_CELL = "nb: The cursor is not in a code cell. Move it into one, then try again.";
 const UNMATCHED = "nb: nb's copy of this notebook differs from the file, so the cell under the cursor is unknown. Run :write, then try again.";
+const DIFFERS =
+  "nb: This buffer differs from the file, so the cell under the cursor is unknown. Run :write to save it, or :edit to load the file, then try again.";
 const NOT_FOUND = 'nb: nb was not found. Put it on your PATH, or pass its path as cmd to require("nb").setup().';
 const PNG_SIGNATURE = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
 
@@ -119,9 +121,10 @@ test.skipIf(!hasNvim)("opening a notebook shows stale and order signs on marker 
     local opened = signs()
     vim.api.nvim_buf_set_lines(0, 4, 5, false, { "y = x + 3" })
     vim.cmd.write()
-    return opened
+    local link = function(name) return vim.api.nvim_get_hl(0, { name = name }).link end
+    return { opened, link("NbStale"), link("NbOrder") }
   `);
-  expect(seen.result).toEqual([stale(1), order(4)]);
+  expect(seen.result).toEqual([[stale(1), order(4)], "DiagnosticWarn", "DiagnosticInfo"]);
   expect(seen.signs).toEqual([stale(1), stale(4)]);
   expect(seen.notes).toEqual([]);
 }, 30_000);
@@ -152,18 +155,19 @@ test.skipIf(!hasNvim)("the cell under the cursor is the one whose lines hold it:
 }, 60_000);
 
 test.skipIf(!hasNvim)("the float shows printed text, values, a traceback, and (no output)", async () => {
-  notebook('print("a")\n"b"', "1 / 0", "x = 1");
+  notebook('print("a")\n"b"', "1 / 0", "x = 1", 'print()\nprint("")');
   const seen = await inNvim(`
     vim.cmd.edit("demo.nb.py")
     wait(idle)
-    return { at(2, "NbRun"), at(6, "NbRun"), at(9, "NbRun") }
+    return { at(2, "NbRun"), at(6, "NbRun"), at(9, "NbRun"), at(12, "NbRun") }
   `);
-  const [printed, failed, nothing] = seen.result as string[][][];
+  const [printed, failed, nothing, blank] = seen.result as string[][][];
   expect(printed).toEqual([["a", "'b'"]]);
   expect(failed).toHaveLength(1);
   expect(failed?.[0]).toContainEqual("Traceback (most recent call last):");
   expect(failed?.[0]).toContainEqual(expect.stringContaining("ZeroDivisionError: division by zero"));
   expect(nothing).toEqual([["(no output)"]]);
+  expect(blank).toEqual([["(no output)"]]);
 }, 60_000);
 
 test.skipIf(!hasNvim || !hasDeps)("iris: a figure shows as a line in the float, and :NbPlot opens its PNG", async () => {
@@ -260,6 +264,27 @@ test.skipIf(!hasNvim)("lines nb can't match place no signs, run nothing and say 
   ]);
   expect(seen.opened).toEqual([]);
   expect(readFileSync(log, "utf8")).toBe(`status ${path} --json\n`.repeat(3));
+}, 30_000);
+
+// Each time the cursor is in cell "B", but that line of the file is in cell "A", so nb would plot or run "A".
+test.skipIf(!hasNvim)("a buffer that differs from its file runs nothing and says to write or load it", async () => {
+  notebook('"A"\n\n\n', '"B"');
+  const seen = await inNvim(`
+    vim.cmd.edit("demo.nb.py")
+    wait(idle)
+    vim.api.nvim_buf_set_lines(0, 2, 5, false, {})
+    local plotted = at(4, "NbPlot")
+    vim.cmd.edit({ bang = true })
+    wait(idle)
+    vim.fn.writefile(vim.list_extend({ "# %%", "print(0)", "" }, vim.fn.readfile("demo.nb.py")), "demo.nb.py")
+    return { plotted, at(8, "NbRun") }
+  `);
+  expect(seen.result).toEqual([[], []]);
+  expect(seen.opened).toEqual([]);
+  expect(seen.notes).toEqual([
+    { msg: DIFFERS, level: "ERROR" },
+    { msg: DIFFERS, level: "ERROR" },
+  ]);
 }, 30_000);
 
 test.skipIf(!hasNvim)("nb's errors show as errors, and a run's notices as warnings", async () => {

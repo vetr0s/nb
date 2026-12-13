@@ -7,8 +7,9 @@
 --   require("nb").setup({ cmd = { "nb" } })
 --
 -- :NbRun saves the buffer, runs the cell under the cursor and shows its outputs. :NbPlot opens the cell's latest
--- figure. Signs mark cells that are stale (◆) or ran out of order (◇). They refresh when a notebook is read or
--- written and after :NbRun, so a run made elsewhere shows after the next :write or :edit.
+-- figure. Both refuse a buffer that differs from the file, as nb gives the file's lines. Signs mark cells that are
+-- stale (◆) or ran out of order (◇). They refresh when a notebook is read or written and after :NbRun, so a run made
+-- elsewhere shows after the next :write or :edit.
 local M = {}
 
 local ns = vim.api.nvim_create_namespace("nb")
@@ -19,6 +20,8 @@ local NOT_FOUND = 'nb: nb was not found. Put it on your PATH, or pass its path a
 local NO_CELL = "nb: The cursor is not in a code cell. Move it into one, then try again."
 local UNMATCHED =
   "nb: nb's copy of this notebook differs from the file, so the cell under the cursor is unknown. Run :write, then try again."
+local DIFFERS =
+  "nb: This buffer differs from the file, so the cell under the cursor is unknown. Run :write to save it, or :edit to load the file, then try again."
 local SIGNS = { stale = { "◆", "NbStale" }, order = { "◇", "NbOrder" } }
 
 --- Run nb with `args` and give its stdout to `done`. A failure that printed nothing shows its stderr as an error
@@ -69,6 +72,12 @@ end
 
 --- Give `done` the number of the code cell under the cursor, or say why there is none.
 local function cell_under_cursor(buf, done)
+  local file = vim.api.nvim_buf_get_name(buf)
+  local text = table.concat(vim.api.nvim_buf_get_lines(buf, 0, -1, false), "\n")
+  -- nb's lines are the file's, so in a buffer that differs from it they can point at another cell.
+  if vim.fn.filereadable(file) == 1 and table.concat(vim.fn.readfile(file), "\n") ~= text then
+    return vim.notify(DIFFERS, ERROR)
+  end
   local line = vim.api.nvim_win_get_cursor(0)[1]
   status(buf, function(cells)
     for _, cell in ipairs(cells) do
@@ -98,11 +107,8 @@ local function text_of(output)
   return plain and plain.text or "[figure: :NbPlot opens it]"
 end
 
---- The float's lines: each output's text without its last empty line.
+--- The float's lines: each output's text without its last empty line, or `(no output)` if no line has text.
 local function shown(run)
-  if #run.outputs == 0 then
-    return { "(no output)" }
-  end
   local lines = {}
   for _, output in ipairs(run.outputs) do
     local split = vim.split(text_of(output), "\n", { plain = true })
@@ -111,7 +117,8 @@ local function shown(run)
     end
     vim.list_extend(lines, split)
   end
-  return lines
+  -- The float drops empty lines at its ends, and it can't open with no line left.
+  return table.concat(lines) == "" and { "(no output)" } or lines
 end
 
 --- Save the buffer, as nb runs the file, then run the cell under the cursor and show its outputs in a float.

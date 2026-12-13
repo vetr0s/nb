@@ -230,7 +230,8 @@ One line per decision that the code and its comments can't show, with its reason
   Permission is asked with the first run, as browsers ask only after a key or click. The CLI bell isn't built.
 - **Neovim:** the plugin runs only `nb` commands. It saves the buffer before a run, as nb runs the file. Signs refresh
   on read, write and run, as it holds no connection. `:NbPlot` writes a PNG, as figures are stored as PNG. It doesn't
-  save first, as only `:NbRun` was asked to, so unsaved lines can shift the cell it finds.
+  save first, as only `:NbRun` was asked to. Both refuse a buffer that differs from the file, as nb's lines are the
+  file's and would point at another cell. A run whose outputs are only blank lines shows `(no output)`.
 - **Tests:** one that only Linux can fail says so. None sees `nb attach` keep every message, as only memory shows it.
 - **Loop:** it runs on the owner's Mac and merges its own PRs, gated by fresh reviewers and CI. The script owns git
   and GitHub and agents only edit files, so nothing written on a public repo can steer or approve a change.

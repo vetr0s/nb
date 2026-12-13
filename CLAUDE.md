@@ -202,7 +202,9 @@ One line per decision that the code and its comments can't show, with its reason
 - **Hints:** `--fg` at size 12 after the first top-level `=` binding the name, as `--fg-dim` is under 7:1 on `--bg-dim`.
 - **Prose:** raw HTML shows as text and only web and mail links work, as a script in the app's page could run code. A
   click keeps its line: its row in any code or table, else its height below the last code or table above it in its
-  block, or below the block's top. A gap goes to the nearer block.
+  block, or below the block's top. A gap goes to the nearer block. An image beside the notebook shows its alt text, as
+  the server serves no project files. Web and `data:` images load, as in Jupyter, though a web one tells its site. A cell
+  that `marked` throws any error on shows its source, as Firefox's stack overflow is an InternalError, not a RangeError.
 - **Mode line:** `env` is read from `.venv/pyvenv.cfg`. Unlike v2Notebook, `idle` shows no time and `following editor` no
   program, as no message has them. `terms` counts clients with `&headless=1` and no `&readonly=1`, as the item names only
   `nb run` and `nb attach`, so `nb history` counts while it waits. It kept `PROTOCOL_VERSION`, as clients skip a message
@@ -211,10 +213,11 @@ One line per decision that the code and its comments can't show, with its reason
   SVG's object URL in a tab of its own would run as the app. HTML may run scripts and load from the network, but not
   open tabs or download, as the item asked for no more. Only `#` links work. It follows the theme. A frame's CSV has its
   first 1,000 rows and 100 columns, as all of it took seconds to make (#55). Copy, save, `nb out --to` and a typst export
-  get only those, and `nb out` and a caption in the export say so. Its shape is a mime of its own, as a field needs an output_data column. Only a
-  .csv pin writes all of it, as only the kernel has the frame. Printed text keeps only SGR colours with a token: red,
-  green, yellow, blue and magenta, bright ones as those. Bold, backgrounds and other colours show plain, as DESIGN.md has
-  no token for them.
+  get only those, and `nb out` and a caption in the export say so. Its shape is a mime of its own, as a field needs an
+  output_data column. Only a .csv pin writes all of it, as only the kernel has the frame. Printed text keeps only SGR
+  colours with a token: red, green, yellow, blue and magenta, bright ones as those. Bold, backgrounds and other colours
+  show plain, as DESIGN.md has no token for them. Blank data is skipped, and an image that won't load shows the next
+  type. A figure has none, so it stays with its tools.
 - **Columns:** a column's menu inserts code below its cell and runs nothing. Only a frame whose index counts its rows
   gets menus. `Sort · Filter…` is out, as no wireframe shows its input. The minibuffer lists a focused column's actions.
 - **Pins:** the kernel writes the file, as only it has the figure. Pinning runs nothing, as a run can take hours.

@@ -983,7 +983,7 @@ function markdownCell(source: string): string {
 
 const SAMPLE = `# Iris *quick* look at \`df\`
 Load the sample data and plot petal sizes. Some *emphasis*, *emphasized \`code\`*, plain \`code\`, **strong**
-and ~~struck~~ text, and [a link](https://example.com).
+and ~~struck~~ text, [a link](https://example.com), and an image beside the notebook: ![petal sizes](figures/petal.svg).
 
 A second paragraph, with <b onclick="document.title='run'">raw HTML</b> and [a script](javascript:alert(1)).
 <script>document.title = "run"</script>
@@ -1052,6 +1052,8 @@ async function showProse(view: Bun.WebView): Promise<void> {
   await expectTexts(view, ".prose :is(script, b)", []);
   await expectValue(view, "document.title", title);
   await expectValue(view, `[...document.querySelectorAll(".prose a")].map((link) => [link.href, link.target])`, [["https://example.com/", "_blank"]]);
+  // The server has no route for the project's files, so such an image shows its alt text.
+  await expectValue(view, `[document.querySelectorAll(".prose img").length, document.querySelector(".prose p").textContent.endsWith("notebook: petal sizes.")]`, [0, true]);
 
   const wide = (part: string): string => `((part) => part.scrollWidth > part.clientWidth)(document.querySelector("${part}"))`;
   await expectValue(view, `[${wide(".prose pre")}, ${wide(".document")}]`, [true, false]);
@@ -1320,6 +1322,17 @@ async function clickProse(view: Bun.WebView): Promise<void> {
   await view.evaluate("new Promise(requestAnimationFrame)");
   await expectValue(view, SCROLL_TOP, 0);
 
+  // Markdown nested too deep for marked shows its source, and a click on it puts the caret at its start.
+  const deep = `${">".repeat(10_000)} deep`;
+  const deepFile = join(await openNotebook(view, "deep.nb.py", markdownCell(deep)), "deep.nb.py");
+  await expectTexts(view, ".prose > pre", [`${deep}\n`]);
+  await view.click(".prose > pre");
+  await view.type("!");
+  await expectInFile(deepFile, `# !${deep}\n`);
+  await press(view, "Backspace");
+  await expectValue(view, "nbSocket.edited === nbSocket.edits", true);
+  await press(view, "Escape");
+
   // The Scratch section stays under the click that opens it, though the editor above it closes.
   await openNotebook(view, "scratch.nb.py", markdownCell(paragraphs(30)));
   await sendOps(view, { type: "scratch", source: "x\n".repeat(40) });
@@ -1578,6 +1591,8 @@ async function showImages(view: Bun.WebView): Promise<void> {
   await Bun.write(join(projectOf(view), "pictures.py"), PICTURES);
   await Bun.write(join(projectOf(view), "small.svg"), small);
   await Bun.write(join(projectOf(view), "large.svg"), svgOf(480, 120, "x".repeat(300_000)));
+  // Without its xmlns, a browser can't draw an SVG as an image.
+  await Bun.write(join(projectOf(view), "bare.svg"), small.replace(' xmlns="http://www.w3.org/2000/svg"', ""));
   await runCells(
     view,
     "images.nb.py",
@@ -1585,14 +1600,19 @@ async function showImages(view: Bun.WebView): Promise<void> {
     `Picture(480, 120, svg=open("large.svg").read())`,
     "Picture(2000, 100)",
     `Picture(300, 100, png=False, svg=open("small.svg").read())`,
+    // Each falls back to its next type: an empty SVG, one that won't load, and then a PNG that won't either.
+    `Picture(300, 50, png=False, svg="")`,
+    `Picture(300, 60, svg=open("bare.svg").read())`,
+    `class Broken(Picture):\n    def _repr_png_(self):\n        return b"not a png"\n\n\nBroken(300, 70, svg=open("bare.svg").read())`,
   );
   const images = (property: string): string => `[...document.querySelectorAll("img.output-image")].map((image) => ${property})`;
-  await expectValue(view, images("image.naturalWidth"), [480, 480, 2000, 300]);
+  await expectValue(view, images("image.naturalWidth"), [480, 480, 2000, 300, 300]);
   const [png, svg] = ["data:image/png;base64", "data:image/svg+xml;base64"];
-  await expectValue(view, images(`image.src.split(",")[0]`), [png, svg, png, svg]);
-  await expectValue(view, images("image.alt"), ["<Picture 480x320>", "<Picture 480x120>", "<Picture 2000x100>", "<Picture 300x100>"]);
-  await expectValue(view, images("Math.round(image.getBoundingClientRect().width)"), [482, 482, 760, 302]); // with its frame
+  await expectValue(view, images(`image.src.split(",")[0]`), [png, svg, png, svg, png]);
+  await expectValue(view, images("image.alt"), ["<Picture 480x320>", "<Picture 480x120>", "<Picture 2000x100>", "<Picture 300x100>", "<Picture 300x60>"]);
+  await expectValue(view, images("Math.round(image.getBoundingClientRect().width)"), [482, 482, 760, 302, 302]); // with its frame
   await expectStyle(view, ".output-image", { border: "1px solid var(--border)" });
+  await expectTexts(view, ".output > pre.output-text", ["<Picture 300x50>", "<Picture 300x70>"]);
 
   await expectToolbars(
     view,
@@ -1600,6 +1620,7 @@ async function showImages(view: Bun.WebView): Promise<void> {
     ["compare", "copy", "png", "svg", "pin…"],
     ["compare", "copy", "png", "pin…"],
     ["compare", "copy", "svg", "pin…"],
+    ["compare", "copy", "png", "pin…"],
   );
   await expectStyle(view, ".output-toolbar .button", { color: "var(--fg-dim)", "font-size": "var(--size-small)", opacity: "1" });
   await expectValue(view, `${box(".output-toolbar .button:last-child")}.right === ${box(".cell")}.right`, true);
@@ -1631,6 +1652,13 @@ async function showImages(view: Bun.WebView): Promise<void> {
     await expectTexts(view, SIZE_FIELD, []);
     await press(view, "Escape");
   }
+
+  // A browser refuses to copy while the page lacks focus.
+  const refuse = `new DOMException("Failed to execute 'write' on 'Clipboard': Document is not focused.", "NotAllowedError")`;
+  await view.evaluate(`navigator.clipboard.write = async () => { throw ${refuse}; }`);
+  await scrollAndClick(view, button(1, 2));
+  await expectTexts(view, `${nth(2)} .output-toolbar > .output-error`, ["The browser refused to copy. Click the page, then try again."]);
+  await expectTexts(view, button(1, 2), ["copy"]);
   await view.evaluate(SCROLL_TO_START);
 }
 

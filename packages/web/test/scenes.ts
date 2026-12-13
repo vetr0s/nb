@@ -1197,10 +1197,10 @@ async function expectCellInView(view: Bun.WebView, index: number): Promise<void>
   })()`, [index, true]);
 }
 
-/** Writes a notebook of these code cells into the page's project, opens it and runs them all. */
+/** Writes a notebook of these code cells into the page's project, opens it and runs them all, failing ones too. */
 async function runCells(view: Bun.WebView, path: string, ...sources: readonly string[]): Promise<void> {
   await openNotebook(view, path, sources.map((source) => `# %%\n${source}\n`).join("\n"));
-  await sendOps(view, { type: "run", cellIds: sources.map((_, i) => `c${i + 1}`) });
+  await sendOps(view, ...sources.map((_, i): ClientOp => ({ type: "run", cellIds: [`c${i + 1}`] })));
   await expectModeLine(view, "nb", `iris/${path}`, `● ${sources.length} fresh`, "uv · py3.12", "idle");
   await view.evaluate("new Promise(requestAnimationFrame)"); // outputs are drawn on the next frame
 }
@@ -1680,7 +1680,7 @@ async function useColumnActions(view: Bun.WebView): Promise<void> {
   await focus(columnButton(5));
   await pressChord(view, "k");
   await expectTexts(view, ".minibuffer-acting-on", ["ACTING ON · cell 1 · column species"]);
-  await expectValue(view, options, ["Plot species against…inserts code", "Run cell⇧↵", "Insert code cell below"]);
+  await expectValue(view, options, ["Plot species against…inserts code", "Run cell⇧↵", "Run all cells"]);
   await press(view, "Escape");
   await expectFocus(view, columnButton(5));
   await focus(editorOf("c1"));
@@ -1721,9 +1721,9 @@ async function showColumnCommands(view: Bun.WebView): Promise<void> {
   await pressChord(view, "k");
   await expectTexts(view, ".minibuffer-acting-on", ["ACTING ON · cell 1 · column petal_length"]);
   await expectTexts(view, OPTION_LABELS, [
-    "Plot histogram of petal_length", "Plot petal_length against…", "Run cell", "Insert code cell below", "Delete cell", "Move cell down",
-    "Pin output to file…", "Compare output versions", "Restore from file history…", "Interrupt kernel", "Restart kernel", "Show sidebar",
-    SWITCH_FROM[await shownTheme(view)],
+    "Plot histogram of petal_length", "Plot petal_length against…", "Run cell", "Run all cells", "Insert code cell below", "Delete cell",
+    "Move cell down", "Pin output to file…", "Compare output versions", "Restore from file history…", "Interrupt kernel", "Restart kernel",
+    "Show sidebar", SWITCH_FROM[await shownTheme(view)],
   ]);
 }
 
@@ -2594,7 +2594,7 @@ async function expectFile(path: string, read: (text: string) => unknown, expecte
 }
 
 const OPTION_LABELS = ".minibuffer [role=option] > :first-child";
-const NO_CELL = ["Insert code cell below", "Restore from file history…", "Interrupt kernel", "Restart kernel"];
+const NO_CELL = ["Run all cells", "Insert code cell below", "Restore from file history…", "Interrupt kernel", "Restart kernel"];
 const KERNEL_STATE = `[...document.querySelectorAll(".mode-line > span")].at(-2).textContent.trim()`;
 
 /** Throws unless the minibuffer has its parts in order at the window's bottom, with its combobox focused and empty. */
@@ -2620,12 +2620,12 @@ async function showMinibuffer(view: Bun.WebView): Promise<void> {
   await expectMinibuffer(view);
   await expectTexts(view, ".minibuffer-completions > .minibuffer-acting-on:first-child", ["ACTING ON · cell 2"]);
   const labels = [
-    "Run cell", "Insert code cell below", "Delete cell", "Move cell up", "Move cell down", "Pin output to file…", "Compare output versions",
-    "Restore from file history…", "Interrupt kernel", "Restart kernel", "Show sidebar", toggle,
+    "Run cell", "Run all cells", "Insert code cell below", "Delete cell", "Move cell up", "Move cell down", "Pin output to file…",
+    "Compare output versions", "Restore from file history…", "Interrupt kernel", "Restart kernel", "Show sidebar", toggle,
   ];
   await expectTexts(view, OPTION_LABELS, labels);
   await expectTexts(view, ".minibuffer [role=option] > :last-child", [
-    "⇧↵", ...labels.slice(1, 5), "⌘⇧P", "⌘⇧H", "Restore from file history…", "Interrupt kernel", "loses variables", "⌘B", "⌘⇧T",
+    "⇧↵", ...labels.slice(1, 6), "⌘⇧P", "⌘⇧H", "Restore from file history…", "Interrupt kernel", "loses variables", "⌘B", "⌘⇧T",
   ]);
   const small = { "font-size": "var(--size-small)" };
   await expectStyle(view, ".minibuffer-option-keys", { "font-family": "var(--font-code)", color: "var(--fg)", ...small }); // selected
@@ -2915,6 +2915,23 @@ async function useCommands(view: Bun.WebView): Promise<void> {
   const restarted = "The kernel was restarted, so variables and imports from earlier runs are gone.";
   await expectValue(view, `[...document.querySelectorAll(".toast")].map((toast) => toast.textContent)`, [restarted], 10_000);
   await expectValue(view, KERNEL_STATE, "idle");
+}
+
+/** Runs every code cell of iris.nb.py, which has no outputs yet, from the minibuffer, and leaves all three fresh. */
+async function runAll(view: Bun.WebView): Promise<void> {
+  await connected(view);
+  await expectModeLine(view, "nb", "iris/iris.nb.py", "⌖ 1 pin", "uv · py3.12", "idle");
+  await expectTexts(view, ".outputs, .var-hint", []);
+  await pressChord(view, "k");
+  await view.type("run all");
+  await expectTexts(view, OPTION_LABELS, ["Run all cells"]);
+  await press(view, "Enter");
+  await expectModeLine(view, "nb", "iris/iris.nb.py", "● 3 fresh", "⌖ 1 pin", "uv · py3.12", "idle");
+  // The first cell prints nothing, so its hint shows its run. The pin's cell is `hide`, which only exports read.
+  await expectValue(view, `document.querySelector('${cellOf("c2")} .var-hint')?.textContent.startsWith("df · DataFrame")`, true);
+  const outputs = `[...document.querySelectorAll(".outputs")].map((outputs) => [outputs.dataset.cell, outputs.querySelector(".output-table, img.output-image")?.className])`;
+  await expectValue(view, outputs, [["c3", "output-table"], ["c4", "output-image"]], 10_000);
+  await expectValue(view, CHIPS, []);
 }
 
 const HISTORY = ".history";
@@ -3376,6 +3393,7 @@ export const SCENES: readonly Scene[] = [
   { name: "follow-mode", steps: followFile },
   { name: "minibuffer", steps: showMinibuffer },
   { name: "commands", steps: useCommands },
+  { name: "run-all", steps: runAll },
   { name: "file-history", steps: showFileHistory },
   { name: "theme-toggle", steps: toggleTheme },
   { name: "sidebar-files", steps: showFilesTab },

@@ -415,6 +415,18 @@ describe("Session with two clients", () => {
     expect(b.types()).not.toContain("rejected");
   });
 
+  test("a cell that fails drops the rest of its run's cells, as `nb run` stops there, and later runs go on", async () => {
+    const { session, a, b } = setup("# %%\nx = 1\n\n# %%\n1 / 0\n\n# %%\ny = 2\n\n# %%\nprint(x)\n");
+    const told = a.next((m) => m.type === "rejected");
+    const last = a.next(finished("c4"));
+    session.apply(a, { type: "run", cellIds: ["c1", "c2", "c3"] });
+    session.apply(a, { type: "run", cellIds: ["c4"] });
+    expect(await told).toEqual({ type: "rejected", op: { type: "run", cellIds: ["c3"] }, message: expect.stringContaining("failed") });
+    expect(await last).toMatchObject({ status: "ok" });
+    expect(a.got.flatMap((m) => (m.type === "runStarted" ? [m.cellId] : []))).toEqual(["c1", "c2", "c4"]);
+    expect(b.types()).not.toContain("rejected");
+  });
+
   test("cancel ends the runs its sender or nobody asked for, and spares those of other clients", async () => {
     const wait = "import os, time\nprint('go')\nwhile not os.path.exists('go'): time.sleep(0.01)\n";
     const rest = "\n# %%\ny = 2\n\n# %%\nopen('go', 'w').close()\n";

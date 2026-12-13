@@ -117,8 +117,8 @@ export interface DeleteOp {
 }
 
 /**
- * Run these cells in the order given. The sender hears about each of them: a
- * `runStarted` marked `yours`, or a `rejected` if the run was dropped first.
+ * Run these cells in the order given. One that doesn't end `ok` drops the rest of them.
+ * The sender hears about each of them: a `runStarted` marked `yours`, or a `rejected` if the run was dropped first.
  */
 export interface RunOp {
   readonly type: "run";

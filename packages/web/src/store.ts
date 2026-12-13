@@ -1,6 +1,7 @@
 // The notebook as the server last described it, in signals the views render
 // from. `applyBroadcast` applies one server message; nothing else writes here
-// except the connection, which sets `closed` and clears `rejected`, `history` and `fileHistory`. Values are
+// except the connection, which sets `closed` and clears `rejected`, `history` and `fileHistory`,
+// commands.ts, which sets `inserting`, and the cells, which clear `focus`. Values are
 // the objects the server sent, so a view can tell by identity what changed.
 //
 // Run messages for a cell that is markdown or unknown here are ignored, and so
@@ -14,6 +15,7 @@ import {
   type CellView,
   type FileHistoryBroadcast,
   type HistoryBroadcast,
+  type InsertOp,
   type InstallBroadcast,
   type KernelBroadcast,
   type Output,
@@ -67,6 +69,10 @@ export interface Store {
   readonly version: Signal<number>;
   /** Null until the first snapshot, or if the server can't tell. */
   readonly env: Signal<PythonEnv | null>;
+  /** An insert that a cell command sent, until its cell arrives or the server refuses an insert. */
+  readonly inserting: Signal<InsertOp | null>;
+  /** The cell that `inserting` made, which takes focus as it is drawn. */
+  readonly focus: Signal<CellId | null>;
 }
 
 export function createStore(): Store {
@@ -88,6 +94,8 @@ export function createStore(): Store {
     closed: signal(null),
     version: signal(0),
     env: signal(null),
+    inserting: signal(null),
+    focus: signal(null),
   };
 }
 
@@ -114,9 +122,17 @@ export function applyBroadcast(store: Store, message: ServerBroadcast): void {
     case "cellAttrs":
       store.cells.value = store.cells.value.map((cell) => (cell.id === message.cellId ? { ...cell, attrs: message.attrs } : cell));
       return;
-    case "cellInserted":
-      store.cells.value = placed(store.cells.value, message.cell, message.after);
+    case "cellInserted": {
+      const { after, cell } = message;
+      const wanted = store.inserting.value;
+      batch(() => {
+        store.cells.value = placed(store.cells.value, cell, after);
+        if (wanted?.after !== after || wanted.kind !== cell.kind || wanted.source !== cell.source) return;
+        store.inserting.value = null;
+        store.focus.value = cell.id;
+      });
       return;
+    }
     case "cellMoved": {
       const cell = store.cells.value.find((c) => c.id === message.cellId);
       if (cell === undefined) return;
@@ -197,7 +213,10 @@ export function applyBroadcast(store: Store, message: ServerBroadcast): void {
       store.closed.value = message.message;
       return;
     case "rejected":
-      store.rejected.value = message;
+      batch(() => {
+        store.rejected.value = message;
+        if (message.op.type === "insert") store.inserting.value = null;
+      });
       return;
     case "history":
       store.history.value = message;

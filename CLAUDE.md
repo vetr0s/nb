@@ -146,7 +146,9 @@ One line per decision that the code and its comments can't show, with its reason
   run, else exit 0 could mean nothing was compared. `nb gc` cleans only the project it runs in. `nb new` opens no
   browser. `nb` opens the folder's notebook that changed last, and a folder without one is an error.
 - **Editing:** an editor shows the server's text only while none of its own edits are on their way, as a late echo would
-  undo typing. Tab moves between cells, so nobody gets stuck. Completion is out, as no wireframe has it.
+  undo typing. Tab moves between cells, so nobody gets stuck. Completion is out, as no wireframe has it. ⌘↵ inserts a
+  cell below, as CodeMirror's inserts a line, so it doesn't run in place as Jupyter's does. A markdown cell is a code cell
+  switched with ⌘⇧M, as in Jupyter. A switch is an insert and a delete, so the cell drops its outputs, history and marker.
 - **Hints:** `--fg` at size 12 after the first top-level `=` binding the name, as `--fg-dim` is under 7:1 on `--bg-dim`.
 - **Prose:** raw HTML shows as text and only web and mail links work, as a script in the app's page could run code. A
   click keeps its line: its row in any code or table, else its height below the last code or table above it in its
@@ -165,8 +167,10 @@ One line per decision that the code and its comments can't show, with its reason
 - **Scratch:** entries live in the session's memory, as their variables do. A promoted cell hasn't run. "One key" is
   Enter on `promote ↑`, and the minibuffer promotes only the latest entry.
 - **Minibuffer:** it lists the ops a client sends, plus pin, promote, file history, sidebar and theme. Copy, save and
-  install stay on their buttons. Delete and Restart ask nothing, as only a typed choice reaches them. ⇧↵ in a cell's
-  outputs runs the cell. It outlines no cell and bolds no text: v2Minibuffer bolds `Plot` but not the matched `pet`.
+  install stay on their buttons. Restart asks nothing, as only a typed choice reaches it. Delete asks nothing, as file
+  history keeps the notebook from the minute before. ⇧↵ runs a code cell from its editor or outputs and goes to the next
+  cell, adding a code cell at the end. It outlines no cell and bolds no text: v2Minibuffer bolds `Plot` but not the
+  matched `pet`.
 - **History:** a run keeps its code for a restore, except runs from before migration 2. The right pane is always the
   last version, so the toolbar has `compare` and no `‹ v4/6 ›`. `Pin v3 to file…` is out, as a pin writes the next run.
 - **File history:** a version is a minute of saves, and an outside edit ends one. A text nb didn't write is kept once a

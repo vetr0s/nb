@@ -776,6 +776,14 @@ test("--json is refused by a command without a JSON form, before it does anythin
   expect((await start(["--help"]).result).out).toContain("nb run <file> [--cell N|name] [--json]");
 });
 
+test("an unknown command with --json is reported as unknown, not as lacking a JSON form", async () => {
+  const { code, out, err } = await start(["bogus", "--json"]).result;
+  expect({ code, out }).toEqual({ code: 1, out: "" });
+  expect(err).toStartWith('nb: unknown command "bogus". Run "nb --help" for the list.\n');
+  expect(err).toContain("nb run <file> [--cell N|name] [--json]"); // the usage text
+  expect(err).not.toContain("--json form");
+});
+
 // The acceptance check. It runs where pandas and matplotlib are installed (set NB_TEST_PYTHON to such a python).
 test.skipIf(!hasDeps)("the iris example runs", async () => {
   const iris = join(root, "iris");

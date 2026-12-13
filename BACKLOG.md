@@ -893,7 +893,7 @@ finds that is not a bug goes to `IDEAS.md`.
   status` text output, or the exported table helper, on two cells whose first lines are
   `print('日本語')` and `print('ab')`. In both rows the freshness column starts at the same
   display column as measured by `Bun.stringWidth` of the text before it.
-- [ ] `status-tab-width` **nb status columns drift when a first line or output line
+- [x] `status-tab-width` **nb status columns drift when a first line or output line
   holds a tab.** `table()` in packages/cli/src/status.ts:76-79 measures and pads each
   value with `Bun.stringWidth`, which counts a tab as 0 columns
   (`Bun.stringWidth("a\tb") === 2`). A terminal draws a tab up to the next multiple-of-8

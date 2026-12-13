@@ -149,6 +149,9 @@ One line per decision that the code and its comments can't show, with its reason
   run, else exit 0 could mean nothing was compared. `nb gc` cleans only the project it runs in. `nb new` opens no
   browser. `nb` opens the folder's notebook that changed last, and a folder without one is an error. `--cell` takes a
   number, else a code cell's `name=`, so `--cell 2` keeps its meaning. A name on two cells is an error, not a guess.
+  Under `bun run dev`, `nb` opens Vite's page, as the built one may be old. It opens the server's own if Vite's port
+  doesn't pass on a health check, as another app may hold it. An opener still running after 2 s counts
+  as opened, so one that fails at once is still reported, and xdg-open's foreground browser doesn't hold `nb`.
   `nb status` and `nb out` join read-only, so a notebook that isn't open shows its cells as never run. `nb out` exits 0
   after any run, as it showed it. `--to` writes the last output of its type, as a pin does, so it refuses a running cell
   and doesn't wait, as a run can take hours. A figure is stored as a PNG, so the iris test writes `fig.png` and `fig.svg`

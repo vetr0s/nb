@@ -1005,7 +1005,7 @@ finds that is not a bug goes to `IDEAS.md`.
   `nb bogus --json`. It exits 1, stderr contains `unknown command "bogus"`, and stderr
   does not contain `--json form`. `nb ls --json` still exits 1 with the existing no-JSON
   message.
-- [ ] `completion-narrowing` **An open completion list narrows differently from the
+- [x] `completion-narrowing` **An open completion list narrows differently from the
   kernel.** `completionSource` in packages/web/src/assist.ts:47 returns `validFor:
   /^\w*$/`, and `assist` (assist.ts:110) turns on CodeMirror's `filterStrict`. That
   filter also keeps matches that differ only in case. The kernel's `complete`
@@ -1548,5 +1548,3 @@ Review notes. The loop handles a note with the item it is tagged with. It sorts 
 - [audit-agent] packages/cli/src/guide.ts:24-28 The guide doesn't say that one cell run alone sees only what this kernel already ran. On a fresh server, `nb run iris.nb.py --cell plot` exits 1 with `NameError: name 'df' is not defined`. The test passes only because it runs `nb run iris.nb.py` first. → Add one sentence: a cell run alone uses the variables that earlier runs left in the kernel, so after a restart run from the top first.
 - [audit-agent] packages/cli/src/guide.ts:21-23 The naming example `# %% name=plot` doesn't say which iris cell to name. It also doesn't say that `name=` goes after the flags already on the line. An agent that copies the line over iris's `# %% pin="figures/petal.svg" hide` drops the pin and `hide`. → Show the example as `# %% pin="figures/petal.svg" hide name=plot`, or say that `name=` is added to the existing flags.
 - [audit-agent] packages/cli/test/help.test.ts:72 The test that runs each example command on iris is skipped without pandas and matplotlib. CI installs neither, so CI never runs the half of the criterion that needs exit 0. This matches the existing iris tests in check, status and vars. → Let the audit run `bun test packages/cli/test/help.test.ts` with NB_TEST_PYTHON pointing at a Python that has pandas, or add pandas and matplotlib to the CI job.
-- [standalone] CLAUDE.md:1 The file is 234 lines and its own rule says ~170. Main already had 229 and the branch 220 before this merge. → Shorten the decisions log.
-- [standalone] packages/server/test/follow.test.ts:222 No test covers a re-run taken over by `nb run` whose cell is then saved again from outside. → Add the test described below.

@@ -925,7 +925,7 @@ finds that is not a bug goes to `IDEAS.md`.
   code cell above it, deletes that cell, and c1 stays fresh. The same holds when the
   empty cell is removed by an outside save. Deleting a code cell that did run still
   marks c1 `order`.
-- [ ] `vars-tuple-date-labels` **nb vars names every column of a pivot with date columns
+- [x] `vars-tuple-date-labels` **nb vars names every column of a pivot with date columns
   <tuple>.** `label_text` (kernel/kernel.py:1048) checks for a pandas date only when the
   label itself is one. `has_plain_repr` (kernel/kernel.py:982) accepts a tuple only when
   every item is a built-in scalar. So a MultiIndex column label that holds a Timestamp
@@ -967,6 +967,22 @@ finds that is not a bug goes to `IDEAS.md`.
   packages/server/test/freshness.test.ts runs c2, restarts the kernel, runs c1, and
   deletes c2. c1 stays fresh. The same holds when the file is saved from outside without
   c2. Deleting a cell that ran after the restart still marks the cells below it `order`.
+- [ ] `vars-nat-labels` **nb vars names a missing-date column <NaTType> or <tuple>.**
+  `is_date` (kernel/kernel.py:1063) accepts only exact `Timestamp`, `Timedelta` and
+  `Period`. `pd.NaT` has type `NaTType`, so `label_text` (kernel/kernel.py:1048) names a
+  bare `NaT` label `<NaTType>` and a tuple label holding it `<tuple>`. A date column
+  with missing values hits this in ordinary use. I reproduced it with pandas 3.1.2:
+  `df.pivot_table(index='k', columns='d', values='v', dropna=False)` gives the label
+  `<NaTType>`, and `values=['v']` gives `('v', NaT)` as `<tuple>`. `groupby([...],
+  dropna=False).unstack()` does the same. An agent then can't learn that column's name.
+  Fix: in `is_date`, also accept a value that `is library_class('pandas', 'NaT')`,
+  compared by identity, so it is written by str as `NaT`. Bare and in a tuple both
+  follow from that one change. deps: none. Accept: A kernel test in
+  kernel/test_kernel.py, next to test_a_tuple_label_with_dates_is_written_as_a_tuple,
+  builds a frame whose datetime column `d` has a missing value. With
+  `pivot_table(index='k', columns='d', values='v', dropna=False)`, `layout()` names the
+  missing-date column `NaT`. With `values=['v']`, it names it `('v', NaT)`. Neither name
+  contains `<NaTType>` or `<tuple>`.
 
 ## Phase 0: Scaffold
 

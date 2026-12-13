@@ -15,15 +15,15 @@ Load the #emph[sample]; data & plot it.
 
 #raw("df.groupby(\"species\").mean()", block: true, lang: "python")
 
-#csv-table("report-1.csv")
+#csv-table("report_files/1.csv")
 
 #raw("fig = df.plot.scatter(x=\"petal_length\", y=\"petal_width\")", block: true, lang: "python")
 
-#image("report-2.png", alt: "Figure")
+#image("report_files/2.png", alt: "Figure")
 
 #raw("Logo()", block: true, lang: "python")
 
-#image("report-3.svg", alt: "Logo [made] with \\ marks")
+#image("report_files/3.svg", alt: "Logo [made] with \\ marks")
 
 #raw("output kept in reports", block: true)
 

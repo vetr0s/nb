@@ -4,9 +4,9 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import { parse } from "@nb/format";
-import { PROTOCOL_VERSION, type BlobHash, type CellView, type Output } from "@nb/protocol";
+import { FRAME_SHAPE, PROTOCOL_VERSION, type BlobHash, type CellView, type Output } from "@nb/protocol";
 import { writeServerInfo } from "@nb/server/state";
 import { renderReport, type Report } from "../src/export.ts";
 import { OTHER_VERSION } from "../src/run.ts";
@@ -95,12 +95,22 @@ const PROSE: Report = {
   ),
 };
 
+/** A cell whose output is a frame of the shape `shape`, with only its first row in the CSV. */
+const frameOf = (shape: string): Report => ({
+  path: "a.nb.py",
+  cells: cellsOf("# %%\ndf\n"),
+  outputs: new Map([["c1", [{ kind: "result", data: [{ mime: "text/csv", text: "n\n0\n" }, { mime: FRAME_SHAPE, text: shape }, { mime: "text/plain", text: "frame" }] }]]]),
+});
+
 const typst = Bun.which("typst");
 
 /** Compile a typst report in a folder of its own, with its files beside it. */
 function compiles(report: string, files: ReadonlyMap<string, Uint8Array>): { code: number; err: string } {
   const dir = mkdtempSync(join(root, "typst-"));
-  for (const [name, bytes] of files) writeFileSync(join(dir, name), bytes);
+  for (const [name, bytes] of files) {
+    mkdirSync(dirname(join(dir, name)), { recursive: true });
+    writeFileSync(join(dir, name), bytes);
+  }
   writeFileSync(join(dir, "report.typ"), report);
   const { exitCode, stderr } = Bun.spawnSync([typst!, "compile", join(dir, "report.typ")], { stdin: "ignore" });
   return { code: exitCode, err: stderr.toString() };
@@ -111,11 +121,19 @@ describe("reports", () => {
     expect(await renderReport(REPORT, to, false, readBlob)).toBe(snapshot(`report.${to}`));
   });
 
-  test("--to typst matches its snapshot, and keeps a frame's CSV and each image as files beside it", async () => {
+  test("--to typst matches its snapshot, and keeps a frame's CSV and each image as files in a folder of its own", async () => {
     const files = new Map<string, Uint8Array>();
     expect(await renderReport(REPORT, "typst", false, readBlob, files)).toBe(snapshot("report.typ"));
     const text = (s: string) => new TextEncoder().encode(s);
-    expect(files).toEqual(new Map([["report-1.csv", text("species,x\nsetosa,5.0\n")], ["report-2.png", new Uint8Array(PNG_BYTES)], ["report-3.svg", text(SVG)]]));
+    expect(files).toEqual(new Map([["report_files/1.csv", text("species,x\nsetosa,5.0\n")], ["report_files/2.png", new Uint8Array(PNG_BYTES)], ["report_files/3.svg", text(SVG)]]));
+  });
+
+  test("a typst table of a frame cut to its first rows or columns says so under it", async () => {
+    const tail = async (shape: string): Promise<string> => (await renderReport(frameOf(shape), "typst", true, readBlob)).split('#csv-table("a_files/1.csv")')[1]!;
+    expect(await tail("1000×100")).toBe("\n");
+    expect(await tail("2000×1")).toBe('\n#emph("The first 1,000 of 2,000 rows.")\n');
+    expect(await tail("5×140")).toBe('\n#emph("The first 100 of 140 columns.")\n');
+    expect(await tail("12345×101")).toBe('\n#emph("The first 1,000 of 12,345 rows and 100 of 101 columns.")\n');
   });
 
   test("typst prose shows markdown as Typst markup, and every other mark as text", async () => {
@@ -152,6 +170,8 @@ describe("reports", () => {
     const files = new Map<string, Uint8Array>();
     expect(compiles(await renderReport(REPORT, "typst", false, readBlob, files), files)).toEqual({ code: 0, err: "" });
     expect(compiles(await renderReport(PROSE, "typst", false, readBlob), new Map())).toEqual({ code: 0, err: "" });
+    const cut = new Map<string, Uint8Array>();
+    expect(compiles(await renderReport(frameOf("2000×140"), "typst", false, readBlob, cut), cut)).toEqual({ code: 0, err: "" });
   });
 
   test("a cell marked hide shows its outputs and not its source", async () => {
@@ -177,7 +197,7 @@ describe("reports", () => {
     expect(md).toContain("![Figure](data:image/svg+xml;base64,");
     expect(md).not.toContain("df.plot.scatter");
     const typ = await renderReport(iris, "typst", false, readBlob);
-    expect(typ).toContain('\n#image("iris-1.svg", alt: "Figure")\n');
+    expect(typ).toContain('\n#image("iris_files/1.svg", alt: "Figure")\n');
     expect(typ).not.toContain("df.plot.scatter");
   });
 
@@ -253,11 +273,11 @@ interface Result {
   readonly err: string;
 }
 
-/** Run `nb` with its state in `state`, under the test folder. */
-async function nbWith(state: string, args: string[], env: Record<string, string> = {}): Promise<Result> {
+/** Run `nb` in `cwd` with its state in `state`, under the test folder. */
+async function nbWith(state: string, args: string[], env: Record<string, string> = {}, cwd = root): Promise<Result> {
   const proxy = "http://127.0.0.1:9"; // nothing may go through it
   const child = Bun.spawn([...NB, ...args], {
-    cwd: root,
+    cwd,
     env: { ...process.env, XDG_STATE_HOME: join(root, state), NB_PORT: "0", HTTP_PROXY: proxy, http_proxy: proxy, NO_PROXY: "", no_proxy: "", ...env },
     stdin: "ignore",
     stdout: "pipe",
@@ -354,6 +374,43 @@ test("--to pdf without typst on the PATH says how to install it, and writes noth
   expect(existsSync(join(root, "no-typst-state"))).toBe(false);
 });
 
+test("--to typst puts images in a folder of its own, and refuses one that holds a file it didn't write", async () => {
+  const project = join(root, "assets");
+  mkdirSync(join(project, ".venv", "bin"), { recursive: true });
+  writeFileSync(join(project, ".venv", "bin", "python"), `#!/bin/sh\nexec '${python}' "$@"\n`, { mode: 0o755 });
+  writeFileSync(join(project, "pyproject.toml"), "");
+  const path = join(project, "demo.nb.py");
+  writeFileSync(path, `# %%\nclass Logo:\n    def _repr_svg_(self): return '${SVG}'\n    def __repr__(self): return 'Logo'\nLogo()\n`);
+  writeFileSync(join(project, "demo-1.svg"), "mine"); // a name that a figure could get
+  expect((await nb("run", path)).code).toBe(0);
+
+  expect(await nb("export", path, "--to", "typst")).toEqual({ code: 0, out: `${join(project, "demo.typ")}\n`, err: "" });
+  expect(readFileSync(join(project, "demo.typ"), "utf8")).toContain('\n#image("demo_files/1.svg", alt: "Logo")\n');
+  expect(readFileSync(join(project, "demo_files", "1.svg"), "utf8")).toBe(SVG);
+  expect(readFileSync(join(project, "demo-1.svg"), "utf8")).toBe("mine");
+
+  writeFileSync(join(project, "demo_files", ".DS_Store"), ""); // Finder's, as the folder was looked at
+  expect((await nb("export", path, "--to", "typst")).code).toBe(0);
+  writeFileSync(join(project, "demo_files", "notes.txt"), "mine");
+  rmSync(join(project, "demo.typ"));
+  expect(await nb("export", path, "--to", "typst")).toEqual({
+    code: 1,
+    out: "",
+    err: `nb: ${join(project, "demo_files")} holds notes.txt, which nb export didn't write, so the folder may be yours. Move notes.txt out of it, then try again.\n`,
+  });
+  expect(existsSync(join(project, "demo.typ"))).toBe(false);
+  expect(readFileSync(join(project, "demo_files", "notes.txt"), "utf8")).toBe("mine");
+}, 30_000);
+
+test.skipIf(typst === null)("--to pdf compiles a notebook whose name starts with -, which typst could read as a flag", async () => {
+  const project = join(root, "dash");
+  mkdirSync(project);
+  writeFileSync(join(project, "pyproject.toml"), "");
+  writeFileSync(join(project, "-draft.nb.py"), "# %% [md]\n# # Draft\n");
+  expect(await nbWith("state", ["export", "./-draft.nb.py", "--to", "pdf"], {}, project)).toEqual({ code: 0, out: "-draft.pdf\n", err: "" });
+  expect(existsSync(join(project, "-draft.pdf"))).toBe(true);
+}, 30_000);
+
 const hasDeps = python !== null && Bun.spawnSync([python, "-c", "import pandas, matplotlib"]).exitCode === 0;
 
 /** How many times the PDF name `name` is in `text`, not counting longer names that start with it. */
@@ -366,12 +423,15 @@ test.skipIf(!hasDeps || typst === null)("iris exports to a .typ that compiles, a
   mkdirSync(join(iris, ".venv", "bin"), { recursive: true });
   writeFileSync(join(iris, ".venv", "bin", "python"), `#!/bin/sh\nexec '${python}' "$@"\n`, { mode: 0o755 });
   const path = join(iris, "iris.nb.py");
+  // Files of the user's beside the notebook, with names a report's files could get.
+  writeFileSync(join(iris, "iris-1.csv"), "species,count\nhand-made,42\n");
+  writeFileSync(join(iris, "iris-2.png"), "mine");
   expect((await nb("run", path)).code).toBe(0);
 
   expect(await nb("export", path, "--to", "typst")).toEqual({ code: 0, out: `${join(iris, "iris.typ")}\n`, err: "" });
   const typ = readFileSync(join(iris, "iris.typ"), "utf8");
-  expect(typ).toContain('\n#csv-table("iris-1.csv")\n');
-  expect(typ).toContain('\n#image("iris-2.png", alt: "Figure")\n');
+  expect(typ).toContain('\n#csv-table("iris_files/1.csv")\n');
+  expect(typ).toContain('\n#image("iris_files/2.png", alt: "Figure")\n');
   expect(typ).not.toContain("df.plot.scatter");
   const check = Bun.spawnSync([typst!, "compile", join(iris, "iris.typ"), join(root, "iris-check.pdf")], { stdin: "ignore" });
   expect({ code: check.exitCode, err: check.stderr.toString() }).toEqual({ code: 0, err: "" });
@@ -382,14 +442,18 @@ test.skipIf(!hasDeps || typst === null)("iris exports to a .typ that compiles, a
   expect(await nb("export", path, "--to", "pdf")).toEqual({ code: 0, out: `${join(iris, "iris.pdf")}\n`, err: "" });
   const pdf = readFileSync(join(iris, "iris.pdf")).toString("latin1");
   // The plot is an image of the figure's size. Typst writes its dictionaries uncompressed.
-  const png = readFileSync(join(iris, "iris-2.png"));
+  const png = readFileSync(join(iris, "iris_files", "2.png"));
   expect(pdf).toMatch(new RegExp(`/Subtype\\s*/Image\\b[^>]*/Width ${png.readUInt32BE(16)}\\s*/Height ${png.readUInt32BE(20)}\\b`));
   // The table is tagged as one, with a row per CSV line and a cell per value.
-  const rows = readFileSync(join(iris, "iris-1.csv"), "utf8").trimEnd().split("\n").map((line) => line.split(","));
+  const rows = readFileSync(join(iris, "iris_files", "1.csv"), "utf8").trimEnd().split("\n").map((line) => line.split(","));
   expect(rows.map((row) => row[0])).toEqual(["species", "setosa", "versicolor", "virginica"]);
   expect(count(pdf, "/S/Table")).toBe(1);
   expect(count(pdf, "/S/TR")).toBe(rows.length);
   expect(count(pdf, "/S/TH") + count(pdf, "/S/TD")).toBe(rows.length * rows[0]!.length);
+
+  expect(readdirSync(join(iris, "iris_files")).sort()).toEqual(["1.csv", "2.png"]);
+  expect(readFileSync(join(iris, "iris-1.csv"), "utf8")).toBe("species,count\nhand-made,42\n");
+  expect(readFileSync(join(iris, "iris-2.png"), "utf8")).toBe("mine");
 }, 60_000);
 
 test("a server of an older nb, which never says the replay is over, is reported instead of waited for", async () => {

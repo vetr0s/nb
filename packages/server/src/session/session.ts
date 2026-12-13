@@ -692,6 +692,13 @@ export class Session {
       if (cut.has(run.op)) after.add(run);
       else if (changed.has(run.cellId)) cut.add(run.op);
     }
+    const followed = [...this.clients].some((client) => !client.headless);
+    // In a new kernel they would miss the variables of the cells above, and replace good outputs with errors.
+    const reruns = followed && this.kernelState !== "dead" && this.kernelState !== "stopped";
+    const rerun = reruns ? this.cells.filter((c) => changed.has(c.id) && c.cell.kind === "code") : [];
+    this.dropQueued("The cell was not run with its old code, because it changed in the file first. It will run with its new code.", (run) =>
+      rerun.some(({ id }) => id === run.cellId),
+    );
     this.dropQueued("The cell was not run, because it changed in the file first. Run the cell again.", (run) => changed.has(run.cellId));
     this.dropQueued(CHANGED_FIRST, (run) => after.has(run));
     this.broadcast(this.snapshot());
@@ -699,10 +706,7 @@ export class Session {
     void this.save(); // the clients' side of the merge
 
     this.updateFreshness(); // changed cells go stale, cells below go order
-    const followed = [...this.clients].some((client) => !client.headless);
-    const rerun = this.cells.filter((c) => followed && changed.has(c.id) && c.cell.kind === "code");
-    // In a new kernel they would miss the variables of the cells above, and replace good outputs with errors.
-    if (rerun.length > 0 && this.kernelState !== "dead" && this.kernelState !== "stopped") {
+    if (rerun.length > 0) {
       for (const { id, cell } of rerun) this.queue.push({ cellId: id, code: cell.source, hash: cellHash(cell), pin: pinOf(cell) });
       this.pump();
     }

@@ -296,6 +296,32 @@ describe("follow mode", () => {
     await printed;
   }
 
+  test.each<[who: string, headless: boolean, runs: string[], printed: string]>([
+    ["a client that follows the file is not told to run it again, as it re-runs once with its new code", false, ["c1", "c2"], "new\n"],
+    ["only a headless client is told to run it again, as it doesn't re-run", true, ["c1"], ""],
+  ])("a queued cell changed in the file: with %s", async (_who, headless, runs, printed) => {
+    const { session, client, leave, dir } = setup(notebook(WAITS, "print('old')\n"));
+    let asker: SessionClient = client;
+    let got = client;
+    if (headless) {
+      leave();
+      ({ cli: got, headless: asker } = joinHeadless(session));
+    }
+    const going = got.next((m) => m.type === "output" && m.cellId === "c1");
+    session.apply(asker, { type: "run", cellIds: ["c1", "c2"] });
+    await going;
+    session.reload(notebook(WAITS, "print('new')\n"));
+    const done = got.next(idle);
+    writeFileSync(join(dir, "go"), "");
+    await done;
+    const rejected = got.got.flatMap((m) => (m.type === "rejected" ? [m] : []));
+    expect(rejected).toEqual([{ type: "rejected", op: { type: "run", cellIds: ["c2"] }, message: expect.stringContaining("changed in the file first") }]);
+    expect(rejected[0]?.message.includes("Run the cell again")).toBe(headless);
+    expect(started(got)).toEqual(runs);
+    const output = got.got.flatMap((m) => (m.type === "output" && m.cellId === "c2" && m.output.kind === "stream" ? [m.output.text] : []));
+    expect(output.join("")).toBe(printed);
+  });
+
   test("a client's run of a cell whose re-run is running takes it over: it runs once, and the client gets all of it", async () => {
     const { session, client, dir } = setup(notebook("print('v1')\n"));
     await runFirst(session, client, ["c1"]);

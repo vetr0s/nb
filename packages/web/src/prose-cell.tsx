@@ -1,4 +1,5 @@
 // A markdown cell: rendered, or while it has focus after a click or Enter, the editor of its source.
+// Drawn for the cell in `store.focus`, it opens at once.
 import { EditorView } from "@codemirror/view";
 import { useLayoutEffect, useMemo, useRef, useState } from "preact/hooks";
 import { Editor, type EditorProps } from "./editor.tsx";
@@ -51,6 +52,11 @@ export function ProseCell({ cell, store, send }: EditorProps) {
   const next = useRef<{ readonly element: Element; readonly top: number }>(null);
   const html = useMemo(() => ({ __html: renderMarkdown(cell.source) }), [cell.source]);
 
+  // Its Editor takes the focus, and leaves the caret at the end for the effect below.
+  useLayoutEffect(() => {
+    if (store.focus.peek() === cell.id) edit(null);
+  }, []);
+
   useLayoutEffect(() => {
     if (!editing) {
       if (next.current === null) return;
@@ -99,6 +105,7 @@ export function ProseCell({ cell, store, send }: EditorProps) {
     <div
       ref={parent}
       class="cell cell-prose"
+      data-cell={cell.id}
       role="group"
       aria-label="Markdown cell"
       aria-keyshortcuts="Enter"

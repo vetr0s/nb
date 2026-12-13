@@ -33,7 +33,7 @@ function makeProject(name: string): string {
 
 async function shoot(origin: string, scene: Scene, theme: Theme): Promise<void> {
   const name = `${scene.name}-${theme}`;
-  const url = `${origin}/?${new URLSearchParams({ project: makeProject(name), path: "iris.nb.py" })}`;
+  const url = `${origin}/?${new URLSearchParams({ token, project: makeProject(name), path: "iris.nb.py" })}`;
   const report = (text: string): void => void problems.push(`${name}: ${text}`);
   await using view = new Bun.WebView({
     ...SIZE,
@@ -55,10 +55,13 @@ async function shoot(origin: string, scene: Scene, theme: Theme): Promise<void> 
   await emulate(view, theme);
   // Shots share the browser's storage, and a theme that one chose would win over `emulate` in the next.
   await view.cdp("Storage.clearDataForOrigin", { origin, storageTypes: "local_storage" });
-  // The cookie that the token's page would set. That page moves on by itself, and Bun's next `navigate` then can end
-  // before its own page shows, so a scene would act on the old one (proxy.test.ts covers the token's page).
-  await view.cdp("Network.setCookie", { name: "nb_token", value: token, url: origin, path: "/", httpOnly: true, sameSite: "Strict" });
   await view.navigate(url);
+  // The token's page moves on by itself, after its own load.
+  const deadline = performance.now() + 10_000;
+  while (view.url.includes("token=") || view.loading) {
+    if (performance.now() > deadline) throw new Error("the page with the token didn't move on to the notebook within 10 s");
+    await Bun.sleep(10);
+  }
   await scene.steps?.(view);
   // Fonts load when layout first needs them, which can be after the load event.
   await view.evaluate("(document.body.offsetHeight, document.fonts.ready.then(() => true))");

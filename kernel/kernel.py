@@ -1042,11 +1042,19 @@ def layout(value):
     return {}
 
 
+DATE_LABELS = ("Timestamp", "Timedelta", "Period")
+
+
 def label_text(label):
-    """A column label as text. One that isn't a plain built-in value is named by its type, as its str is user code."""
-    if type(label) is str:
+    """A column label as text. One that isn't a plain built-in value or a pandas date is named by its type, as its str is user code."""
+    klass = type(label)
+    if klass is str:
         return label
-    return repr(label) if has_plain_repr(label) else f"<{TYPE_QUALNAME.__get__(type(label))}>"
+    if has_plain_repr(label):
+        return repr(label)
+    if any(klass is library_class("pandas", name) for name in DATE_LABELS):
+        return str(label)
+    return f"<{TYPE_QUALNAME.__get__(klass)}>"
 
 
 def library_class(module, name):

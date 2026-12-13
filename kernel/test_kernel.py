@@ -1362,12 +1362,16 @@ class Globals(KernelTest):
             "df = pd.DataFrame({'a': [1, 2], 'b': [3.0, 4.0]})\n"
             "s = df['b']\n"
             "numbered = pd.DataFrame([[1, 2.5]])\n"
-            "odd = pd.DataFrame({('t', 1): [True], Label(): [1]})")
+            "odd = pd.DataFrame({('t', 1): [True], Label(): [1]})\n"
+            "dates = pd.DataFrame([[1, 2, 3]], columns=[pd.Timestamp('2024-01-01'), pd.Timedelta(days=1), pd.Period('2024-01', 'M')])")
         self.assertEqual(self.globals(), [
             {"name": "df", "type": "DataFrame", "shape": [2, 2], "columns": [{"name": "a", "dtype": "int64"}, {"name": "b", "dtype": "float64"}]},
             {"name": "s", "type": "Series"},
             {"name": "numbered", "type": "DataFrame", "shape": [1, 2], "columns": [{"name": "0", "dtype": "int64"}, {"name": "1", "dtype": "float64"}]},
             {"name": "odd", "type": "DataFrame", "shape": [1, 2], "columns": [{"name": "('t', 1)", "dtype": "bool"}, {"name": "<Label>", "dtype": "int64"}]},
+            {"name": "dates", "type": "DataFrame", "shape": [1, 3], "columns": [
+                {"name": "2024-01-01 00:00:00", "dtype": "int64"}, {"name": "1 days 00:00:00", "dtype": "int64"}, {"name": "2024-01", "dtype": "int64"},
+            ]},
         ])
         self.shutdown()
         self.assertEqual(self.proc.stdout.read(), b"")

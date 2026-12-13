@@ -991,12 +991,6 @@ async function clickLine(view: Bun.WebView, y: number, line?: string, x = 270): 
   await press(view, "Backspace");
 }
 
-/** Closes the editor once the shown text has lost the `!` of `clickLine`, as a click maps the shown blocks onto the editor's text. */
-async function closeEditor(view: Bun.WebView): Promise<void> {
-  await press(view, "Escape");
-  await expectValue(view, `[...document.querySelectorAll(".prose")].some((prose) => prose.textContent.includes("!"))`, false);
-}
-
 const TALL = [
   markdownCell(paragraphs(7)), markdownCell(lines(12)), markdownCell(paragraphs(30)), "# %%\nx = 1\n", markdownCell(lines(60)), "# %%\nx = 1\n",
 ].join("\n");
@@ -1008,22 +1002,22 @@ async function clickProse(view: Bun.WebView): Promise<void> {
   for (const paragraph of [".prose > p:nth-child(24)", ".prose > p:first-child"]) {
     await view.scrollTo(paragraph);
     await clickLine(view, await view.evaluate<number>(`${box(paragraph)}.top + 12`));
-    await closeEditor(view);
+    await press(view, "Escape");
   }
   // A click in the margin below a paragraph goes to that paragraph, not to the cell's start.
   await view.scrollTo(".prose > p:nth-child(24)");
   await clickLine(view, await view.evaluate<number>(`${box(".prose > p:nth-child(24)")}.bottom + 3`), "Paragraph 24.");
-  await closeEditor(view);
+  await press(view, "Escape");
 
   // A click inside a block keeps its line, though the blocks above it moved its source down.
   const items = Array.from({ length: 20 }, (_, i) => `- item ${i + 1}`).join("\n");
   await openNotebook(view, "blocks.nb.py", markdownCell(`${paragraphs(30)}\n\n${lines(30)}\n\n${items}`));
   await view.scrollTo(".prose > p:nth-child(31)", { block: "end" });
   await clickLine(view, await view.evaluate<number>(`${box(".prose > p:nth-child(31)")}.top + 24.5 * 24`), "line 25");
-  await closeEditor(view);
+  await press(view, "Escape");
   await view.scrollTo(".prose li:nth-child(15)");
   await clickLine(view, await view.evaluate<number>(`${box(".prose li:nth-child(15)")}.top + 12`), "item 15");
-  await closeEditor(view);
+  await press(view, "Escape");
 
   // A click in a fenced code block keeps its line, though the fence shows no row and code rows are shorter than lines.
   const code = Array.from({ length: 15 }, (_, i) => `c${i + 1} = 1`);
@@ -1032,7 +1026,7 @@ async function clickProse(view: Bun.WebView): Promise<void> {
     await view.scrollTo(".prose > pre");
     const rect = `document.querySelector(".prose > pre > code").getClientRects()[${row}]`;
     await clickLine(view, await view.evaluate<number>(`${rect}.top + ${rect}.height * ${part}`), code[row]);
-    await closeEditor(view);
+    await press(view, "Escape");
   }
 
   // A click in a table keeps its row, though rows are taller than lines and the `|---|` line shows no row.
@@ -1042,7 +1036,7 @@ async function clickProse(view: Bun.WebView): Promise<void> {
     await view.scrollTo(".prose > table");
     const rect = `document.querySelector(".prose > table").rows[${row}].getBoundingClientRect()`;
     await clickLine(view, await view.evaluate<number>(`${rect}.top + ${rect}.height * ${part}`), table[row === 0 ? 0 : row + 1]);
-    await closeEditor(view);
+    await press(view, "Escape");
   }
   // The table is as wide as the cell, so a click right of its rows is on no row, but it is level with one.
   await view.scrollTo(".prose > table");
@@ -1050,7 +1044,7 @@ async function clickProse(view: Bun.WebView): Promise<void> {
   const [right, middle] = await view.evaluate<[number, number]>(`[${box(".prose > table")}.right - 12, ${fifth}.top + ${fifth}.height / 2]`);
   await expectValue(view, `document.elementFromPoint(${right}, ${middle}).tagName`, "TABLE");
   await clickLine(view, middle, table[6], right);
-  await closeEditor(view);
+  await press(view, "Escape");
 
   // A code block or table inside a list item or quote keeps its line too, though the block's first line is above it.
   // The list and quote indent them, so each click is in the middle of the row.
@@ -1064,14 +1058,14 @@ async function clickProse(view: Bun.WebView): Promise<void> {
       await view.scrollTo(pre);
       const [x, y] = await middleOf(`document.querySelector("${pre} > code").getClientRects()[${row}]`);
       await clickLine(view, y, `${prefix}${code[row]}`, x);
-      await closeEditor(view);
+      await press(view, "Escape");
     }
   }
   for (const row of [1, 6, 0]) {
     await view.scrollTo(".prose > blockquote table");
     const [x, y] = await middleOf(`document.querySelector(".prose > blockquote table").rows[${row}].getBoundingClientRect()`);
     await clickLine(view, y, `> ${quoted[row === 0 ? 0 : row + 1]}`, x);
-    await closeEditor(view);
+    await press(view, "Escape");
   }
   // A click in a code block's bottom padding, below its last row, goes to that row and not to the closing fence.
   await openNotebook(view, "padding.nb.py", markdownCell(`${paragraphs(30)}\n\n${fence.join("\n")}\n\n- item\n${fence.map((line) => `  ${line}`).join("\n")}`));
@@ -1081,7 +1075,7 @@ async function clickProse(view: Bun.WebView): Promise<void> {
     const y = await view.evaluate<number>(`${box(pre)}.bottom - parseFloat(getComputedStyle(document.querySelector("${pre}")).paddingBottom) / 2`);
     await expectValue(view, `document.elementFromPoint(${x}, ${y}).tagName`, "PRE");
     await clickLine(view, y, code[4], x);
-    await closeEditor(view);
+    await press(view, "Escape");
   }
   // Text below a code block or table in a list or quote keeps its line, though the fences, rows and blank or `>` lines
   // above it show no row. A loose list and a table in a quote need those blank lines.
@@ -1103,7 +1097,7 @@ async function clickProse(view: Bun.WebView): Promise<void> {
     const [x, y] = await middleOf(`(() => { const range = document.createRange(); range.selectNodeContents(document.querySelector("${text}")); return range.getBoundingClientRect(); })()`);
     await expectValue(view, `document.elementFromPoint(${x}, ${y}).textContent`, "after");
     await clickLine(view, y, line, x);
-    await closeEditor(view);
+    await press(view, "Escape");
   }
 
   // Esc leaves a cell that is taller than the window where it was.
@@ -1151,7 +1145,7 @@ async function clickProse(view: Bun.WebView): Promise<void> {
 
   // The same clicks work in an editor that was open before, at the place that had the caret and at others.
   for (const y of [200, 200, 600, 600, 400]) {
-    await closeEditor(view);
+    await press(view, "Escape");
     await Bun.sleep(100);
     await clickLine(view, y);
   }

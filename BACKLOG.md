@@ -1005,7 +1005,7 @@ finds that is not a bug goes to `IDEAS.md`.
   `nb bogus --json`. It exits 1, stderr contains `unknown command "bogus"`, and stderr
   does not contain `--json form`. `nb ls --json` still exits 1 with the existing no-JSON
   message.
-- [ ] `completion-narrowing` **An open completion list narrows differently from the
+- [x] `completion-narrowing` **An open completion list narrows differently from the
   kernel.** `completionSource` in packages/web/src/assist.ts:47 returns `validFor:
   /^\w*$/`, and `assist` (assist.ts:110) turns on CodeMirror's `filterStrict`. That
   filter also keeps matches that differ only in case. The kernel's `complete`
@@ -1020,6 +1020,36 @@ finds that is not a bug goes to `IDEAS.md`.
   packages/web/test/assist.test.ts answers `df.` with matches `T`, `abs` and `to_csv`.
   Typing `t` then shows only `to_csv`. Typing `_` right after `df.` sends a new
   `complete` op, and the list shows the private names in that answer.
+- [x] `changed-queued-advice` **An auto re-run cell is still told to run again.** When
+  an outside save changes a cell whose run is queued, session.ts:675 rejects that run
+  with "The cell was not run, because it changed in the file first. Run the cell again."
+  Lines 682-687 then queue the cell's re-run themselves whenever a client that isn't
+  headless is connected and the kernel is neither dead nor stopped. So the requester is
+  told to run a cell that is already queued with its new code, and following the advice
+  runs it twice. When the re-run is queued, the rejection should say the cell will run
+  with its new code and give no advice to run it. With no such client, or with a dead or
+  stopped kernel, keep the current advice. deps: none. Accept: A follow test connects a
+  client that isn't headless, queues a cell behind a running one, and changes that cell
+  in the file. The rejection does not say "Run the cell again", and the cell runs once
+  with the new code. The same test with only a headless client still gets the advice.
+- [x] `distutils-install-restart` **Say to restart the kernel after installing
+  setuptools for distutils.** An error for `No module named 'distutils'` offers
+  setuptools and says to restart the kernel, then run the cell again
+  (packages/server/src/session/missing.ts:56). The setuptools .pth file only takes
+  effect when Python starts. Once the install succeeds, Session.install
+  (packages/server/src/session/session.ts:1128) broadcasts the message from
+  installPackages (packages/server/src/kernel/env.ts:81). That message always says "Run
+  the cells that need this now". Offer in packages/web/src/outputs.tsx:549 shows the
+  install's message in place of the offer's, so the restart advice is gone. A person who
+  follows it reruns the cell on the same kernel, gets the same ModuleNotFoundError, and
+  only then sees the restart advice again. The success message should say to restart the
+  kernel and then run the cell again whenever the offer that led to the install said so
+  (today that means setuptools offered for distutils). Every other install keeps its
+  current message. deps: none. Accept: A server test sends `install` for setuptools
+  after a distutils ModuleNotFoundError, with the installer stubbed or real. It asserts
+  that the `installed` broadcast's message tells the user to restart the kernel and does
+  not contain "Run the cells that need this now". The same test with a package that
+  needs no restart, such as one offered for `yaml`, still gets the current message.
 
 ## Phase 0: Scaffold
 
@@ -1370,16 +1400,16 @@ Ideas promoted from IDEAS.md. Each item's notes in the Inbox have the details.
   temp file and `os.replace`, as pandas and pyarrow do, goes stale after every run.
   deps: none. Accept: a kernel test where `df.to_parquet` or `os.replace` writes the
   cell's own input, and the cell stays `fresh`.
-- [ ] `freshness-edges` **Freshness edge cases.** Coarse mtimes, relinked inputs,
+- [x] `freshness-edges` **Freshness edge cases.** Coarse mtimes, relinked inputs,
   unreadable folders, a crash during a run, import threads, Linux folder deletes, and an
   outside save during Run all. deps: none. Accept: a test for each note, or a logged
   decision.
-- [ ] `stream-text-web` **Progress bars and colors in the web UI.** Render stream text with
+- [x] `stream-text-web` **Progress bars and colors in the web UI.** Render stream text with
   the `\r` and ANSI handling that `asTerminal` gives reports, from one shared helper, and
   only reprocess new text. deps: none. Accept: a scene with a tqdm bar shows one line at
   its final frame and colored text in both themes, and a test feeds 10 MB in 100 messages
   in under 1 s.
-- [ ] `output-fallbacks` **Outputs that fail to draw.** Fall back to the next type when an
+- [x] `output-fallbacks` **Outputs that fail to draw.** Fall back to the next type when an
   output is empty or its image won't load. Catch a markdown render that throws. Decide
   how images beside the notebook show. Word clipboard and install messages. deps: none.
   Accept: a test or scene for each note.
@@ -1451,7 +1481,7 @@ leaving the keyboard, and edit prose as rendered text.
   plot with `nb out`. It uses only the CLI and its `--json` output. deps: run-json,
   nb-out, nb-status. Accept: a `nvim --headless` test runs the cell under the cursor in
   iris and reads its output from the float.
-- [ ] `export-typst` **Export to Typst and PDF.** `nb export --to typst` writes a `.typ`
+- [x] `export-typst` **Export to Typst and PDF.** `nb export --to typst` writes a `.typ`
   file with its images and tables beside it. `--to pdf` runs `typst compile` on it when
   `typst` is on the PATH, and otherwise says how to install it. Typst is an optional tool,
   like uv, and no package. deps: none. Accept: a test exports iris to PDF, skipped
@@ -1487,20 +1517,6 @@ leaving the keyboard, and edit prose as rendered text.
 Review notes. The loop handles a note with the item it is tagged with. It sorts the
 `[standalone]` ones into Bugs and `IDEAS.md`. Keep this section last.
 
-- [freshness-edges] packages/server/src/session/inputs.ts:113 The folder watches have no `error` listener, and neither does `NotebookFile`. If Bun on Linux emits `error` when a watched folder is deleted, the server would throw. I could not run Linux here and did not reproduce this → Delete a watched input folder on Linux and see what Bun emits.
-- [freshness-edges] packages/server/src/session/inputs.ts:41 `writtenSince` compares mtimes in whole ms. On filesystems that store mtime in whole seconds (HFS+, ext3, FAT), a write during the first second of a run is floored to before `since` and missed. → Count a coarse mtime that equals the start's second as changed, or check against the file's look at the start of the run.
-- [freshness-edges] packages/server/src/session/inputs.ts:73 Links are resolved only in `set`, which runs at a run's end and on cell changes. A test reproduced it: point `data.csv` at `store/v2.csv`, then edit `v2.csv` with no run. The relink was reported, but the edit was not reported until the next run started. → Resolve the file's links again when its watch reports a change, so the new target's folder gets watched.
-- [freshness-edges] packages/server/src/session/inputs.ts:94 If a folder exists but is unreadable when it is armed, the watch fails but `idOf` records its real dev/ino. Making the folder readable later keeps the same id, so `check` never arms it again. A file there is caught only by each run's `look` check, never by the watch. → When `watch` throws, store the id as "missing or unreadable" so the next `check` tries again.
-- [freshness-edges] packages/server/src/session/session.ts:1314 `inputChanged` now skips the running cell, and that cell is judged only in `finish`. A run that dies with the kernel never reaches `finish`, so an outside change made during it is lost for that cell. Round 1 marked it live. The engineer flagged this too. → Judge the active run's reads in `onKernelExit`, or keep a mark that was deferred.
-- [freshness-edges] kernel/kernel.py:373 Reads made by a thread that a module starts while it imports now count as the cell's reads. A `spawner.py` that starts and joins a thread reading `a.txt` reported `reads: [a.txt]` (reproduced). This follows from keeping the import depth per thread, which is what #62 asked for, and CLAUDE.md records it. The system folders that the server filters out hide most real cases. → If a library is found that reads config this way, mark threads started during an import as importing.
-- [freshness-edges] packages/server/src/session/session.ts:642 An outside save during Run all drops the changed queued cell from the op. The cells after it go on. The changed cell's re-run is pushed at the end of the queue (line 652), so it runs after the cells below it. I read this from the code and did not reproduce it. → Decide whether an outside save should re-queue the changed cell in place inside the Run all op, or drop the rest of the op as a failure does.
-- [stream-text-web] packages/web/src: the web app has no `\r` or ANSI handling. A grep for `\r`, `\u001b` and `\x1b` under packages/web/src finds nothing, so progress frames and colour codes reach the live output pane unchanged. → A later task should render stream text in the app the same way `asTerminal` does in reports. Ideally both use one shared helper.
-- [stream-text-web] packages/web/src/outputs.tsx:49 `shownOutputs` processes a run's whole text again for each message, so the cost grows with the square of what is printed. 9.8 MB in 110 messages took 8.2 s of blocking work in Bun. → Process only the last 1,000 lines, or only the new text.
-- [output-fallbacks] packages/web/src/outputs.tsx:226 A copy that the browser refuses shows its raw error, e.g. `Failed to execute 'write' on 'Clipboard': Document is not focused.`, with no next step. I reproduced it with a stubbed clipboard. → Say that the copy failed and to click the page and try again.
-- [output-fallbacks] packages/web/src/outputs.tsx:285 Once a package's install succeeds, every later error that offers the same package reads `Installed X … Run the cells that need this now.` with a disabled button. If a guessed package doesn't have the module, running the cell again brings back the same advice. For `distutils`, the success message also replaces the advice to restart the kernel. I read this from the code and did not reproduce it. → Drop the install state when a new run fails with the same offer, or say that the package doesn't have the module.
-- [output-fallbacks] packages/web/src/outputs.tsx:55 An output that has a better type that can't be drawn never falls back to a worse one. Reproduced: `_repr_svg_` returning `""` shows nothing, though the value also has plain text. An SVG without `xmlns` (naturalWidth 0) and an invalid PNG show a broken image. → Skip empty data when choosing the type, and fall back to the next type when an `<img>` fails to load.
-- [output-fallbacks] packages/web/src/markdown.ts:18 `marked` throws a stack overflow on very deep nesting (3000 `>` in a row). It throws during render, so the whole page goes blank and that notebook can't be opened in the browser. → Catch it and show the cell's source as plain text.
-- [output-fallbacks] packages/web/src/markdown.ts:5 `![a](plot.png)` becomes `<img src="plot.png">`, which resolves against the app's page. The server has no route for project files, so images next to a notebook can't show. Images on other sites load as soon as the notebook opens, which tells that site. → Serve project images through an authorized GET, or show the alt text, and decide whether remote images load.
 - [html-frame-sizing] packages/web/src/outputs.tsx:196 A chart that resizes itself in a debounced `resize` handler, such as `setTimeout(fit, 50)` with half of `innerHeight`, still shrinks to about 1px. It did so before this round too, as its change comes after the frame's resize. → Don't let a page shrink its frame again and again after the frame's own resizes.
 - [html-frame-sizing] packages/web/src/outputs.tsx:196 A page that shrinks twice 16 ms apart (400px, then 200px, then 100px) often keeps a 200px frame around 100px of content. Out of 16 frames in view, it did so 3 times on HEAD, 6 on c115033 and 5 on 56df208. The second shrink comes while `followsFrame` is still true. With a 30 ms gap, all three commits end at 100px in 16 of 16. → Don't drop a shrink that comes before the frame's resize has been handled. Tell it once the resize settles.
 - [html-frame-sizing] packages/web/src/outputs.tsx:200 A page with `body { min-height: 100vh; padding: 20px }` still grows 40px at a time to the 80vh limit, however little it holds. It did so before this round too. The check covers only a page exactly as tall as its frame, and this one is taller. → Stop that growth as well, without cutting off a page that adds rows on every frame.
@@ -1543,3 +1559,5 @@ Review notes. The loop handles a note with the item it is tagged with. It sorts 
 - [audit-agent] packages/cli/src/guide.ts:24-28 The guide doesn't say that one cell run alone sees only what this kernel already ran. On a fresh server, `nb run iris.nb.py --cell plot` exits 1 with `NameError: name 'df' is not defined`. The test passes only because it runs `nb run iris.nb.py` first. → Add one sentence: a cell run alone uses the variables that earlier runs left in the kernel, so after a restart run from the top first.
 - [audit-agent] packages/cli/src/guide.ts:21-23 The naming example `# %% name=plot` doesn't say which iris cell to name. It also doesn't say that `name=` goes after the flags already on the line. An agent that copies the line over iris's `# %% pin="figures/petal.svg" hide` drops the pin and `hide`. → Show the example as `# %% pin="figures/petal.svg" hide name=plot`, or say that `name=` is added to the existing flags.
 - [audit-agent] packages/cli/test/help.test.ts:72 The test that runs each example command on iris is skipped without pandas and matplotlib. CI installs neither, so CI never runs the half of the criterion that needs exit 0. This matches the existing iris tests in check, status and vars. → Let the audit run `bun test packages/cli/test/help.test.ts` with NB_TEST_PYTHON pointing at a Python that has pandas, or add pandas and matplotlib to the CI job.
+- [contrast] packages/web/src/fonts/fonts.css:193 The JetBrains Mono subsets lack block elements (U+2580–259F), so a tqdm bar's `█` and partial blocks are drawn in a fallback font, as the `outputs-text` shots show → subset the block elements into the code font, or pick one matching fallback, and check it with `expectFont`.
+- [table-cap-edges] packages/cli/src/export.ts:210 A typst report draws a frame's capped CSV with no note, so a 5,000-row frame shows 1,000 rows and nothing says it was cut. → Add a line under a cut table, as the web's `… more rows` line does.

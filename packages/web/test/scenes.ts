@@ -782,14 +782,19 @@ async function completeFromKernel(view: Bun.WebView): Promise<void> {
   const first = 'df.groupby("species").mean()\n# uses df.';
   await expectCode(view, cellOf("c3"), [`${first}\n`]);
 
-  // The list for `df.` narrows by prefix as a person types on, without asking again.
+  // The list for `df.` narrows by its case-sensitive prefix as a person types on, without asking again.
+  const options = `[...document.querySelectorAll(${JSON.stringify(`${COMPLETIONS} [role=option]`)})].map(({ textContent }) => textContent)`;
+  const asks = `window.sent.filter(({ type }) => type === "complete").map(({ reqId, ...op }) => [typeof reqId, op])`;
   await view.type("df.");
-  await expectValue(view, `document.querySelectorAll(${JSON.stringify(`${COMPLETIONS} [role=option]`)}).length > 2`, true);
+  await expectValue(view, `${options}.includes("T")`, true);
+  await view.type("t");
+  await expectValue(view, `${options}.includes("to_csv") && ${options}.every((label) => label.startsWith("t"))`, true);
+  await press(view, "Backspace");
+  await expectValue(view, `${options}.includes("T")`, true);
   await view.type("pe");
   await expectTexts(view, `${COMPLETIONS} [role=option]`, ["petal_length", "petal_width"]);
-  await expectValue(view, `window.sent.filter(({ type }) => type === "complete").map(({ reqId, ...op }) => [typeof reqId, op])`, [
-    ["number", { type: "complete", code: `${first}\ndf.`, cursor: first.length + 4 }],
-  ]);
+  const asked = ["number", { type: "complete", code: `${first}\ndf.`, cursor: first.length + 4 }];
+  await expectValue(view, asks, [asked]);
   await expectStyle(view, COMPLETIONS, POPOVER);
   await expectStyle(view, `${COMPLETIONS} [aria-selected]`, { ...IN_CODE, "background-color": "var(--bg-accent)" });
   await expectValue(view, `document.querySelector(${JSON.stringify(`${COMPLETIONS} .cm-completionIcon`)})`, null);
@@ -797,6 +802,33 @@ async function completeFromKernel(view: Bun.WebView): Promise<void> {
   await Bun.sleep(100); // CodeMirror takes Enter only once the list has been open for 75 ms
   await press(view, "Enter");
   await expectValue(view, `document.querySelector(${JSON.stringify(COMPLETIONS)})`, null);
+  await expectCode(view, cellOf("c3"), [`${first}\ndf.petal_length`]);
+
+  // The kernel's answer for `df.` leaves private names out, so a leading `_` asks again.
+  const second = `${first}\ndf.petal_length\ndf.`;
+  await press(view, "Enter");
+  await view.type("df.");
+  await expectValue(view, `${options}.includes("T")`, true);
+  await view.type("_");
+  await expectValue(view, `${options}.length > 2 && ${options}.every((label) => label.startsWith("_"))`, true);
+  await expectValue(view, asks, [
+    asked,
+    ["number", { type: "complete", code: second, cursor: second.length }],
+    ["number", { type: "complete", code: `${second}_`, cursor: second.length + 1 }],
+  ]);
+  // Ctrl-Space at `df.t` gets only the `t` names, so Backspace to `df.` asks again.
+  const lastAsk = `(({ reqId, ...op }) => [typeof reqId, op])(window.sent.at(-1))`;
+  await press(view, "Escape", "Backspace");
+  await view.type("t");
+  await expectValue(view, `${options}.includes("to_csv")`, true);
+  await press(view, "Escape");
+  await view.press("Space", { modifiers: ["Control"] });
+  await expectValue(view, lastAsk, ["number", { type: "complete", code: `${second}t`, cursor: second.length + 1 }]);
+  await expectValue(view, `${options}.includes("to_csv") && !${options}.includes("T")`, true);
+  await press(view, "Backspace");
+  await expectValue(view, lastAsk, ["number", { type: "complete", code: second, cursor: second.length }]);
+  await expectValue(view, `${options}.includes("T") && ${options}.includes("abs")`, true);
+  await press(view, "Escape", "Backspace", "Backspace", "Backspace", "Backspace");
   await expectCode(view, cellOf("c3"), [`${first}\ndf.petal_length`]);
 
   const toGroupby = (): Promise<void> => press(view, "Home", "ArrowRight", "ArrowRight", "ArrowRight", "ArrowRight", "ArrowRight");
@@ -951,7 +983,7 @@ function markdownCell(source: string): string {
 
 const SAMPLE = `# Iris *quick* look at \`df\`
 Load the sample data and plot petal sizes. Some *emphasis*, *emphasized \`code\`*, plain \`code\`, **strong**
-and ~~struck~~ text, and [a link](https://example.com).
+and ~~struck~~ text, [a link](https://example.com), and an image beside the notebook: ![petal sizes](figures/petal.svg).
 
 A second paragraph, with <b onclick="document.title='run'">raw HTML</b> and [a script](javascript:alert(1)).
 <script>document.title = "run"</script>
@@ -1020,6 +1052,8 @@ async function showProse(view: Bun.WebView): Promise<void> {
   await expectTexts(view, ".prose :is(script, b)", []);
   await expectValue(view, "document.title", title);
   await expectValue(view, `[...document.querySelectorAll(".prose a")].map((link) => [link.href, link.target])`, [["https://example.com/", "_blank"]]);
+  // The server has no route for the project's files, so such an image shows its alt text.
+  await expectValue(view, `[document.querySelectorAll(".prose img").length, document.querySelector(".prose p").textContent.endsWith("notebook: petal sizes.")]`, [0, true]);
 
   const wide = (part: string): string => `((part) => part.scrollWidth > part.clientWidth)(document.querySelector("${part}"))`;
   await expectValue(view, `[${wide(".prose pre")}, ${wide(".document")}]`, [true, false]);
@@ -1288,6 +1322,17 @@ async function clickProse(view: Bun.WebView): Promise<void> {
   await view.evaluate("new Promise(requestAnimationFrame)");
   await expectValue(view, SCROLL_TOP, 0);
 
+  // Markdown nested too deep for marked shows its source, and a click on it puts the caret at its start.
+  const deep = `${">".repeat(10_000)} deep`;
+  const deepFile = join(await openNotebook(view, "deep.nb.py", markdownCell(deep)), "deep.nb.py");
+  await expectTexts(view, ".prose > pre", [`${deep}\n`]);
+  await view.click(".prose > pre");
+  await view.type("!");
+  await expectInFile(deepFile, `# !${deep}\n`);
+  await press(view, "Backspace");
+  await expectValue(view, "nbSocket.edited === nbSocket.edits", true);
+  await press(view, "Escape");
+
   // The Scratch section stays under the click that opens it, though the editor above it closes.
   await openNotebook(view, "scratch.nb.py", markdownCell(paragraphs(30)));
   await sendOps(view, { type: "scratch", source: "x\n".repeat(40) });
@@ -1309,7 +1354,12 @@ async function clickProse(view: Bun.WebView): Promise<void> {
   // The notebook scrolls with it, where it can.
   await view.click(".cell:nth-child(3) p:nth-child(2)");
   await view.evaluate("new Promise(requestAnimationFrame)"); // the editor scrolls to its caret
-  await view.evaluate(`${SCROLL_TOP} += ${box(".cell-code")}.top - 250`);
+  // Twice, as a frame after a scroll the editor draws the lines that came into view, whose height it had guessed.
+  for (let i = 0; i < 2; i++) {
+    await view.evaluate(`${SCROLL_TOP} += ${box(".cell-code")}.top - 250`);
+    await view.evaluate("new Promise(requestAnimationFrame)");
+  }
+  await expectValue(view, `Math.round(${box(".cell-code")}.top)`, 250);
   await view.click(270, 265);
   await expectValue(view, `document.querySelectorAll(".prose").length`, 4);
   await expectValue(view, `Math.round(${box(".cell-code:focus-within")}.top)`, 250);
@@ -1422,6 +1472,24 @@ async function expectKept(view: Bun.WebView, ...files: readonly (readonly [strin
   await expectValue(view, `window.kept.map(([name, type, text], i) => [name, type, text.slice(0, ${starts}[i])])`, files);
 }
 
+/** A stand-in for tqdm, which isn't installed. It writes to stderr as tqdm does: each frame after a `\r`, then a newline. */
+const TQDM = `import sys
+
+
+def tqdm(iterable):
+    items = list(iterable)
+    for done in range(len(items) + 1):
+        bar = "█" * (10 * done // len(items))
+        sys.stderr.write(f"\\r{100 * done // len(items):3d}%|{bar:10}| {done}/{len(items)} [00:0{2 * done // len(items)}<00:00, 50.00it/s]")
+        sys.stderr.flush()
+        if done < len(items):
+            yield items[done]
+    sys.stderr.write("\\n")
+`;
+
+/** The words a cell prints in each ANSI colour, and the tokens that DESIGN.md gives them. Cyan has none, so it stays text-coloured. */
+const ANSI_WORDS = [["red", "--err"], ["green", "--ok"], ["yellow", "--warn"], ["blue", "--accent"], ["magenta", "--keyword"], ["cyan", "--fg"]] as const;
+
 /** Checks a markdown cell under outputs. Runs cells that print and that end in a value, and leaves the first ones in view. */
 async function showText(view: Bun.WebView): Promise<void> {
   await openNotebook(view, "below.nb.py", `# %%\nprint("above")\n\n${markdownCell("Below.")}`);
@@ -1429,13 +1497,15 @@ async function showText(view: Bun.WebView): Promise<void> {
   await expectValue(view, `document.querySelector(".outputs + .cell-prose > .prose > p")?.textContent`, "Below.", 10_000);
   await expectGap(view, ".outputs", ".cell-prose", 28);
 
+  await Bun.write(join(projectOf(view), "tqdm.py"), TQDM);
+  const words = ANSI_WORDS.map(([word]) => word).join(" ");
   await runCells(
     view,
     "text.nb.py",
-    `import sys\nfor done in (0, 50, 100):\n    print(f"\\r{done}%", end="", file=sys.stderr)\nprint("\\n\\033[31mred\\033[0m")`,
+    `from tqdm import tqdm\n\nfor step in tqdm(range(100)):\n    pass\nwords = "${words}".split()\nprint(" ".join(f"\\033[{31 + i}m{word}\\033[0m" for i, word in enumerate(words)))`,
     `print("\\r \\r", end="")`,
     `print("loaded 150 rows")\n"a value"`,
-    `for n in range(1, 3001):\n    print("line", n)`,
+    `for n in range(1, 3001):\n    print("line", n)\nprint("\\n" * 1500, end="")`, // the empty lines at the end hide none of it
     `class Letters:\n    def __repr__(self):\n        return "w" * 300_000\n\nLetters()`,
     `for n in range(1, 12_001):\n    print(f"epoch {n}: loss=0.123456 acc=0.98765", flush=True)`, // each line is a message of its own
   );
@@ -1444,13 +1514,18 @@ async function showText(view: Bun.WebView): Promise<void> {
     text.length < 50 ? text : [text.slice(0, 10), text.length])`;
   const lines = Array.from({ length: 1000 }, (_, i) => `line ${i + 2001}`).join("\n");
   const epochs = Array.from({ length: 1000 }, (_, i) => `epoch ${i + 11_001}: loss=0.123456 acc=0.98765`).join("\n");
-  const shown = ["100%\nred", "loaded 150 rows", "'a value'", ["line 2001\n", lines.length], ["wwwwwwwwww", 300_000], ["epoch 1100", epochs.length]];
+  // The bar's last frame, alone on its line.
+  const printed = `100%|██████████| 100/100 [00:02<00:00, 50.00it/s]\n${words}`;
+  const shown = [[printed.slice(0, 10), printed.length], "loaded 150 rows", "'a value'", ["line 2001\n", lines.length], ["wwwwwwwwww", 300_000], ["epoch 1100", epochs.length]];
   for (const reload of [false, true]) {
     if (reload) {
       await view.navigate(view.url);
       await connected(view);
     }
     await expectValue(view, texts, shown, 10_000);
+    await expectTexts(view, `${nth(2)} .output-text`, [printed]);
+    const spans = `[...document.querySelectorAll(${JSON.stringify(`${nth(2)} .output-text > span`)})].map((span) => [span.className, span.textContent])`;
+    await expectValue(view, spans, ANSI_WORDS.slice(0, 5).map(([word]) => [`ansi-${word}`, word]));
     await expectTexts(view, ".output-more", [2, 11].map((thousand) => `… ${thousand},000 earlier lines · nb export shows them all`));
     // The second cell's output shows nothing.
     await expectValue(view, `[...document.querySelector(".document").children].map((element) => element.classList[0])`, [
@@ -1466,6 +1541,7 @@ async function showText(view: Bun.WebView): Promise<void> {
   await expectGap(view, `${nth(5)} .output:nth-child(2) > .output-text`, nth(6), 28);
   const type = { "font-family": "var(--font-code)", "font-size": "var(--size-code)" };
   await expectStyle(view, ".output-text", { ...type, color: "var(--fg)", "white-space": "pre-wrap" });
+  for (const [word, token] of ANSI_WORDS.slice(0, 5)) await expectStyle(view, `.ansi-${word}`, { color: `var(${token})` });
   await expectStyle(view, ".output-more", { color: "var(--fg-dim)" });
   await resize(view, 420);
   await expectNoSidewaysScroll(view, ".document");
@@ -1515,6 +1591,8 @@ async function showImages(view: Bun.WebView): Promise<void> {
   await Bun.write(join(projectOf(view), "pictures.py"), PICTURES);
   await Bun.write(join(projectOf(view), "small.svg"), small);
   await Bun.write(join(projectOf(view), "large.svg"), svgOf(480, 120, "x".repeat(300_000)));
+  // Without its xmlns, a browser can't draw an SVG as an image.
+  await Bun.write(join(projectOf(view), "bare.svg"), small.replace(' xmlns="http://www.w3.org/2000/svg"', ""));
   await runCells(
     view,
     "images.nb.py",
@@ -1522,14 +1600,19 @@ async function showImages(view: Bun.WebView): Promise<void> {
     `Picture(480, 120, svg=open("large.svg").read())`,
     "Picture(2000, 100)",
     `Picture(300, 100, png=False, svg=open("small.svg").read())`,
+    // Each falls back to its next type: an empty SVG, one that won't load, and then a PNG that won't either.
+    `Picture(300, 50, png=False, svg="")`,
+    `Picture(300, 60, svg=open("bare.svg").read())`,
+    `class Broken(Picture):\n    def _repr_png_(self):\n        return b"not a png"\n\n\nBroken(300, 70, svg=open("bare.svg").read())`,
   );
   const images = (property: string): string => `[...document.querySelectorAll("img.output-image")].map((image) => ${property})`;
-  await expectValue(view, images("image.naturalWidth"), [480, 480, 2000, 300]);
+  await expectValue(view, images("image.naturalWidth"), [480, 480, 2000, 300, 300]);
   const [png, svg] = ["data:image/png;base64", "data:image/svg+xml;base64"];
-  await expectValue(view, images(`image.src.split(",")[0]`), [png, svg, png, svg]);
-  await expectValue(view, images("image.alt"), ["<Picture 480x320>", "<Picture 480x120>", "<Picture 2000x100>", "<Picture 300x100>"]);
-  await expectValue(view, images("Math.round(image.getBoundingClientRect().width)"), [482, 482, 760, 302]); // with its frame
+  await expectValue(view, images(`image.src.split(",")[0]`), [png, svg, png, svg, png]);
+  await expectValue(view, images("image.alt"), ["<Picture 480x320>", "<Picture 480x120>", "<Picture 2000x100>", "<Picture 300x100>", "<Picture 300x60>"]);
+  await expectValue(view, images("Math.round(image.getBoundingClientRect().width)"), [482, 482, 760, 302, 302]); // with its frame
   await expectStyle(view, ".output-image", { border: "1px solid var(--border)" });
+  await expectTexts(view, ".output > pre.output-text", ["<Picture 300x50>", "<Picture 300x70>"]);
 
   await expectToolbars(
     view,
@@ -1537,6 +1620,7 @@ async function showImages(view: Bun.WebView): Promise<void> {
     ["compare", "copy", "png", "svg", "pin…"],
     ["compare", "copy", "png", "pin…"],
     ["compare", "copy", "svg", "pin…"],
+    ["compare", "copy", "png", "pin…"],
   );
   await expectStyle(view, ".output-toolbar .button", { color: "var(--fg-dim)", "font-size": "var(--size-small)", opacity: "1" });
   await expectValue(view, `${box(".output-toolbar .button:last-child")}.right === ${box(".cell")}.right`, true);
@@ -1568,6 +1652,13 @@ async function showImages(view: Bun.WebView): Promise<void> {
     await expectTexts(view, SIZE_FIELD, []);
     await press(view, "Escape");
   }
+
+  // A browser refuses to copy while the page lacks focus.
+  const refuse = `new DOMException("Failed to execute 'write' on 'Clipboard': Document is not focused.", "NotAllowedError")`;
+  await view.evaluate(`navigator.clipboard.write = async () => { throw ${refuse}; }`);
+  await scrollAndClick(view, button(1, 2));
+  await expectTexts(view, `${nth(2)} .output-toolbar > .output-error`, ["The browser refused to copy. Click the page, then try again."]);
+  await expectTexts(view, button(1, 2), ["copy"]);
   await view.evaluate(SCROLL_TO_START);
 }
 
@@ -2158,19 +2249,21 @@ async function showErrors(view: Bun.WebView): Promise<void> {
   await expectValue(view, `${box(`${nth(8)} .output-error`)}.top >= ${box(`${nth(8)} .button:last-child`)}.bottom`, true);
 }
 
-/** Leaves an offer to install a package in each of its four states. */
+/** Leaves an offer to install a package in each of its four states, and one whose install needs a restart. */
 async function showInstalls(view: Bun.WebView): Promise<void> {
   await view.cdp("Page.addScriptToEvaluateOnNewDocument", { source: KEEP_SOCKET });
-  await resize(view, 1280, 1200); // all four fit
+  await resize(view, 1280, 1480); // all five fit
   const names = ["nb_missing_a", "nb_missing_b", "nb_missing_c", "nb_missing_d"] as const;
-  await runCells(view, "missing.nb.py", ...names.map((name) => `import ${name}`));
+  // Raised, as a Python before 3.12 has distutils.
+  await runCells(view, "missing.nb.py", ...names.map((name) => `import ${name}`), `raise ModuleNotFoundError("No module named 'distutils'")`);
+  const restart = `The module distutils isn't in this project's environment. Install the package setuptools with "nb add setuptools", then restart the kernel and run the cell again.`;
   const offers = names.map((name) =>
     `The module ${name} isn't in this project's environment. Check its spelling and your local files first. nb can only guess that a package of the same name has it. ` +
     `Install the package ${name} with "nb add ${name}" if you know that this is right, then run the cell again.`);
   const advice = ".output > pre.output-error + .output-advice";
   const button = `${advice} + .button.button-outline`;
-  await expectTexts(view, advice, offers);
-  await expectTexts(view, button, names.map((name) => `Install ${name}`));
+  await expectTexts(view, advice, [...offers, restart]);
+  await expectTexts(view, button, [...names, "setuptools"].map((name) => `Install ${name}`));
   await expectStyle(view, advice, { color: "var(--fg)", "font-family": "var(--font-ui)", "white-space": "pre-wrap" });
 
   await view.evaluate("(window.sent = [], window.nbSocket.send = (message) => void window.sent.push(JSON.parse(message)), true)");
@@ -2186,11 +2279,13 @@ async function showInstalls(view: Bun.WebView): Promise<void> {
     const message = JSON.stringify({ type: "install", ...state } satisfies InstallBroadcast);
     await view.evaluate(`window.nbSocket.dispatchEvent(new MessageEvent("message", { data: ${JSON.stringify(message)} }))`);
   }
-  await expectTexts(view, advice, [offers[0]!, ...states.map(({ message }) => message)]);
-  await expectTexts(view, button, [`Install ${names[0]}`, `Installing ${names[1]}…`, `Installed ${names[2]}`, `Install ${names[3]}`]);
-  await expectValue(view, `[...document.querySelectorAll("${button}")].map((button) => button.disabled)`, [false, true, true, false]);
+  await expectTexts(view, advice, [offers[0]!, ...states.map(({ message }) => message), restart]);
+  await expectTexts(view, button, [`Install ${names[0]}`, `Installing ${names[1]}…`, `Installed ${names[2]}`, `Install ${names[3]}`, "Install setuptools"]);
+  await expectValue(view, `[...document.querySelectorAll("${button}")].map((button) => button.disabled)`, [false, true, true, false, false]);
   await view.click(`${nth(8)} .button`);
-  await expectValue(view, "window.sent", [names[0], names[3]].map((name) => ({ type: "install", package: name })));
+  await view.click(`${nth(10)} .button`);
+  const sent = [...[names[0], names[3]].map((name) => ({ type: "install", package: name })), { type: "install", package: "setuptools", restart: true }];
+  await expectValue(view, "window.sent", sent);
 }
 
 // Stands in for matplotlib, which python3 may lack. Drawing takes a while, so that figures reach the page one by one.

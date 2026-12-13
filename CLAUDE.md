@@ -110,6 +110,9 @@ One line per decision that the code and its comments can't show, with its reason
 - **Stack:** Bun + TS server and CLI, Preact web, stdlib Python kernel: small, one language for app code.
 - **Environments:** uv, else `venv` + pip. A missing `.venv` is made on open, so a fresh clone runs. An existing one is
   the user's: nb only offers a missing module, and `nb add` says to list the package, as pip can't write it there.
+  An offer that says to restart, as setuptools' for distutils, has `restart`, and its `install` op sends it back, as
+  `import setuptools` gets an offer of the same package that needs none. Then the install's message says to restart.
+  `nb add` keeps its message, as it knows no offer.
 - **Format:** metadata is only on the marker line, so a notebook is valid Python. A bad marker still opens a cell. A
   title is Jupytext's, and nb's flags after it still count. `# %% hide [md]` is an error, as Jupytext would drop `hide`.
   Bare `{...}` metadata isn't read, as Jupytext writes `key=value`. Clients show the title only in the pin dialog.
@@ -120,8 +123,11 @@ One line per decision that the code and its comments can't show, with its reason
 - **Re-runs:** changed cells re-run after an outside save only while a client that isn't `headless` is connected, else
   nobody can stop them and `nb run` would run them twice. A client's runs outlive it, so a reload kills no long run.
   A `run` op stops at its first cell that fails, as `nb run` does, so Run all is one op. No wireframe gives it keys.
+  It also stops at a cell an outside save changes, queued, running or ran, as later cells would miss the new code.
   A client's run takes over a re-run of its cell and code only while it is queued, or running as the op's first cell, as
   the op's order holds then. A finished one runs again, so `nb run` still runs an edited cell twice after a cell above it.
+  A queued run of a cell that an outside save changes is refused even if the cell re-runs, as the item asked only for
+  the message. The message says to run it again only if no re-run is queued.
 - **Storage:** tables are STRICT and output data is relational (#37). Only the kernel writes blobs. A new `.nb` is 0700.
   A client's edits of a cell between two runs make one `lineage` link. `lineage` is never pruned, as ids are reused.
   A run is pruned once each cell that may have made it has N newer ones. Blobs go only on `nb gc`, after 10 minutes.
@@ -134,11 +140,15 @@ One line per decision that the code and its comments can't show, with its reason
   On 3.14+ help reads a copy of the function whose `__annotate__` has no globals, as Python's STRING format first runs
   the real one with real globals (gh-138764). Below 3.14 help leaves out annotations like `list[int]`, as their repr runs.
 - **Freshness:** markers replace execution counts. Reads during imports or of system folders don't count, as config and
-  fonts aren't data. A run's own writes don't make its cell stale, even if another program wrote too, else a cell that
-  saves and reads back is never fresh. A write is a file opened to write or renamed onto, or a path given to pandas'
+  fonts aren't data. A thread that an import starts counts, as #62 keeps the import depth per thread and no library is
+  known to read config so. A run's own writes don't make its cell stale, even if another program wrote too, else a cell
+  that saves and reads back is never fresh. A write is a file opened to write or renamed onto, or a path given to pandas'
   `to_parquet` or `to_hdf`, as its other writers use `open` and the brief names only pandas. A read file changed
-  during its run if its mtime is past the run's start, as a first read has no watch. A replaced folder is watched
-  anew as a run starts, as on macOS its parent's watch gets every event below it.
+  during its run if the watch saw it change then or its mtime is past the run's start, as a first read has no watch.
+  So on a disk with whole-second mtimes, a first read misses a change made in the second its run started. A run that
+  dies with its kernel goes by the watch alone, as its reads never come. Its own writes mark it then too, as its writes
+  never come either, and after a crash its cell needs a run anyway. A replaced folder is watched anew as a run
+  starts, as on macOS its parent's watch gets every event below it.
   Chips read `◆ stale` or `◆ order` and take a row above the cell, as in v2Notebook, so a cell's first
   edit moves it down a row. v2Editor's re-run lines are out, as no message says which runs an outside save started.
   A restart, crash, idle stop or server restart marks all outputs `order`, as their state is gone. A run after it is judged
@@ -179,18 +189,26 @@ One line per decision that the code and its comments can't show, with its reason
   `nb help` has one topic, `agents`, and alone is an error. The guide's examples run on iris as written, its plot cell
   named by the guide's edit step. A plot's `nb out` prints nothing, so the guide points to `Figure` and `--to fig.png`.
   The agent audit ran its iris tests with pandas and changed only the guide, as its item asks, so CI still skips them.
+  `nb export --to typst` writes beside the notebook, as `typst compile` writes beside its input, and prints the path.
+  Its images and tables go in `<name>_files/`, as nbconvert's do, so no file of the user's is replaced. It refuses that
+  folder if a name nb doesn't write is in it, dotfiles aside, as no record says which files nb wrote.
+  `--to pdf` keeps the `.typ` and its files, as the item compiles what `--to typst` writes. Without typst it writes nothing.
 - **Editing:** an editor shows the server's text only while none of its own edits are on their way, as a late echo would
   undo typing. Tab moves between cells, so nobody gets stuck. Completion and help come from the live kernel, as only it
   knows a frame's columns. Completion opens after a `.` outside comments and strings, or on Ctrl-Space, as Enter takes a
   match. Help is ⌘I, as Tab moves between cells. Both answer nothing while a cell runs, as the kernel reads requests
-  only between runs. The list keeps the kernel's order among equal matches, and narrows by prefix as the kernel's does. Help closes when focus moves to another cell, not to the minibuffer.
-  ⌘↵ inserts a cell below, as CodeMirror's inserts a line, so it doesn't run in place as Jupyter's does. A markdown cell
-  is a code cell switched with ⌘⇧M, as in Jupyter. A switch is an insert and a delete, so the cell drops its outputs,
-  history and marker.
+  only between runs. The list keeps the kernel's order among equal matches, and narrows by prefix as the kernel's does:
+  case-sensitively. It asks again once the text stops starting with the answer's partial, or starts with a `_` the
+  partial lacked, as the answer holds no other names. Help closes when focus moves to another cell, not to the
+  minibuffer. ⌘↵ inserts a cell below, as CodeMirror's inserts a line, so it doesn't run in place as Jupyter's does. A
+  markdown cell is a code cell switched with ⌘⇧M, as in Jupyter. A switch is an insert and a delete, so the cell drops
+  its outputs, history and marker.
 - **Hints:** `--fg` at size 12 after the first top-level `=` binding the name, as `--fg-dim` is under 7:1 on `--bg-dim`.
 - **Prose:** raw HTML shows as text and only web and mail links work, as a script in the app's page could run code. A
   click keeps its line: its row in any code or table, else its height below the last code or table above it in its
-  block, or below the block's top. A gap goes to the nearer block.
+  block, or below the block's top. A gap goes to the nearer block. An image beside the notebook shows its alt text, as
+  the server serves no project files. Web and `data:` images load, as in Jupyter, though a web one tells its site. A cell
+  that `marked` throws any error on shows its source, as Firefox's stack overflow is an InternalError, not a RangeError.
 - **Mode line:** `env` is read from `.venv/pyvenv.cfg`. Unlike v2Notebook, `idle` shows no time and `following editor` no
   program, as no message has them. `terms` counts clients with `&headless=1` and no `&readonly=1`, as the item names only
   `nb run` and `nb attach`, so `nb history` counts while it waits. It kept `PROTOCOL_VERSION`, as clients skip a message
@@ -198,9 +216,12 @@ One line per decision that the code and its comments can't show, with its reason
 - **Outputs:** a table is drawn from the CSV, as HTML runs only in the sandboxed iframe. Images are `data:` URLs, as an
   SVG's object URL in a tab of its own would run as the app. HTML may run scripts and load from the network, but not
   open tabs or download, as the item asked for no more. Only `#` links work. It follows the theme. A frame's CSV has its
-  first 1,000 rows and 100 columns, as all of it took seconds to make (#55). Copy, save and `nb out --to` get only
-  those, and `nb out` says so. Its shape is a mime of its own, as a field needs an output_data column. Only a .csv pin
-  writes all of it, as `nb export` has no CSV.
+  first 1,000 rows and 100 columns, as all of it took seconds to make (#55). Copy, save, `nb out --to` and a typst export
+  get only those, and `nb out` and a caption in the export say so. Its shape is a mime of its own, as a field needs an
+  output_data column. Only a .csv pin writes all of it, as only the kernel has the frame. Printed text keeps only SGR
+  colours with a token: red, green, yellow, blue and magenta, bright ones as those. Bold, backgrounds and other colours
+  show plain, as DESIGN.md has no token for them. Blank data is skipped, and an image that won't load shows the next
+  type. A figure has none, so it stays with its tools.
 - **Columns:** a column's menu inserts code below its cell and runs nothing. Only a frame whose index counts its rows
   gets menus. `Sort · Filter…` is out, as no wireframe shows its input. The minibuffer lists a focused column's actions.
 - **Pins:** the kernel writes the file, as only it has the figure. Pinning runs nothing, as a run can take hours.

@@ -31,6 +31,7 @@ const usage = `usage:
   nb interrupt <file>        stop the running cell, whoever started it
   nb add <pkg...>            install into the project env
   nb export <file> --to html|md [--hide-code]   report with outputs, to stdout
+  nb export <file> --to typst|pdf [--hide-code] report beside the notebook; pdf needs typst
   nb export <file> --to py [--no-markdown]      plain script, to stdout
   nb check <file>            clean-room reproducibility check
   nb history <file> [--restore N]   saved versions of the notebook, or restore one
@@ -101,7 +102,7 @@ async function main(args: string[]): Promise<number> {
       if (target === undefined) throw new Error('"nb add" needs at least one package. Run nb add <pkg...>.');
       return addCommand([target, ...rest]);
     case "export":
-      if (target === undefined || rest.length > 0) throw new Error('"nb export" takes one notebook. Run nb export <file> --to html|py|md.');
+      if (target === undefined || rest.length > 0) throw new Error('"nb export" takes one notebook. Run nb export <file> --to html|md|typst|pdf|py.');
       return exportCommand(target, values.to, values["hide-code"] === true, values["no-markdown"] === true);
     case "check":
       if (target === undefined || rest.length > 0) throw new Error('"nb check" takes one notebook. Run nb check <file>.');

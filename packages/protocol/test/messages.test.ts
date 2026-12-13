@@ -101,7 +101,7 @@ const clientOps: Samples<ClientOp> = {
   interrupt: [{ type: "interrupt" }],
   cancel: [{ type: "cancel" }],
   restart: [{ type: "restart" }],
-  install: [{ type: "install", package: "pyyaml" }],
+  install: [{ type: "install", package: "pyyaml" }, { type: "install", package: "setuptools", restart: true }],
   scratch: [{ type: "scratch", source: "df.head()\n" }],
   promote: [{ type: "promote", entryId: "c4" }],
   history: [{ type: "history", cellId: "c2" }],
@@ -168,6 +168,18 @@ const broadcasts: Samples<ServerBroadcast> = {
         evalue: "No module named 'yaml'",
         traceback: [],
         install: { package: "pyyaml", message: "The module yaml isn't installed. Install the package pyyaml, then run the cell again." },
+      },
+    },
+    {
+      type: "output",
+      cellId: "c1",
+      seq: 7,
+      output: {
+        kind: "error",
+        ename: "ModuleNotFoundError",
+        evalue: "No module named 'distutils'",
+        traceback: [],
+        install: { package: "setuptools", message: "Install the package setuptools, then restart the kernel and run the cell again.", restart: true },
       },
     },
     {

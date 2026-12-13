@@ -3,7 +3,7 @@ import { afterEach, beforeEach, expect, test } from "bun:test";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import type { ServerBroadcast } from "@nb/protocol";
+import type { InstallBroadcast, ServerBroadcast } from "@nb/protocol";
 import { createServer } from "../src/server.ts";
 import { SessionRegistry } from "../src/session/registry.ts";
 import { FakeClient } from "./fixtures/fake-client.ts";
@@ -91,6 +91,30 @@ test("a failed install says why, and can be tried again", async () => {
     expect(await done).toEqual({ type: "install", package: "pandsa", state: "failed", message: expect.stringMatching(/^pandsa could not be installed\.[^]*no such package/) });
     expect(calls()).toHaveLength(i);
   }
+});
+
+// setuptools adds distutils through a .pth file, which Python reads only when it starts. Its own module needs no restart.
+test.each([
+  ["distutils", "setuptools", true],
+  ["setuptools", "setuptools", false],
+  ["yaml", "pyyaml", false],
+])("installing what a missing %s offers says to restart the kernel only if the offer did", async (module, name, restarts) => {
+  writeFileSync(go, "");
+  writeFileSync(join(project, "demo.nb.py"), `# %%\nraise ModuleNotFoundError("No module named '${module}'")\n`);
+  const session = await sessions.open(project, "demo.nb.py");
+  const client = new FakeClient();
+  session.join(client);
+  const failed = client.next((m) => m.type === "output");
+  session.apply(client, { type: "run", cellIds: session.cellIds() });
+  const { output } = (await failed) as Extract<ServerBroadcast, { type: "output" }>;
+  const offer = output.kind === "error" ? output.install : undefined;
+  if (offer === undefined) throw new Error(`no offer in ${JSON.stringify(output)}`);
+  expect({ name: offer.package, restarts: offer.message.includes("restart the kernel") }).toEqual({ name, restarts });
+  const done = client.next(ended);
+  session.apply(client, { type: "install", package: offer.package, restart: offer.restart }); // as the web's offer sends it
+  const { message } = (await done) as InstallBroadcast;
+  expect(message).toStartWith(`Installed ${name} in ${join(project, ".venv")}. `);
+  expect({ restart: message.includes("Restart the kernel, then run the cell again"), now: message.includes("Run the cells that need this now") }).toEqual({ restart: restarts, now: !restarts });
 });
 
 const post = (query: [string, string][], init: RequestInit = {}, path = "/api/packages"): Promise<Response> =>

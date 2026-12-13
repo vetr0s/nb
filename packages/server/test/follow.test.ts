@@ -222,6 +222,59 @@ describe("follow mode", () => {
     expect(started(client)).toEqual(["c1"]);
   });
 
+  test("a change to a queued cell of a Run all drops the op's cells after it, as a failure does, so the changed cell re-runs next", async () => {
+    const wait = "import os, time\nprint('go')\nwhile not os.path.exists('go'): time.sleep(0.01)\n";
+    const text = `# %%\n${wait}\n# %%\nb = 1\n\n# %%\nc = b\n\n# %%\nd = 1\n`;
+    const { session, client, dir } = setup(text);
+    const going = client.next((m) => m.type === "output" && m.cellId === "c1");
+    session.apply(client, { type: "run", cellIds: ["c1", "c2", "c3"] });
+    session.apply(client, { type: "run", cellIds: ["c4"] }); // another op goes on
+    await going;
+    session.reload(text.replace("b = 1", "b = 2"));
+    const done = client.next(idle);
+    writeFileSync(join(dir, "go"), "");
+    await done;
+    expect(started(client)).toEqual(["c1", "c4", "c2"]);
+    expect(client.got.filter((m) => m.type === "rejected")).toEqual([
+      { type: "rejected", op: { type: "run", cellIds: ["c2"] }, message: expect.stringContaining("it changed in the file first") },
+      { type: "rejected", op: { type: "run", cellIds: ["c3"] }, message: expect.stringContaining("after one that changed in the file") },
+    ]);
+  });
+
+  test("a change to the running cell of a Run all drops the op's queued cells, so the changed cell re-runs next", async () => {
+    const wait = "import os, time\nprint('go')\nwhile not os.path.exists('go'): time.sleep(0.01)\n";
+    const text = `# %%\n${wait}a = 1\n\n# %%\nb = a\n\n# %%\nc = b\n`;
+    const { session, client, dir } = setup(text);
+    const going = client.next((m) => m.type === "output" && m.cellId === "c1");
+    session.apply(client, { type: "run", cellIds: ["c1", "c2", "c3"] });
+    await going;
+    session.reload(text.replace("a = 1", "a = 2"));
+    const done = client.next(idle);
+    writeFileSync(join(dir, "go"), "");
+    await done;
+    expect(started(client)).toEqual(["c1", "c1"]);
+    expect(client.got.filter((m) => m.type === "rejected")).toEqual([
+      { type: "rejected", op: { type: "run", cellIds: ["c2", "c3"] }, message: expect.stringContaining("after one that changed in the file") },
+    ]);
+  });
+
+  test("a change to a cell that a Run all already ran drops the op's queued cells", async () => {
+    const wait = "import os, time\nprint('go')\nwhile not os.path.exists('go'): time.sleep(0.01)\n";
+    const text = `# %%\na = 1\n\n# %%\n${wait}\n# %%\nc = a\n`;
+    const { session, client, dir } = setup(text);
+    const going = client.next((m) => m.type === "output" && m.cellId === "c2");
+    session.apply(client, { type: "run", cellIds: ["c1", "c2", "c3"] });
+    await going;
+    session.reload(text.replace("a = 1", "a = 2"));
+    const done = client.next(idle);
+    writeFileSync(join(dir, "go"), "");
+    await done;
+    expect(started(client)).toEqual(["c1", "c2", "c1"]);
+    expect(client.got.filter((m) => m.type === "rejected")).toEqual([
+      { type: "rejected", op: { type: "run", cellIds: ["c3"] }, message: expect.stringContaining("after one that changed in the file") },
+    ]);
+  });
+
   /** A cell's start: it prints, then waits for the file `go`. */
   const WAITS = "import os, time\nprint('before', flush=True)\nwhile not os.path.exists('go'): time.sleep(0.01)\n";
 
@@ -242,6 +295,32 @@ describe("follow mode", () => {
     session.reload(notebook(...cells));
     await printed;
   }
+
+  test.each<[who: string, headless: boolean, runs: string[], printed: string]>([
+    ["a client that follows the file is not told to run it again, as it re-runs once with its new code", false, ["c1", "c2"], "new\n"],
+    ["only a headless client is told to run it again, as it doesn't re-run", true, ["c1"], ""],
+  ])("a queued cell changed in the file: with %s", async (_who, headless, runs, printed) => {
+    const { session, client, leave, dir } = setup(notebook(WAITS, "print('old')\n"));
+    let asker: SessionClient = client;
+    let got = client;
+    if (headless) {
+      leave();
+      ({ cli: got, headless: asker } = joinHeadless(session));
+    }
+    const going = got.next((m) => m.type === "output" && m.cellId === "c1");
+    session.apply(asker, { type: "run", cellIds: ["c1", "c2"] });
+    await going;
+    session.reload(notebook(WAITS, "print('new')\n"));
+    const done = got.next(idle);
+    writeFileSync(join(dir, "go"), "");
+    await done;
+    const rejected = got.got.flatMap((m) => (m.type === "rejected" ? [m] : []));
+    expect(rejected).toEqual([{ type: "rejected", op: { type: "run", cellIds: ["c2"] }, message: expect.stringContaining("changed in the file first") }]);
+    expect(rejected[0]?.message.includes("Run the cell again")).toBe(headless);
+    expect(started(got)).toEqual(runs);
+    const output = got.got.flatMap((m) => (m.type === "output" && m.cellId === "c2" && m.output.kind === "stream" ? [m.output.text] : []));
+    expect(output.join("")).toBe(printed);
+  });
 
   test("a client's run of a cell whose re-run is running takes it over: it runs once, and the client gets all of it", async () => {
     const { session, client, dir } = setup(notebook("print('v1')\n"));

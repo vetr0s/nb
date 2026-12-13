@@ -3,7 +3,11 @@
 import { expect, test } from "bun:test";
 import { effect, Signal } from "@preact/signals";
 import { PROTOCOL_VERSION, type CellView, type InsertOp, type KernelState, type Output, type ScratchEntry, type ServerBroadcast } from "@nb/protocol";
-import { applyBroadcast, createStore, type Store } from "../src/store.ts";
+import { applyBroadcast, createStore, type RunOutput, type Store } from "../src/store.ts";
+
+/** Printed text as the text its scrollback shows, and any other output as it is. */
+const printedText = (output: RunOutput): RunOutput | string =>
+  output.kind === "printed" ? [...output.scrollback.lines, output.scrollback.line].map((line) => line.map((span) => span.text).join("")).join("\n") : output;
 
 const C1: CellView = { id: "c1", kind: "code", source: "x = 1\n", attrs: [] };
 const C2: CellView = { id: "c2", kind: "md", source: "Notes\n", attrs: [] };
@@ -116,10 +120,10 @@ const cases: Record<ServerBroadcast["type"], readonly [string, () => void]> = {
     "output appends to the run with its seq",
     () => {
       const first: ServerBroadcast = { type: "output", cellId: "c1", seq: 7, output: { kind: "stream", name: "stdout", text: "a\n" } };
-      const second: ServerBroadcast = { type: "output", cellId: "c1", seq: 7, output: { kind: "result", data: [{ mime: "text/plain", text: "2" }] } };
-      const store = storeWith([started("c1", 7), first, second]);
-      expect(store.runs.value.get("c1")?.outputs).toEqual([first.output, second.output]);
-      expect(store.runs.value.get("c1")?.outputs[1]).toBe(second.output);
+      const result: RunOutput = { kind: "result", data: [{ mime: "text/plain", text: "2" }] };
+      const store = storeWith([started("c1", 7), first, { type: "output", cellId: "c1", seq: 7, output: result }]);
+      expect(store.runs.value.get("c1")?.outputs.map(printedText)).toEqual(["a\n", result]);
+      expect(store.runs.value.get("c1")?.outputs[1]).toBe(result);
     },
   ],
   runFinished: [
@@ -305,15 +309,35 @@ const cases: Record<ServerBroadcast["type"], readonly [string, () => void]> = {
 
 for (const [name, check] of Object.values(cases)) test(name, check);
 
+test("a run that fails with the offer of a package just installed shows the offer again, not how the install went", () => {
+  const offer = (pkg: string): Output => ({
+    kind: "error", ename: "ModuleNotFoundError", evalue: "No module named 'x'", traceback: [], install: { package: pkg, message: `Install ${pkg}.` },
+  });
+  const installed: ServerBroadcast = { type: "install", package: "setuptools", state: "installed", message: "Installed setuptools." };
+  const installing: ServerBroadcast = { type: "install", package: "numpy", state: "installing", message: "Installing numpy." };
+  const failed: ServerBroadcast = { type: "install", package: "pyyaml", state: "failed", message: "pyyaml could not be installed." };
+  const store = storeWith([installed, installing, failed, started("c1", 7)]);
+  // Another package's offer, and messages of a run the store doesn't show, keep it.
+  applyAll(store, [{ type: "output", cellId: "c1", seq: 7, output: offer("pillow") }, { type: "output", cellId: "c1", seq: 6, output: offer("setuptools") }]);
+  expect(Object.fromEntries(store.installs.value)).toEqual({ setuptools: installed, numpy: installing, pyyaml: failed });
+  // One still going, and one that failed, say more than the offer.
+  for (const pkg of ["setuptools", "numpy", "pyyaml"]) applyBroadcast(store, { type: "output", cellId: "c1", seq: 7, output: offer(pkg) });
+  expect(Object.fromEntries(store.installs.value)).toEqual({ numpy: installing, pyyaml: failed });
+});
+
 test("neighbouring pieces of printed text are one output", () => {
   const result: Output = { kind: "result", data: [{ mime: "text/plain", text: "2" }] };
   const printed = (text: string): Output => ({ kind: "stream", name: "stdout", text });
   const store = storeWith([started("c1", 7)]);
-  for (const output of [printed("a\n"), printed("b\n"), result, printed("c\n")]) {
+  const firsts: unknown[] = [];
+  for (const output of [printed("a\n"), printed("\u001b[31mb\u001b[0m\n"), result, printed("c\n")]) {
     applyBroadcast(store, { type: "output", cellId: "c1", seq: 7, output });
+    firsts.push(store.runs.value.get("c1")?.outputs[0]);
   }
-  expect(store.runs.value.get("c1")?.outputs).toEqual([printed("a\nb\n"), result, printed("c\n")]);
+  expect(store.runs.value.get("c1")?.outputs.map(printedText)).toEqual(["a\nb\n", result, "c\n"]);
   expect(store.runs.value.get("c1")?.outputs[1]).toBe(result); // a new object would load its data again
+  expect(firsts[1]).not.toBe(firsts[0]); // the same object would look unchanged
+  expect(firsts[3]).toBe(firsts[2]);
 });
 
 test("run messages for a markdown or unknown cell change nothing", () => {

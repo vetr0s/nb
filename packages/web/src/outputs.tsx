@@ -4,10 +4,10 @@
 import { useSignalEffect } from "@preact/signals";
 import type { ComponentChildren, VNode } from "preact";
 import { useEffect, useLayoutEffect, useRef, useState } from "preact/hooks";
-import { asTerminal, chomp, csvCut, errorText, joinStreams, type CellId, type ClientOp, type InstallOffer, type Output, type OutputData } from "@nb/protocol";
+import { chomp, csvCut, errorText, type CellId, type ClientOp, type InstallOffer, type Output, type OutputData, type Scrollback, type Span } from "@nb/protocol";
 import { ColumnHead, ColumnMenu, useColumns, type TableCell } from "./columns.tsx";
 import { PinButton, PinChip, type PinProps } from "./pin.tsx";
-import type { Run, Store } from "./store.ts";
+import { LINES, type Run, type RunOutput, type Store } from "./store.ts";
 import { cellText, markdownOf, tableOf, type Table } from "./table.ts";
 import { Button } from "./ui/button.tsx";
 
@@ -37,8 +37,7 @@ export function Outputs({ cellId, store, send, read, compare }: OutputsProps) {
 }
 
 interface OutputListProps {
-  /** As `shownOutputs` gives them. */
-  readonly outputs: readonly Output[];
+  readonly outputs: readonly ShownOutput[];
   readonly store: Store;
   readonly send: (op: ClientOp) => void;
   readonly read: Read;
@@ -61,8 +60,8 @@ export function OutputList({ outputs, store, send, read, cell }: OutputListProps
   const lastImage = outputs.findLastIndex(isImage); // the only one that a pin writes
   return outputs.map((output, i) => (
     <div key={i} class="output">
-      {output.kind === "stream" ? (
-        <Printed text={output.text} />
+      {output.kind === "printed" ? (
+        <Printed lines={output.lines} earlier={output.earlier} />
       ) : output.kind === "error" ? (
         <Failure error={output} store={store} send={send} />
       ) : (
@@ -78,15 +77,34 @@ export function OutputList({ outputs, store, send, read, cell }: OutputListProps
   ));
 }
 
+/** Printed text as the page shows it: its last lines, without empty ones at the end, and how many come before them. */
+interface PrintedLines {
+  readonly kind: "printed";
+  readonly lines: readonly (readonly Span[])[];
+  readonly earlier: number;
+}
+
+/** An output as the page shows it. */
+export type ShownOutput = Exclude<RunOutput, { readonly kind: "printed" }> | PrintedLines;
+
 /** A run's outputs, without those that show nothing. */
-export function shownOutputs(outputs: readonly Output[]): Output[] {
-  return joinStreams(outputs)
-    .map((output) => (output.kind === "stream" ? { ...output, text: chomp(asTerminal(output.text)) } : output))
+export function shownOutputs(outputs: readonly RunOutput[]): ShownOutput[] {
+  return outputs
+    .map((output) => (output.kind === "printed" ? lastLines(output.scrollback) : output))
     .filter((output) => {
       if (output.kind === "error") return true;
-      const shown = output.kind === "stream" ? output : shownData(output.data);
-      return shown !== undefined && shown.text?.trim() !== "";
+      if (output.kind === "printed") return output.earlier > 0 || output.lines.some((line) => line.some((span) => span.text.trim() !== ""));
+      return shownData(output.data) !== undefined;
     });
+}
+
+/** The last lines that a terminal shows, without empty ones at the end. */
+function lastLines({ lines, line, dropped }: Scrollback): PrintedLines {
+  const all = [...lines, line];
+  let end = all.length;
+  while (end > 0 && all[end - 1]!.length === 0) end--;
+  const start = Math.max(0, end - LINES);
+  return { kind: "printed", lines: all.slice(start, end), earlier: dropped + start };
 }
 
 /** The types that an output can show as, best first. */
@@ -95,12 +113,14 @@ const TYPES = ["text/csv", "text/html", "image/svg+xml", "image/png", "text/plai
 /** How the CSV of a frame starts that has only an index: with a line of one name. */
 const NO_COLUMNS = /^("([^"]|"")*"|[^",\n]*)\n/;
 
-/** The one of an output's types that the page shows. */
+/** The one of an output's types that the page shows: the best that isn't blank. */
 export function shownData(data: readonly OutputData[]): OutputData | undefined {
-  return TYPES.flatMap((mime) => data.find((d) => d.mime === mime) ?? []).find((d) => d.mime !== "text/csv" || !NO_COLUMNS.test(d.text ?? ""));
+  return TYPES.flatMap((mime) => data.find((d) => d.mime === mime) ?? []).find(
+    (d) => d.text?.trim() !== "" && (d.mime !== "text/csv" || !NO_COLUMNS.test(d.text ?? "")),
+  );
 }
 
-function isImage(output: Output): boolean {
+function isImage(output: ShownOutput): boolean {
   return "data" in output && (shownData(output.data)?.mime.startsWith("image/") ?? false);
 }
 
@@ -111,14 +131,7 @@ function pinFormats({ kind, data }: Extract<Output, { readonly data: unknown }>)
   return Object.entries({ svg: "image/svg+xml", png: "image/png" }).flatMap(([format, mime]) => (data.some((d) => d.mime === mime) ? format : []));
 }
 
-/** The last 1,000 lines of a text, and how many come before them. */
-export function lastLines(text: string): { text: string; earlier: number } {
-  const lines = text.split("\n");
-  return { text: lines.slice(-1000).join("\n"), earlier: Math.max(0, lines.length - 1000) };
-}
-
-function Printed({ text }: { readonly text: string }) {
-  const { text: shown, earlier } = lastLines(text);
+function Printed({ lines, earlier }: Omit<PrintedLines, "kind">) {
   return (
     <>
       {earlier > 0 && (
@@ -126,9 +139,33 @@ function Printed({ text }: { readonly text: string }) {
           … {count(earlier)} earlier {earlier === 1 ? "line" : "lines"} · nb export shows them all
         </p>
       )}
-      <pre class="output-text">{shown}</pre>
+      <pre class="output-text">{colored(lines)}</pre>
     </>
   );
+}
+
+/** The classes of the ANSI colours that DESIGN.md has a token for, by number. A bright colour shows as its base one. */
+const ANSI_CLASSES = ["", "ansi-red", "ansi-green", "ansi-yellow", "ansi-blue", "ansi-magenta", "", ""];
+
+/** Lines as text, with an element for each span in a colour the page shows. Plain text stays one string, as a node per line is slow to draw. */
+function colored(lines: PrintedLines["lines"]): ComponentChildren[] {
+  const children: ComponentChildren[] = [];
+  let plain = "";
+  for (const [i, line] of lines.entries()) {
+    if (i > 0) plain += "\n";
+    for (const { text, color } of line) {
+      const name = ANSI_CLASSES[(color ?? 0) % 8];
+      if (name === "") {
+        plain += text;
+        continue;
+      }
+      if (plain !== "") children.push(plain);
+      children.push(<span class={name}>{text}</span>);
+      plain = "";
+    }
+  }
+  if (plain !== "") children.push(plain);
+  return children;
 }
 
 function count(number: number): string {
@@ -149,12 +186,13 @@ interface ValueProps {
 /** What shows a value. `pin`, `compare` and `cell` can change after its data is here. */
 type Shown = (pin: PinProps | null, compare: (() => void) | undefined, cell: TableCell | null) => VNode;
 
-/** A value or a figure. It shows once its data is here. */
+/** A value or a figure. It shows once its data is here, and as its next type if its image won't load. */
 function Value({ data, read, pin, compare, cell }: ValueProps) {
   const [shown, setShown] = useState<Shown | null>(null);
+  const [broken, setBroken] = useState<readonly OutputData[]>([]);
   useEffect(() => {
     let gone = false;
-    draw(data, read)
+    draw(data.filter((d) => !broken.includes(d)), read, (image) => setBroken([...broken, image]))
       .catch((err: Error): Shown => () => <p class="output-advice output-error">{err.message}</p>)
       .then((drawn) => {
         if (!gone) setShown(() => drawn);
@@ -162,14 +200,15 @@ function Value({ data, read, pin, compare, cell }: ValueProps) {
     return () => {
       gone = true;
     };
-  }, [data, read]);
+  }, [data, read, broken]);
   return shown?.(pin, compare, cell) ?? null;
 }
 
 /** A CSV longer than a message is drawn from this much of it. */
 const CSV_LIMIT = 256 * 1024;
 
-async function draw(data: readonly OutputData[], read: Read): Promise<Shown> {
+/** What shows the best of `data`. `broke` is told of an image that the browser can't draw. */
+async function draw(data: readonly OutputData[], read: Read, broke: (image: OutputData) => void): Promise<Shown> {
   const best = shownData(data)!;
   const blob = await read(best);
   if (best.mime === "text/plain") {
@@ -181,7 +220,7 @@ async function draw(data: readonly OutputData[], read: Read): Promise<Shown> {
     const cut = blob.size > CSV_LIMIT;
     const table = tableOf(csv, cut);
     const rowless = cut && table.rows.length === 0; // not even its first row is within the limit
-    if (rowless || NO_COLUMNS.test(csv)) return draw(data.filter((d) => d !== best), read);
+    if (rowless || NO_COLUMNS.test(csv)) return draw(data.filter((d) => d !== best), read, broke);
     const sent = csvCut(data);
     return (pin, compare, cell) => (
       <Frame table={table} cut={cut || sent.rows} wide={sent.columns} read={() => read(best)} pin={pin} compare={compare} cell={cell} />
@@ -194,7 +233,9 @@ async function draw(data: readonly OutputData[], read: Read): Promise<Shown> {
   const plain = data.find((d) => d.mime === "text/plain");
   const alt = plain === undefined ? "Figure" : await (await read(plain)).text();
   const src = await dataUrl(blob);
-  return (pin, compare) => <Picture src={src} alt={alt} data={data} read={read} pin={pin} compare={compare} />;
+  // A figure has no other type, so its broken image stays, with its alt text and its tools.
+  const failed = shownData(data.filter((d) => d !== best)) === undefined ? undefined : () => broke(best);
+  return (pin, compare) => <Picture src={src} alt={alt} data={data} read={read} pin={pin} compare={compare} failed={failed} />;
 }
 
 /** HTML, in a page of its own that can't reach this one. */
@@ -324,15 +365,17 @@ function dataUrl(blob: Blob): Promise<string> {
 interface PictureProps extends Omit<ValueProps, "cell"> {
   readonly src: string;
   readonly alt: string;
+  /** Called if the image won't load. */
+  readonly failed: (() => void) | undefined;
 }
 
-function Picture({ src, alt, data, read, pin, compare }: PictureProps) {
+function Picture({ src, alt, data, read, pin, compare, failed }: PictureProps) {
   const png = data.find((d) => d.mime === "image/png");
   const svg = data.find((d) => d.mime === "image/svg+xml");
   const best = (png ?? svg)!; // to copy, as other apps take a PNG
   return (
     <>
-      <img class="output-image" src={src} alt={alt} />
+      <img class="output-image" src={src} alt={alt} onError={failed} />
       <Toolbar pin={pin} compare={compare}>
         <Tool label="copy" done="copied" run={() => copy(read(best), png?.mime ?? "text/plain")} />
         {png !== undefined && <Tool label="png" run={() => save(read(png), "figure.png")} />}
@@ -460,8 +503,11 @@ function Tool({ label, done = label, run }: ToolProps) {
 /** Copies a blob as `type`. Safari allows that only in a click's handler, so the clipboard gets a blob still on its way. */
 async function copy(blob: Promise<Blob>, type: string): Promise<void> {
   const typed = blob.then((b) => b.slice(0, b.size, type));
-  // Both, as the clipboard's error doesn't say why the blob couldn't be read.
-  await Promise.all([typed, navigator.clipboard.write([new ClipboardItem({ [type]: typed })])]);
+  const written = navigator.clipboard.write([new ClipboardItem({ [type]: typed })]).catch(() => {
+    throw new Error("The browser refused to copy. Click the page, then try again.");
+  });
+  // Both, so a blob that can't be read says why, as its read fails before the write does.
+  await Promise.all([typed, written]);
 }
 
 async function save(blob: Promise<Blob>, name: string): Promise<void> {
@@ -501,7 +547,7 @@ function Offer({ offer, store, send }: OfferProps) {
   return (
     <>
       <p class="output-advice">{(install ?? offer).message}</p>
-      <Button variant="outline" disabled={state !== "failed"} onClick={() => send({ type: "install", package: offer.package })}>
+      <Button variant="outline" disabled={state !== "failed"} onClick={() => send({ type: "install", package: offer.package, restart: offer.restart })}>
         {labels[state]}
       </Button>
     </>

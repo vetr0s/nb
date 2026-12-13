@@ -17,6 +17,14 @@ function setup(): { store: Store; sent: ClientOp[]; complete: (doc: string, expl
   return { store, sent, complete };
 }
 
+/** The labels CodeMirror lists once the text of an open `result` is `doc`, or null where it asks the source again. Its
+ * fuzzy filter keeps every label that starts with the typed text, so these are `update`'s options as they come. */
+function shown(result: CompletionResult, doc: string): string[] | null {
+  const state = EditorState.create({ doc, extensions: pythonLanguage });
+  const open = result.update?.(result, result.from, doc.length, new CompletionContext(state, doc.length, false)) ?? null;
+  return open && open.options.map(({ label }) => label);
+}
+
 /** Whether the promise has settled once pending callbacks ran. */
 async function settled(promise: Promise<unknown>): Promise<boolean> {
   let done = false;
@@ -69,9 +77,36 @@ test("the answer to its own request becomes the options", async () => {
   const answer = (await result)!;
   expect(answer).toMatchObject({ from: 3, to: 5 });
   expect(answer.options.map(({ label }) => label)).toEqual(["petal_length", "petal_width"]);
-  const validFor = answer.validFor as RegExp;
-  expect(validFor.test("pet")).toBe(true);
-  expect(validFor.test("pe.")).toBe(false);
+  expect(shown(answer, "df.pet")).toEqual(["petal_length", "petal_width"]);
+  expect(shown(answer, "df.pe.")).toBeNull();
+});
+
+test("an open list narrows as the kernel would answer", async () => {
+  const { store, sent, complete } = setup();
+  const first = complete("df.");
+  applyBroadcast(store, { type: "complete", reqId: (sent[0] as CompleteOp).reqId, matches: ["T", "abs", "to_csv"], start: 3, end: 3 });
+  const answer = (await first)!;
+  expect(shown(answer, "df.t")).toEqual(["to_csv"]);
+  expect(shown(answer, "df.to_")).toEqual(["to_csv"]);
+  expect(shown(answer, "df.s")).toEqual([]);
+
+  // The kernel left private names out of that answer, so a leading `_` asks again.
+  expect(shown(answer, "df._")).toBeNull();
+  const again = complete("df._");
+  expect(sent.slice(1)).toEqual([{ type: "complete", reqId: expect.any(Number), code: "df._", cursor: 4 }]);
+  applyBroadcast(store, { type: "complete", reqId: (sent[1] as CompleteOp).reqId, matches: ["_data", "_mgr"], start: 3, end: 4 });
+  const privates = (await again)!;
+  expect(shown(privates, "df._")).toEqual(["_data", "_mgr"]);
+  expect(shown(privates, "df._d")).toEqual(["_data"]);
+
+  // An answer holds only names that start with its partial, so text that no longer does asks again.
+  expect(shown(privates, "df.")).toBeNull();
+  const narrow = complete("df.t", true);
+  applyBroadcast(store, { type: "complete", reqId: (sent[2] as CompleteOp).reqId, matches: ["take", "to_csv"], start: 3, end: 4 });
+  const ts = (await narrow)!;
+  expect(shown(ts, "df.ta")).toEqual(["take"]);
+  expect(shown(ts, "df.")).toBeNull();
+  expect(shown(ts, "df.T")).toBeNull();
 });
 
 test("no matches show no list", async () => {

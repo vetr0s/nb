@@ -61,11 +61,17 @@ export interface InspectRequest {
   readonly cursor: number;
 }
 
+/** The kernel's globals. It runs no cell or user code, and answers once the running cell ends. */
+export interface GlobalsRequest {
+  readonly type: "globals";
+  readonly req_id: string;
+}
+
 export interface ShutdownRequest {
   readonly type: "shutdown";
 }
 
-export type KernelRequest = ExecuteRequest | CompleteRequest | InspectRequest | ShutdownRequest;
+export type KernelRequest = ExecuteRequest | CompleteRequest | InspectRequest | GlobalsRequest | ShutdownRequest;
 
 // ── kernel → server ──────────────────────────────────────────────────────────
 
@@ -175,6 +181,25 @@ export interface InspectReply {
   readonly text: string | null;
 }
 
+/**
+ * A global of the kernel, by its type's name, as `DataFrame`. Only a numpy array and a pandas DataFrame have a
+ * `shape`, and only a DataFrame has `columns`. A column whose label isn't a plain built-in value is named by its
+ * type, as `<Timestamp>`.
+ */
+export interface GlobalInfo {
+  readonly name: string;
+  readonly type: string;
+  readonly shape?: readonly number[];
+  readonly columns?: readonly { readonly name: string; readonly dtype: string }[];
+}
+
+/** Reply to `globals`, in the order names were first bound. As in the hints, no module, function, class or `_` name. */
+export interface GlobalsReply {
+  readonly type: "globals_reply";
+  readonly req_id: string;
+  readonly globals: readonly GlobalInfo[];
+}
+
 export type KernelMessage =
   | ReadyMessage
   | StartedMessage
@@ -185,4 +210,5 @@ export type KernelMessage =
   | DoneMessage
   | VarsMessage
   | CompleteReply
-  | InspectReply;
+  | InspectReply
+  | GlobalsReply;

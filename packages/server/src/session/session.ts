@@ -79,6 +79,9 @@
 // the cell's hash and of every hash that the links lead back to, oldest first. A blank cell gets
 // none, as all blank cells share a hash.
 //
+// Globals: a `globals` op asks the kernel, which answers once the running cell ends, and only the sender gets the
+// answer. It is empty while no kernel runs, and when the kernel restarts, dies or stops before it answers.
+//
 // File history: SQLite keeps the text of each save. A client saves on each keystroke, so a save less
 // than a minute after the first one of a row replaces that row's text. A save that replaces a text nb
 // didn't write, as when the notebook was opened or edited outside, first keeps that text in a row of its
@@ -377,6 +380,9 @@ export class Session {
   private readonly unlinked = new Set<Edit>();
   /** The files each cell's last finished run read. */
   private readonly readsOf = new Map<CellId, readonly string[]>();
+  /** Who asked for the globals of each `globals` request that the kernel hasn't answered, by req_id. */
+  private readonly askedGlobals = new Map<string, SessionClient>();
+  private globalsRequests = 0;
   private readonly inputs = new InputWatcher((path) => this.inputChanged(path));
 
   constructor(options: SessionOptions) {
@@ -868,6 +874,16 @@ export class Session {
         else if (text !== undefined) this.restore(from, op, text);
         return;
       }
+      case "globals": {
+        if (this.restarting || this.kernelState === "stopped" || this.kernelState === "dead") {
+          from.send({ type: "globals", globals: [] });
+          return;
+        }
+        const reqId = `globals-${++this.globalsRequests}`;
+        this.askedGlobals.set(reqId, from);
+        this.kernel.send({ type: "globals", req_id: reqId }); // the kernel reads it once the running cell ends
+        return;
+      }
     }
   }
 
@@ -1026,6 +1042,7 @@ export class Session {
       case "cancel":
       case "restart":
       case "install":
+      case "globals":
         return null;
     }
   }
@@ -1117,6 +1134,11 @@ export class Session {
   }
 
   private onKernelMessage(message: KernelMessage): void {
+    if (message.type === "globals_reply") {
+      this.askedGlobals.get(message.req_id)?.send({ type: "globals", globals: message.globals });
+      this.askedGlobals.delete(message.req_id);
+      return;
+    }
     const run = this.active;
     if (run === null) return;
     if (message.type === "ready") this.execute(run);
@@ -1317,9 +1339,11 @@ export class Session {
     void this.kernel.stop();
   }
 
-  /** Forget the variables of a kernel that is gone, and mark the outputs it made `order`. */
+  /** Forget the variables of a kernel that is gone, answer what it was asked for them, and mark the outputs it made `order`. */
   private kernelGone(): void {
     for (const run of this.runOf.values()) delete run.vars;
+    for (const from of this.askedGlobals.values()) from.send({ type: "globals", globals: [] });
+    this.askedGlobals.clear();
     this.kernelLostAt = this.clock;
     this.updateFreshness();
   }

@@ -1688,6 +1688,27 @@ class FileReads(KernelTest):
         msgs = self.execute("import pandas\nimport pandas\npandas.read_csv.__name__, pandas.read_csv.__wrapped__.__name__")
         self.assertEqual(msgs[0]["data"][-1]["text"], "('read_csv', 'read_csv')")
 
+    def test_help_describes_a_tracked_function_by_what_it_wraps(self):
+        self.fake_pandas()
+        self.execute(
+            "import functools, pandas\n"
+            "df = pandas.DataFrame()\n"
+            "save = df.to_parquet\n"
+            "def area(w, h): pass\n"
+            "@functools.wraps(area)\n"
+            "def mine(*args, **kwargs): pass", "e2")
+        for code, expected in [
+            ("pandas.read_csv", "read_csv(filepath_or_buffer, **kw)"),
+            ("df.to_parquet", "DataFrame.to_parquet(self, path, **kw)"),
+            ("save", "DataFrame.to_parquet(path, **kw)"),
+            ("open", "open(file, mode='r', buffering=-1"),
+            ("os.replace", "replace(src, dst, *"),
+            ("mine", "area(*args, **kwargs)"),  # a user's own __wrapped__ isn't followed
+        ]:
+            self.send({"type": "inspect", "req_id": "w1", "code": code, "cursor": len(code)})
+            text = self.recv()["text"]
+            self.assertTrue(text.startswith(expected), text)
+
     def test_reads_during_an_import_and_inside_python_are_left_out(self):
         (self.dir / "loader.py").write_text("open('a.txt').close()\n")
         reads = self.reads(

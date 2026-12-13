@@ -378,6 +378,10 @@ PANDAS_NATIVE_WRITERS = ("to_parquet", "to_hdf")
 PANDAS_PATH_KWARGS = ("filepath_or_buffer", "path_or_buf", "path_or_buffer", "path", "io")
 
 
+# The kernel's own wrappers, so help shows what each wraps. A user's function can copy any mark set on one.
+WRAPPERS = set()
+
+
 class ReadTracker:
     """Records the files a running cell reads and writes, for `done.reads` and `done.writes`."""
 
@@ -411,6 +415,7 @@ class ReadTracker:
         builtins.open = io.open = tracked_open
         # pathlib and shutil.move call these too.
         os.rename, os.replace = self.wrap_move(os.rename), self.wrap_move(os.replace)
+        WRAPPERS.update((tracked_open, os.rename, os.replace))
 
         real_import = builtins.__import__
 
@@ -440,6 +445,7 @@ class ReadTracker:
                 self.looks[path] = before
 
         importlib.machinery.SourceFileLoader.exec_module = tracked_exec_module
+        WRAPPERS.add(tracked_exec_module)
 
     def wrap_move(self, move):
         @functools.wraps(move)
@@ -468,7 +474,7 @@ class ReadTracker:
 
     def wrap_pandas_function(self, owner, name, func, args_before, paths):
         """Make `owner.name` record its path argument, which follows `args_before` others, in `paths`."""
-        if not callable(func) or getattr(func, "_nb_tracked", False):
+        if not callable(func) or func in WRAPPERS:
             return
 
         @functools.wraps(func)
@@ -480,7 +486,7 @@ class ReadTracker:
                 self.record(source, paths, expand=True)
             return result
 
-        tracked._nb_tracked = True
+        WRAPPERS.add(tracked)
         setattr(owner, name, tracked)
 
     def record(self, file, paths=None, expand=False):
@@ -1078,6 +1084,8 @@ def signature(func, drop_self=False):
     """`(a, b)` for a function, or "" when it can't be read statically."""
     if is_a(func, types.MethodType):
         func, drop_self = func.__func__, True
+    if type(func) is types.FunctionType and func in WRAPPERS:  # a function's hash and == are its id: no user code
+        func = func.__wrapped__
     if not is_a(func, (types.FunctionType, types.BuiltinFunctionType)):
         return ""
     try:

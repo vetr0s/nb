@@ -881,7 +881,7 @@ finds that is not a bug goes to `IDEAS.md`.
   `- after`, then a `>` quote holding the same fenced block followed by `> after`,
   clicks the rendered `after` in the list and in the quote. Each time the editor opens
   with its caret on that `after` source line.
-- [ ] `status-display-width` **nb status columns drift when a cell has CJK or combining
+- [x] `status-display-width` **nb status columns drift when a cell has CJK or combining
   characters.** `table()` in packages/cli/src/status.ts:76-78 measures each column with
   `String.length` and pads with `padEnd`, both counted in UTF-16 units. A terminal draws
   East Asian wide characters two columns wide and combining marks zero wide. A first
@@ -893,6 +893,80 @@ finds that is not a bug goes to `IDEAS.md`.
   status` text output, or the exported table helper, on two cells whose first lines are
   `print('日本語')` and `print('ab')`. In both rows the freshness column starts at the same
   display column as measured by `Bun.stringWidth` of the text before it.
+- [x] `status-tab-width` **nb status columns drift when a first line or output line
+  holds a tab.** `table()` in packages/cli/src/status.ts:76-79 measures and pads each
+  value with `Bun.stringWidth`, which counts a tab as 0 columns
+  (`Bun.stringWidth("a\tb") === 2`). A terminal draws a tab up to the next multiple-of-8
+  stop. `firstLine` (status.ts:65) keeps tabs, so a cell whose code is `x = 1\t# note`
+  or whose output comes from `print("a\tb")` pads short, and every later column in that
+  row lands to the right of the others. Expanding to tab stops inside `firstLine` would
+  be wrong too, as the stop depends on where the column starts in the row. In the text
+  table only, replace each tab in a value with one space before measuring and padding,
+  so what is measured is what the terminal draws. `--json` keeps the original text.
+  Other control characters such as ESC belong to the escape-code note already in
+  IDEAS.md and are out of scope here. deps: none. Accept: A test in packages/cli/test
+  runs `nb status` text output, or the table helper, on two code cells whose first lines
+  are `print('a\tb')` and `print('ab')`. The output contains no tab character, and in
+  both rows the freshness column starts at the same display column as measured by
+  `Bun.stringWidth` of the text before it. `--json` for the first cell still has the tab
+  in `firstLine`.
+- [x] `delete-unrun-order` **Deleting a code cell that never ran marks the cells below
+  it order.** In packages/server/src/session/session.ts:778-780, the `delete` op sets
+  `orderedAt` on every cell below a deleted code cell, even when that cell never ran.
+  The outside-save merge does the same at session.ts:925 and session.ts:636-640. A cell
+  that never ran held no kernel state, so removing it cannot change what the cells below
+  it computed. This shows up in ordinary use. Inserting an empty code cell above code
+  that already ran and then deleting it marks every run cell below `◆ order`. So does
+  adding a heading with ⌘⇧↵ then ⌘⇧M, because the switch deletes the new empty code
+  cell. The keyboard-report shots show the iris cell as `◆ order` and the mode line as
+  `◆ 1 order` for this reason. The fix: mark the cells below only when the deleted cell
+  has an entry in `runOf`. Apply the same check in both outside-save paths. deps: none.
+  Accept: A test in packages/server/test/freshness.test.ts runs c1, inserts an empty
+  code cell above it, deletes that cell, and c1 stays fresh. The same holds when the
+  empty cell is removed by an outside save. Deleting a code cell that did run still
+  marks c1 `order`.
+- [ ] `vars-tuple-date-labels` **nb vars names every column of a pivot with date columns
+  <tuple>.** `label_text` (kernel/kernel.py:1048) checks for a pandas date only when the
+  label itself is one. `has_plain_repr` (kernel/kernel.py:982) accepts a tuple only when
+  every item is a built-in scalar. So a MultiIndex column label that holds a Timestamp
+  is named by its type. This happens in ordinary use: `df.pivot_table(index="g",
+  columns="d", values=["v", "w"])` with a datetime column `d` gives four columns, and
+  `layout()` names all four `<tuple>`. An agent then can't learn the column names, and
+  that is the reason `nb vars` exists. Fix: when a label is an exact tuple and every
+  item is a built-in scalar or an exact pandas `Timestamp`, `Timedelta` or `Period`,
+  compared by identity as `library_class` does, write it as a Python tuple. Built-in
+  items go in by repr and dates by str, as in `('v', 2024-01-01 00:00:00)`. A tuple that
+  holds any other object still shows as `<tuple>`. deps: none. Accept: A kernel test
+  builds that pivot_table frame. `layout()` gives four column names, each containing its
+  value name and its date, such as `('v', 2024-01-01 00:00:00)`. A tuple label that
+  holds an instance of a user class still gives `<tuple>`. The test fails on the current
+  code.
+- [ ] `vars-wide-columns` **nb vars misaligns columns for wide-character names.**
+  `listing` in packages/cli/src/vars.ts:34-44 measures names with `String.length` and
+  pads them with `padEnd`, which both count UTF-16 units. A terminal draws a CJK
+  character two columns wide and an emoji usually two. So a global named `データ`, or a
+  DataFrame column labelled in Japanese or with an emoji, pushes its type or dtype out
+  of line with the rows around it. #214 fixed the same fault in `nb status` with
+  `Bun.stringWidth` (status.ts:78-81). Measure and pad the name column and the
+  column-label column with `Bun.stringWidth` in the same way. `--json` output stays
+  unchanged. deps: none. Accept: A CLI test runs a cell binding `データ = 1` and `x = 2`,
+  then a DataFrame with columns `名前` and `a`. In the text output of `nb vars`, the type
+  on the `データ` row and on the `x` row starts at the same display column, measured with
+  `Bun.stringWidth` of the text before it. The dtypes of `名前` and `a` also line up.
+- [ ] `delete-lost-run-order` **Deleting a cell whose only run came before a restart
+  marks the cells below order.** `kernelGone`
+  (packages/server/src/session/session.ts:1321-1325) clears only `vars` from each
+  `runOf` entry and keeps the entry itself. The delete op at session.ts:778 counts a
+  cell as having run if it has a `runOf` entry, so a cell that last ran before a
+  restart, crash or idle stop still sets `orderedAt` on every cell below it. That run's
+  state went with the kernel. Repro: run c2, restart, run c1 (c1 is fresh), delete c2,
+  and c1 turns `◆ order`. `kernelLostAt` is the newest seq issued when the kernel was
+  lost, so only a run with `seq > kernelLostAt` left state that still exists. Apply that
+  check at the delete op (session.ts:778) and at both outside-save removal paths
+  (session.ts:582 and session.ts:925). deps: none. Accept: A test in
+  packages/server/test/freshness.test.ts runs c2, restarts the kernel, runs c1, and
+  deletes c2. c1 stays fresh. The same holds when the file is saved from outside without
+  c2. Deleting a cell that ran after the restart still marks the cells below it `order`.
 
 ## Phase 0: Scaffold
 
@@ -1185,7 +1259,7 @@ Core rule 10 holds this for every later change.
   An error keeps its traceback text, and exit codes stay as they are. deps: nb-status.
   Accept: a CLI test parses each stdout line of `nb run --json` on iris into one object
   per code cell, and a failing cell gives `"status": "error"`, its traceback and exit 1.
-- [ ] `nb-vars` **`nb vars <file>`.** Lists the live kernel's globals with their types. A
+- [x] `nb-vars` **`nb vars <file>`.** Lists the live kernel's globals with their types. A
   DataFrame or array adds its shape, and a DataFrame its column names and dtypes. It runs
   no cell. `--json` too. So an agent learns a frame's columns without printing it.
   deps: none. Accept: a CLI test runs iris's first code cell, then `nb vars` lists `df`
@@ -1295,7 +1369,7 @@ Ideas promoted from IDEAS.md. Each item's notes in the Inbox have the details.
 From the owner's first try of the v1 web UI: write a whole report with outputs without
 leaving the keyboard, and edit prose as rendered text.
 
-- [ ] `keyboard-cells` (spec) **Build a report from the keyboard.** Keys insert a code or
+- [x] `keyboard-cells` (spec) **Build a report from the keyboard.** Keys insert a code or
   markdown cell above or below, switch a cell's kind, and delete or move it. ⇧↵ runs a
   cell and moves to the next one, adding a code cell at the end. Every key is in the
   minibuffer and DESIGN.md. deps: none. Accept: a scene starts from an empty notebook and,
@@ -1433,3 +1507,7 @@ Review notes. The loop handles a note with the item it is tagged with. It sorts 
 - [run-json] packages/cli/src/main.ts:43 `json` is parsed for every command, so `nb run x --json` gives no error and prints text. Other flags such as `--to` behave the same way today. → When `run-json` lands, make sure `--json` is honoured there. Reject the flag on commands that don't support it, so an agent can't mistake text for JSON.
 - [run-json] packages/cli/src/main.ts:43 `json` is a global `parseArgs` option, so `nb run x --json`, `nb check x --json` and `nb ls --json` exit 0 and print text with no warning. An agent that guesses at `--json` gets output it can't parse. → Until `run-json` lands, reject `--json` on commands that don't take it, or add `--json` to each command as it gains the form.
 - [server-start-edges] packages/cli/src/server.ts:77 Once `startServer` has spawned a child, `sameVersion` can throw inside the poll loop. That happens if a server of another version wins the port first. The throw skips `child.kill()`. I found this by reading the code and did not reproduce it. The child should normally fail to listen and exit by itself. → Kill the child before rethrowing, or check the version only after the loop.
+- [run-json] packages/cli/src/main.ts:43 `--json` is now a shared option, so `nb run x --json` quietly prints text, as `--to` and `--restore` are quietly ignored elsewhere → have run-json use it, or reject `--json` on commands that don't take it.
+- [run-json] packages/cli/src/main.ts:43 `json` is now a global `parseArgs` option. Before this change, `nb run x --json`, `nb check x --json` and `nb ls --json` failed with an unknown-option error. Now they exit 0 and print text. → When `run-json` lands, reject `--json` on commands that have no JSON form.
+- [run-json] packages/cli/src/main.ts:43 `json` is now an option for every command. Until this change, `nb run a.nb.py --json` failed as an unknown option. Now it prints text and exits 0, so an agent that expects JSON gets no error. → When run-json lands, make `--json` mean something for `run`. Reject it for commands that don't support it.
+- [restore-outputs] packages/server/src/session/session.ts:582,778,925 The new guard asks only whether the cell has an entry in `runOf`. That entry survives a kernel restart, crash or idle stop: line 1322 clears only `vars`. So a cell that last ran before the kernel was lost still counts as having left state. Deleting it marks cells that ran after the restart `order`, though the kernel no longer holds anything from it. Once `restore-outputs` fills `runOf` from SQLite on reopen, this will happen on every reopened notebook. → Count a cell as having run only when its run's `seq > this.kernelLostAt`, in one shared helper that all three paths call. Test it with: run A, restart, run c1, delete A, c1 stays fresh.

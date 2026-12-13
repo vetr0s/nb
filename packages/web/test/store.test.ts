@@ -1,8 +1,8 @@
 // Applying each broadcast to the store. One case per broadcast type, keyed by
 // `type`, so a new broadcast without a case fails the typecheck.
 import { expect, test } from "bun:test";
-import { Signal } from "@preact/signals";
-import { PROTOCOL_VERSION, type CellView, type KernelState, type Output, type ScratchEntry, type ServerBroadcast } from "@nb/protocol";
+import { effect, Signal } from "@preact/signals";
+import { PROTOCOL_VERSION, type CellView, type InsertOp, type KernelState, type Output, type ScratchEntry, type ServerBroadcast } from "@nb/protocol";
 import { applyBroadcast, createStore, type Store } from "../src/store.ts";
 
 const C1: CellView = { id: "c1", kind: "code", source: "x = 1\n", attrs: [] };
@@ -257,6 +257,16 @@ const cases: Record<ServerBroadcast["type"], readonly [string, () => void]> = {
       expect(values()).toEqual(before);
     },
   ],
+  globals: [
+    "globals changes nothing, as the page never asks for them",
+    () => {
+      const store = storeWith([started("c1", 7), { type: "vars", cellId: "c1", vars: VARS }]);
+      const values = (): unknown[] => Object.values(store).map((value: unknown) => (value instanceof Signal ? value.value : value));
+      const before = values();
+      applyBroadcast(store, { type: "globals", globals: [{ name: "x", type: "int" }] });
+      expect(values()).toEqual(before);
+    },
+  ],
 };
 
 for (const [name, check] of Object.values(cases)) test(name, check);
@@ -317,4 +327,36 @@ test("a snapshot drops the run and vars of a cell it turns into markdown, and ev
   expect([...store.vars.value.keys()]).toEqual(["c3"]);
   expect([...store.freshness.value.keys()]).toEqual(["c3"]);
   expect([...store.conflicts.value.keys()]).toEqual(["c3"]);
+});
+
+const INSERT: InsertOp = { type: "insert", after: "c1", kind: "code", source: "" };
+const inserted = (id: string, after: string | null, kind: CellView["kind"], source: string): ServerBroadcast => ({
+  type: "cellInserted", after, cell: { id, kind, source, attrs: [] },
+});
+
+test("a cell command's insert gives its cell focus", () => {
+  const store = storeWith();
+  store.inserting.value = INSERT;
+  // As another client's inserts look.
+  applyAll(store, [inserted("c4", "c1", "md", ""), inserted("c5", "c1", "code", "x\n"), inserted("c6", null, "code", "")]);
+  expect(store.focus.value).toBeNull();
+  expect(store.inserting.value).toBe(INSERT);
+
+  const seen: [string[], string | null][] = [];
+  const stop = effect(() => void seen.push([ids(store), store.focus.value]));
+  applyBroadcast(store, inserted("c7", "c1", "code", ""));
+  stop();
+  expect(seen.slice(1)).toEqual([[["c6", "c1", "c7", "c5", "c4", "c2", "c3"], "c7"]]);
+  expect(store.inserting.value).toBeNull();
+});
+
+test("a refused insert stops waiting", () => {
+  const store = storeWith();
+  store.inserting.value = INSERT;
+  applyBroadcast(store, { type: "rejected", op: { type: "delete", cellId: "c9" }, message: "Cell c9 no longer exists." });
+  expect(store.inserting.value).toBe(INSERT);
+  applyBroadcast(store, { type: "rejected", op: INSERT, message: "The notebook can't be saved." });
+  expect(store.inserting.value).toBeNull();
+  applyBroadcast(store, inserted("c4", "c1", "code", ""));
+  expect(store.focus.value).toBeNull();
 });

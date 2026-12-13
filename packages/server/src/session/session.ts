@@ -79,6 +79,9 @@
 // the cell's hash and of every hash that the links lead back to, oldest first. A blank cell gets
 // none, as all blank cells share a hash.
 //
+// Globals: a `globals` op asks the kernel, which answers once the running cell ends, and only the sender gets the
+// answer. It is empty while no kernel runs, and when the kernel restarts, dies or stops before it answers.
+//
 // File history: SQLite keeps the text of each save. A client saves on each keystroke, so a save less
 // than a minute after the first one of a row replaces that row's text. A save that replaces a text nb
 // didn't write, as when the notebook was opened or edited outside, first keeps that text in a row of its
@@ -377,6 +380,9 @@ export class Session {
   private readonly unlinked = new Set<Edit>();
   /** The files each cell's last finished run read. */
   private readonly readsOf = new Map<CellId, readonly string[]>();
+  /** Who asked for the globals of each `globals` request that the kernel hasn't answered, by req_id. */
+  private readonly askedGlobals = new Map<string, SessionClient>();
+  private globalsRequests = 0;
   private readonly inputs = new InputWatcher((path) => this.inputChanged(path));
 
   constructor(options: SessionOptions) {
@@ -579,7 +585,7 @@ export class Session {
           conflict(mine.id, "This cell was removed from the file before an edit made here was saved, so it was kept. Delete it if you don't need it.");
           continue;
         }
-        if (mine.cell.kind === "code") removedAt.push(match.oldIndex); // markdown holds no state
+        if (mine.cell.kind === "code" && this.runOf.has(mine.id)) removedAt.push(match.oldIndex); // only a run leaves state
         next.delete(mine.id);
         this.runOf.delete(mine.id);
         this.readsOf.delete(mine.id);
@@ -632,7 +638,7 @@ export class Session {
     this.eol = parsed.eol;
     this.bom = parsed.bom;
     this.watchInputs();
-    // Cells below a removed code cell lost something that ran above them.
+    // Cells below a removed code cell that ran lost something that ran above them.
     for (const oldIndex of removedAt) {
       const below = new Set(oldIndexes.flatMap((index) => (index > oldIndex ? [before[index]?.id] : [])));
       const from = this.cells.findIndex((c) => below.has(c.id));
@@ -775,9 +781,9 @@ export class Session {
       }
       case "delete": {
         const index = this.cells.findIndex((c) => c.id === op.cellId);
-        const wasCode = this.cells[index]?.cell.kind === "code"; // markdown holds no state
+        const ran = this.cells[index]?.cell.kind === "code" && this.runOf.has(op.cellId); // only a run leaves state
         this.cells = this.cells.filter((c) => c.id !== op.cellId);
-        if (wasCode) for (const cell of this.cells.slice(index)) cell.orderedAt = this.clock;
+        if (ran) for (const cell of this.cells.slice(index)) cell.orderedAt = this.clock;
         this.dropQueued(DELETED_FIRST, (run) => run.cellId === op.cellId);
         this.runOf.delete(op.cellId);
         this.readsOf.delete(op.cellId);
@@ -868,6 +874,16 @@ export class Session {
         else if (text !== undefined) this.restore(from, op, text);
         return;
       }
+      case "globals": {
+        if (this.restarting || this.kernelState === "stopped" || this.kernelState === "dead") {
+          from.send({ type: "globals", globals: [] });
+          return;
+        }
+        const reqId = `globals-${++this.globalsRequests}`;
+        this.askedGlobals.set(reqId, from);
+        this.kernel.send({ type: "globals", req_id: reqId }); // the kernel reads it once the running cell ends
+        return;
+      }
     }
   }
 
@@ -922,7 +938,7 @@ export class Session {
     const kept = new Set(cells.map(({ id }) => id));
     old.forEach(({ id, cell }, index) => {
       if (kept.has(id)) return;
-      if (cell.kind === "code") for (const below of old.slice(index + 1)) below.orderedAt = this.clock; // markdown holds no state
+      if (cell.kind === "code" && this.runOf.has(id)) for (const below of old.slice(index + 1)) below.orderedAt = this.clock; // only a run leaves state
       this.dropQueued(DELETED_FIRST, (run) => run.cellId === id);
       this.runOf.delete(id);
       this.readsOf.delete(id);
@@ -1026,6 +1042,7 @@ export class Session {
       case "cancel":
       case "restart":
       case "install":
+      case "globals":
         return null;
     }
   }
@@ -1117,6 +1134,11 @@ export class Session {
   }
 
   private onKernelMessage(message: KernelMessage): void {
+    if (message.type === "globals_reply") {
+      this.askedGlobals.get(message.req_id)?.send({ type: "globals", globals: message.globals });
+      this.askedGlobals.delete(message.req_id);
+      return;
+    }
     const run = this.active;
     if (run === null) return;
     if (message.type === "ready") this.execute(run);
@@ -1317,9 +1339,11 @@ export class Session {
     void this.kernel.stop();
   }
 
-  /** Forget the variables of a kernel that is gone, and mark the outputs it made `order`. */
+  /** Forget the variables of a kernel that is gone, answer what it was asked for them, and mark the outputs it made `order`. */
   private kernelGone(): void {
     for (const run of this.runOf.values()) delete run.vars;
+    for (const from of this.askedGlobals.values()) from.send({ type: "globals", globals: [] });
+    this.askedGlobals.clear();
     this.kernelLostAt = this.clock;
     this.updateFreshness();
   }

@@ -941,7 +941,7 @@ finds that is not a bug goes to `IDEAS.md`.
   value name and its date, such as `('v', 2024-01-01 00:00:00)`. A tuple label that
   holds an instance of a user class still gives `<tuple>`. The test fails on the current
   code.
-- [ ] `vars-wide-columns` **nb vars misaligns columns for wide-character names.**
+- [x] `vars-wide-columns` **nb vars misaligns columns for wide-character names.**
   `listing` in packages/cli/src/vars.ts:34-44 measures names with `String.length` and
   pads them with `padEnd`, which both count UTF-16 units. A terminal draws a CJK
   character two columns wide and an emoji usually two. So a global named `データ`, or a

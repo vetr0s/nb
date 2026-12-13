@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import type { ClientOp, GlobalInfo, KernelMessage, KernelRequest, OutputData, ServerBroadcast } from "../src/index.ts";
+import { PROTOCOL_VERSION, type ClientOp, type GlobalInfo, type KernelMessage, type KernelRequest, type OutputData, type ServerBroadcast } from "../src/index.ts";
 
 // At least one sample per message type. Keyed by `type`, so adding a variant
 // to a union without a sample here fails the typecheck, and a sample with a
@@ -108,6 +108,8 @@ const clientOps: Samples<ClientOp> = {
   fileHistory: [{ type: "fileHistory" }],
   restore: [{ type: "restore", id: 3 }],
   globals: [{ type: "globals" }],
+  complete: [{ type: "complete", reqId: 1, code: "df.pe", cursor: 5 }],
+  inspect: [{ type: "inspect", reqId: 2, code: "df.groupby", cursor: 5 }],
 };
 
 const broadcasts: Samples<ServerBroadcast> = {
@@ -251,6 +253,14 @@ const broadcasts: Samples<ServerBroadcast> = {
     { type: "globals", globals: GLOBALS },
     { type: "globals", globals: [] },
   ],
+  complete: [
+    { type: "complete", reqId: 1, matches: ["petal_length", "petal_width"], start: 3, end: 5 },
+    { type: "complete", reqId: 3, matches: [], start: 0, end: 0 },
+  ],
+  inspect: [
+    { type: "inspect", reqId: 2, text: "f(x)\n\nDoc." },
+    { type: "inspect", reqId: 4, text: null },
+  ],
   rejected: [
     { type: "rejected", op: { type: "edit", cellId: "gone", source: "", version: 1 }, message: "That cell was deleted by another client. Reload to see the current notebook." },
     { type: "rejected", op: { type: "run", cellIds: ["c2"] }, message: "The code was not run, because the kernel was restarted first. Run it again." },
@@ -270,6 +280,10 @@ for (const [group, byType] of Object.entries(groups)) {
     });
   }
 }
+
+test("the protocol version counts complete and inspect", () => {
+  expect(PROTOCOL_VERSION).toBe(5);
+});
 
 test("kernel messages fit on one NDJSON line", () => {
   const all = [...Object.values(kernelRequests), ...Object.values(kernelMessages)].flat();

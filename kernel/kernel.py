@@ -42,6 +42,11 @@ Every request gets an answer: `execute` always ends with `done`, `complete`,
 wrong), and a line that is not a valid request (including one without a string
 `exec_id` or `req_id`) gets an `error` with `exec_id: null`. Completion,
 inspection and the list of globals never run user code.
+Completion after a `.` on an exact pandas DataFrame also offers each column
+label that is an exact str, an identifier and not a keyword. Help shows an
+annotation only if it is an exact str, shown as written, a class whose
+metaclass is exactly `type`, or None, as any other's repr is user code. On
+Python 3.14+ annotations are read as text, so none is evaluated.
 
 Imports: Python puts the folder of this file first on sys.path. Before the
 first request the kernel replaces it with the starting directory, which is the
@@ -373,6 +378,10 @@ PANDAS_NATIVE_WRITERS = ("to_parquet", "to_hdf")
 PANDAS_PATH_KWARGS = ("filepath_or_buffer", "path_or_buf", "path_or_buffer", "path", "io")
 
 
+# The kernel's own wrappers, so help shows what each wraps. A user's function can copy any mark set on one.
+WRAPPERS = set()
+
+
 class ReadTracker:
     """Records the files a running cell reads and writes, for `done.reads` and `done.writes`."""
 
@@ -406,6 +415,7 @@ class ReadTracker:
         builtins.open = io.open = tracked_open
         # pathlib and shutil.move call these too.
         os.rename, os.replace = self.wrap_move(os.rename), self.wrap_move(os.replace)
+        WRAPPERS.update((tracked_open, os.rename, os.replace))
 
         real_import = builtins.__import__
 
@@ -435,6 +445,7 @@ class ReadTracker:
                 self.looks[path] = before
 
         importlib.machinery.SourceFileLoader.exec_module = tracked_exec_module
+        WRAPPERS.add(tracked_exec_module)
 
     def wrap_move(self, move):
         @functools.wraps(move)
@@ -463,7 +474,7 @@ class ReadTracker:
 
     def wrap_pandas_function(self, owner, name, func, args_before, paths):
         """Make `owner.name` record its path argument, which follows `args_before` others, in `paths`."""
-        if not callable(func) or getattr(func, "_nb_tracked", False):
+        if not callable(func) or func in WRAPPERS:
             return
 
         @functools.wraps(func)
@@ -475,7 +486,7 @@ class ReadTracker:
                 self.record(source, paths, expand=True)
             return result
 
-        tracked._nb_tracked = True
+        WRAPPERS.add(tracked)
         setattr(owner, name, tracked)
 
     def record(self, file, paths=None, expand=False):
@@ -921,7 +932,8 @@ class Kernel:
             if not token:
                 raise ValueError("nothing to complete")
             prefix, dot, partial = token.rpartition(".")
-            names = attr_names(self.lookup(prefix)) if dot else self.global_names()
+            obj = self.lookup(prefix) if dot else None
+            names = [*attr_names(obj), *column_names(obj)] if dot else self.global_names()
             hide_private = not partial.startswith("_")
             names = [n for n in names if isinstance(n, str)]  # user code can put any key in a namespace
             matches = sorted({n for n in names if n.startswith(partial) and not (hide_private and n.startswith("_"))})
@@ -1002,6 +1014,8 @@ def token_end(code, cursor):
 TYPE_MRO = type.__dict__["__mro__"]
 TYPE_DICT = type.__dict__["__dict__"]
 TYPE_QUALNAME = type.__dict__["__qualname__"]
+TYPE_NAME = type.__dict__["__name__"]
+TYPE_MODULE = type.__dict__["__module__"]
 FUNCTIONS = (types.FunctionType, types.BuiltinFunctionType, types.MethodType)
 
 
@@ -1024,6 +1038,13 @@ def attr_names(obj):
     return names
 
 
+def column_names(obj):
+    """The column labels of an exact pandas DataFrame that can follow a `.`, else none."""
+    if type(obj) is not library_class("pandas", "DataFrame"):
+        return []
+    return [label for label in obj.columns if type(label) is str and label.isidentifier() and not keyword.iskeyword(label)]
+
+
 def describe(obj):
     """Signature and docstring for the inspect reply, read without running user
     code. A plain instance is described by its class."""
@@ -1038,32 +1059,80 @@ def describe(obj):
         attrs = object.__getattribute__(obj, "__dict__")
         title = attrs.get("__name__", "module")
         doc = attrs.get("__doc__")
+    elif (wrapped := numpy_wrapped(obj)) is not None:
+        return describe(wrapped)
     else:
         return describe(type(obj))
     doc = inspect.cleandoc(doc) if isinstance(doc, str) else ""
     return f"{title}\n\n{doc}" if doc else title
 
 
+def numpy_wrapped(obj):
+    """The plain function that numpy's dispatcher wraps, as for `np.sum`, else None."""
+    klass = type(obj)
+    module = TYPE_MODULE.__get__(klass)
+    if TYPE_NAME.__get__(klass) != "_ArrayFunctionDispatcher" or type(module) is not str or module.split(".")[0] != "numpy":
+        return None
+    wrapped = object.__getattribute__(obj, "__dict__").get("__wrapped__")
+    return wrapped if type(wrapped) is types.FunctionType else None
+
+
+annotationlib = sys.modules.get("annotationlib")  # on 3.14+, where inspect imported it
+
+
 def signature(func, drop_self=False):
     """`(a, b)` for a function, or "" when it can't be read statically."""
     if is_a(func, types.MethodType):
         func, drop_self = func.__func__, True
+    if type(func) is types.FunctionType and func in WRAPPERS:  # a function's hash and == are its id: no user code
+        func = func.__wrapped__
     if not is_a(func, (types.FunctionType, types.BuiltinFunctionType)):
         return ""
     try:
-        sig = inspect.signature(func, follow_wrapped=False)
-    except (TypeError, ValueError):
+        if annotationlib:
+            func = sealed(func) if is_a(func, types.FunctionType) else func
+            sig = inspect.signature(func, follow_wrapped=False, annotation_format=annotationlib.Format.STRING)
+        else:
+            sig = inspect.signature(func, follow_wrapped=False)
+        parameters = [p.replace(default=p.default if p.default is p.empty or has_plain_repr(p.default) else AsWritten("..."),
+                                annotation=shown_annotation(p.annotation))
+                      for p in sig.parameters.values()]
+        return str(sig.replace(parameters=parameters[1:] if drop_self else parameters,
+                               return_annotation=shown_annotation(sig.return_annotation)))
+    except Exception:
         return ""
-    parameters = [p if p.default is p.empty or has_plain_repr(p.default) else p.replace(default=HiddenDefault())
-                  for p in sig.parameters.values()]
-    return str(sig.replace(parameters=parameters[1:] if drop_self else parameters))
 
 
-class HiddenDefault:
-    """Stands in a signature for a default whose repr could run user code."""
+def sealed(func):
+    """A copy of a function for inspect whose `__annotate__` reaches no globals, builtins or closure, as Python's STRING
+    format calls the real one with the real globals first (gh-138764), which runs the annotations."""
+    shadow = types.FunctionType(func.__code__, {}, func.__name__, func.__defaults__, func.__closure__)
+    shadow.__kwdefaults__ = func.__kwdefaults__
+    vars(shadow).update(vars(func))  # a __signature__ still counts
+    annotate = func.__annotate__
+    if type(annotate) is types.FunctionType:
+        cells = tuple(types.CellType() for _ in annotate.__code__.co_freevars) or None
+        shadow.__annotate__ = types.FunctionType(annotate.__code__, {"__builtins__": {}}, closure=cells)
+    return shadow
+
+
+def shown_annotation(annotation):
+    """A string as written, None or a class of metaclass `type` whose `__module__` is a str as is, and else nothing, as
+    its repr, or the `==` and `+` that inspect applies to the module, is user code."""
+    if type(annotation) is str:
+        return AsWritten(annotation)
+    plain_class = type(annotation) is type and type(TYPE_MODULE.__get__(annotation)) is str
+    return annotation if annotation is None or plain_class else inspect.Parameter.empty
+
+
+class AsWritten:
+    """Stands in a signature for a value by its text: `...` for a default whose repr could run user code."""
+
+    def __init__(self, text):
+        self.text = text
 
     def __repr__(self):
-        return "..."
+        return self.text
 
 
 def has_plain_repr(value):

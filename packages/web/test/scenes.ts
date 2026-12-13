@@ -321,6 +321,22 @@ async function showUnrecorded(view: Bun.WebView): Promise<void> {
   await expectTexts(view, ".mode-line + .echo-area > .toast", [notice]);
 }
 
+/** Runs a cell that imports a project module, edits the module, and runs the cell again, which keeps the old code. */
+async function showChangedModule(view: Bun.WebView): Promise<void> {
+  const project = projectOf(view);
+  await Bun.write(join(project, "helper.py"), "answer = 1\n");
+  await openNotebook(view, "mod.nb.py", "# %%\nimport helper\nprint(helper.answer)\n");
+  await sendOps(view, { type: "run", cellIds: ["c1"] });
+  await expectTexts(view, OUTPUT_TEXTS, ["1"]);
+  await Bun.write(join(project, "helper.py"), "answer = 22\n"); // a new size, as a .pyc of the same size and second would be trusted
+  await expectValue(view, CHIPS, [["c1", "◆ stale"]]);
+  await sendOps(view, { type: "run", cellIds: ["c1"] });
+  const notice = "cell 1 · helper.py changed after the kernel imported it, so this run used the old code. Restart the kernel, then run the cell again.";
+  await expectTexts(view, ".toast", [notice]);
+  await expectValue(view, CHIPS, [["c1", "◆ stale"]]);
+  await expectTexts(view, OUTPUT_TEXTS, ["1"]);
+}
+
 // Stands in for the browser's notifications, which a headless page can't show: grants them when asked, and records them.
 const FAKE_NOTIFICATIONS = `window.nbAsked = 0;
 window.nbNotices = [];
@@ -3601,6 +3617,7 @@ export const SCENES: readonly Scene[] = [
   { name: "sidebar-files", steps: showFilesTab },
   { name: "sidebar-packages", steps: showPackagesTab },
   { name: "unrecorded", steps: showUnrecorded },
+  { name: "changed-module", steps: showChangedModule },
   { name: "long-run-notice", steps: notifyLongRun },
   { name: "scratch", steps: showScratch },
   { name: "outputs-text", steps: showText },

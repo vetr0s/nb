@@ -134,6 +134,7 @@ export type RunStatus = "ok" | "error" | "interrupted";
 /**
  * Ends every run. `reads` lists, once each and as absolute paths, the existing
  * files the cell read (not those read while importing or inside Python's install).
+ * The files of the modules it imported go in `imports`.
  */
 export interface DoneMessage {
   readonly type: "done";
@@ -142,6 +143,13 @@ export interface DoneMessage {
   readonly reads: readonly string[];
   /** The files the cell opened for writing or moved a file onto, as `reads` lists them. Only if there are any. */
   readonly writes?: readonly string[];
+  /**
+   * The files of the project modules that the cell's own `import` statements named, whether this run or an earlier one
+   * loaded them, as `reads` lists paths. Only if there are any.
+   */
+  readonly imports?: readonly string[];
+  /** Those of `imports` whose file changed or went since this kernel first imported it, so the cell ran old code. Only if there are any. */
+  readonly old_imports?: readonly string[];
   /** Why the file of the request's `pin` was not written, and what to do. Only with `ok`. */
   readonly pin_error?: string;
 }

@@ -1770,6 +1770,39 @@ class ProjectImports(KernelTest):
         self.shutdown()
         self.assertEqual([p.name for p in self.cwd.glob("*.ran")], [])
 
+    def done(self, code):
+        msgs = self.execute(code)
+        self.assertEqual(msgs[-1]["status"], "ok", msgs)
+        return msgs
+
+    def test_a_cells_project_imports_are_listed_in_done(self):
+        self.start()
+        helper = [str(self.cwd / "helper.py")]
+        done = self.done("import json, helper\nfrom helper import answer")[-1]
+        self.assertEqual(done.get("imports"), helper)
+        self.assertEqual(done["reads"], [])
+        self.assertNotIn("old_imports", done)
+        self.assertEqual(self.done("import helper")[-1].get("imports"), helper)
+        self.assertNotIn("imports", self.done("import os")[-1])
+
+    def test_a_module_changed_since_its_import_is_listed_as_old(self):
+        self.start()
+        self.done("import helper")
+        (self.cwd / "helper.py").write_text("answer = 4242\n")
+        msgs = self.done("import helper\nhelper.answer")
+        self.assertEqual(msgs[0].get("data"), [{"mime": "text/plain", "text": "42"}], msgs[0])
+        self.assertEqual(msgs[-1].get("old_imports"), [str(self.cwd / "helper.py")])
+        self.assertNotIn("old_imports", self.done("x = 1")[-1])
+
+    def test_a_reloaded_module_is_not_old(self):
+        self.start()
+        self.done("import helper")
+        (self.cwd / "helper.py").write_text("answer = 4242\n")
+        self.assertNotIn("old_imports", self.done("import importlib, helper\nimportlib.reload(helper)")[-1])
+        msgs = self.done("import helper\nhelper.answer")
+        self.assertEqual(msgs[0].get("data"), [{"mime": "text/plain", "text": "4242"}], msgs[0])
+        self.assertNotIn("old_imports", msgs[-1])
+
 
 class Interrupt(KernelTest):
     def start(self, code, exec_id="run"):

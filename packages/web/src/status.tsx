@@ -209,7 +209,7 @@ export function notices(store: Store): string[] {
     if (kind === "code") number++;
     const run = store.runs.value.get(id);
     const ofRun = run !== undefined && run.finished === undefined ? ofRunning : run?.finished?.unrecorded;
-    for (const text of [ofRun, run?.finished?.pinError, store.conflicts.value.get(id)]) {
+    for (const text of [ofRun, run?.finished?.pinError, run?.finished?.oldImports, store.conflicts.value.get(id)]) {
       if (text === undefined) continue;
       const numbers = cells.get(text) ?? [];
       cells.set(text, kind === "code" ? [...numbers, number] : numbers);

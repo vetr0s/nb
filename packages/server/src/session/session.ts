@@ -99,6 +99,10 @@
 // each run starts with a check: else a cell that reads what the one above has just
 // written would seem to have read it too early. A run's own write of a file, which the
 // kernel reports in `done.writes`, doesn't make its cell stale, so a cell can save and read back.
+// The project modules that a cell's `import` statements named (`done.imports`) are watched the
+// same way. The kernel keeps a module's first code, so a run whose import finds the file changed
+// since (`done.old_imports`) marks every cell that imported it stale, its own included, and its
+// `runFinished` says to restart the kernel.
 //
 // Installs: a client can ask for a package, e.g. the one in an error's offer. All
 // clients hear how it goes, and so does one that joins meanwhile. It goes on when
@@ -119,12 +123,14 @@
 // notebook of the project can pin to the same file, so its session is told of each try. The list
 // of the states is worked out with freshness and after each try, and broadcast when it changes.
 import { createHash } from "node:crypto";
+import { relative } from "node:path";
 import { SQLiteError, type Database } from "bun:sqlite";
 import { getAttr, isMarkerLine, markerLine, matchCells, parse, parseSize, serialize, withPin, type Cell, type Eol } from "@nb/format";
 import type {
   CellId,
   CellView,
   ClientOp,
+  DoneMessage,
   Freshness,
   InstallBroadcast,
   KernelMessage,
@@ -1129,7 +1135,7 @@ export class Session {
 
   /** Interrupt the active run: here if the kernel doesn't have its code yet, else once its code can take it. */
   private interrupt(run: StartedRun): void {
-    if (!this.kernel.ready) this.end(run, "interrupted", []);
+    if (!this.kernel.ready) this.end(run, "interrupted");
     else if (run.interruptible) this.kernel.interrupt();
     else run.heldInterrupt = true;
   }
@@ -1175,14 +1181,14 @@ export class Session {
       }
       case "done":
         run.pinError ??= message.pin_error;
-        this.end(run, message.status, message.reads, message.writes);
+        this.end(run, message.status, message);
         return;
     }
   }
 
-  /** End the active run and start the next one. */
-  private end(run: StartedRun, status: RunStatus, reads: readonly string[], writes?: readonly string[]): void {
-    this.finish(run, status, reads, writes);
+  /** End the active run and start the next one. A run without its `done` used no file that nb knows of. */
+  private end(run: StartedRun, status: RunStatus, done?: DoneMessage): void {
+    this.finish(run, status, done);
     if (status !== "ok" && run.op !== undefined) this.dropQueued(FAILED_FIRST, (queued) => queued.op === run.op);
     this.pump();
   }
@@ -1250,31 +1256,36 @@ export class Session {
   }
 
   /** Record the end of a run, then tell the clients. A replay repeats `finished`. */
-  private reportFinished(run: StartedRun, status: RunStatus, reads: readonly string[]): void {
+  private reportFinished(run: StartedRun, status: RunStatus, reads: readonly string[], oldImports: readonly string[] = []): void {
     const pinError = status === "ok" ? run.pinError : undefined;
     this.record(run, () => this.runs.finish(run.seq, status, this.now() - run.startedAt));
     if (status !== "ok") this.recordPin(run, { status: "pending" });
     else this.recordPin(run, pinError === undefined ? { status: "written" } : { status: "failed", message: pinError });
     this.noteLoss(run); // SQLite can go on writing to a deleted file
     const { cellId, seq, unrecorded } = run;
-    const notices = { ...(unrecorded === undefined ? {} : { unrecorded }), ...(pinError === undefined ? {} : { pinError }) };
+    const old = oldImports.length === 0 ? {} : { oldImports: oldCode(oldImports.map((path) => relative(this.project, path))) };
+    const notices = { ...(unrecorded === undefined ? {} : { unrecorded }), ...(pinError === undefined ? {} : { pinError }), ...old };
     run.finished = { type: "runFinished", cellId, seq, status, reads, ...notices };
     this.broadcast(run.finished);
     this.updatePins();
   }
 
-  private finish(run: StartedRun, status: RunStatus, reads: readonly string[], writes: readonly string[] = []): void {
+  private finish(run: StartedRun, status: RunStatus, done?: DoneMessage): void {
+    const { reads = [], writes = [], imports = [], old_imports: oldImports = [] } = done ?? {};
+    const used = [...reads, ...imports];
     this.active = null;
     const cell = this.find(run.cellId);
-    if (cell !== undefined) this.readsOf.set(run.cellId, reads); // nothing would remove a scratch entry's
+    if (cell !== undefined) this.readsOf.set(run.cellId, used); // nothing would remove a scratch entry's
     // An input change stamped before this run started is answered by it.
     if (cell?.inputsChangedAt !== undefined && cell.inputsChangedAt < run.seq) delete cell.inputsChangedAt;
     this.watchInputs();
     // The run's own writes leave its cell fresh. The watch may report them late, so the cells that read them are marked now.
     for (const path of this.inputs.wrote(writes)) this.inputChanged(path, run.cellId);
     // The rest of what the run read goes by its time, as the watch left this cell to its end.
-    if (cell !== undefined) for (const path of reads) if (!writes.includes(path) && writtenSince(path, run.since)) this.inputChanged(path);
-    this.reportFinished(run, status, reads);
+    if (cell !== undefined) for (const path of used) if (!writes.includes(path) && writtenSince(path, run.since)) this.inputChanged(path);
+    // The kernel keeps a module's code from its first import, so this run and every cell that imported it ran old code.
+    for (const path of oldImports) this.inputChanged(path);
+    this.reportFinished(run, status, reads, oldImports);
   }
 
   /** Watch the files that the cells' last runs read. */
@@ -1289,7 +1300,7 @@ export class Session {
     if (this.kernelState !== "stopped") this.dropQueued("The code was not run, because the kernel was restarted first. Run it again.");
     this.setKernelState("starting");
     const run = this.active;
-    if (run !== null) this.finish(run, "interrupted", []); // its done will never come
+    if (run !== null) this.finish(run, "interrupted"); // its done will never come
     this.kernelGone();
     const failure = await this.kernel
       .restart()
@@ -1518,6 +1529,12 @@ export function withoutSession(path: string, text: string): ServerBroadcast[] {
 
 function sentence(error: Error): string {
   return error.message.replace(/\.?$/, ".");
+}
+
+/** What a run that used the old code of these module files, named from the project folder, says to do. */
+function oldCode(files: readonly string[]): string {
+  const it = files.length === 1 ? "it" : "them";
+  return `${files.join(", ")} changed after the kernel imported ${it}, so this run used the old code. Restart the kernel, then run the cell again.`;
 }
 
 /** Why the kernel stopped, and what SQLite lacks of the run that this ended. */

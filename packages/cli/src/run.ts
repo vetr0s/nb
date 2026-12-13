@@ -1,11 +1,14 @@
 // `nb run <file> [--cell N|name]`: run a notebook's code cells in its live kernel and
 // print their text outputs. This is one more client of the notebook's session, so
 // the runs are recorded, and open browser tabs show them. If a run could not be fully
-// recorded, or the file its cell is pinned to was not written, a notice on stderr names
-// the cell. The exit code and the cells after it don't change.
+// recorded, the file its cell is pinned to was not written, or a module it imported
+// changed after the kernel imported it, a notice on stderr names the cell. The exit
+// code and the cells after it don't change.
 //
 // Cells are requested one at a time. A cell that fails then stops the run, and if
 // this process is killed, the server runs no more than the cell it was asked for.
+// A cell whose run hasn't started a second after it was asked for gets one notice on
+// stderr, naming the cell that runs instead and `nb interrupt`, which stops it.
 //
 // Ctrl-c, SIGTERM and a closed terminal (SIGHUP) interrupt the cell and end the run.
 // While another client's cell runs, they take back the cell asked for, and the other
@@ -18,7 +21,7 @@ import { realpath } from "node:fs/promises";
 import { constants } from "node:os";
 import { dirname, join, relative, resolve } from "node:path";
 import { buffer } from "node:stream/consumers";
-import { PROTOCOL_VERSION, errorText, type BlobHash, type CellId, type CellView, type ClientOp, type Freshness, type KernelBroadcast, type Output, type RunOp, type RunStatus, type ScratchOp, type ServerBroadcast, type SnapshotBroadcast } from "@nb/protocol";
+import { PROTOCOL_VERSION, errorText, type BlobHash, type CellId, type CellView, type ClientOp, type Freshness, type KernelBroadcast, type Output, type RunOp, type RunStartedBroadcast, type RunStatus, type ScratchOp, type ServerBroadcast, type SnapshotBroadcast } from "@nb/protocol";
 import { askServer, type ServerInfo } from "@nb/server/state";
 import { startServer } from "./server.ts";
 
@@ -26,6 +29,9 @@ export const OTHER_VERSION = 'The server speaks another version of nb. Run "nb s
 
 /** A notebook that takes longer to open is waiting for its project's packages. */
 const SLOW_OPEN_MS = 1000;
+
+/** A cell whose run hasn't started this long after it was asked for waits for another one. */
+const WAIT_NOTICE_MS = 1000;
 
 /** A parameter of `/ws`, see `@nb/protocol`. */
 type OpenMode = "readonly" | "fresh";
@@ -54,11 +60,20 @@ const openLines = new Set<NodeJS.WriteStream>();
 /** Run the notebook, or only its `cell`-th code cell. Resolves to the exit code. */
 export async function runCommand(file: string, cell: string | undefined): Promise<number> {
   const { session, snapshot, kernel } = await openNotebook(file);
+  /** Say which run the cell asked for waits for, if another is known to be going. */
+  const waits = (number: number): void => {
+    const [running] = session.going.values();
+    if (running === undefined || running.yours === true) return;
+    const other = codeCells(snapshot.cells).find((c) => c.id === running.cellId);
+    const what = other === undefined ? "another run" : `cell ${other.number}`;
+    console.error(ownLine(`Cell ${number} waits for ${what} to finish. Run "nb interrupt ${file}" to stop it.`));
+  };
   try {
     if (kernel.state === "dead") session.send({ type: "restart" }); // its variables are gone anyway
     const signals = endSignals();
     for (const { id, number } of chooseCells(snapshot.cells, cell)) {
-      const status = await runCode(session, { type: "run", cellIds: [id] }, `Cell ${number}: `, signals, (output) => print(output, session));
+      const waiting = setTimeout(waits, WAIT_NOTICE_MS, number);
+      const status = await runCode(session, { type: "run", cellIds: [id] }, `Cell ${number}: `, signals, (output) => print(output, session)).finally(() => clearTimeout(waiting));
       if (status === "ok") continue;
       console.error(ownLine(`Cell ${number} ${status === "error" ? "failed. Fix it, then run it again" : "was interrupted"}. No cell after it was run.`));
       return 1;
@@ -197,7 +212,7 @@ export async function runCode(session: Connection, op: RunOp | ScratchOp, label:
         }
       }
       if (message.type === "runFinished" && message.seq === seq) {
-        for (const notice of [message.unrecorded, message.pinError]) {
+        for (const notice of [message.unrecorded, message.pinError, message.oldImports]) {
           // A closed stderr is ignored here, as the exit code tells how the cell ended.
           if (notice !== undefined) await write(process.stderr, `${ownLine(`${label}${notice}`)}\n`).catch(() => {});
         }
@@ -251,6 +266,8 @@ class Connection {
   private readonly messages: ReadableStreamDefaultReader<ServerBroadcast>;
   /** Sees each message as it arrives. One that it returns false for is dropped, so that it doesn't wait for `next`. */
   keep: (message: ServerBroadcast) => boolean = () => true;
+  /** The runs started and not finished, by seq, as their messages arrive, the replay's included. */
+  readonly going = new Map<number, RunStartedBroadcast>();
 
   constructor(private readonly info: ServerInfo, private readonly project: string, path: string, mode: OpenMode | undefined) {
     const url = `ws://127.0.0.1:${info.port}/ws?${new URLSearchParams({ project, path, headless: "1", ...(mode === undefined ? {} : { [mode]: "1" }) })}`;
@@ -260,6 +277,8 @@ class Connection {
       start: (queue) => {
         this.socket.onmessage = (event) => {
           const message = JSON.parse(String(event.data)) as ServerBroadcast;
+          if (message.type === "runStarted") this.going.set(message.seq, message);
+          if (message.type === "runFinished") this.going.delete(message.seq);
           if (this.keep(message)) queue.enqueue(message);
         };
         this.socket.onclose = () => queue.close();

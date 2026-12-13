@@ -315,6 +315,8 @@ export interface RunFinishedBroadcast {
   readonly unrecorded?: string;
   /** Why the file that the cell is pinned to was not written, and what to do. Only with `ok`. */
   readonly pinError?: string;
+  /** Which modules changed after the kernel imported them, so the run used their old code, and what to do. */
+  readonly oldImports?: string;
 }
 
 /**

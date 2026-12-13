@@ -319,6 +319,21 @@ test("ctrl-c while another client's cell runs takes back the cell, and the other
   expect(await nbRun(path, "--cell", "3")).toEqual({ code: 0, out: "well False\n", err: "" });
 });
 
+test("a run that waits for another client's cell says which, and nb interrupt ends the wait", async () => {
+  const path = notebook(`${STARTED}\nwhile True: pass`, "print('next')");
+  const killed = start(["run", path]);
+  await until(() => existsSync(join(project, "started")));
+  killed.child.kill("SIGKILL");
+  await killed.child.exited;
+  const waiting = start(["run", path, "--cell", "2"]);
+  await Bun.sleep(2000);
+  expect(await start(["interrupt", path]).result).toEqual({ code: 0, out: "", err: "" });
+  const { code, out, err } = await waiting.result;
+  expect({ code, out }).toEqual({ code: 1, out: "" });
+  expect(err).toContain(`nb: Cell 2 waits for cell 1 to finish. Run "nb interrupt ${path}" to stop it.`);
+  expect(err).toContain("The code was not run, because the notebook was interrupted first.");
+}, 15_000);
+
 /** A cell that adds a line to the file `log`, and then does `more`. */
 const logs = (line: string, more = ""): string => `with open('log', 'a') as f: print('${line}', file=f)\n${more}`;
 const logged = (): string => readFileSync(join(project, "log"), "utf8");

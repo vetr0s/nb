@@ -119,6 +119,20 @@ test("the kernel segment shows the state, until the page is closed", () => {
   }
 });
 
+test("the terms segment counts connected CLI clients after the kernel, leaves out zero, and goes when the page is closed", () => {
+  const store = storeWith(kernel("idle"));
+  expect(rightSegments(store, "operandi")).toEqual(["idle", "☀ operandi"]);
+  apply(store, { type: "terms", count: 1 });
+  expect(rightSegments(store, "operandi").map(text)).toEqual(["idle", "⇄ 1 term", "☀ operandi"]);
+  apply(store, { type: "terms", count: 2 });
+  expect(rightSegments(store, "operandi").map(text)).toEqual(["idle", "⇄ 2 terms", "☀ operandi"]);
+  apply(store, { type: "terms", count: 0 });
+  expect(rightSegments(store, "operandi")).toEqual(["idle", "☀ operandi"]);
+  apply(store, { type: "terms", count: 1 });
+  store.closed.value = "Lost the connection to the nb server.";
+  expect(rightSegments(store, "operandi")).toEqual(["☀ operandi"]);
+});
+
 test("the theme has its glyph", () => {
   expect(rightSegments(storeWith(), "operandi")).toEqual(["☀ operandi"]);
   expect(rightSegments(storeWith(), "vivendi")).toEqual(["☾ vivendi"]);

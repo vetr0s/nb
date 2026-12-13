@@ -172,7 +172,9 @@ One line per decision that the code and its comments can't show, with its reason
   click keeps its line: its row in any code or table, else its height below the last code or table above it in its
   block, or below the block's top. A gap goes to the nearer block.
 - **Mode line:** `env` is read from `.venv/pyvenv.cfg`. Unlike v2Notebook, `idle` shows no time and `following editor` no
-  program, as no message has them. `terms` waits for its own item.
+  program, as no message has them. `terms` counts clients with `&headless=1` and no `&readonly=1`, as the item names only
+  `nb run` and `nb attach`, so `nb history` counts while it waits. It kept `PROTOCOL_VERSION`, as clients skip a message
+  they don't know. A narrow window shows `⇄ 1`, as it shows only `⌁`.
 - **Outputs:** a table is drawn from the CSV, as HTML runs only in the sandboxed iframe. Images are `data:` URLs, as an
   SVG's object URL in a tab of its own would run as the app. HTML may run scripts and load from the network, but not
   open tabs or download, as the item asked for no more. Only `#` links work. It follows the theme. A frame's CSV has its

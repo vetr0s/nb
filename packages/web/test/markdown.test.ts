@@ -102,6 +102,22 @@ test("a link to the web opens in a new tab, and one to anything else is only its
   expect(renderMarkdown("<javascript:alert(1)>")).toBe("<p>javascript:alert(1)</p>\n");
 });
 
+test("markdown nested too deep for marked shows its source as text, and a click in it finds no block", () => {
+  // marked recurses once per level. Bun overflows at about 9,000 levels on macOS, and Chrome at 3,000.
+  const source = `${">".repeat(30_000)} <b>x</b>`;
+  expect(renderMarkdown(source)).toBe(`<pre><code>${"&gt;".repeat(30_000)} &lt;b&gt;x&lt;/b&gt;\n</code></pre>\n`);
+  expect(blockSpan(source, 0)).toBeUndefined();
+});
+
+test("an image beside the notebook shows its alt text, and one on the web or in the text loads", () => {
+  for (const href of ["figures/petal.svg", "./petal.png", "/petal.png", "//example.com/a.png", "file:///tmp/a.png"]) {
+    expect(renderMarkdown(`![Petal *sizes*](${href})`)).toBe("<p>Petal <em>sizes</em></p>\n");
+  }
+  for (const href of ["https://example.com/a.png", "HTTP://example.com/a.png", "data:image/png;base64,iVBORw0KGgo="]) {
+    expect(renderMarkdown(`![a](${href})`)).toBe(`<p><img src="${href}" alt="a"></p>\n`);
+  }
+});
+
 test("text can't break out of an attribute", () => {
   expect(renderMarkdown(`[a](https://example.com/" "x\\"><i>")`)).not.toContain("<i>");
   const image = renderMarkdown(`![a" onerror="alert(1)](https://example.com/"onerror="x "b\\" onload=\\"x")`);

@@ -94,8 +94,7 @@ export function shownOutputs(outputs: readonly RunOutput[]): ShownOutput[] {
     .filter((output) => {
       if (output.kind === "error") return true;
       if (output.kind === "printed") return output.earlier > 0 || output.lines.some((line) => line.some((span) => span.text.trim() !== ""));
-      const shown = shownData(output.data);
-      return shown !== undefined && shown.text?.trim() !== "";
+      return shownData(output.data) !== undefined;
     });
 }
 
@@ -114,9 +113,11 @@ const TYPES = ["text/csv", "text/html", "image/svg+xml", "image/png", "text/plai
 /** How the CSV of a frame starts that has only an index: with a line of one name. */
 const NO_COLUMNS = /^("([^"]|"")*"|[^",\n]*)\n/;
 
-/** The one of an output's types that the page shows. */
+/** The one of an output's types that the page shows: the best that isn't blank. */
 export function shownData(data: readonly OutputData[]): OutputData | undefined {
-  return TYPES.flatMap((mime) => data.find((d) => d.mime === mime) ?? []).find((d) => d.mime !== "text/csv" || !NO_COLUMNS.test(d.text ?? ""));
+  return TYPES.flatMap((mime) => data.find((d) => d.mime === mime) ?? []).find(
+    (d) => d.text?.trim() !== "" && (d.mime !== "text/csv" || !NO_COLUMNS.test(d.text ?? "")),
+  );
 }
 
 function isImage(output: ShownOutput): boolean {
@@ -185,12 +186,13 @@ interface ValueProps {
 /** What shows a value. `pin`, `compare` and `cell` can change after its data is here. */
 type Shown = (pin: PinProps | null, compare: (() => void) | undefined, cell: TableCell | null) => VNode;
 
-/** A value or a figure. It shows once its data is here. */
+/** A value or a figure. It shows once its data is here, and as its next type if its image won't load. */
 function Value({ data, read, pin, compare, cell }: ValueProps) {
   const [shown, setShown] = useState<Shown | null>(null);
+  const [broken, setBroken] = useState<readonly OutputData[]>([]);
   useEffect(() => {
     let gone = false;
-    draw(data, read)
+    draw(data.filter((d) => !broken.includes(d)), read, (image) => setBroken([...broken, image]))
       .catch((err: Error): Shown => () => <p class="output-advice output-error">{err.message}</p>)
       .then((drawn) => {
         if (!gone) setShown(() => drawn);
@@ -198,14 +200,15 @@ function Value({ data, read, pin, compare, cell }: ValueProps) {
     return () => {
       gone = true;
     };
-  }, [data, read]);
+  }, [data, read, broken]);
   return shown?.(pin, compare, cell) ?? null;
 }
 
 /** A CSV longer than a message is drawn from this much of it. */
 const CSV_LIMIT = 256 * 1024;
 
-async function draw(data: readonly OutputData[], read: Read): Promise<Shown> {
+/** What shows the best of `data`. `broke` is told of an image that the browser can't draw. */
+async function draw(data: readonly OutputData[], read: Read, broke: (image: OutputData) => void): Promise<Shown> {
   const best = shownData(data)!;
   const blob = await read(best);
   if (best.mime === "text/plain") {
@@ -217,7 +220,7 @@ async function draw(data: readonly OutputData[], read: Read): Promise<Shown> {
     const cut = blob.size > CSV_LIMIT;
     const table = tableOf(csv, cut);
     const rowless = cut && table.rows.length === 0; // not even its first row is within the limit
-    if (rowless || NO_COLUMNS.test(csv)) return draw(data.filter((d) => d !== best), read);
+    if (rowless || NO_COLUMNS.test(csv)) return draw(data.filter((d) => d !== best), read, broke);
     const sent = csvCut(data);
     return (pin, compare, cell) => (
       <Frame table={table} cut={cut || sent.rows} wide={sent.columns} read={() => read(best)} pin={pin} compare={compare} cell={cell} />
@@ -230,7 +233,9 @@ async function draw(data: readonly OutputData[], read: Read): Promise<Shown> {
   const plain = data.find((d) => d.mime === "text/plain");
   const alt = plain === undefined ? "Figure" : await (await read(plain)).text();
   const src = await dataUrl(blob);
-  return (pin, compare) => <Picture src={src} alt={alt} data={data} read={read} pin={pin} compare={compare} />;
+  // A figure has no other type, so its broken image stays, with its alt text and its tools.
+  const failed = shownData(data.filter((d) => d !== best)) === undefined ? undefined : () => broke(best);
+  return (pin, compare) => <Picture src={src} alt={alt} data={data} read={read} pin={pin} compare={compare} failed={failed} />;
 }
 
 /** HTML, in a page of its own that can't reach this one. */
@@ -360,15 +365,17 @@ function dataUrl(blob: Blob): Promise<string> {
 interface PictureProps extends Omit<ValueProps, "cell"> {
   readonly src: string;
   readonly alt: string;
+  /** Called if the image won't load. */
+  readonly failed: (() => void) | undefined;
 }
 
-function Picture({ src, alt, data, read, pin, compare }: PictureProps) {
+function Picture({ src, alt, data, read, pin, compare, failed }: PictureProps) {
   const png = data.find((d) => d.mime === "image/png");
   const svg = data.find((d) => d.mime === "image/svg+xml");
   const best = (png ?? svg)!; // to copy, as other apps take a PNG
   return (
     <>
-      <img class="output-image" src={src} alt={alt} />
+      <img class="output-image" src={src} alt={alt} onError={failed} />
       <Toolbar pin={pin} compare={compare}>
         <Tool label="copy" done="copied" run={() => copy(read(best), png?.mime ?? "text/plain")} />
         {png !== undefined && <Tool label="png" run={() => save(read(png), "figure.png")} />}
@@ -496,8 +503,11 @@ function Tool({ label, done = label, run }: ToolProps) {
 /** Copies a blob as `type`. Safari allows that only in a click's handler, so the clipboard gets a blob still on its way. */
 async function copy(blob: Promise<Blob>, type: string): Promise<void> {
   const typed = blob.then((b) => b.slice(0, b.size, type));
-  // Both, as the clipboard's error doesn't say why the blob couldn't be read.
-  await Promise.all([typed, navigator.clipboard.write([new ClipboardItem({ [type]: typed })])]);
+  const written = navigator.clipboard.write([new ClipboardItem({ [type]: typed })]).catch(() => {
+    throw new Error("The browser refused to copy. Click the page, then try again.");
+  });
+  // Both, so a blob that can't be read says why, as its read fails before the write does.
+  await Promise.all([typed, written]);
 }
 
 async function save(blob: Promise<Blob>, name: string): Promise<void> {

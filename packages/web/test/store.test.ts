@@ -309,6 +309,22 @@ const cases: Record<ServerBroadcast["type"], readonly [string, () => void]> = {
 
 for (const [name, check] of Object.values(cases)) test(name, check);
 
+test("a run that fails with the offer of a package just installed shows the offer again, not how the install went", () => {
+  const offer = (pkg: string): Output => ({
+    kind: "error", ename: "ModuleNotFoundError", evalue: "No module named 'x'", traceback: [], install: { package: pkg, message: `Install ${pkg}.` },
+  });
+  const installed: ServerBroadcast = { type: "install", package: "setuptools", state: "installed", message: "Installed setuptools." };
+  const installing: ServerBroadcast = { type: "install", package: "numpy", state: "installing", message: "Installing numpy." };
+  const failed: ServerBroadcast = { type: "install", package: "pyyaml", state: "failed", message: "pyyaml could not be installed." };
+  const store = storeWith([installed, installing, failed, started("c1", 7)]);
+  // Another package's offer, and messages of a run the store doesn't show, keep it.
+  applyAll(store, [{ type: "output", cellId: "c1", seq: 7, output: offer("pillow") }, { type: "output", cellId: "c1", seq: 6, output: offer("setuptools") }]);
+  expect(Object.fromEntries(store.installs.value)).toEqual({ setuptools: installed, numpy: installing, pyyaml: failed });
+  // One still going, and one that failed, say more than the offer.
+  for (const pkg of ["setuptools", "numpy", "pyyaml"]) applyBroadcast(store, { type: "output", cellId: "c1", seq: 7, output: offer(pkg) });
+  expect(Object.fromEntries(store.installs.value)).toEqual({ numpy: installing, pyyaml: failed });
+});
+
 test("neighbouring pieces of printed text are one output", () => {
   const result: Output = { kind: "result", data: [{ mime: "text/plain", text: "2" }] };
   const printed = (text: string): Output => ({ kind: "stream", name: "stdout", text });

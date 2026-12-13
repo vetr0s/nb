@@ -68,8 +68,10 @@ function firstLine(text: string): string {
   return chars.length > LINE ? `${chars.slice(0, LINE - 1).join("")}…` : line;
 }
 
+// A tab shows as one space, as the stop a terminal draws it to depends on where its column starts.
 function row(cell: CellStatus): string[] {
-  return [String(cell.number), cell.name ?? "", cell.firstLine, cell.freshness ?? "never run", cell.status ?? "", cell.outputLine ?? ""];
+  const values = [String(cell.number), cell.name ?? "", cell.firstLine, cell.freshness ?? "never run", cell.status ?? "", cell.outputLine ?? ""];
+  return values.map((v) => v.replaceAll("\t", " "));
 }
 
 /** The rows in columns that line up in a terminal, two spaces apart. A column empty in every row is left out. */

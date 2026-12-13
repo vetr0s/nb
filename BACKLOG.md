@@ -910,7 +910,7 @@ finds that is not a bug goes to `IDEAS.md`.
   both rows the freshness column starts at the same display column as measured by
   `Bun.stringWidth` of the text before it. `--json` for the first cell still has the tab
   in `firstLine`.
-- [ ] `delete-unrun-order` **Deleting a code cell that never ran marks the cells below
+- [x] `delete-unrun-order` **Deleting a code cell that never ran marks the cells below
   it order.** In packages/server/src/session/session.ts:778-780, the `delete` op sets
   `orderedAt` on every cell below a deleted code cell, even when that cell never ran.
   The outside-save merge does the same at session.ts:925 and session.ts:636-640. A cell
@@ -925,7 +925,7 @@ finds that is not a bug goes to `IDEAS.md`.
   code cell above it, deletes that cell, and c1 stays fresh. The same holds when the
   empty cell is removed by an outside save. Deleting a code cell that did run still
   marks c1 `order`.
-- [ ] `vars-tuple-date-labels` **nb vars names every column of a pivot with date columns
+- [x] `vars-tuple-date-labels` **nb vars names every column of a pivot with date columns
   <tuple>.** `label_text` (kernel/kernel.py:1048) checks for a pandas date only when the
   label itself is one. `has_plain_repr` (kernel/kernel.py:982) accepts a tuple only when
   every item is a built-in scalar. So a MultiIndex column label that holds a Timestamp
@@ -941,6 +941,48 @@ finds that is not a bug goes to `IDEAS.md`.
   value name and its date, such as `('v', 2024-01-01 00:00:00)`. A tuple label that
   holds an instance of a user class still gives `<tuple>`. The test fails on the current
   code.
+- [x] `vars-wide-columns` **nb vars misaligns columns for wide-character names.**
+  `listing` in packages/cli/src/vars.ts:34-44 measures names with `String.length` and
+  pads them with `padEnd`, which both count UTF-16 units. A terminal draws a CJK
+  character two columns wide and an emoji usually two. So a global named `データ`, or a
+  DataFrame column labelled in Japanese or with an emoji, pushes its type or dtype out
+  of line with the rows around it. #214 fixed the same fault in `nb status` with
+  `Bun.stringWidth` (status.ts:78-81). Measure and pad the name column and the
+  column-label column with `Bun.stringWidth` in the same way. `--json` output stays
+  unchanged. deps: none. Accept: A CLI test runs a cell binding `データ = 1` and `x = 2`,
+  then a DataFrame with columns `名前` and `a`. In the text output of `nb vars`, the type
+  on the `データ` row and on the `x` row starts at the same display column, measured with
+  `Bun.stringWidth` of the text before it. The dtypes of `名前` and `a` also line up.
+- [x] `delete-lost-run-order` **Deleting a cell whose only run came before a restart
+  marks the cells below order.** `kernelGone`
+  (packages/server/src/session/session.ts:1321-1325) clears only `vars` from each
+  `runOf` entry and keeps the entry itself. The delete op at session.ts:778 counts a
+  cell as having run if it has a `runOf` entry, so a cell that last ran before a
+  restart, crash or idle stop still sets `orderedAt` on every cell below it. That run's
+  state went with the kernel. Repro: run c2, restart, run c1 (c1 is fresh), delete c2,
+  and c1 turns `◆ order`. `kernelLostAt` is the newest seq issued when the kernel was
+  lost, so only a run with `seq > kernelLostAt` left state that still exists. Apply that
+  check at the delete op (session.ts:778) and at both outside-save removal paths
+  (session.ts:582 and session.ts:925). deps: none. Accept: A test in
+  packages/server/test/freshness.test.ts runs c2, restarts the kernel, runs c1, and
+  deletes c2. c1 stays fresh. The same holds when the file is saved from outside without
+  c2. Deleting a cell that ran after the restart still marks the cells below it `order`.
+- [ ] `vars-nat-labels` **nb vars names a missing-date column <NaTType> or <tuple>.**
+  `is_date` (kernel/kernel.py:1063) accepts only exact `Timestamp`, `Timedelta` and
+  `Period`. `pd.NaT` has type `NaTType`, so `label_text` (kernel/kernel.py:1048) names a
+  bare `NaT` label `<NaTType>` and a tuple label holding it `<tuple>`. A date column
+  with missing values hits this in ordinary use. I reproduced it with pandas 3.1.2:
+  `df.pivot_table(index='k', columns='d', values='v', dropna=False)` gives the label
+  `<NaTType>`, and `values=['v']` gives `('v', NaT)` as `<tuple>`. `groupby([...],
+  dropna=False).unstack()` does the same. An agent then can't learn that column's name.
+  Fix: in `is_date`, also accept a value that `is library_class('pandas', 'NaT')`,
+  compared by identity, so it is written by str as `NaT`. Bare and in a tuple both
+  follow from that one change. deps: none. Accept: A kernel test in
+  kernel/test_kernel.py, next to test_a_tuple_label_with_dates_is_written_as_a_tuple,
+  builds a frame whose datetime column `d` has a missing value. With
+  `pivot_table(index='k', columns='d', values='v', dropna=False)`, `layout()` names the
+  missing-date column `NaT`. With `values=['v']`, it names it `('v', NaT)`. Neither name
+  contains `<NaTType>` or `<tuple>`.
 
 ## Phase 0: Scaffold
 
@@ -1273,7 +1315,7 @@ Ideas promoted from IDEAS.md. Each item's notes in the Inbox have the details.
   and says to run `nb server stop`, instead of waiting for a reply an old server never
   sends. deps: none. Accept: a CLI test against a fake server that reports another
   version: `nb run` exits 1 within 2 s with that message.
-- [ ] `server-start-edges` **Server start and stop edge cases.** A kernel outlives a
+- [x] `server-start-edges` **Server start and stop edge cases.** A kernel outlives a
   SIGKILLed server, a hung recorded server makes commands take 12 s, start can take 21 s,
   and two `nb` at once share `open.html`. deps: none. Accept: a test for each note.
 - [ ] `server-http-edges` **HTTP and opener edge cases.** HEAD gets 404, a `//host` token
@@ -1411,10 +1453,6 @@ Review notes. The loop handles a note with the item it is tagged with. It sorts 
 - [nb-restart] packages/server/src/session/session.ts:493 From reading the code, not reproduced: if `nb run` is killed, or ctrl-c is pressed twice on a cell that catches KeyboardInterrupt, the cell keeps running for a client that has left. A later `nb run` waits behind it, and its ctrl-c can't stop it. → Add a CLI way to interrupt a notebook, and have `nb run` say what it is waiting for. Don't let `cancel` stop every departed client's run, as a reloaded tab's long run would die too.
 - [nb-restart] kernel/kernel.py:903 An edited project module is not picked up, and nothing says so. I reproduced it by running a notebook that prints `helper.answer`, changing the value in `helper.py`, and running `nb run` again. It exits 0 and prints the old value, because the live kernel keeps the imported module. The CLI has no restart command, only `nb server stop`. Imports are also left out of `done.reads`, so the cell is never marked stale. → Decide how nb handles this. One option is to mark cells stale when an imported project file changes and tell the user to restart the kernel. A CLI restart would also help.
 - [cli-presence] packages/web/src/status.tsx `rightSegments` The mode line has no `⇄ 1 term` segment, though DESIGN.md and v2Notebook show one → Have the server tell clients how many `nb attach` are connected, and show it.
-- [server-start-edges] kernel/kernel.py:459 A kernel busy in a cell outlives a server killed with SIGKILL. With `while True: pass` it was still running 4 s later, as it reads fd 3 only between cells → Make it notice mid-run that the server is gone, without a thread that breaks forks, with a test.
-- [server-start-edges] packages/server/src/state.ts:16 With the 6 s health timeout, a command run while the recorded server hangs is slow and close to failing. With that server stopped by SIGSTOP and NB_PORT=0, `nb ls` took 12.1 s, six times out of six. From reading the code, `startServer` (packages/cli/src/server.ts) starts a new server that repeats the 6 s check, and its 10 s deadline leaves room for only two polls. If the new server writes server.json just after the second poll reads it, that poll ends past the deadline, so the good server is killed and reported as "could not start". → Tell the new server that the old one was already checked, or poll for the new server's pid with a short timeout.
-- [server-start-edges] packages/cli/src/server.ts:74 If a new server writes server.json and then never answers, each poll now takes 500 ms plus a 6 s look, so `nb server start` can report "It did not answer in time." after about 21 s instead of the 15 s that `START_TIMEOUT_MS` documents → cap the full look at the time left before `deadline`, or update the comment on `START_TIMEOUT_MS`.
-- [server-start-edges] packages/cli/src/open.ts:47 `open.html` has one fixed name, so two `nb` runs started at once can both open the later one's notebook → name the file per run and delete old ones when the server starts or stops.
 - [server-http-edges] packages/server/src/main.ts:6 The printed link and the allowed origins hard-code port 5173. Vite runs without `strictPort`, so when 5173 is taken it moves to 5174. The link then points at the wrong app, and the server refuses the page's Origin. → Run Vite with `strictPort` in dev, or pass the port in from one place.
 - [server-http-edges] packages/cli/src/open.ts:39 `nb` waits for the opener to exit. When no desktop environment is running, xdg-open runs the browser in the foreground. If the browser was not already open, `nb` then hangs until the browser quits. I could not test this on Linux. → Detach and unref the opener on Linux, and treat only a spawn error as a failure, or bound the wait.
 - [server-http-edges] packages/server/src/server.ts:119 A HEAD request for the page or an asset gets 404, because only GET reaches `webFile`. → Serve HEAD like GET.
@@ -1480,10 +1518,7 @@ Review notes. The loop handles a note with the item it is tagged with. It sorts 
 - [agent-guide] docs/brief.md:184 The CLI list doesn't mention `nb status` → add it when the agent guide lists the commands.
 - [run-json] packages/cli/src/main.ts:43 `json` is parsed for every command, so `nb run x --json` gives no error and prints text. Other flags such as `--to` behave the same way today. → When `run-json` lands, make sure `--json` is honoured there. Reject the flag on commands that don't support it, so an agent can't mistake text for JSON.
 - [run-json] packages/cli/src/main.ts:43 `json` is a global `parseArgs` option, so `nb run x --json`, `nb check x --json` and `nb ls --json` exit 0 and print text with no warning. An agent that guesses at `--json` gets output it can't parse. → Until `run-json` lands, reject `--json` on commands that don't take it, or add `--json` to each command as it gains the form.
-- [server-start-edges] packages/cli/src/server.ts:77 Once `startServer` has spawned a child, `sameVersion` can throw inside the poll loop. That happens if a server of another version wins the port first. The throw skips `child.kill()`. I found this by reading the code and did not reproduce it. The child should normally fail to listen and exit by itself. → Kill the child before rethrowing, or check the version only after the loop.
 - [run-json] packages/cli/src/main.ts:43 `--json` is now a shared option, so `nb run x --json` quietly prints text, as `--to` and `--restore` are quietly ignored elsewhere → have run-json use it, or reject `--json` on commands that don't take it.
 - [run-json] packages/cli/src/main.ts:43 `json` is now a global `parseArgs` option. Before this change, `nb run x --json`, `nb check x --json` and `nb ls --json` failed with an unknown-option error. Now they exit 0 and print text. → When `run-json` lands, reject `--json` on commands that have no JSON form.
 - [run-json] packages/cli/src/main.ts:43 `json` is now an option for every command. Until this change, `nb run a.nb.py --json` failed as an unknown option. Now it prints text and exits 0, so an agent that expects JSON gets no error. → When run-json lands, make `--json` mean something for `run`. Reject it for commands that don't support it.
-- [standalone] CLAUDE.md:1 the file is 198 lines (main was already at 196), above the ~170 limit in "Maintaining this file" → shorten the decisions log entries.
-- [standalone] packages/cli/src/vars.ts:36 `listing` pads names and column labels with `padEnd`, which counts UTF-16 units. Main's #214 fixed the same problem in `nb status` by padding with `Bun.stringWidth` (status.ts:79-80). A global named `データ`, or a frame column with a CJK or emoji label, will misalign the `nb vars` columns. I found this by reading the code and did not run it. → Pad by `Bun.stringWidth` as status.ts does. Add a CLI test with a wide-character global name.
-- [standalone] CLAUDE.md:1 Reported by the engineer: the file is 198 lines, above the ~170 limit. Main was already at 196. → Shorten the decisions log entries.
+- [restore-outputs] packages/server/src/session/session.ts:582,778,925 The new guard asks only whether the cell has an entry in `runOf`. That entry survives a kernel restart, crash or idle stop: line 1322 clears only `vars`. So a cell that last ran before the kernel was lost still counts as having left state. Deleting it marks cells that ran after the restart `order`, though the kernel no longer holds anything from it. Once `restore-outputs` fills `runOf` from SQLite on reopen, this will happen on every reopened notebook. → Count a cell as having run only when its run's `seq > this.kernelLostAt`, in one shared helper that all three paths call. Test it with: run A, restart, run c1, delete A, c1 stays fresh.

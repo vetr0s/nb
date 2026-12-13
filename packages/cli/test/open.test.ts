@@ -1,8 +1,8 @@
 // Drives the real `nb` command without arguments, with its own state folder and a fake browser opener on PATH.
 import { afterEach, beforeAll, beforeEach, expect, test } from "bun:test";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import { PROTOCOL_VERSION } from "@nb/protocol";
 import { readServerInfo, writeServerInfo, type ServerInfo } from "@nb/server/state";
 import { OTHER_VERSION } from "../src/run.ts";
@@ -62,11 +62,12 @@ async function server(): Promise<ServerInfo> {
 
 const urls = (): string[] => (existsSync(opened) ? readFileSync(opened, "utf8").trim().split("\n") : []);
 
-/** The link that the opened file sends the browser to. */
-function link(): string {
-  const page = readFileSync(join(root, "state", "nb", "open.html"), "utf8");
+/** The link that a page sends the browser to, by default the page that the opener got last. */
+function link(page = readFileSync(urls().at(-1) ?? "no page was opened", "utf8")): string {
   return (/<a href="([^"]*)">/.exec(page)?.[1] ?? "no link in the page").replaceAll("&amp;", "&");
 }
+
+const pages = (): string[] => readdirSync(join(root, "state", "nb")).filter((name) => name.endsWith(".html"));
 
 function notebook(path: string, minutesAgo = 0): void {
   writeFileSync(path, "# %%\nprint(1)\n");
@@ -88,11 +89,39 @@ test("the opener gets a file that only this user can read, so the token is in no
   notebook(join(project, "a.nb.py"));
   await nb([]);
   const { token } = await server();
-  const redirect = join(root, "state", "nb", "open.html");
-  expect(urls()).toEqual([redirect]);
+  const [redirect = "none"] = urls();
+  expect({ folder: dirname(redirect), opened: urls().length }).toEqual({ folder: join(root, "state", "nb"), opened: 1 });
   expect(readFileSync(opened, "utf8")).not.toContain(token);
   expect(statSync(redirect).mode & 0o777).toBe(0o600);
   expect(readFileSync(redirect, "utf8")).toContain(`<meta http-equiv="refresh" content="0;url=${link().replaceAll("&", "&amp;")}">`);
+});
+
+test("two nb at once each open their own notebook", async () => {
+  for (const name of ["one", "two"]) {
+    mkdirSync(join(project, name));
+    notebook(join(project, name, `${name}.nb.py`));
+  }
+  const [calls, read] = [join(root, "calls"), join(root, "read")];
+  // Each opener reads its page only once both have been called, as a browser may read it late.
+  opener(`echo called >> '${calls}'\ni=0\nwhile [ "$(grep -c . '${calls}')" -lt 2 ] && [ $i -lt 200 ]; do sleep 0.05; i=$((i + 1)); done\ncat "$1" >> '${read}'`);
+  await nb(["server", "start"]);
+  const results = await Promise.all([nb([], join(project, "one")), nb([], join(project, "two"))]);
+  expect(results.map(({ code, err }) => ({ code, err }))).toEqual([{ code: 0, err: "" }, { code: 0, err: "" }]);
+  const links = readFileSync(read, "utf8").split("\n").filter((line) => line !== "");
+  expect(links.map((page) => new URL(link(page)).searchParams.get("path")).sort()).toEqual(["one/one.nb.py", "two/two.nb.py"]);
+});
+
+test("the server deletes the pages that nb opened when it stops, and those a crash left when it starts", async () => {
+  notebook(join(project, "a.nb.py"));
+  await nb([]);
+  expect(pages()).toHaveLength(1);
+  expect((await nb(["server", "stop"])).code).toBe(0);
+  expect(pages()).toEqual([]);
+  const state = join(root, "state", "nb");
+  writeFileSync(join(state, "open-1.html"), "");
+  writeFileSync(join(state, "open.html"), ""); // the one page of an older nb
+  expect((await nb(["server", "start"])).code).toBe(0);
+  expect(pages()).toEqual([]);
 });
 
 test("in a project's subfolder, nb opens the notebook there that changed last, by its path in the project", async () => {

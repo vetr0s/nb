@@ -1,20 +1,22 @@
 // The server as a process of its own: it listens on NB_PORT (7878 unless set),
 // records itself in server.json, and closes every notebook on SIGINT or
 // SIGTERM. It refuses to run beside the server that server.json records, as nb
-// could no longer find that one. Of two servers started at once on one port,
-// only one gets it, and only that one writes server.json.
+// could no longer find that one. NB_SILENT_PID names a recorded server that the
+// `nb` starting this one already waited for, so it isn't asked again.
+// Of two servers started at once on one port, only one gets it, and only that
+// one writes server.json.
 import type { Database } from "bun:sqlite";
 import { indexPath, openIndex } from "./db/projects.ts";
 import { unpackKernel } from "./kernel/process.ts";
 import { createServer, type ServerOptions } from "./server.ts";
 import { SessionRegistry } from "./session/registry.ts";
-import { findServer, removeServerInfo, stateDir, writeServerInfo, type ServerInfo } from "./state.ts";
+import { findServer, readServerInfo, removeOpenPages, removeServerInfo, stateDir, writeServerInfo, type ServerInfo } from "./state.ts";
 
 export async function serve(allowedOrigins: readonly string[] = []): Promise<ServerInfo> {
   const dir = stateDir();
   // shortcut: two servers started in the same instant on different ports both pass, lock a file if that happens
-  const found = await findServer(dir);
-  if (found.state === "running") {
+  const found = (await readServerInfo(dir))?.pid === Number(process.env.NB_SILENT_PID) ? undefined : await findServer(dir);
+  if (found?.state === "running") {
     throw new Error(`An nb server is already running on port ${found.info.port} (pid ${found.info.pid}). Stop it with "nb server stop", then try again.`);
   }
   const token = crypto.randomUUID();
@@ -22,6 +24,7 @@ export async function serve(allowedOrigins: readonly string[] = []): Promise<Ser
   const server = listen({ port: wantedPort(), token, allowedOrigins, sessions });
   await unpackKernel();
   const info: ServerInfo = { port: server.port ?? 0, token, pid: process.pid };
+  await removeOpenPages(dir); // before server.json, as no page can hold our token yet
   await writeServerInfo(dir, info);
   console.log(`nb server on ${server.url} (token in ${dir}/server.json)`);
 

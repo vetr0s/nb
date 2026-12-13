@@ -3113,6 +3113,7 @@ async function writeReport(view: Bun.WebView): Promise<void> {
   await expectFile(file, (text) => text, REPORT);
   await expectTexts(view, ".cell-prose h1", ["Iris"]);
   await expectValue(view, `document.querySelector(".outputs img.output-image") !== null`, true);
+  await expectValue(view, CHIPS, []); // the switch deleted a code cell above the run, but one that never ran
   await resize(view, 1280, 920); // so the shot has the closing paragraph below the plot
   await view.evaluate(SCROLL_TO_START);
 }

@@ -128,6 +128,7 @@ One line per decision that the code and its comments can't show, with its reason
   A disk where SQLite can't use WAL, as an SMB share on macOS, is refused, as only an error reaches the user (#39).
 - **Kernel:** forces Agg. Cells import from the project folder, not through PYTHONPATH. It never stops by itself unless
   `idle-timeout-minutes` is set, as that loses work. Each run shows its warnings again, else `nb check` sees a change.
+  A run whose server is gone ends the kernel at once, as a stop's SIGKILL would, so a cell can't catch it and go on.
 - **Freshness:** markers replace execution counts. Reads during imports or of system folders don't count, as config and
   fonts aren't data. A run's own writes don't make its cell stale, even if another program wrote too, else a cell that
   saves and reads back is never fresh. A read file changed during its run if its mtime is past the run's start, as a
@@ -155,6 +156,7 @@ One line per decision that the code and its comments can't show, with its reason
   value's can be all of it. An error's line is its type and message.
   `nb vars` lists the names and kinds the hints show, and a shape only for an ndarray or a DataFrame, as the item names
   only those. It waits for a running cell, as the kernel reads requests between cells. Its `--json` is a line per global.
+  A column label that is a tuple holding a tuple or list shows as `<tuple>`, as the item named only scalars and dates.
 - **Editing:** an editor shows the server's text only while none of its own edits are on their way, as a late echo would
   undo typing. Tab moves between cells, so nobody gets stuck. Completion is out, as no wireframe has it. ⌘↵ inserts a
   cell below, as CodeMirror's inserts a line, so it doesn't run in place as Jupyter's does. A markdown cell is a code cell

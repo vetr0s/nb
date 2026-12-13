@@ -92,6 +92,19 @@ test.skipIf(!hasNumpy)("an array shows its shape as Python writes it", async () 
   expect(await nb("vars", "a.nb.py")).toEqual({ code: 0, out: "v       ndarray  (3,)\nmatrix  ndarray  (2, 3)\n", err: "" });
 }, 20_000);
 
+test.skipIf(!hasPandas)("names and column labels in wide characters keep their types in line", async () => {
+  writeFileSync(join(project, "a.nb.py"), "# %%\nimport pandas as pd\nデータ = 1\nx = 2\ndf = pd.DataFrame({'名前': [1], 'a': [2.0]})\n");
+  expect(await nb("run", "a.nb.py")).toEqual({ code: 0, out: "", err: "" });
+  const { code, out, err } = await nb("vars", "a.nb.py");
+  expect({ code, err }).toEqual({ code: 0, err: "" });
+  const column = (start: string, value: string): number => {
+    const line = out.split("\n").find((l) => l.startsWith(start)) ?? "";
+    return Bun.stringWidth(line.slice(0, line.indexOf(value, start.length)));
+  };
+  expect(column("データ ", "int")).toBe(column("x ", "int"));
+  expect(column("  名前 ", "int64")).toBe(column("  a ", "float64"));
+}, 20_000);
+
 test("without one notebook, it says how to use it", async () => {
   expect(await nb("vars")).toEqual({ code: 1, out: "", err: USAGE });
   expect(await nb("vars", "a.nb.py", "b.nb.py")).toEqual({ code: 1, out: "", err: USAGE });

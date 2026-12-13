@@ -295,6 +295,7 @@ body {
   display: block;
   box-sizing: border-box;
   max-width: 100%;
+  margin-inline: auto;
   border: 1px solid var(--border);
 }
 
@@ -316,7 +317,9 @@ body {
   outline-offset: 1.5px;
 }
 
+/* Auto margins count as 0 for a table wider than the box, so that one starts at the left and scrolls. */
 .output-table > table {
+  margin-inline: auto;
   border-collapse: collapse;
 }
 

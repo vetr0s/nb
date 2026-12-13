@@ -175,7 +175,8 @@ One line per decision that the code and its comments can't show, with its reason
   open tabs or download, as the item asked for no more. Only `#` links work. It follows the theme. A frame's CSV has its
   first 1,000 rows and 100 columns, as all of it took seconds to make (#55). Copy, save and `nb out --to` get only
   those, and `nb out` says so. Its shape is a mime of its own, as a field needs an output_data column. Only a .csv pin
-  writes all of it, as `nb export` has no CSV.
+  writes all of it, as `nb export` has no CSV. A figure or table narrower than the column is centered, unlike v2Notebook,
+  as the owner asked. An HTML frame spans the column, as centering its page would center its text too.
 - **Columns:** a column's menu inserts code below its cell and runs nothing. Only a frame whose index counts its rows
   gets menus. `Sort · Filter…` is out, as no wireframe shows its input. The minibuffer lists a focused column's actions.
 - **Pins:** the kernel writes the file, as only it has the figure. Pinning runs nothing, as a run can take hours.

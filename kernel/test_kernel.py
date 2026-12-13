@@ -653,11 +653,13 @@ class CompleteAndInspect(KernelTest):
     def test_inspect_runs_no_annotations_repr(self):
         self.execute(
             "class Loud:\n    def __repr__(self):\n        print('RAN repr')\n        return 'Loud()'\n"
-            "def h(x: Loud(), y: int, w: list[int] = 1) -> Loud(): pass"
+            "class LoudStr(str):\n    __hash__ = str.__hash__\n    def __eq__(self, other):\n        print('RAN eq')\n        return False\n"
+            "class Odd: pass\nOdd.__module__ = LoudStr('m')\n"
+            "def h(x: Loud(), y: int, w: list[int] = 1, z: Odd = 2) -> Loud(): pass"
         )
         self.send({"type": "inspect", "req_id": "a2", "code": "h", "cursor": 1})
         lazy = sys.version_info >= (3, 14)
-        expected = "h(x: Loud(), y: int, w: list[int] = 1) -> Loud()" if lazy else "h(x, y: int, w=1)"
+        expected = "h(x: Loud(), y: int, w: list[int] = 1, z: Odd = 2) -> Loud()" if lazy else "h(x, y: int, w=1, z=2)"
         self.assertEqual(self.recv()["text"], expected)
         self.shutdown()
         self.assertEqual(self.proc.stdout.read(), b"")  # no repr ran

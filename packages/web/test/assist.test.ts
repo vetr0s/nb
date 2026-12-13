@@ -2,17 +2,18 @@
 // list, the keys and the help popover in an editor.
 import { expect, test } from "bun:test";
 import { CompletionContext, type CompletionResult } from "@codemirror/autocomplete";
+import { pythonLanguage } from "@codemirror/lang-python";
 import { EditorState } from "@codemirror/state";
 import type { ClientOp, CompleteOp, InspectOp } from "@nb/protocol";
 import { askHelp, completionSource } from "../src/assist.ts";
 import { applyBroadcast, createStore, type Store } from "../src/store.ts";
 
-function setup(): { store: Store; sent: ClientOp[]; complete: (doc: string, explicit?: boolean) => Promise<CompletionResult | null> } {
+function setup(): { store: Store; sent: ClientOp[]; complete: (doc: string, explicit?: boolean, pos?: number) => Promise<CompletionResult | null> } {
   const store = createStore();
   const sent: ClientOp[] = [];
   const source = completionSource(store, (op) => sent.push(op));
-  const complete = async (doc: string, explicit = false): Promise<CompletionResult | null> =>
-    source(new CompletionContext(EditorState.create({ doc }), doc.length, explicit));
+  const complete = async (doc: string, explicit = false, pos = doc.length): Promise<CompletionResult | null> =>
+    source(new CompletionContext(EditorState.create({ doc, extensions: pythonLanguage }), pos, explicit));
   return { store, sent, complete };
 }
 
@@ -37,6 +38,16 @@ test("completion asks only after a dot, or when asked", async () => {
     { type: "complete", reqId: expect.any(Number), code: "x = df.", cursor: 7 },
   ]);
   expect(new Set(sent.map((op) => (op as CompleteOp).reqId)).size).toBe(3);
+});
+
+test("a dot in a comment or a string asks only when asked", async () => {
+  const { sent, complete } = setup();
+  for (const doc of ["# uses df.", "x = 1  # df.pe", '"uses df.', "'''\ndf.", 'f"uses df.', 'f"{x:.']) expect(await complete(doc)).toBeNull();
+  expect(sent).toEqual([]);
+  void complete('"df."', false, 4);
+  void complete('f"{df.}"', false, 6);
+  void complete("# uses df.", true);
+  expect(sent.map((op) => (op as CompleteOp).code)).toEqual(['f"{df.}"', "# uses df."]);
 });
 
 test("offsets are UTF-16 units", async () => {

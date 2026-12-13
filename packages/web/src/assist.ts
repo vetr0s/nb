@@ -1,9 +1,10 @@
 // Completion and help from the live kernel, for a code cell's editor. Each request is an op that carries the editor's
 // whole text and its caret, as the server's copy of the cell can lag behind, and it takes the answer with its `reqId`
-// from the store. Completion opens by itself only after a `.`, as Enter takes a match: a list on every name typed would
-// take Enter at the ends of lines. Ctrl-Space opens it anywhere. Help opens below the caret, and closes on Escape, on
-// any change to the text or the caret, and when focus moves to another cell.
+// from the store. Completion opens by itself only after a `.` in code, as Enter takes a match: a list on every name
+// typed, or in a comment or string, would take Enter at the ends of lines. Ctrl-Space opens it anywhere. Help opens
+// below the caret, and closes on Escape, on any change to the text or the caret, and when focus moves to another cell.
 import { autocompletion, type CompletionContext, type CompletionSource } from "@codemirror/autocomplete";
+import { syntaxTree } from "@codemirror/language";
 import { StateEffect, StateField, type Extension } from "@codemirror/state";
 import { EditorView, keymap, showTooltip } from "@codemirror/view";
 import { effect, type Signal } from "@preact/signals";
@@ -32,10 +33,14 @@ function ask<T extends { readonly reqId: number }>(latest: Signal<T | null>, sen
   });
 }
 
-/** Asks the kernel after a `.` and on Ctrl-Space. An empty answer, or one after the query was aborted, shows no list. */
+// Text where a `.` ends a sentence, so Enter at a line's end must not take a match.
+const PROSE = new Set(["Comment", "String", "FormatString", "FormatSpec"]);
+
+/** Asks the kernel after a `.` in code and on Ctrl-Space. An empty answer, or one after the query was aborted, shows no list. */
 export function completionSource(store: Store, send: (op: ClientOp) => void): CompletionSource {
   return async (context) => {
-    if (!context.explicit && context.matchBefore(/\.\w*$/) === null) return null;
+    const inProse = (): boolean => PROSE.has(syntaxTree(context.state).resolveInner(context.pos, -1).name);
+    if (!context.explicit && (context.matchBefore(/\.\w*$/) === null || inProse())) return null;
     const code = context.state.doc.toString();
     const answer = await ask(store.completion, (reqId) => send({ type: "complete", reqId, code, cursor: context.pos }), context);
     if (answer === null || answer.matches.length === 0) return null;
@@ -101,8 +106,8 @@ export async function showHelp(view: EditorView, store: Store, send: (op: Client
 /** Completion and help for a code cell's editor. */
 export function assist(store: Store, send: (op: ClientOp) => void): Extension {
   return [
-    // Ties keep the kernel's order, as the sort is stable.
-    autocompletion({ override: [completionSource(store, send)], icons: false, compareCompletions: () => 0 }),
+    // Ties keep the kernel's order, as the sort is stable. Strict filtering narrows an open list by prefix, as the kernel does.
+    autocompletion({ override: [completionSource(store, send)], icons: false, compareCompletions: () => 0, filterStrict: true }),
     help,
     keymap.of([{ key: "Escape", run: closeHelp }]),
     EditorView.domEventHandlers({

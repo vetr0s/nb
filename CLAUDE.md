@@ -167,9 +167,9 @@ One line per decision that the code and its comments can't show, with its reason
   but stdout and stderr stay apart. Other commands refuse `--json`, so text can't pass.
 - **Editing:** an editor shows the server's text only while none of its own edits are on their way, as a late echo would
   undo typing. Tab moves between cells, so nobody gets stuck. Completion and help come from the live kernel, as only it
-  knows a frame's columns. Completion opens after a `.` or on Ctrl-Space, as Enter takes a match. Help is ⌘I, as Tab
-  moves between cells. Both answer nothing while a cell runs, as the kernel reads requests only between runs. The list
-  keeps the kernel's order among equal matches. Help closes when focus moves to another cell, not to the minibuffer.
+  knows a frame's columns. Completion opens after a `.` outside comments and strings, or on Ctrl-Space, as Enter takes a
+  match. Help is ⌘I, as Tab moves between cells. Both answer nothing while a cell runs, as the kernel reads requests
+  only between runs. The list keeps the kernel's order among equal matches, and narrows by prefix as the kernel's does. Help closes when focus moves to another cell, not to the minibuffer.
   ⌘↵ inserts a cell below, as CodeMirror's inserts a line, so it doesn't run in place as Jupyter's does. A markdown cell
   is a code cell switched with ⌘⇧M, as in Jupyter. A switch is an insert and a delete, so the cell drops its outputs,
   history and marker.

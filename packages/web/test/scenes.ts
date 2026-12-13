@@ -703,7 +703,8 @@ const POPOVER = {
 const IN_CODE = { color: "var(--fg)", "font-family": "var(--font-code)", "font-size": "var(--size-code)" };
 const NO_HELP = "No help for the name at the caret. Run the cell that defines it, then ask again once no cell is running.";
 
-/** Completes a frame's column from the live kernel in iris.nb.py, then shows help on `groupby`, and leaves it open. */
+/** Types a comment that ends in a dot, completes a frame's column from the live kernel in iris.nb.py, then shows help on
+ * `groupby`, and leaves it open. */
 async function completeFromKernel(view: Bun.WebView): Promise<void> {
   await view.cdp("Page.addScriptToEvaluateOnNewDocument", { source: KEEP_SOCKET });
   await view.navigate(view.url);
@@ -715,14 +716,21 @@ async function completeFromKernel(view: Bun.WebView): Promise<void> {
   const line = `${cellOf("c3")} .cm-line`;
   await view.click(...(await view.evaluate<[number, number]>(`(({ right, top, height }) => [right - 20, top + height / 2])(${box(line)})`)));
   await press(view, "Enter");
-  await view.type("df.pe");
+  await view.type("# uses df.");
+  await Bun.sleep(400); // past CodeMirror's 100 ms wait after typing and 75 ms before Enter takes a match
+  await expectValue(view, `document.querySelector(${JSON.stringify(COMPLETIONS)})`, null);
+  await press(view, "Enter");
+  const first = 'df.groupby("species").mean()\n# uses df.';
+  await expectCode(view, cellOf("c3"), [`${first}\n`]);
+
+  // The list for `df.` narrows by prefix as a person types on, without asking again.
+  await view.type("df.");
+  await expectValue(view, `document.querySelectorAll(${JSON.stringify(`${COMPLETIONS} [role=option]`)}).length > 2`, true);
+  await view.type("pe");
   await expectTexts(view, `${COMPLETIONS} [role=option]`, ["petal_length", "petal_width"]);
-  const first = 'df.groupby("species").mean()';
-  await expectValue(view, `(() => {
-    const asked = window.sent.filter(({ type }) => type === "complete");
-    const codes = ["", "p", "pe"].map((typed) => ${JSON.stringify(`${first}\ndf.`)} + typed);
-    return asked.length > 0 && asked.every(({ reqId, code, cursor }) => typeof reqId === "number" && codes.includes(code) && cursor === code.length);
-  })()`, true);
+  await expectValue(view, `window.sent.filter(({ type }) => type === "complete").map(({ reqId, ...op }) => [typeof reqId, op])`, [
+    ["number", { type: "complete", code: `${first}\ndf.`, cursor: first.length + 4 }],
+  ]);
   await expectStyle(view, COMPLETIONS, POPOVER);
   await expectStyle(view, `${COMPLETIONS} [aria-selected]`, { ...IN_CODE, "background-color": "var(--bg-accent)" });
   await expectValue(view, `document.querySelector(${JSON.stringify(`${COMPLETIONS} .cm-completionIcon`)})`, null);
@@ -734,7 +742,7 @@ async function completeFromKernel(view: Bun.WebView): Promise<void> {
 
   const toGroupby = (): Promise<void> => press(view, "Home", "ArrowRight", "ArrowRight", "ArrowRight", "ArrowRight", "ArrowRight");
   const helpStarts = `document.querySelector(${JSON.stringify(HELP)})?.textContent.startsWith("DataFrame.groupby(self, by=None")`;
-  await press(view, "ArrowUp");
+  await press(view, "ArrowUp", "ArrowUp");
   await toGroupby();
   await pressChord(view, "i");
   await expectValue(view, `(({ reqId, ...op }) => [typeof reqId, op])(window.sent.at(-1))`, [

@@ -1055,10 +1055,12 @@ def sealed(func):
 
 
 def shown_annotation(annotation):
-    """A string as written, a class of metaclass `type` or None as is, and else nothing, as its repr is user code."""
+    """A string as written, None or a class of metaclass `type` whose `__module__` is a str as is, and else nothing, as
+    its repr, or the `==` and `+` that inspect applies to the module, is user code."""
     if type(annotation) is str:
         return AsWritten(annotation)
-    return annotation if annotation is None or type(annotation) is type else inspect.Parameter.empty
+    plain_class = type(annotation) is type and type(TYPE_MODULE.__get__(annotation)) is str
+    return annotation if annotation is None or plain_class else inspect.Parameter.empty
 
 
 class AsWritten:

@@ -149,7 +149,8 @@ One line per decision that the code and its comments can't show, with its reason
   run, else exit 0 could mean nothing was compared. `nb gc` cleans only the project it runs in. `nb new` opens no
   browser. `nb` opens the folder's notebook that changed last, and a folder without one is an error. `--cell` takes a
   number, else a code cell's `name=`, so `--cell 2` keeps its meaning. A name on two cells is an error, not a guess.
-  Under `bun run dev`, `nb` opens Vite's page, as the built one may be old. An opener still running after 2 s counts
+  Under `bun run dev`, `nb` opens Vite's page, as the built one may be old. It opens the server's own if Vite's port
+  doesn't pass on a health check, as another app may hold it. An opener still running after 2 s counts
   as opened, so one that fails at once is still reported, and xdg-open's foreground browser doesn't hold `nb`.
   `nb status` joins read-only, so a notebook that isn't open shows its cells as never run. Its lines are each cell's
   first that isn't blank, cut at 60 characters, as a value's can be all of it. An error's line is its type and message.

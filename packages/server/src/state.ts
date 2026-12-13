@@ -102,17 +102,26 @@ export function isAlive(pid: number): boolean {
   }
 }
 
-/** Send the server a request without a body. Not with fetch, which would send the token to HTTP_PROXY. */
-export function askServer({ port, token }: ServerInfo, path: string, options: { method?: "POST"; signal?: AbortSignal } = {}): Promise<IncomingMessage> {
+/** Send the server a request without a body, at its own port unless `origin` is a proxy to it. Not with fetch, which would send the token to HTTP_PROXY. */
+export function askServer(
+  { port, token }: ServerInfo,
+  path: string,
+  { origin = `http://127.0.0.1:${port}`, ...options }: { method?: "POST"; signal?: AbortSignal; origin?: string } = {},
+): Promise<IncomingMessage> {
   return new Promise((resolve, reject) => {
-    request(`http://127.0.0.1:${port}${path}`, { ...options, headers: { authorization: `Bearer ${token}` } }, resolve).on("error", reject).end();
+    request(`${origin}${path}`, { ...options, headers: { authorization: `Bearer ${token}` } }, resolve).on("error", reject).end();
   });
 }
 
+/** Whether `origin` leads to this server, as Vite's page does under `bun run dev` while no other app holds its port. */
+export async function leadsHere(info: ServerInfo, origin: string): Promise<boolean> {
+  return (await askHealth(info, HEALTH_TIMEOUT_MS, origin)) !== null;
+}
+
 /** The health answer, or null when it isn't nb's for this pid. */
-async function askHealth(info: ServerInfo, timeoutMs: number): Promise<{ version?: unknown } | null> {
+async function askHealth(info: ServerInfo, timeoutMs: number, origin?: string): Promise<{ version?: unknown } | null> {
   try {
-    const res = await askServer(info, "/api/health", { signal: AbortSignal.timeout(timeoutMs) });
+    const res = await askServer(info, "/api/health", { signal: AbortSignal.timeout(timeoutMs), origin });
     const body = (await json(res)) as { pid?: unknown; version?: unknown } | null;
     return res.statusCode === 200 && body?.pid === info.pid ? body : null;
   } catch {

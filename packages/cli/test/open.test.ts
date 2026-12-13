@@ -174,20 +174,48 @@ test("an opener that runs the browser in the foreground, as xdg-open does withou
 
 test("under bun run dev, nb opens the notebook on the page that Vite serves, not the server's built one", async () => {
   notebook(join(project, "a.nb.py"));
-  // The server's own page is old or missing under dev, and doesn't matter.
-  const server = Bun.serve({
-    hostname: "127.0.0.1",
-    port: 0,
-    fetch: (req) => (new URL(req.url).pathname === "/api/health" ? Response.json({ ok: true, pid: process.pid, version: PROTOCOL_VERSION }) : new Response("not found", { status: 404 })),
-  });
+  // The server's own page is old or missing under dev, and doesn't matter. Vite passes the health check on to it.
+  const health = (req: Request): Response =>
+    new URL(req.url).pathname === "/api/health" && req.headers.get("authorization") === "Bearer t"
+      ? Response.json({ ok: true, pid: process.pid, version: PROTOCOL_VERSION })
+      : new Response("not found", { status: 404 });
+  const server = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch: health });
+  const vite = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch: health });
   const state = join(root, "state", "nb");
-  await writeServerInfo(state, { port: server.port ?? 0, token: "t", pid: process.pid, page: "http://127.0.0.1:5173" });
+  await writeServerInfo(state, { port: server.port ?? 0, token: "t", pid: process.pid, page: vite.url.origin });
   try {
-    const url = `http://127.0.0.1:5173/?${new URLSearchParams({ token: "t", project, path: "a.nb.py" })}`;
+    const url = `${vite.url.origin}/?${new URLSearchParams({ token: "t", project, path: "a.nb.py" })}`;
     expect(await nb([])).toEqual({ code: 0, out: `Opened a.nb.py in the browser. If it shows no notebook, open ${url}\n`, err: "" });
     expect(link()).toBe(url);
   } finally {
-    await server.stop(true);
+    await Promise.all([server.stop(true), vite.stop(true)]);
+    rmSync(state, { recursive: true }); // it names this process, which "nb server stop" must not end
+  }
+});
+
+test("under bun run dev, nb opens the server's own page when Vite's port doesn't lead to this server", async () => {
+  notebook(join(project, "a.nb.py"));
+  const server = Bun.serve({
+    hostname: "127.0.0.1",
+    port: 0,
+    fetch: (req) => (new URL(req.url).pathname === "/api/health" ? Response.json({ ok: true, pid: process.pid, version: PROTOCOL_VERSION }) : new Response("<!doctype html>nb")),
+  });
+  const closed = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch: () => new Response() });
+  const nothing = closed.url.origin;
+  await closed.stop(true);
+  // Nothing on the port, another app that took it from Vite, and a Vite that passes requests to another nb server.
+  const otherApp = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch: () => new Response("<!doctype html>another app") });
+  const otherNb = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch: () => Response.json({ ok: true, pid: process.pid + 1, version: PROTOCOL_VERSION }) });
+  const state = join(root, "state", "nb");
+  try {
+    for (const page of [nothing, otherApp.url.origin, otherNb.url.origin]) {
+      await writeServerInfo(state, { port: server.port ?? 0, token: "t", pid: process.pid, page });
+      const url = `http://127.0.0.1:${server.port}/?${new URLSearchParams({ token: "t", project, path: "a.nb.py" })}`;
+      expect({ page, ...(await nb([])) }).toEqual({ page, code: 0, out: `Opened a.nb.py in the browser. If it shows no notebook, open ${url}\n`, err: "" });
+      expect(link()).toBe(url);
+    }
+  } finally {
+    await Promise.all([server.stop(true), otherApp.stop(true), otherNb.stop(true)]);
     rmSync(state, { recursive: true }); // it names this process, which "nb server stop" must not end
   }
 });

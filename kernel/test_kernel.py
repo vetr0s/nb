@@ -538,6 +538,24 @@ class CompleteAndInspect(KernelTest):
             self.send({"type": "complete", "req_id": req_id, "code": code, "cursor": len(code)})
             self.assertEqual(self.recv()["matches"], [expected])
 
+    @unittest.skipUnless(importlib.util.find_spec("pandas"), "pandas is not installed")
+    def test_complete_offers_a_frames_columns(self):
+        self.allow_cold_import()
+        self.execute(
+            "import pandas as pd\n"
+            "df = pd.DataFrame({c: [1] for c in ['petal_length', 'petal_width', 'sepal', 'two words', 'class', 3]})\n"
+            "class Sub(pd.DataFrame): pass\n"
+            "sub = Sub({'petal': [1]})"
+        )
+        self.send({"type": "complete", "req_id": "f1", "code": "df.pe", "cursor": 5})
+        self.assertEqual(self.recv()["matches"], ["petal_length", "petal_width"])
+        self.send({"type": "complete", "req_id": "f2", "code": "df.", "cursor": 3})
+        matches = self.recv()["matches"]
+        self.assertTrue({"sepal", "groupby"} <= set(matches), matches)
+        self.assertFalse({"two words", "class", "3"} & set(matches), matches)
+        self.send({"type": "complete", "req_id": "f3", "code": "sub.pe", "cursor": 6})
+        self.assertEqual(self.recv()["matches"], [])
+
     def test_private_names_only_when_asked(self):
         self.execute("class C:\n    _hidden = 1\n    shown = 2\nc = C()")
         self.send({"type": "complete", "req_id": "c8", "code": "c.", "cursor": 2})
@@ -626,6 +644,44 @@ class CompleteAndInspect(KernelTest):
             self.assertEqual(self.recv()["text"], expected)
         self.shutdown()
         self.assertEqual(self.proc.stdout.read(), b"")  # no repr ran
+
+    def test_inspect_shows_string_annotations_as_written(self):
+        self.execute("from __future__ import annotations\ndef f(x: Later, y: int = 1) -> Later:\n    'Doc.'")
+        self.send({"type": "inspect", "req_id": "a1", "code": "f", "cursor": 1})
+        self.assertEqual(self.recv()["text"], "f(x: Later, y: int = 1) -> Later\n\nDoc.")
+
+    def test_inspect_runs_no_annotations_repr(self):
+        self.execute(
+            "class Loud:\n    def __repr__(self):\n        print('RAN repr')\n        return 'Loud()'\n"
+            "def h(x: Loud(), y: int, w: list[int] = 1) -> Loud(): pass"
+        )
+        self.send({"type": "inspect", "req_id": "a2", "code": "h", "cursor": 1})
+        lazy = sys.version_info >= (3, 14)
+        expected = "h(x: Loud(), y: int, w: list[int] = 1) -> Loud()" if lazy else "h(x, y: int, w=1)"
+        self.assertEqual(self.recv()["text"], expected)
+        self.shutdown()
+        self.assertEqual(self.proc.stdout.read(), b"")  # no repr ran
+
+    @unittest.skipUnless(sys.version_info >= (3, 14), "only Python 3.14+ evaluates annotations lazily")
+    def test_inspect_evaluates_no_lazy_annotation(self):
+        self.execute("def f(x: print('RAN') = 1):\n    'Doc.'\ndef g(x: Missing):\n    'Doc.'")
+        for code, expected in [("f", "f(x: print('RAN') = 1)\n\nDoc."), ("g", "g(x: Missing)\n\nDoc.")]:
+            self.send({"type": "inspect", "req_id": "a3", "code": code, "cursor": 1})
+            self.assertEqual(self.recv()["text"], expected)
+        self.shutdown()
+        self.assertEqual(self.proc.stdout.read(), b"")  # no annotation ran
+
+    @unittest.skipUnless(importlib.util.find_spec("numpy"), "numpy is not installed")
+    def test_inspect_describes_a_numpy_function_by_what_it_wraps(self):
+        self.allow_cold_import()
+        self.execute("import numpy as np")
+        self.send({"type": "inspect", "req_id": "a4", "code": "np.sum", "cursor": 6})
+        text = self.recv()["text"]
+        self.assertTrue(text.startswith("sum(a, axis=None"), text)
+        self.assertTrue(text.split("\n\n")[1].startswith("Sum of array elements over a given axis."), text)
+        self.send({"type": "inspect", "req_id": "a5", "code": "np.linspace", "cursor": 11})
+        text = self.recv()["text"]
+        self.assertTrue(text.startswith("linspace(start, stop, num=50"), text)
 
     def test_inspect_never_runs_code(self):
         self.execute("class P:\n    @property\n    def boom(self):\n        print('ran')\n        return 1\np = P()")

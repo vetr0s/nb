@@ -18,6 +18,8 @@ export interface Page {
   readonly focus: (cellId: CellId) => void;
   /** A cell's text as its editor shows it, as a source. */
   readonly source: (cellId: CellId) => string;
+  /** Shows help for the name at the caret in a code cell's editor. */
+  readonly help: (cellId: CellId) => void;
 }
 
 /**
@@ -87,6 +89,7 @@ export function commands(
     if (below !== undefined) list.push({ label: "Move cell down", keys: "⌘⇧↓", run: () => send({ type: "move", cellId: cell.id, after: below.id }) });
     if (code && pin !== undefined) list.push({ label: "Pin output to file…", keys: "⌘⇧P", run: pin });
     if (code && compare !== undefined) list.push({ label: "Compare output versions", keys: "⌘⇧H", run: compare });
+    if (code) list.push({ label: "Show help", keys: "⌘I", run: () => page.help(cell.id) });
   }
   const entry = store.scratch.value.at(-1);
   if (entry !== undefined) list.push({ label: "Promote latest scratch entry", run: () => send({ type: "promote", entryId: entry.id }) });

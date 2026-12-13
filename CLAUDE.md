@@ -129,6 +129,8 @@ One line per decision that the code and its comments can't show, with its reason
 - **Kernel:** forces Agg. Cells import from the project folder, not through PYTHONPATH. It never stops by itself unless
   `idle-timeout-minutes` is set, as that loses work. Each run shows its warnings again, else `nb check` sees a change.
   A run whose server is gone ends the kernel at once, as a stop's SIGKILL would, so a cell can't catch it and go on.
+  On 3.14+ help reads a copy of the function whose `__annotate__` has no globals, as Python's STRING format first runs
+  the real one with real globals (gh-138764). Below 3.14 help leaves out annotations like `list[int]`, as their repr runs.
 - **Freshness:** markers replace execution counts. Reads during imports or of system folders don't count, as config and
   fonts aren't data. A run's own writes don't make its cell stale, even if another program wrote too, else a cell that
   saves and reads back is never fresh. A read file changed during its run if its mtime is past the run's start, as a
@@ -164,9 +166,13 @@ One line per decision that the code and its comments can't show, with its reason
   A PNG always gets a path, but an SVG or CSV only past 256 KiB, as shorter text has no blob. A stream's chunks are joined
   but stdout and stderr stay apart. Other commands refuse `--json`, so text can't pass.
 - **Editing:** an editor shows the server's text only while none of its own edits are on their way, as a late echo would
-  undo typing. Tab moves between cells, so nobody gets stuck. Completion is out, as no wireframe has it. ⌘↵ inserts a
-  cell below, as CodeMirror's inserts a line, so it doesn't run in place as Jupyter's does. A markdown cell is a code cell
-  switched with ⌘⇧M, as in Jupyter. A switch is an insert and a delete, so the cell drops its outputs, history and marker.
+  undo typing. Tab moves between cells, so nobody gets stuck. Completion and help come from the live kernel, as only it
+  knows a frame's columns. Completion opens after a `.` or on Ctrl-Space, as Enter takes a match. Help is ⌘I, as Tab
+  moves between cells. Both answer nothing while a cell runs, as the kernel reads requests only between runs. The list
+  keeps the kernel's order among equal matches. Help closes when focus moves to another cell, not to the minibuffer.
+  ⌘↵ inserts a cell below, as CodeMirror's inserts a line, so it doesn't run in place as Jupyter's does. A markdown cell
+  is a code cell switched with ⌘⇧M, as in Jupyter. A switch is an insert and a delete, so the cell drops its outputs,
+  history and marker.
 - **Hints:** `--fg` at size 12 after the first top-level `=` binding the name, as `--fg-dim` is under 7:1 on `--bg-dim`.
 - **Prose:** raw HTML shows as text and only web and mail links work, as a script in the app's page could run code. A
   click keeps its line: its row in any code or table, else its height below the last code or table above it in its

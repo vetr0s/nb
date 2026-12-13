@@ -695,6 +695,96 @@ async function editCode(view: Bun.WebView): Promise<void> {
   await expectCode(view, focused, [merged]);
 }
 
+const COMPLETIONS = ".cell-code .cm-tooltip-autocomplete";
+const HELP = ".cell-code .help";
+const POPOVER = {
+  "background-color": "var(--bg)", border: "1px solid var(--border)", "border-radius": "var(--radius-float)", "box-shadow": "var(--shadow-float)",
+};
+const IN_CODE = { color: "var(--fg)", "font-family": "var(--font-code)", "font-size": "var(--size-code)" };
+const NO_HELP = "No help for the name at the caret. Run the cell that defines it, then ask again once no cell is running.";
+
+/** Completes a frame's column from the live kernel in iris.nb.py, then shows help on `groupby`, and leaves it open. */
+async function completeFromKernel(view: Bun.WebView): Promise<void> {
+  await view.cdp("Page.addScriptToEvaluateOnNewDocument", { source: KEEP_SOCKET });
+  await view.navigate(view.url);
+  await connected(view);
+  await view.evaluate(KEEP_SENT);
+  await sendOps(view, { type: "run", cellIds: ["c2"] });
+  await expectModeLine(view, "nb", "iris/iris.nb.py", "● 1 fresh", "⌖ 1 pin", "uv · py3.12", "idle");
+
+  const line = `${cellOf("c3")} .cm-line`;
+  await view.click(...(await view.evaluate<[number, number]>(`(({ right, top, height }) => [right - 20, top + height / 2])(${box(line)})`)));
+  await press(view, "Enter");
+  await view.type("df.pe");
+  await expectTexts(view, `${COMPLETIONS} [role=option]`, ["petal_length", "petal_width"]);
+  const first = 'df.groupby("species").mean()';
+  await expectValue(view, `(() => {
+    const asked = window.sent.filter(({ type }) => type === "complete");
+    const codes = ["", "p", "pe"].map((typed) => ${JSON.stringify(`${first}\ndf.`)} + typed);
+    return asked.length > 0 && asked.every(({ reqId, code, cursor }) => typeof reqId === "number" && codes.includes(code) && cursor === code.length);
+  })()`, true);
+  await expectStyle(view, COMPLETIONS, POPOVER);
+  await expectStyle(view, `${COMPLETIONS} [aria-selected]`, { ...IN_CODE, "background-color": "var(--bg-accent)" });
+  await expectValue(view, `document.querySelector(${JSON.stringify(`${COMPLETIONS} .cm-completionIcon`)})`, null);
+
+  await Bun.sleep(100); // CodeMirror takes Enter only once the list has been open for 75 ms
+  await press(view, "Enter");
+  await expectValue(view, `document.querySelector(${JSON.stringify(COMPLETIONS)})`, null);
+  await expectCode(view, cellOf("c3"), [`${first}\ndf.petal_length`]);
+
+  const toGroupby = (): Promise<void> => press(view, "Home", "ArrowRight", "ArrowRight", "ArrowRight", "ArrowRight", "ArrowRight");
+  const helpStarts = `document.querySelector(${JSON.stringify(HELP)})?.textContent.startsWith("DataFrame.groupby(self, by=None")`;
+  await press(view, "ArrowUp");
+  await toGroupby();
+  await pressChord(view, "i");
+  await expectValue(view, `(({ reqId, ...op }) => [typeof reqId, op])(window.sent.at(-1))`, [
+    "number", { type: "inspect", code: `${first}\ndf.petal_length`, cursor: 5 },
+  ]);
+  await expectValue(view, helpStarts, true);
+  await expectValue(view, `document.querySelector(${JSON.stringify(HELP)}).textContent.includes("Group DataFrame using a mapper or by a Series of columns.")`, true);
+
+  await expectValue(view, `document.querySelector(${JSON.stringify(HELP)}).role`, "tooltip");
+  await expectValue(view, `(() => {
+    const id = document.querySelector(${JSON.stringify(HELP)}).id;
+    return id !== "" && document.querySelector(${JSON.stringify(editorOf("c3"))}).getAttribute("aria-describedby") === id;
+  })()`, true);
+  await view.click(HELP);
+  await Bun.sleep(200);
+  await expectValue(view, helpStarts, true);
+  await expectStyle(view, HELP, {
+    ...POPOVER, ...IN_CODE, "white-space": "pre-wrap", "max-width": "var(--help-width)", "max-height": "var(--help-height)", "overflow-y": "auto",
+  });
+  await expectValue(view, `(({ scrollHeight, clientHeight }) => scrollHeight > clientHeight)(document.querySelector(${JSON.stringify(HELP)}))`, true);
+
+  const gone = `document.querySelector(${JSON.stringify(HELP)}) === null`;
+  await press(view, "Escape");
+  await expectValue(view, gone, true);
+  await expectFocus(view, editorOf("c3"));
+  await pressChord(view, "i");
+  await expectValue(view, helpStarts, true);
+  await press(view, "ArrowRight");
+  await expectValue(view, gone, true);
+  await pressChord(view, "i");
+  await expectValue(view, helpStarts, true);
+  await press(view, "Tab");
+  await expectValue(view, gone, true);
+  await expectFocus(view, editorOf("c4"));
+
+  await view.evaluate(`document.querySelector(${JSON.stringify(editorOf("c3"))}).focus()`);
+  await press(view, "End");
+  await pressChord(view, "i");
+  await expectTexts(view, HELP, [NO_HELP]);
+
+  await press(view, "Escape");
+  await toGroupby();
+  await pressChord(view, "k");
+  await expectValue(view, `[...document.querySelectorAll(".minibuffer [role=option]")].some((option) =>
+    option.firstElementChild.textContent === "Show help" && option.lastElementChild.textContent === "⌘I")`, true);
+  await view.type("help");
+  await press(view, "Enter");
+  await expectValue(view, helpStarts, true);
+}
+
 const HINTED = [
   `import csv\nrows = list(csv.DictReader(open("data/iris.csv")))`,
   `petals = [float(row["petal_length"]) for row in rows]\nmax(petals)`,
@@ -1742,7 +1832,7 @@ async function showColumnCommands(view: Bun.WebView): Promise<void> {
   await expectTexts(view, ".minibuffer-acting-on", ["ACTING ON · cell 1 · column petal_length"]);
   await expectTexts(view, OPTION_LABELS, [
     "Plot histogram of petal_length", "Plot petal_length against…", "Run cell", "Run cell and go to next", "Run all cells",
-    "Insert code cell below", "Insert code cell above", "Switch cell to markdown", "Delete cell", "Move cell down", "Pin output to file…", "Compare output versions", "Restore from file history…", "Interrupt kernel", "Restart kernel",
+    "Insert code cell below", "Insert code cell above", "Switch cell to markdown", "Delete cell", "Move cell down", "Pin output to file…", "Compare output versions", "Show help", "Restore from file history…", "Interrupt kernel", "Restart kernel",
     "Show sidebar", SWITCH_FROM[await shownTheme(view)],
   ]);
 }
@@ -2648,12 +2738,12 @@ async function showMinibuffer(view: Bun.WebView): Promise<void> {
   await expectTexts(view, ".minibuffer-completions > .minibuffer-acting-on:first-child", ["ACTING ON · cell 2"]);
   const labels = [
     "Run cell", "Run cell and go to next", "Run all cells", "Insert code cell below", "Insert code cell above", "Switch cell to markdown",
-    "Delete cell", "Move cell up", "Move cell down", "Pin output to file…", "Compare output versions", "Restore from file history…",
+    "Delete cell", "Move cell up", "Move cell down", "Pin output to file…", "Compare output versions", "Show help", "Restore from file history…",
     "Interrupt kernel", "Restart kernel", "Show sidebar", toggle,
   ];
   await expectTexts(view, OPTION_LABELS, labels);
   await expectTexts(view, ".minibuffer [role=option] > :last-child", [
-    "Run cell", "⇧↵", "Run all cells", "⌘↵", "⌘⇧↵", "⌘⇧M", "⌘⇧⌫", "⌘⇧↑", "⌘⇧↓", "⌘⇧P", "⌘⇧H", "Restore from file history…", "Interrupt kernel",
+    "Run cell", "⇧↵", "Run all cells", "⌘↵", "⌘⇧↵", "⌘⇧M", "⌘⇧⌫", "⌘⇧↑", "⌘⇧↓", "⌘⇧P", "⌘⇧H", "⌘I", "Restore from file history…", "Interrupt kernel",
     "loses variables", "⌘B", "⌘⇧T",
   ]);
   const small = { "font-size": "var(--size-small)" };
@@ -3583,6 +3673,7 @@ export const SCENES: readonly Scene[] = [
   { name: "long-notebook", steps: showLongNotebook },
   { name: "connection-lost", steps: loseConnection },
   { name: "code-editing", steps: editCode },
+  { name: "kernel-completion", steps: completeFromKernel },
   { name: "var-hints", steps: showVarHints },
   { name: "markdown", steps: showProse },
   { name: "markdown-editing", steps: editProse },

@@ -267,6 +267,31 @@ const cases: Record<ServerBroadcast["type"], readonly [string, () => void]> = {
       expect(values()).toEqual(before);
     },
   ],
+  complete: [
+    "complete answers are kept for the editor that asked",
+    () => {
+      const rejected: ServerBroadcast = { type: "rejected", op: { type: "run", cellIds: ["c1"] }, message: "No." };
+      const store = storeWith([started("c1", 7), rejected]);
+      const [cells, runs] = [store.cells.value, store.runs.value];
+      const answer: ServerBroadcast = { type: "complete", reqId: 3, matches: ["petal_length"], start: 3, end: 5 };
+      applyBroadcast(store, answer);
+      expect(store.completion.value).toBe(answer);
+      expect([store.cells.value, store.runs.value, store.rejected.value]).toEqual([cells, runs, rejected]);
+      expect(store.help.value).toBeNull();
+    },
+  ],
+  inspect: [
+    "inspect answers are kept for the editor that asked",
+    () => {
+      const store = storeWith([started("c1", 7)]);
+      const [cells, runs] = [store.cells.value, store.runs.value];
+      const answer: ServerBroadcast = { type: "inspect", reqId: 4, text: "f(x)\n\nDoc." };
+      applyBroadcast(store, answer);
+      expect(store.help.value).toBe(answer);
+      expect([store.cells.value, store.runs.value, store.rejected.value]).toEqual([cells, runs, null]);
+      expect(store.completion.value).toBeNull();
+    },
+  ],
 };
 
 for (const [name, check] of Object.values(cases)) test(name, check);

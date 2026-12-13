@@ -123,6 +123,28 @@ between the two, and `Restore vN code`.
 | error | error block, with an inline fix when one is known | err |
 | pin synced / stale | `● synced` / `◆ stale` | ok / warn |
 
+## Keys
+
+⌘ is Cmd on macOS and Ctrl elsewhere. A key that acts on a cell acts on the one
+with focus, code or markdown, and is listed in the minibuffer only where it works.
+
+| Key | Action |
+|---|---|
+| `⌘K` | Open the minibuffer |
+| `⌘B` | Show or hide the sidebar, and move focus into it and back |
+| `⌘⇧T` | Switch theme |
+| `⇧↵` | Run a code cell and go to the next cell. On markdown, go to the next cell. The last cell adds a code cell |
+| `⌘↵` | Insert a code cell below |
+| `⌘⇧↵` | Insert a code cell above |
+| `⌘⇧M` | Switch a cell between code and markdown |
+| `⌘⇧⌫` | Delete a cell |
+| `⌘⇧↑` | Move a cell up |
+| `⌘⇧↓` | Move a cell down |
+| `⌘⇧P` | Pin a code cell's output to a file |
+| `⌘⇧H` | Compare a code cell's output versions |
+| `Tab` | Move to the next cell, or the next control in its outputs |
+| `↵` / `Esc` | Open a rendered markdown cell for editing / render it again |
+
 ## Don't
 
 - Gradients, emoji, left-border accent cards, animated decoration.

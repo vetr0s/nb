@@ -1,5 +1,5 @@
 // A cell's CodeMirror editor. It sends each change the user makes, shows the changes that others make, and
-// shows the hints of the cell's variables. Its looks are in app.css.
+// shows the hints of the cell's variables. Made for the cell in `store.focus`, it takes focus. Its looks are in app.css.
 import { defaultKeymap, history, historyKeymap } from "@codemirror/commands";
 import { pythonLanguage } from "@codemirror/lang-python";
 import { HighlightStyle, indentUnit, syntaxHighlighting } from "@codemirror/language";
@@ -91,6 +91,12 @@ export function Editor({ cell, store, send }: EditorProps) {
     const extensions = [EXTENSIONS, cell.kind === "code" ? CODE : MARKDOWN, readOnly.of([]), hints.of([]), sendEdits];
     const view = new EditorView({ parent: parent.current!, doc: textOf(cell.source), extensions });
     editor.current = { view, sync };
+    if (store.focus.peek() === cell.id) {
+      store.focus.value = null;
+      view.focus();
+      view.dispatch({ selection: { anchor: view.state.doc.length }, scrollIntoView: true });
+      view.dom.closest(".cell")?.scrollIntoView({ block: "nearest" });
+    }
     return () => view.destroy();
   }, []);
 

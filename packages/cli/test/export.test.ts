@@ -5,7 +5,7 @@ import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpath
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { parse } from "@nb/format";
-import type { BlobHash, CellView, Output } from "@nb/protocol";
+import { PROTOCOL_VERSION, type BlobHash, type CellView, type Output } from "@nb/protocol";
 import { writeServerInfo } from "@nb/server/state";
 import { renderReport, type Report } from "../src/export.ts";
 import { OTHER_VERSION } from "../src/run.ts";
@@ -245,7 +245,8 @@ test("a server of an older nb, which never says the replay is over, is reported 
   const server = Bun.serve({
     hostname: "127.0.0.1",
     port: 0,
-    fetch: (req, srv) => (srv.upgrade(req) ? undefined : Response.json({ ok: true, pid: process.pid })),
+    // Its health answer passes, so only its snapshot's protocol can refuse it.
+    fetch: (req, srv) => (srv.upgrade(req) ? undefined : Response.json({ ok: true, pid: process.pid, version: PROTOCOL_VERSION })),
     websocket: {
       open(ws) {
         ws.send(JSON.stringify({ type: "snapshot", path: "report.nb.py", cells: [] })); // no `protocol`

@@ -982,13 +982,32 @@ function lines(count: number): string {
 
 const SCROLL_TOP = `document.querySelector(".document").scrollTop`;
 
-/** Clicks rendered text at this point in the window, and throws unless typing goes into its source line, or into `line`. */
+// Counts the page's edits and the server's answers, as rendered text is the server's and lags behind them.
+const COUNT_EDITS = `window.WebSocket = class extends WebSocket {
+  edits = 0;
+  edited = 0;
+  constructor(...args) {
+    super(...args);
+    if (new URL(this.url).pathname !== "/ws" || (window.nbSocket ??= this) !== this) return;
+    this.addEventListener("message", ({ data }) => this.edited += JSON.parse(data).type === "cellEdited");
+  }
+  send(data) {
+    if (this === window.nbSocket) this.edits += JSON.parse(data).type === "edit";
+    super.send(data);
+  }
+};`;
+
+/**
+ * Clicks rendered text at this point in the window, and throws unless typing goes into its source line, or into `line`.
+ * Waits for the server's answers, else a "!" that split a block could still show, so the next click finds another block.
+ */
 async function clickLine(view: Bun.WebView, y: number, line?: string, x = 270): Promise<void> {
   line ??= await view.evaluate<string>(`document.caretPositionFromPoint(${x}, ${y}).offsetNode.textContent.trim()`);
   await view.click(x, y);
   await view.type("!");
   await expectValue(view, `[...document.querySelectorAll(".cm-line")].map((line) => line.textContent.trim()).filter((line) => line.includes("!")).map((line) => line.replace("!", "").replace(/^- /, ""))`, [line]);
   await press(view, "Backspace");
+  await expectValue(view, "nbSocket.edited === nbSocket.edits", true);
 }
 
 const TALL = [
@@ -997,6 +1016,7 @@ const TALL = [
 
 /** Clicks in and around long markdown cells, and leaves an editor open at the notebook's end. */
 async function clickProse(view: Bun.WebView): Promise<void> {
+  await view.cdp("Page.addScriptToEvaluateOnNewDocument", { source: COUNT_EDITS });
   // A click goes to the source of the paragraph it was on, though the source is taller than the text.
   await openNotebook(view, "paragraphs.nb.py", markdownCell(paragraphs(30)));
   for (const paragraph of [".prose > p:nth-child(24)", ".prose > p:first-child"]) {
@@ -1662,7 +1682,7 @@ async function useColumnActions(view: Bun.WebView): Promise<void> {
   await focus(petal);
   await pressChord(view, "k");
   await expectTexts(view, ".minibuffer-acting-on", ["ACTING ON · cell 1 · column petal_length"]);
-  await expectValue(view, options, ["Plot histogram of petal_lengthinserts code", "Plot petal_length against…inserts code", "Run cell⇧↵"]);
+  await expectValue(view, options, ["Plot histogram of petal_lengthinserts code", "Plot petal_length against…inserts code", "Run cell"]);
   await press(view, "Enter");
   await expectValue(view, "window.sent.at(-1)", { type: "insert", after: "c1", kind: "code", source: HISTOGRAM });
   await expectTexts(view, ".minibuffer", []);
@@ -1680,13 +1700,13 @@ async function useColumnActions(view: Bun.WebView): Promise<void> {
   await focus(columnButton(5));
   await pressChord(view, "k");
   await expectTexts(view, ".minibuffer-acting-on", ["ACTING ON · cell 1 · column species"]);
-  await expectValue(view, options, ["Plot species against…inserts code", "Run cell⇧↵", "Run all cells"]);
+  await expectValue(view, options, ["Plot species against…inserts code", "Run cell", "Run cell and go to next⇧↵"]);
   await press(view, "Escape");
   await expectFocus(view, columnButton(5));
   await focus(editorOf("c1"));
   await pressChord(view, "k");
   await expectTexts(view, ".minibuffer-acting-on", ["ACTING ON · cell 1"]);
-  await expectValue(view, `${options}[0]`, "Run cell⇧↵");
+  await expectValue(view, `${options}[0]`, "Run cell");
   await press(view, "Escape");
 
   // The code is that of the run that drew the table, also once an edit gives the cell another frame, and after a reload.
@@ -1721,8 +1741,8 @@ async function showColumnCommands(view: Bun.WebView): Promise<void> {
   await pressChord(view, "k");
   await expectTexts(view, ".minibuffer-acting-on", ["ACTING ON · cell 1 · column petal_length"]);
   await expectTexts(view, OPTION_LABELS, [
-    "Plot histogram of petal_length", "Plot petal_length against…", "Run cell", "Run all cells", "Insert code cell below", "Delete cell",
-    "Move cell down", "Pin output to file…", "Compare output versions", "Restore from file history…", "Interrupt kernel", "Restart kernel",
+    "Plot histogram of petal_length", "Plot petal_length against…", "Run cell", "Run cell and go to next", "Run all cells",
+    "Insert code cell below", "Insert code cell above", "Switch cell to markdown", "Delete cell", "Move cell down", "Pin output to file…", "Compare output versions", "Restore from file history…", "Interrupt kernel", "Restart kernel",
     "Show sidebar", SWITCH_FROM[await shownTheme(view)],
   ]);
 }
@@ -2551,6 +2571,11 @@ async function pressShiftEnter(view: Bun.WebView): Promise<void> {
   await view.press("Enter", { modifiers: ["Shift"] });
 }
 
+/** Presses ⌘ and a key that names no letter, with Shift if `shift`. */
+async function pressWithMod(view: Bun.WebView, key: "Enter" | "ArrowUp" | "ArrowDown" | "Backspace", shift = false): Promise<void> {
+  await view.press(key, { modifiers: [process.platform === "darwin" ? "Meta" : "Control", ...(shift ? (["Shift"] as const) : [])] });
+}
+
 const PALETTE = ["a = 1", "from pictures import Picture\n\nPicture(480, 320)", "b = 2"] as const;
 
 /** The text of a notebook of these code cells, as `runCells` writes it. */
@@ -2620,16 +2645,19 @@ async function showMinibuffer(view: Bun.WebView): Promise<void> {
   await expectMinibuffer(view);
   await expectTexts(view, ".minibuffer-completions > .minibuffer-acting-on:first-child", ["ACTING ON · cell 2"]);
   const labels = [
-    "Run cell", "Run all cells", "Insert code cell below", "Delete cell", "Move cell up", "Move cell down", "Pin output to file…",
-    "Compare output versions", "Restore from file history…", "Interrupt kernel", "Restart kernel", "Show sidebar", toggle,
+    "Run cell", "Run cell and go to next", "Run all cells", "Insert code cell below", "Insert code cell above", "Switch cell to markdown",
+    "Delete cell", "Move cell up", "Move cell down", "Pin output to file…", "Compare output versions", "Restore from file history…",
+    "Interrupt kernel", "Restart kernel", "Show sidebar", toggle,
   ];
   await expectTexts(view, OPTION_LABELS, labels);
   await expectTexts(view, ".minibuffer [role=option] > :last-child", [
-    "⇧↵", ...labels.slice(1, 6), "⌘⇧P", "⌘⇧H", "Restore from file history…", "Interrupt kernel", "loses variables", "⌘B", "⌘⇧T",
+    "Run cell", "⇧↵", "Run all cells", "⌘↵", "⌘⇧↵", "⌘⇧M", "⌘⇧⌫", "⌘⇧↑", "⌘⇧↓", "⌘⇧P", "⌘⇧H", "Restore from file history…", "Interrupt kernel",
+    "loses variables", "⌘B", "⌘⇧T",
   ]);
   const small = { "font-size": "var(--size-small)" };
-  await expectStyle(view, ".minibuffer-option-keys", { "font-family": "var(--font-code)", color: "var(--fg)", ...small }); // selected
   await expectStyle(view, "[aria-selected=false] > .minibuffer-option-keys", { color: "var(--fg-dim)", ...small });
+  await press(view, "ArrowDown"); // the first option with keys
+  await expectStyle(view, "[aria-selected=true] > .minibuffer-option-keys", { "font-family": "var(--font-code)", color: "var(--fg)", ...small });
   await expectStyle(view, ".minibuffer-option-hint", { "font-family": "var(--font-ui)", color: "var(--fg-dim)", ...small });
 
   await press(view, "Escape");
@@ -2657,7 +2685,7 @@ async function showMinibuffer(view: Bun.WebView): Promise<void> {
   await scrollAndClick(view, cellOf("c1"));
   await pressShiftEnter(view);
   await expectTexts(view, ".minibuffer", []);
-  await expectFocus(view, editorOf("c1"));
+  await expectFocus(view, editorOf("c2"));
 
   await expectValue(view, KERNEL_STATE, "idle", 10_000);
   await waitFor(view, `document.querySelector(${JSON.stringify(pinOf("c2"))}) !== null`, "cell 2's pin… after its run");
@@ -2707,8 +2735,10 @@ async function showMinibuffer(view: Bun.WebView): Promise<void> {
   await expectMinibuffer(view);
   const sameHeights = `[...document.querySelectorAll("[role=option]")].map((option) => option.getBoundingClientRect().height).every((height, _, [first]) => height === first)`;
   await expectValue(view, sameHeights, true);
-  const label = `document.querySelector("[role=option] > .minibuffer-option-label")`;
-  const keys = `document.querySelector("[role=option] > .minibuffer-option-keys")`;
+  // The second option is the first with keys.
+  const label = `document.querySelectorAll("[role=option]")[1].querySelector(":scope > .minibuffer-option-label")`;
+  const keys = `document.querySelectorAll("[role=option]")[1].querySelector(":scope > .minibuffer-option-keys")`;
+  await expectValue(view, `${keys}.textContent`, "⇧↵");
   await view.evaluate(`${label}.textContent = "${"w".repeat(400)}"`);
   await expectValue(view, `${label}.scrollWidth > ${label}.clientWidth`, true);
   await expectValue(view, `${keys}.scrollWidth === ${keys}.clientWidth && ${keys}.getBoundingClientRect().right <= innerWidth`, true);
@@ -2800,9 +2830,10 @@ async function useCommands(view: Bun.WebView): Promise<void> {
   await expectValue(view, "window.sent.at(-1)", { type: "run", cellIds: ["c2"] });
   await expectValue(view, `window.sent.some(({ type }) => type === "edit")`, false);
   await expectCode(view, cellOf("c2"), [PALETTE[1]]);
-  await expectFocus(view, editorOf("c2"));
+  await expectFocus(view, editorOf("c3"));
   await expectValue(view, KERNEL_STATE, "idle", 10_000);
 
+  await view.click(cellOf("c2"));
   await pressChord(view, "k");
   await view.type("move");
   await expectTexts(view, ".minibuffer-hint", ["2 matches · ↑↓ · ↵ run · esc"]);
@@ -2821,6 +2852,16 @@ async function useCommands(view: Bun.WebView): Promise<void> {
   await expectCode(view, ".document > .cell-code", moved);
   await expectFocus(view, editorOf("c2"));
   await command("move cell down");
+  await expectFile(file, (text) => text, notebookOf(...PALETTE));
+  await expectFocus(view, editorOf("c2"));
+  // By keys, which select nothing in the editor.
+  await pressWithMod(view, "ArrowUp", true);
+  await expectCode(view, ".document > .cell-code", moved);
+  await expectFile(file, (text) => text, notebookOf(...moved));
+  await expectFocus(view, editorOf("c2"));
+  await expectValue(view, "getSelection().isCollapsed", true);
+  await pressWithMod(view, "ArrowDown", true);
+  await expectCode(view, ".document > .cell-code", PALETTE);
   await expectFile(file, (text) => text, notebookOf(...PALETTE));
   await expectFocus(view, editorOf("c2"));
 
@@ -2843,9 +2884,9 @@ async function useCommands(view: Bun.WebView): Promise<void> {
   await expectValue(view, `document.querySelector("${PATH_FIELD}:focus")?.value`, "figures/cell-2.png");
   await press(view, "Escape");
   await expectFocus(view, pinOf("c2"));
-  // The run replaces the outputs that hold the focused `pin…`.
+  // The run replaces the outputs that hold the focused `pin…`. `Run cell` runs in place.
   await view.evaluate("(window.focused = document.activeElement, true)");
-  await pressShiftEnter(view);
+  await command("run cell");
   await expectValue(view, "window.sent.at(-1)", { type: "run", cellIds: ["c2"] });
   await waitFor(view, `!window.focused.isConnected && document.querySelector(${JSON.stringify(pinOf("c2"))}) !== null`, "cell 2's new outputs");
   await expectValue(view, KERNEL_STATE, "idle", 10_000);
@@ -2869,16 +2910,11 @@ async function useCommands(view: Bun.WebView): Promise<void> {
   await command("insert");
   await expectCode(view, ".document > .cell-code", [PALETTE[0], PALETTE[1], "", PALETTE[2]]);
   await expectFile(file, (text) => text.match(/^# %%/gm)?.length, 4);
-  await expectFocus(view, editorOf("c2"));
-
-  const third = `document.querySelectorAll(".document > .cell-code")[2].contains(document.activeElement)`;
-  for (let presses = 0; !(await view.evaluate<boolean>(third)); presses++) {
-    if (presses === 5) throw new Error("Tab never reached the inserted cell"); // past compare, copy, png and pin…
-    await press(view, "Tab");
-  }
+  await expectValue(view, `document.activeElement === document.querySelectorAll(".document > .cell-code")[2].querySelector(".cm-content")`, true);
   await command("delete");
   await expectCode(view, ".document > .cell-code", PALETTE);
   await expectFile(file, (text) => text, kept);
+  await expectFocus(view, editorOf("c3"));
 
   // The minibuffer gives focus back to the entry's `promote ↑` before it promotes the entry, and focus goes on into its cell.
   await view.evaluate(`(window.nbSocket.addEventListener("message", ({ data }) => {
@@ -2915,6 +2951,168 @@ async function useCommands(view: Bun.WebView): Promise<void> {
   const restarted = "The kernel was restarted, so variables and imports from earlier runs are gone.";
   await expectValue(view, `[...document.querySelectorAll(".toast")].map((toast) => toast.textContent)`, [restarted], 10_000);
   await expectValue(view, KERNEL_STATE, "idle");
+}
+
+const REPORT = `# %% [md]
+# # Iris
+
+# %% [md]
+# Petal sizes of three species.
+
+# %%
+import pandas as pd
+fig = pd.read_csv("data/iris.csv").plot.scatter(x="petal_length", y="petal_width")
+
+# %% [md]
+# Petals grow together.
+`;
+
+const KINDS = `[...document.querySelectorAll(".document > .cell")].map((cell) => cell.classList.contains("cell-prose") ? "md" : "code")`;
+
+/** An expression for the nth element, from 0, that matches `selector`. */
+function nthOf(selector: string, n: number): string {
+  return `document.querySelectorAll(${JSON.stringify(selector)})[${n}]`;
+}
+
+/** Throws unless focus is in the editor of the nth element, from 0, that matches `selector`. */
+async function expectFocusIn(view: Bun.WebView, selector: string, n: number): Promise<void> {
+  await expectValue(view, `document.activeElement === ${nthOf(selector, n)}?.querySelector(".cm-content")`, true);
+}
+
+/** Throws unless the nth markdown cell, from 0, is rendered and has focus. */
+async function expectProseFocus(view: Bun.WebView, n: number): Promise<void> {
+  const cell = nthOf(".cell-prose", n);
+  await expectValue(view, `document.activeElement === ${cell} && ${cell}.querySelector(":scope > .prose") !== null`, true);
+}
+
+/** Throws unless the editor of the nth cell, from 0, shows these lines. */
+async function expectLines(view: Bun.WebView, n: number, lines: readonly string[]): Promise<void> {
+  await expectValue(view, `[...${nthOf(".document > .cell", n)}.querySelectorAll(".cm-line")].map((line) => line.textContent)`, lines);
+}
+
+const HEADING = `${nthOf(".cell-prose", 0)}.querySelector(":scope > .prose > h1")?.textContent`;
+
+/** Writes a report from an empty notebook with keys only, then moves, deletes and switches its cells, and leaves it as it was written. */
+async function writeReport(view: Bun.WebView): Promise<void> {
+  await view.cdp("Page.addScriptToEvaluateOnNewDocument", { source: KEEP_SOCKET });
+  const file = join(await openNotebook(view, "report.nb.py", ""), "report.nb.py");
+  await expectTexts(view, ".cell", []);
+  await view.evaluate(KEEP_SENT);
+
+  await pressWithMod(view, "Enter");
+  await expectValue(view, KINDS, ["code"]);
+  await expectFocusIn(view, ".cell-code", 0);
+  await pressChord(view, "m", true);
+  await expectValue(view, KINDS, ["md"]);
+  await expectFocusIn(view, ".cell-prose", 0);
+  await view.type("# Iris");
+
+  await pressWithMod(view, "Enter");
+  await expectValue(view, KINDS, ["md", "code"]);
+  await expectFocusIn(view, ".cell-code", 0);
+  await pressChord(view, "m", true);
+  await expectValue(view, KINDS, ["md", "md"]);
+  await expectFocusIn(view, ".cell-prose", 1);
+  await expectValue(view, HEADING, "Iris");
+  await view.type("Petal sizes of three species.");
+
+  await pressWithMod(view, "Enter");
+  await expectValue(view, KINDS, ["md", "md", "code"]);
+  await expectFocusIn(view, ".cell-code", 0);
+  await view.type("import pandas as pd");
+  await press(view, "Enter");
+  await view.type('fig = pd.read_csv("data/iris.csv").plot.scatter(x="petal_length", y="petal_width")');
+
+  await pressShiftEnter(view);
+  await expectValue(view, `window.sent.slice(-2).map(({ type }) => type)`, ["run", "insert"]);
+  const code = await view.evaluate<string>(`document.querySelector(".cell-code").dataset.cell`);
+  await expectValue(view, "window.sent.at(-2)", { type: "run", cellIds: [code] });
+  await expectValue(view, "window.sent.at(-1)", { type: "insert", after: code, kind: "code", source: "" });
+  await expectValue(view, KINDS, ["md", "md", "code", "code"]);
+  await expectFocusIn(view, ".cell-code", 1);
+  await expectCellInView(view, 3);
+
+  // The switch takes the typing that the server hasn't echoed, and leaves the caret after it.
+  await view.type("Petals grow");
+  await pressChord(view, "m", true);
+  await expectValue(view, KINDS, ["md", "md", "code", "md"]);
+  await expectFocusIn(view, ".cell-prose", 2);
+  await view.type(" together.");
+  await expectLines(view, 3, ["Petals grow together."]);
+
+  await press(view, "Escape");
+  await expectValue(view, KINDS, ["md", "md", "code", "md"]);
+  await expectTexts(view, ".cell-prose h1", ["Iris"]);
+  await expectValue(view, `document.querySelector(".outputs img.output-image") !== null`, true, 20_000);
+  await expectFile(file, (text) => text, REPORT);
+
+  await expectProseFocus(view, 2);
+  await pressChord(view, "k");
+  await expectTexts(view, ".minibuffer-acting-on", ["ACTING ON · markdown cell"]);
+  const toggle = SWITCH_FROM[await shownTheme(view)];
+  await expectTexts(view, OPTION_LABELS, [
+    "Go to next cell", "Run all cells", "Insert code cell below", "Insert code cell above", "Switch cell to code", "Delete cell", "Move cell up",
+    "Restore from file history…", "Interrupt kernel", "Restart kernel", "Show sidebar", toggle,
+  ]);
+  await expectTexts(view, ".minibuffer [role=option] > :last-child", [
+    "⇧↵", "Run all cells", "⌘↵", "⌘⇧↵", "⌘⇧M", "⌘⇧⌫", "⌘⇧↑", "Restore from file history…", "Interrupt kernel", "loses variables", "⌘B", "⌘⇧T",
+  ]);
+  await press(view, "Escape");
+  await expectProseFocus(view, 2);
+
+  await pressWithMod(view, "ArrowUp", true);
+  await expectValue(view, KINDS, ["md", "md", "md", "code"]);
+  await expectProseFocus(view, 2);
+  await expectFile(file, (text) => text.indexOf("# Petals grow") < text.indexOf("import pandas"), true);
+  await pressWithMod(view, "ArrowDown", true);
+  await expectFile(file, (text) => text, REPORT);
+  await expectValue(view, KINDS, ["md", "md", "code", "md"]);
+  await expectProseFocus(view, 2);
+
+  await pressWithMod(view, "Enter", true);
+  await expectValue(view, KINDS, ["md", "md", "code", "code", "md"]);
+  await expectLines(view, 3, [""]);
+  await expectFocusIn(view, ".cell-code", 1);
+  await pressWithMod(view, "Backspace", true);
+  await expectValue(view, KINDS, ["md", "md", "code", "md"]);
+  await expectProseFocus(view, 2);
+  await expectFile(file, (text) => text, REPORT);
+
+  // ⇧↵ goes through markdown without running or opening it.
+  await view.evaluate(`${nthOf(".cell-prose", 0)}.focus()`);
+  await press(view, "Enter");
+  await expectFocusIn(view, ".cell-prose", 0);
+  const sent = await view.evaluate<number>("window.sent.length");
+  await pressShiftEnter(view);
+  await expectValue(view, HEADING, "Iris");
+  await expectProseFocus(view, 1);
+  await expectFile(file, (text) => text, REPORT);
+  await pressShiftEnter(view);
+  await expectFocusIn(view, ".cell-code", 0);
+  await expectValue(view, "window.sent.length", sent);
+  await pressShiftEnter(view);
+  await expectValue(view, "window.sent.at(-1)", { type: "run", cellIds: [code] });
+  await expectProseFocus(view, 2);
+  await expectValue(view, KINDS, ["md", "md", "code", "md"]);
+
+  // A heading switched to code and back.
+  await view.evaluate(`${nthOf(".cell-prose", 0)}.focus()`);
+  await pressChord(view, "m", true);
+  await expectValue(view, KINDS, ["code", "md", "code", "md"]);
+  await expectLines(view, 0, ["# Iris"]);
+  await expectFocusIn(view, ".cell", 0);
+  await view.type("!");
+  await expectLines(view, 0, ["# Iris!"]);
+  await press(view, "Backspace");
+  await pressChord(view, "m", true);
+  await expectValue(view, KINDS, ["md", "md", "code", "md"]);
+  await expectFocusIn(view, ".cell", 0);
+  await press(view, "Escape");
+  await expectFile(file, (text) => text, REPORT);
+  await expectTexts(view, ".cell-prose h1", ["Iris"]);
+  await expectValue(view, `document.querySelector(".outputs img.output-image") !== null`, true);
+  await resize(view, 1280, 920); // so the shot has the closing paragraph below the plot
+  await view.evaluate(SCROLL_TO_START);
 }
 
 /** Runs every code cell of iris.nb.py, which has no outputs yet, from the minibuffer, and leaves all three fresh. */
@@ -3393,6 +3591,7 @@ export const SCENES: readonly Scene[] = [
   { name: "follow-mode", steps: followFile },
   { name: "minibuffer", steps: showMinibuffer },
   { name: "commands", steps: useCommands },
+  { name: "keyboard-report", steps: writeReport },
   { name: "run-all", steps: runAll },
   { name: "file-history", steps: showFileHistory },
   { name: "theme-toggle", steps: toggleTheme },

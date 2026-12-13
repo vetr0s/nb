@@ -84,6 +84,7 @@ export type {
   ScratchOp,
   ScratchRemovedBroadcast,
   ServerBroadcast,
+  ServerHealth,
   SnapshotBroadcast,
   VarsBroadcast,
   Version,

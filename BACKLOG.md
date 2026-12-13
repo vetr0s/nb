@@ -881,6 +881,50 @@ finds that is not a bug goes to `IDEAS.md`.
   `- after`, then a `>` quote holding the same fenced block followed by `> after`,
   clicks the rendered `after` in the list and in the quote. Each time the editor opens
   with its caret on that `after` source line.
+- [x] `status-display-width` **nb status columns drift when a cell has CJK or combining
+  characters.** `table()` in packages/cli/src/status.ts:76-78 measures each column with
+  `String.length` and pads with `padEnd`, both counted in UTF-16 units. A terminal draws
+  East Asian wide characters two columns wide and combining marks zero wide. A first
+  line or output line of `日本語` is 3 units long but 6 columns wide, so every column after
+  it in that row shifts three places right, and the table no longer lines up. Measure
+  and pad each value by `Bun.stringWidth`, which needs no new dependency: compute widths
+  with it and pad with spaces up to the column's width. The `firstLine` cut at 60
+  characters can stay as it is. deps: none. Accept: A test in packages/cli/test runs `nb
+  status` text output, or the exported table helper, on two cells whose first lines are
+  `print('日本語')` and `print('ab')`. In both rows the freshness column starts at the same
+  display column as measured by `Bun.stringWidth` of the text before it.
+- [x] `status-tab-width` **nb status columns drift when a first line or output line
+  holds a tab.** `table()` in packages/cli/src/status.ts:76-79 measures and pads each
+  value with `Bun.stringWidth`, which counts a tab as 0 columns
+  (`Bun.stringWidth("a\tb") === 2`). A terminal draws a tab up to the next multiple-of-8
+  stop. `firstLine` (status.ts:65) keeps tabs, so a cell whose code is `x = 1\t# note`
+  or whose output comes from `print("a\tb")` pads short, and every later column in that
+  row lands to the right of the others. Expanding to tab stops inside `firstLine` would
+  be wrong too, as the stop depends on where the column starts in the row. In the text
+  table only, replace each tab in a value with one space before measuring and padding,
+  so what is measured is what the terminal draws. `--json` keeps the original text.
+  Other control characters such as ESC belong to the escape-code note already in
+  IDEAS.md and are out of scope here. deps: none. Accept: A test in packages/cli/test
+  runs `nb status` text output, or the table helper, on two code cells whose first lines
+  are `print('a\tb')` and `print('ab')`. The output contains no tab character, and in
+  both rows the freshness column starts at the same display column as measured by
+  `Bun.stringWidth` of the text before it. `--json` for the first cell still has the tab
+  in `firstLine`.
+- [ ] `delete-unrun-order` **Deleting a code cell that never ran marks the cells below
+  it order.** In packages/server/src/session/session.ts:778-780, the `delete` op sets
+  `orderedAt` on every cell below a deleted code cell, even when that cell never ran.
+  The outside-save merge does the same at session.ts:925 and session.ts:636-640. A cell
+  that never ran held no kernel state, so removing it cannot change what the cells below
+  it computed. This shows up in ordinary use. Inserting an empty code cell above code
+  that already ran and then deleting it marks every run cell below `◆ order`. So does
+  adding a heading with ⌘⇧↵ then ⌘⇧M, because the switch deletes the new empty code
+  cell. The keyboard-report shots show the iris cell as `◆ order` and the mode line as
+  `◆ 1 order` for this reason. The fix: mark the cells below only when the deleted cell
+  has an entry in `runOf`. Apply the same check in both outside-save paths. deps: none.
+  Accept: A test in packages/server/test/freshness.test.ts runs c1, inserts an empty
+  code cell above it, deletes that cell, and c1 stays fresh. The same holds when the
+  empty cell is removed by an outside save. Deleting a code cell that did run still
+  marks c1 `order`.
 
 ## Phase 0: Scaffold
 
@@ -1150,12 +1194,12 @@ Every item here adds or updates its scenes in `packages/web/test/scenes.ts`.
 An agent with a shell should find nb as easy to drive as a person finds the web UI.
 Core rule 10 holds this for every later change.
 
-- [ ] `cell-names` **Address a cell by name.** `--cell` takes a number or the value of a
+- [x] `cell-names` **Address a cell by name.** `--cell` takes a number or the value of a
   cell's `name=`, so an agent's reference survives a cell inserted above. An unknown name
   exits 1 and lists the names the notebook has. deps: none. Accept: a CLI test inserts a
   cell above one marked `name=load`, then `nb run --cell load` runs the named cell; an
   unknown name exits 1 and lists `load`.
-- [ ] `nb-status` **`nb status <file>`.** Prints each code cell's number, name, first line,
+- [x] `nb-status` **`nb status <file>`.** Prints each code cell's number, name, first line,
   freshness, last run's status and the first line of its latest output, and runs nothing.
   `--json` prints one object per cell instead. An agent uses it to see what a person did
   in the browser. deps: cell-names. Accept: a CLI test runs the first two code cells of
@@ -1208,7 +1252,7 @@ Core rule 10 holds this for every later change.
 
 Ideas promoted from IDEAS.md. Each item's notes in the Inbox have the details.
 
-- [ ] `server-version` **Refuse a server of another version.** `/api/health` reports nb's
+- [x] `server-version` **Refuse a server of another version.** `/api/health` reports nb's
   version, and every CLI command checks it first. On a mismatch it names both versions
   and says to run `nb server stop`, instead of waiting for a reply an old server never
   sends. deps: none. Accept: a CLI test against a fake server that reports another
@@ -1283,7 +1327,7 @@ Ideas promoted from IDEAS.md. Each item's notes in the Inbox have the details.
 From the owner's first try of the v1 web UI: write a whole report with outputs without
 leaving the keyboard, and edit prose as rendered text.
 
-- [ ] `keyboard-cells` (spec) **Build a report from the keyboard.** Keys insert a code or
+- [x] `keyboard-cells` (spec) **Build a report from the keyboard.** Keys insert a code or
   markdown cell above or below, switch a cell's kind, and delete or move it. ⇧↵ runs a
   cell and moves to the next one, adding a code cell at the end. Every key is in the
   minibuffer and DESIGN.md. deps: none. Accept: a scene starts from an empty notebook and,
@@ -1351,7 +1395,6 @@ Review notes. The loop handles a note with the item it is tagged with. It sorts 
 - [nb-restart] packages/server/src/session/session.ts:493 From reading the code, not reproduced: if `nb run` is killed, or ctrl-c is pressed twice on a cell that catches KeyboardInterrupt, the cell keeps running for a client that has left. A later `nb run` waits behind it, and its ctrl-c can't stop it. → Add a CLI way to interrupt a notebook, and have `nb run` say what it is waiting for. Don't let `cancel` stop every departed client's run, as a reloaded tab's long run would die too.
 - [nb-restart] kernel/kernel.py:903 An edited project module is not picked up, and nothing says so. I reproduced it by running a notebook that prints `helper.answer`, changing the value in `helper.py`, and running `nb run` again. It exits 0 and prints the old value, because the live kernel keeps the imported module. The CLI has no restart command, only `nb server stop`. Imports are also left out of `done.reads`, so the cell is never marked stale. → Decide how nb handles this. One option is to mark cells stale when an imported project file changes and tell the user to restart the kernel. A CLI restart would also help.
 - [cli-presence] packages/web/src/status.tsx `rightSegments` The mode line has no `⇄ 1 term` segment, though DESIGN.md and v2Notebook show one → Have the server tell clients how many `nb attach` are connected, and show it.
-- [server-version] packages/server/src/server.ts:80 `/api/health` reports no version, so after an upgrade the new CLI talks to the old server. An old server never sends `yours`, and `nb run` would then wait forever. → Report a version, and have the CLI ask for a server restart when it differs.
 - [server-start-edges] kernel/kernel.py:459 A kernel busy in a cell outlives a server killed with SIGKILL. With `while True: pass` it was still running 4 s later, as it reads fd 3 only between cells → Make it notice mid-run that the server is gone, without a thread that breaks forks, with a test.
 - [server-start-edges] packages/server/src/state.ts:16 With the 6 s health timeout, a command run while the recorded server hangs is slow and close to failing. With that server stopped by SIGSTOP and NB_PORT=0, `nb ls` took 12.1 s, six times out of six. From reading the code, `startServer` (packages/cli/src/server.ts) starts a new server that repeats the 6 s check, and its 10 s deadline leaves room for only two polls. If the new server writes server.json just after the second poll reads it, that poll ends past the deadline, so the good server is killed and reported as "could not start". → Tell the new server that the old one was already checked, or poll for the new server's pid with a short timeout.
 - [server-start-edges] packages/cli/src/server.ts:74 If a new server writes server.json and then never answers, each poll now takes 500 ms plus a 6 s look, so `nb server start` can report "It did not answer in time." after about 21 s instead of the 15 s that `START_TIMEOUT_MS` documents → cap the full look at the time left before `deadline`, or update the comment on `START_TIMEOUT_MS`.
@@ -1418,3 +1461,7 @@ Review notes. The loop handles a note with the item it is tagged with. It sorts 
 - [kernel-completion] kernel/kernel.py:690,697 A global whose name is not a string no longer ends the kernel, but it still breaks completion. `global_names` returns that name, `n.startswith` raises on it, and the `except` sends an empty reply. I reproduced it: with `{2024: 1, "alpha": 2}` as globals, completing `alp` gives no matches, and it gives `alpha` once 2024 is removed. → Leave names that aren't strings out of `global_names`, with a test.
 - [kernel-completion] kernel/kernel.py:805 `inspect` on many numpy functions gives no usable help, as `np.sum` and `np.linspace` show `_ArrayFunctionDispatcher` → Describe numpy's dispatcher by the function it wraps, read statically, before help is shown in the editor.
 - [kernel-completion] packages/protocol/src/kernel.ts:36 Nothing can reach `complete` or `inspect`: no client op carries them, and code editing left completion and help out as no wireframe shows them → Decide whether nb has completion and help. If so, add the ops protocol first, with offsets in UTF-16 units.
+- [agent-guide] docs/brief.md:184 The CLI list doesn't mention `nb status` → add it when the agent guide lists the commands.
+- [run-json] packages/cli/src/main.ts:43 `json` is parsed for every command, so `nb run x --json` gives no error and prints text. Other flags such as `--to` behave the same way today. → When `run-json` lands, make sure `--json` is honoured there. Reject the flag on commands that don't support it, so an agent can't mistake text for JSON.
+- [run-json] packages/cli/src/main.ts:43 `json` is a global `parseArgs` option, so `nb run x --json`, `nb check x --json` and `nb ls --json` exit 0 and print text with no warning. An agent that guesses at `--json` gets output it can't parse. → Until `run-json` lands, reject `--json` on commands that don't take it, or add `--json` to each command as it gains the form.
+- [server-start-edges] packages/cli/src/server.ts:77 Once `startServer` has spawned a child, `sameVersion` can throw inside the poll loop. That happens if a server of another version wins the port first. The throw skips `child.kill()`. I found this by reading the code and did not reproduce it. The child should normally fail to listen and exit by itself. → Kill the child before rethrowing, or check the version only after the loop.

@@ -181,7 +181,7 @@ Later:
 ```
 nb                         open web UI for the current folder
 nb new [name]              scratch project + notebook
-nb run <file> [--cell N]   headless run; prints text outputs, updates cache and pins
+nb run <file> [--cell N|name]   headless run; prints text outputs, updates cache and pins
 nb attach <file>           REPL on the live kernel; entries land in Scratch
 nb add <pkg...>            install into the project env
 nb export <file> --to html|py|md [--hide-code]

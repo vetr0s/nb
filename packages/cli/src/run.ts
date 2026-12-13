@@ -1,4 +1,4 @@
-// `nb run <file> [--cell N]`: run a notebook's code cells in its live kernel and
+// `nb run <file> [--cell N|name]`: run a notebook's code cells in its live kernel and
 // print their text outputs. This is one more client of the notebook's session, so
 // the runs are recorded, and open browser tabs show them. If a run could not be fully
 // recorded, or the file its cell is pinned to was not written, a notice on stderr names
@@ -112,13 +112,23 @@ export function projectOf(folder: string): string {
   }
 }
 
-/** The cells to run, numbered from 1 among the code cells. */
+/** The cells to run, numbered from 1 among the code cells. `wanted` is a number, else a code cell's `name=`. */
 export function chooseCells(cells: readonly CellView[], wanted: string | undefined): { id: CellId; number: number }[] {
-  const code = cells.filter((c) => c.kind === "code").map(({ id, attrs }, i) => ({ id, number: i + 1, skip: attrs.some((a) => a.key === "skip") }));
+  const code = cells.filter((c) => c.kind === "code").map(({ id, attrs }, i) => ({
+    id,
+    number: i + 1,
+    skip: attrs.some((a) => a.key === "skip"),
+    name: attrs.find((a) => a.key === "name")?.value,
+  }));
   if (wanted === undefined) return code.filter((c) => !c.skip);
-  const chosen = code.filter((c) => String(c.number) === wanted);
-  if (chosen.length > 0) return chosen;
-  throw new Error(`There is no cell ${wanted}. The notebook has ${code.length} code cell${code.length === 1 ? "" : "s"}. Give --cell a number from 1, not counting markdown cells.`);
+  const numbered = code.filter((c) => String(c.number) === wanted);
+  if (numbered.length > 0) return numbered;
+  const named = code.filter((c) => c.name === wanted);
+  if (named.length === 1) return named;
+  if (named.length > 1) throw new Error(`Cells ${named.map((c) => c.number).join(", ")} are all named ${wanted}. Rename all but one, or give --cell a number.`);
+  const names = code.flatMap((c) => c.name ?? []);
+  const listed = names.length === 0 ? "None has a name=." : `Their names are ${names.join(", ")}.`;
+  throw new Error(`There is no cell ${wanted}. The notebook has ${code.length} code cell${code.length === 1 ? "" : "s"}. ${listed} Give --cell a number from 1, not counting markdown cells, or a name.`);
 }
 
 /** The signals that end a run. */

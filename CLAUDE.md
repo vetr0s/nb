@@ -144,7 +144,8 @@ One line per decision that the code and its comments can't show, with its reason
   `nb --help` lists only commands that exist. A project is the nearest folder up with `pyproject.toml` or `.nb/nb.db`.
   `nb run` uses the live kernel, as a fresh one is `nb check`'s job. `nb check` fails if a cell has no finished live
   run, else exit 0 could mean nothing was compared. `nb gc` cleans only the project it runs in. `nb new` opens no
-  browser. `nb` opens the folder's notebook that changed last, and a folder without one is an error.
+  browser. `nb` opens the folder's notebook that changed last, and a folder without one is an error. `--cell` takes a
+  number, else a code cell's `name=`, so `--cell 2` keeps its meaning. A name on two cells is an error, not a guess.
 - **Editing:** an editor shows the server's text only while none of its own edits are on their way, as a late echo would
   undo typing. Tab moves between cells, so nobody gets stuck. Completion is out, as no wireframe has it.
 - **Hints:** `--fg` at size 12 after the first top-level `=` binding the name, as `--fg-dim` is under 7:1 on `--bg-dim`.

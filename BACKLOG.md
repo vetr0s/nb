@@ -1150,7 +1150,7 @@ Every item here adds or updates its scenes in `packages/web/test/scenes.ts`.
 An agent with a shell should find nb as easy to drive as a person finds the web UI.
 Core rule 10 holds this for every later change.
 
-- [ ] `cell-names` **Address a cell by name.** `--cell` takes a number or the value of a
+- [x] `cell-names` **Address a cell by name.** `--cell` takes a number or the value of a
   cell's `name=`, so an agent's reference survives a cell inserted above. An unknown name
   exits 1 and lists the names the notebook has. deps: none. Accept: a CLI test inserts a
   cell above one marked `name=load`, then `nb run --cell load` runs the named cell; an

@@ -124,6 +124,33 @@ test("--cell runs one code cell in the live kernel, even a skipped one", async (
   expect(await nbRun("--cell=2", path)).toEqual({ code: 0, out: "x is 3\n", err: "" });
 });
 
+test("--cell takes a cell's name, which still finds it after a cell is inserted above", async () => {
+  const path = notebook(" name=load\nprint('load')", "print('plot')");
+  expect(await nbRun(path, "--cell", "load")).toEqual({ code: 0, out: "load\n", err: "" });
+  notebook("print('inserted')", " name=load\nprint('load')", "print('plot')");
+  expect(await nbRun(path, "--cell", "1")).toEqual({ code: 0, out: "inserted\n", err: "" }); // the session has the new file
+  expect(await nbRun(path, "--cell", "load")).toEqual({ code: 0, out: "load\n", err: "" });
+  expect(await nbRun("--cell=load", path)).toEqual({ code: 0, out: "load\n", err: "" });
+});
+
+test("an unknown name exits 1, lists the code cells' names and runs nothing", async () => {
+  const path = notebook(" name=load\nopen('ran', 'w').close()", " [md] name=notes\n# Notes", " name='the plot'\nopen('ran', 'w').close()", "print('unnamed')");
+  const unknown = await nbRun(path, "--cell", "nope");
+  expect(unknown).toEqual({ code: 1, out: "", err: expect.stringContaining("There is no cell nope. The notebook has 3 code cells. Their names are load, the plot.") });
+  expect(await nbRun(path, "--cell", "notes")).toMatchObject({ code: 1, out: "", err: expect.stringContaining("Their names are load, the plot.") });
+  expect(existsSync(join(project, "ran"))).toBe(false);
+
+  notebook("open('ran', 'w').close()");
+  expect(await nbRun(path, "--cell", "load")).toMatchObject({ code: 1, out: "", err: expect.stringContaining("The notebook has 1 code cell. None has a name=.") });
+  expect(existsSync(join(project, "ran"))).toBe(false);
+});
+
+test("a name on two cells runs neither and says so, and a number beats a name that looks like one", async () => {
+  const path = notebook(" name=load\nprint('first')", " name=load\nprint('second')", " name=1\nprint('named 1')");
+  expect(await nbRun(path, "--cell", "load")).toEqual({ code: 1, out: "", err: expect.stringContaining("Cells 1, 2 are all named load. Rename all but one, or give --cell a number.") });
+  expect(await nbRun(path, "--cell", "1")).toEqual({ code: 0, out: "first\n", err: "" });
+});
+
 test("a run stops at the first cell that fails, with its traceback", async () => {
   const path = notebook("print('first')", "1 / 0", "print('never')");
   const { code, out, err } = await nbRun(path);
@@ -604,8 +631,8 @@ test("a command that can't be run says why, and runs nothing", async () => {
   const path = notebook("open('ran', 'w').close()", " [md]\n# Notes");
   writeFileSync(join(project, "data.csv"), "a,b\n");
   const cases: [args: string[], message: string][] = [
-    [[], "nb run <file> [--cell N]"],
-    [[path, "1"], "nb run <file> [--cell N]"],
+    [[], "nb run <file> [--cell N|name]"],
+    [[path, "1"], "nb run <file> [--cell N|name]"],
     [[path, "--cel", "1"], "--cel"],
     [[path, "--cell"], "--cell"],
     [[path, "--cell", "0"], "1 code cell"],

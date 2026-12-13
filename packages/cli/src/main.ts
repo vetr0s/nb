@@ -16,7 +16,7 @@ import { serverCommand } from "./server.ts";
 const usage = `usage:
   nb                         open the web UI for the current folder's notebook
   nb new [name]              scratch project + notebook
-  nb run <file> [--cell N]   headless run; prints text outputs
+  nb run <file> [--cell N|name]   headless run; prints text outputs
   nb attach <file>           REPL on the live kernel; entries land in Scratch
   nb add <pkg...>            install into the project env
   nb export <file> --to html|md [--hide-code]   report with outputs, to stdout
@@ -55,7 +55,7 @@ async function main(args: string[]): Promise<number> {
       if (rest.length > 0) throw new Error('"nb new" takes one name. Run nb new [name].');
       return newCommand(target);
     case "run":
-      if (target === undefined || rest.length > 0) throw new Error('"nb run" takes one notebook. Run nb run <file> [--cell N].');
+      if (target === undefined || rest.length > 0) throw new Error('"nb run" takes one notebook. Run nb run <file> [--cell N|name].');
       return runCommand(target, values.cell);
     case "attach":
       if (target === undefined || rest.length > 0) throw new Error('"nb attach" takes one notebook. Run nb attach <file>.');

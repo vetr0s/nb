@@ -117,7 +117,7 @@ export class NotebookFile {
     const name = basename(this.path);
     this.watcher = watch(dirname(this.path), (_event, file) => {
       if (file === null || file.toString() === name) this.changed();
-    });
+    }).on("error", this.changed); // Linux may fail it once the folder is deleted, and the poll goes on
     watchFile(this.path, { interval: POLL_MS }, this.changed);
     this.changed();
   }

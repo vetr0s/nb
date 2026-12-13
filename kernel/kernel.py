@@ -89,9 +89,11 @@ each by its type, with the shape of an exact numpy array or pandas DataFrame,
 and a DataFrame's columns and dtypes. A column label that isn't a plain
 built-in value is shown by its type, so no repr runs.
 
-Rich output: a cell's value is sent as every representation it offers
-(`_repr_html_`, `_repr_svg_`, `_repr_png_`, CSV of a pandas DataFrame's first
-rows and columns with the frame's shape, and always text/plain), and matplotlib
+Rich output: a cell's value is its last statement, if that is an expression and
+the cell doesn't end in `;`, as in IPython. It is sent as every representation
+it offers (`_repr_html_`, `_repr_svg_`, `_repr_png_`, CSV of a pandas
+DataFrame's first rows and columns with the frame's shape and what each column
+of the CSV is, and always text/plain), and matplotlib
 figures still open at the end of a run are sent as PNG `display` messages and
 closed. matplotlib uses the Agg backend.
 Binary data, and text over TEXT_INLINE_LIMIT bytes, is written to the blob
@@ -128,6 +130,7 @@ import signal
 import sys
 import tempfile
 import threading
+import tokenize
 import traceback
 import types
 import warnings
@@ -142,6 +145,7 @@ KERNEL_FILE = inspect.currentframe().f_code.co_filename
 TEXT_INLINE_LIMIT = 256 * 1024
 # A frame's CSV has at most its first rows and columns, and FRAME_SHAPE tells the page whether it has more.
 CSV_ROWS, CSV_COLUMNS, FRAME_SHAPE = 1000, 100, "application/vnd.nb.shape"  # as in packages/protocol
+FRAME_COLUMNS = "application/vnd.nb.columns"  # what each column of the CSV is, as in packages/protocol
 SUMMARY_LIMIT = 60
 STREAM_DELAY = 0.05  # seconds a write may wait for others to join its message
 STREAM_LIMIT = 64 * 1024  # characters that are sent without waiting
@@ -741,7 +745,7 @@ class Kernel:
         linecache.cache[filename] = (len(code), None, io.StringIO(ended, newline=None).readlines(), filename)
         tree = ast.parse(code, filename, "exec")
         last = None
-        if tree.body and isinstance(tree.body[-1], ast.Expr):
+        if tree.body and isinstance(tree.body[-1], ast.Expr) and not ends_in_semicolon(code):
             last = ast.Expression(tree.body.pop().value)
         exec(compile(tree, filename, "exec"), self.ns)
         self.assigned = assigned_names(tree)  # only once they all ran, so none shows a value it didn't set
@@ -778,9 +782,13 @@ class Kernel:
             data.append(("image/png", png))
         if is_dataframe(value):
             try:
-                csv = value.iloc[:CSV_ROWS, :CSV_COLUMNS].to_csv()
+                part = value.iloc[:CSV_ROWS, :CSV_COLUMNS]
+                csv = part.to_csv()
                 if isinstance(csv, str):
                     data += [("text/csv", csv), (FRAME_SHAPE, shape_text(value.shape))]
+                    with contextlib.suppress(Exception):  # the CSV still shows without it
+                        if part.columns.nlevels == 1:
+                            data.append((FRAME_COLUMNS, column_kinds(part)))
             except Exception:
                 pass
         data.append(("text/plain", safe_repr(value)))
@@ -1147,6 +1155,15 @@ SCALARS = (bool, int, float, complex, str, bytes, type(None))
 CONTAINERS = (list, tuple, dict, set, frozenset, bytearray, range)
 
 
+QUIET_TOKENS = (tokenize.COMMENT, tokenize.NL, tokenize.NEWLINE, tokenize.INDENT, tokenize.DEDENT, tokenize.ENDMARKER)
+
+
+def ends_in_semicolon(code):
+    """Whether code ends in `;`, comments aside, which hides a cell's value as in IPython."""
+    tokens = [t for t in tokenize.generate_tokens(io.StringIO(code).readline) if t.type not in QUIET_TOKENS]
+    return bool(tokens) and tokens[-1].string == ";"
+
+
 def assigned_names(tree):
     """The names a module's top-level `=` statements bind, unpacked targets included."""
     targets, names = [], set()
@@ -1231,6 +1248,12 @@ def library_class(module, name):
 
 def shape_text(shape):
     return "×".join(str(n) for n in shape)
+
+
+def column_kinds(frame):
+    """What each column of a frame's CSV is: `index` for each level of its index, then `number` or `other` by dtype."""
+    kinds = ["number" if dtype.kind in ("i", "u", "f") else "other" for dtype in frame.dtypes]
+    return ",".join(["index"] * frame.index.nlevels + kinds)
 
 
 def clip(text):

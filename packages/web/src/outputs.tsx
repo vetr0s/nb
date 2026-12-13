@@ -4,7 +4,7 @@
 import { useSignalEffect } from "@preact/signals";
 import type { ComponentChildren, VNode } from "preact";
 import { useEffect, useLayoutEffect, useRef, useState } from "preact/hooks";
-import { chomp, csvCut, errorText, type CellId, type ClientOp, type InstallOffer, type Output, type OutputData, type Scrollback, type Span } from "@nb/protocol";
+import { chomp, csvCut, errorText, FRAME_COLUMNS, type CellId, type ClientOp, type InstallOffer, type Output, type OutputData, type Scrollback, type Span } from "@nb/protocol";
 import { ColumnHead, ColumnMenu, useColumns, type TableCell } from "./columns.tsx";
 import { PinButton, PinChip, type PinProps } from "./pin.tsx";
 import { LINES, type Run, type RunOutput, type Store } from "./store.ts";
@@ -222,8 +222,9 @@ async function draw(data: readonly OutputData[], read: Read, broke: (image: Outp
     const rowless = cut && table.rows.length === 0; // not even its first row is within the limit
     if (rowless || NO_COLUMNS.test(csv)) return draw(data.filter((d) => d !== best), read, broke);
     const sent = csvCut(data);
+    const kinds = data.find((d) => d.mime === FRAME_COLUMNS)?.text;
     return (pin, compare, cell) => (
-      <Frame table={table} cut={cut || sent.rows} wide={sent.columns} read={() => read(best)} pin={pin} compare={compare} cell={cell} />
+      <Frame table={table} kinds={kinds} cut={cut || sent.rows} wide={sent.columns} read={() => read(best)} pin={pin} compare={compare} cell={cell} />
     );
   }
   if (best.mime === "text/html") {
@@ -387,6 +388,8 @@ function Picture({ src, alt, data, read, pin, compare, failed }: PictureProps) {
 
 interface FrameProps {
   readonly table: Table;
+  /** What the kernel said each column of the CSV is, as FRAME_COLUMNS has it. */
+  readonly kinds: string | undefined;
   /** Whether `table` has only the first of its rows. */
   readonly cut: boolean;
   /** Whether `table` has only the first of its columns. */
@@ -398,20 +401,22 @@ interface FrameProps {
   readonly cell: TableCell | null;
 }
 
-/** A DataFrame. A long one shows only its first rows. Below a cell, a column's name opens its menu, unless the frame has an index of its own. */
-function Frame({ table, cut, wide, read, pin, compare, cell }: FrameProps) {
+/** A DataFrame. A long one shows only its first rows. Below a cell that ends in its variable, the name of a column that isn't the index's opens its menu. */
+function Frame({ table, kinds, cut, wide, read, pin, compare, cell }: FrameProps) {
   const { header, rows } = table;
   const all = !cut && rows.length <= 60;
   const hidden = [all ? "" : cut ? "more rows" : `${count(rows.length - 10)} more rows`, wide ? "more columns" : ""].filter((part) => part !== "");
   const markdown = async (): Promise<Blob> => new Blob([markdownOf(tableOf(await (await read()).text(), false))]);
-  const columns = useColumns(cell, table);
+  const columns = useColumns(cell, table, kinds);
   return (
     <>
       <div class="output-table">
         <table>
           <thead>
             <tr>
-              {header.map((name, at) => (columns === null ? <th scope="col">{name}</th> : <ColumnHead columns={columns} at={at} />))}
+              {header.map((name, at) =>
+                columns === null || at < columns.offset ? <th scope="col">{name}</th> : <ColumnHead columns={columns} at={at - columns.offset} />,
+              )}
             </tr>
           </thead>
           <tbody>

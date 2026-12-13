@@ -1662,12 +1662,54 @@ async function showImages(view: Bun.WebView): Promise<void> {
   await view.evaluate(SCROLL_TO_START);
 }
 
-// A class that passes for that of pandas, which python3 may lack.
-const FRAMES = `class DataFrame:
+// A class that passes for that of pandas, which python3 may lack. Its CSV is what to_csv gives, so the first column
+// is the index. A column after it holds floats if each of its values reads as one.
+const FRAMES = `class Index:
+    nlevels = 1
+
+
+class Dtype:
+    def __init__(self, kind):
+        self.kind = kind
+
+
+def is_number(value):
+    try:
+        float(value)
+        return True
+    except ValueError:
+        return False
+
+
+def frame_of(cells):
+    return DataFrame("".join(",".join(row) + "\\n" for row in cells))
+
+
+class DataFrame:
     __module__ = "pandas"
+    index = columns = Index()
 
     def __init__(self, csv):
         self.csv = csv
+
+    def cells(self):
+        return [line.split(",") for line in self.csv.splitlines()]
+
+    @property
+    def dtypes(self):
+        header, *rows = self.cells()
+        return [Dtype("f" if rows and all(is_number(row[at]) for row in rows) else "O") for at in range(1, len(header))]
+
+    def tail(self, n=5):
+        header, *rows = self.cells()
+        return frame_of([header, *rows[-n:]])
+
+    def sort_values(self, by, ascending=True):
+        header, *rows = self.cells()
+        return frame_of([header, *sorted(rows, key=lambda row: float(row[header.index(by)]), reverse=not ascending)])
+
+    def groupby(self, by):
+        return Groups(self, by)
 
     @property
     def shape(self):
@@ -1698,6 +1740,22 @@ class Rows:
         return DataFrame("".join(",".join(line[:1] + line[1:][columns]) + "\\n" for line in cells))
 
 
+class Groups:
+    def __init__(self, frame, by):
+        self.frame, self.by = frame, by
+
+    # The key is the index, and only the other columns are averaged.
+    def mean(self):
+        header, *rows = self.frame.cells()
+        key = header.index(self.by)
+        averaged = [at for at in range(1, len(header)) if at != key]
+        groups = {}
+        for row in rows:
+            groups.setdefault(row[key], []).append(row)
+        means = [[name, *(str(sum(float(row[at]) for row in group) / len(group)) for at in averaged)] for name, group in groups.items()]
+        return frame_of([[self.by, *(header[at] for at in averaged)], *means])
+
+
 class Report:
     def __repr__(self):
         return "a report as text"
@@ -1723,7 +1781,7 @@ async function showTables(view: Bun.WebView): Promise<void> {
   await Bun.write(join(data, "numbered.csv"), iris);
   await Bun.write(join(data, "means.csv"), "species,petal_length\nsetosa,1.462\nversicolor,4.26\nvirginica,5.552\n");
   await Bun.write(join(data, "large.csv"), `,word\n${Array.from({ length: 300 }, (_, i) => `${i},${"w".repeat(1000)}\n`).join("")}`);
-  // An index of its own, so no column has a menu and the table itself is where Tab stops.
+  // Each cell ends in a call, so no column has a menu and a table itself is where Tab stops.
   await Bun.write(join(data, "wide.csv"), `,${letters}\nw,${letters}\n`);
   await runCells(
     view,
@@ -1746,7 +1804,8 @@ async function showTables(view: Bun.WebView): Promise<void> {
   const table = (cell: number): string => `${nth(cell * 2)} table`;
   const shownRows = (cell: number): string =>
     `[...document.querySelectorAll("${table(cell)} > tbody > tr")].map((row) => [...row.children].map((value) => value.textContent))`;
-  await expectTexts(view, `${table(1)} > thead th`, ["sepal_length ▾", "sepal_width ▾", "petal_length ▾", "petal_width ▾", "species ▾"]);
+  await expectTexts(view, `${table(1)} > thead th`, IRIS_NAMES);
+  await expectTexts(view, ".output-table th .button", []);
   await expectValue(view, `${shownRows(1)}.length`, 11);
   await expectValue(view, `${shownRows(1)}[0]`, ["5.006", "3.5", "1.4", "0.2", "<b>setosa</b>"]);
   await expectTexts(view, `${table(1)} > tbody > tr:last-child > .output-more`, ["… 140 more rows"]);
@@ -1763,7 +1822,7 @@ async function showTables(view: Bun.WebView): Promise<void> {
     ...Array.from({ length: 5 }, (_, i) => [100, `${i}`, `${i}`]),
     [1, "… more columns · a .csv pin writes them all", "… more columns · a .csv pin writes them all"],
   ]);
-  await expectValue(view, `[...document.querySelectorAll("${table(10)} > thead th")].map((name) => name.textContent).at(-1)`, "gene_99 ▾");
+  await expectValue(view, `[...document.querySelectorAll("${table(10)} > thead th")].map((name) => name.textContent).at(-1)`, "gene_99");
   await expectValue(view, `${shownRows(11)}.length`, 11);
   await expectTexts(view, `${table(11)} > tbody > tr:last-child > .output-more`, [more]);
   await expectTexts(view, "#injected", []);
@@ -1810,26 +1869,32 @@ async function showTables(view: Bun.WebView): Promise<void> {
 const IRIS_NAMES = ["sepal_length", "sepal_width", "petal_length", "petal_width", "species"];
 const COLUMN_MENU = ".output > .column-menu > .menu";
 const MENU_ITEMS = `${COLUMN_MENU} > [role=menu] > [role=menuitem]`;
-const HISTOGRAM = '_ = df["petal_length"].plot.hist()';
-const SCATTER = '_ = df.plot.scatter(x="petal_length", y="petal_width")';
+const HISTOGRAM = 'df["petal_length"].plot.hist();';
+const SCATTER = 'df.plot.scatter(x="petal_length", y="petal_width");';
 
-/** The button of the nth column of cell c1's table. */
-function columnButton(n: number): string {
-  return `.outputs[data-cell="c1"] th:nth-child(${n}) > .button`;
+/** The button of the nth column of a cell's table, the index's columns included. */
+function columnButton(n: number, cell = "c1"): string {
+  return `.outputs[data-cell="${cell}"] th:nth-child(${n}) > .button`;
 }
 
-/** Runs a notebook of these cells: iris as a frame whose index counts its rows, then a frame with an index of its own. */
+/** Runs a notebook of these cells, with iris as a frame whose index counts its rows. */
 async function openColumns(view: Bun.WebView, ...cells: readonly string[]): Promise<void> {
   const project = projectOf(view);
   const [, ...rows] = (await Bun.file(join(project, "data", "iris.csv")).text()).trim().split("\n");
   await Bun.write(join(project, "frames.py"), FRAMES);
   await Bun.write(join(project, "data", "numbered.csv"), `,${IRIS_NAMES.join(",")}\n${rows.map((row, i) => `${i},${row}\n`).join("")}`);
-  await Bun.write(join(project, "data", "means.csv"), MEANS);
   await runCells(view, "columns.nb.py", ...cells);
-  await expectTexts(view, ".outputs th:first-child", ["sepal_length ▾", "species"]); // a table is drawn once its CSV is read
+  await expectTexts(view, ".outputs th:first-child", ["sepal_length ▾", "species", "", "", ""]); // a table is drawn once its CSV is read
 }
 
-const COLUMN_CELLS = ['from frames import read_csv\n\ndf = read_csv("data/numbered.csv")\ndf', 'read_csv("data/means.csv")'] as const;
+/** Iris, and the frames that groupby, sort_values and tail give, each in a variable. The last cell ends in a call. */
+const COLUMN_CELLS = [
+  'from frames import read_csv\n\ndf = read_csv("data/numbered.csv")\ndf',
+  'means = df.groupby("species").mean()\nmeans',
+  'longest = df.sort_values("petal_length", ascending=False)\nlongest',
+  "last = df.tail()\nlast",
+  "df.tail()",
+] as const;
 
 /** Inserts histograms and scatter plots from a table's column menus and from the minibuffer, and leaves the menu of petal_length open. */
 async function useColumnActions(view: Bun.WebView): Promise<void> {
@@ -1839,11 +1904,17 @@ async function useColumnActions(view: Bun.WebView): Promise<void> {
   await view.evaluate(KEEP_SENT);
   const file = join(projectOf(view), "columns.nb.py");
   const petal = columnButton(3);
+  const rest = cells.slice(1);
 
-  // Only the columns of a frame without an index of its own are all its columns.
-  await expectTexts(view, '.outputs[data-cell="c1"] th > .button[aria-haspopup=menu][aria-expanded=false]', IRIS_NAMES.map((name) => `${name} ▾`));
-  await expectTexts(view, '.outputs[data-cell="c2"] th', ["species", "petal_length"]);
-  await expectTexts(view, '.outputs[data-cell="c2"] th .button', []);
+  // Each column after the index has a menu, but not in a cell that ends in a call, which the code would run again.
+  const menus = IRIS_NAMES.map((name) => `${name} ▾`);
+  await expectTexts(view, '.outputs[data-cell="c1"] th > .button[aria-haspopup=menu][aria-expanded=false]', menus);
+  await expectTexts(view, '.outputs[data-cell="c2"] th', ["species", ...menus.slice(0, 4)]);
+  await expectTexts(view, '.outputs[data-cell="c2"] th .button', menus.slice(0, 4));
+  for (const cell of ["c3", "c4"]) await expectTexts(view, `.outputs[data-cell="${cell}"] th`, ["", ...menus]);
+  await expectTexts(view, '.outputs[data-cell="c4"] tbody > tr > td:first-child', ["145", "146", "147", "148", "149"]);
+  await expectTexts(view, '.outputs[data-cell="c5"] th', ["", ...IRIS_NAMES]);
+  await expectTexts(view, '.outputs[data-cell="c5"] th .button', []);
   await expectStyle(view, petal, {
     color: "var(--fg)", "background-color": "transparent", "font-family": "var(--font-code)", "font-size": "var(--size-code)", "font-weight": "500",
   });
@@ -1867,7 +1938,7 @@ async function useColumnActions(view: Bun.WebView): Promise<void> {
   })()`, [true, true]);
   await press(view, "Enter");
   await expectValue(view, "window.sent.at(-1)", { type: "insert", after: "c1", kind: "code", source: HISTOGRAM });
-  await expectCode(view, ".document > .cell-code", [cells[0], HISTOGRAM, cells[1]]);
+  await expectCode(view, ".document > .cell-code", [cells[0], HISTOGRAM, ...rest]);
   await expectInFile(file, `\n# %%\n${HISTOGRAM}\n`);
   await expectTexts(view, COLUMN_MENU, []);
   await expectFocus(view, petal);
@@ -1881,7 +1952,7 @@ async function useColumnActions(view: Bun.WebView): Promise<void> {
   await expectTexts(view, `${COLUMN_MENU} > .menu-footer`, ["Each action inserts a code cell below"]);
   await press(view, "ArrowDown", "ArrowDown", "Enter");
   await expectValue(view, "window.sent.at(-1)", { type: "insert", after: "c1", kind: "code", source: SCATTER });
-  await expectCode(view, ".document > .cell-code", [cells[0], SCATTER, HISTOGRAM, cells[1]]);
+  await expectCode(view, ".document > .cell-code", [cells[0], SCATTER, HISTOGRAM, ...rest]);
   await expectInFile(file, `\n# %%\n${SCATTER}\n\n# %%\n${HISTOGRAM}\n`);
   await expectFocus(view, petal);
   await expectValue(view, `window.sent.filter(({ type }) => type !== "insert")`, []); // nothing runs by itself
@@ -1941,9 +2012,9 @@ async function useColumnActions(view: Bun.WebView): Promise<void> {
   await expectTexts(view, `${COLUMN_MENU} > [role=menu][aria-label="Plot petal_length against"] > [role=menuitem]`, ["sepal_length", "sepal_width", "petal_width", "species"]);
   await expectTexts(view, `${MENU_ITEMS}:focus`, ["sepal_length"]);
   await press(view, "Enter");
-  const against = '_ = df.plot.scatter(x="petal_length", y="sepal_length")';
+  const against = 'df.plot.scatter(x="petal_length", y="sepal_length");';
   await expectValue(view, "window.sent.at(-1)", { type: "insert", after: "c1", kind: "code", source: against });
-  await expectCode(view, ".document > .cell-code", [cells[0], against, HISTOGRAM, SCATTER, HISTOGRAM, cells[1]]);
+  await expectCode(view, ".document > .cell-code", [cells[0], against, HISTOGRAM, SCATTER, HISTOGRAM, ...rest]);
   await expectFocus(view, petal);
   await focus(columnButton(5));
   await pressChord(view, "k");
@@ -1974,11 +2045,60 @@ async function useColumnActions(view: Bun.WebView): Promise<void> {
     await expectValue(view, "window.sent.at(-1)", { type: "insert", after: "c1", kind: "code", source: HISTOGRAM });
   }
   await sendOps(view, { type: "edit", cellId: "c1", source: cells[0], version: 0 });
-  await expectCode(view, ".document > .cell-code", [cells[0], HISTOGRAM, HISTOGRAM, against, HISTOGRAM, SCATTER, HISTOGRAM, cells[1]]);
+  await expectCode(view, ".document > .cell-code", [cells[0], HISTOGRAM, HISTOGRAM, against, HISTOGRAM, SCATTER, HISTOGRAM, ...rest]);
+
+  // The code of the frames that groupby, sort_values and tail gave names their variables.
+  await scrollAndClick(view, columnButton(4, "c2"));
+  await expectTexts(view, MENU_ITEMS, ["Plot histogram", "Plot against column…"]);
+  await press(view, "Enter");
+  await expectValue(view, "window.sent.at(-1)", { type: "insert", after: "c2", kind: "code", source: 'means["petal_length"].plot.hist();' });
+  await scrollAndClick(view, columnButton(4, "c3"));
+  await press(view, "ArrowDown", "Enter");
+  await expectTexts(view, `${MENU_ITEMS}:focus`, ["sepal_length"]);
+  await press(view, "ArrowDown", "ArrowDown", "Enter");
+  await expectValue(view, "window.sent.at(-1)", { type: "insert", after: "c3", kind: "code", source: 'longest.plot.scatter(x="petal_length", y="petal_width");' });
+  await scrollAndClick(view, columnButton(6, "c4"));
+  await expectTexts(view, MENU_ITEMS, ["Plot against column…"]);
+  await press(view, "Enter");
+  await expectTexts(view, `${MENU_ITEMS}:focus`, ["sepal_length"]);
+  await press(view, "Enter");
+  await expectValue(view, "window.sent.at(-1)", { type: "insert", after: "c4", kind: "code", source: 'last.plot.scatter(x="species", y="sepal_length");' });
   await expectValue(view, `window.sent.filter(({ type }) => type !== "insert")`, []);
+
+  // A command finds its column again when it runs, as a run that ends while the minibuffer is open draws a new table.
+  const flowers = 'from frames import read_csv\n\nflowers = read_csv("data/numbered.csv")\nflowers';
+  const redrawn = async (...ops: readonly ClientOp[]): Promise<void> => {
+    await view.evaluate(`window.drawn = document.querySelector(${JSON.stringify(petal)})`);
+    await sendOps(view, ...ops, { type: "run", cellIds: ["c1"] });
+    await expectValue(view, `!window.drawn.isConnected && document.querySelector(${JSON.stringify(petal)}) !== null`, true, 10_000);
+  };
+  await view.evaluate(SCROLL_TO_START);
+  await focus(petal);
+  await pressChord(view, "k");
+  await redrawn({ type: "edit", cellId: "c1", source: flowers, version: 0 });
+  await expectTexts(view, ".minibuffer-acting-on", ["ACTING ON · cell 1 · column petal_length"]);
+  await press(view, "Enter");
+  await expectValue(view, "window.sent.at(-1)", { type: "insert", after: "c1", kind: "code", source: 'flowers["petal_length"].plot.hist();' });
+  await expectFocus(view, petal);
+  await pressChord(view, "k");
+  await view.type("against");
+  await redrawn();
+  await press(view, "Enter");
+  await expectTexts(view, `${COLUMN_MENU} > [role=menu][aria-label="Plot petal_length against"] > [role=menuitem]`, ["sepal_length", "sepal_width", "petal_width", "species"]);
+  await expectValue(view, `Math.abs(${box(COLUMN_MENU)}.top - ${box(petal)}.bottom) <= 0.5`, true);
+  await press(view, "Escape");
+  await expectFocus(view, petal);
 
   await view.evaluate(SCROLL_TO_START);
   await view.click(petal);
+  await expectTexts(view, `${MENU_ITEMS}:focus`, ["Plot histogram"]);
+}
+
+/** The frames that groupby and sort_values give, with the menu of petal_length open beside the groupby's index. */
+async function showFrameColumns(view: Bun.WebView): Promise<void> {
+  await openColumns(view, ...COLUMN_CELLS);
+  await view.evaluate(`document.querySelector(${JSON.stringify(cellOf("c2"))}).scrollIntoView({ block: "start" })`);
+  await view.click(columnButton(4, "c2"));
   await expectTexts(view, `${MENU_ITEMS}:focus`, ["Plot histogram"]);
 }
 
@@ -3863,6 +3983,7 @@ export const SCENES: readonly Scene[] = [
   { name: "outputs-table", steps: showTables },
   { name: "column-actions", steps: useColumnActions },
   { name: "column-commands", steps: showColumnCommands },
+  { name: "column-frames", steps: showFrameColumns },
   { name: "outputs-html", steps: showHtml },
   { name: "outputs-html-links", steps: clickHtmlLinks },
   { name: "outputs-error", steps: showErrors },

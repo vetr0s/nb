@@ -254,8 +254,8 @@ interface StartedRun extends QueuedRun {
   readonly since: number;
   /** The kernel sent its `started`, so an interrupt reaches it. */
   interruptible: boolean;
-  /** It was interrupted before that, so the kernel must still be told. */
-  heldInterrupt: boolean;
+  /** It was interrupted. If that came before `started`, the kernel is told then. */
+  stopped: boolean;
   /** How many outputs it has in SQLite. */
   outputs: number;
   /** Why SQLite lacks a part of it, as the clients were told. */
@@ -1119,7 +1119,7 @@ export class Session {
     const pinError = pin === null ? null : pinProblem(this.project, pin.path, pin.size);
     const pinned = pinError === null ? { pin } : { pin: null, pinError };
     const vars = this.runOf.get(next.cellId)?.vars;
-    this.active = { ...next, ...pinned, seq, execId: `run-${seq}`, startedAt, since, interruptible: false, heldInterrupt: false, outputs: 0, vars };
+    this.active = { ...next, ...pinned, seq, execId: `run-${seq}`, startedAt, since, interruptible: false, stopped: false, outputs: 0, vars };
     const told = this.kernelMessage !== undefined;
     this.kernelMessage = undefined; // a restart or crash notice is old news once a run starts
     if (told && this.kernelState === "busy") this.broadcast(this.kernelBroadcast()); // so is that of the queue's previous run
@@ -1155,8 +1155,8 @@ export class Session {
    */
   private takeOver(run: QueuedRun): boolean {
     const active = this.active;
-    // Only SQLite has the outputs so far, so it must hold all of them.
-    if (active === null || !isRerunOf(active, run) || active.unrecorded !== undefined) return false;
+    // Only SQLite has the outputs so far, so it must hold all of them. A stopped run would end the client's interrupted.
+    if (active === null || !isRerunOf(active, run) || active.unrecorded !== undefined || active.stopped) return false;
     let outputs: Output[];
     try {
       outputs = this.runs.outputs(active.seq);
@@ -1173,9 +1173,9 @@ export class Session {
 
   /** Interrupt the active run: here if the kernel doesn't have its code yet, else once its code can take it. */
   private interrupt(run: StartedRun): void {
+    run.stopped = true;
     if (!this.kernel.ready) this.end(run, "interrupted", []);
     else if (run.interruptible) this.kernel.interrupt();
-    else run.heldInterrupt = true;
   }
 
   private onKernelMessage(message: KernelMessage): void {
@@ -1191,7 +1191,7 @@ export class Session {
     switch (message.type) {
       case "started":
         run.interruptible = true;
-        if (run.heldInterrupt) this.kernel.interrupt();
+        if (run.stopped) this.kernel.interrupt();
         return;
       case "stream":
         this.output(run, { kind: "stream", name: message.name, text: message.text });

@@ -264,6 +264,26 @@ describe("follow mode", () => {
     ]);
   });
 
+  test.each(["cancel", "interrupt"] as const)("a running re-run that a tab's %s is stopping is not taken over", async (type) => {
+    const { session, client, dir } = setup(notebook("print('v1')\n"));
+    await runFirst(session, client, ["c1"]);
+    const source = `${WAITS}print('after')\n`;
+    await rerunWaiting(session, client, source);
+    const { cli, headless } = joinHeadless(session);
+    const stopped = client.next((m) => m.type === "runFinished");
+    const done = client.next(idle);
+    session.apply(client, { type });
+    session.apply(headless, { type: "run", cellIds: ["c1"] });
+    await stopped;
+    writeFileSync(join(dir, "go"), "");
+    await done;
+    expect(cli.got.filter(({ type }) => type === "runStarted" || type === "runFinished")).toEqual([
+      { type: "runFinished", cellId: "c1", seq: 2, status: "interrupted", reads: [] },
+      { type: "runStarted", cellId: "c1", seq: 3, source, yours: true },
+      { type: "runFinished", cellId: "c1", seq: 3, status: "ok", reads: [] },
+    ]);
+  });
+
   test("a client's run of a cell whose re-run is queued takes it over: it runs once, in the client's turn", async () => {
     const { session, client, dir } = setup(notebook(WAITS, "print('v1')\n"));
     const printed = client.next((m) => m.type === "output");

@@ -1080,7 +1080,7 @@ Every item here adds or updates its scenes in `packages/web/test/scenes.ts`.
   deps: code-editing, markdown-cells, outputs, sandboxed-html, mode-line, minibuffer,
   theme-toggle, sidebar, follow-ui. Accept: each fix has a test or a scene, and what was
   tried is in the final message.
-- [ ] `run-all` **Run all.** A minibuffer command, "Run all cells", runs every code cell
+- [x] `run-all` **Run all.** A minibuffer command, "Run all cells", runs every code cell
   from the top in one `run`, leaving out cells marked `skip` as `nb run` does. It stops at
   the first cell that fails, also as `nb run` does. deps: minibuffer. Accept: a scene in
   packages/web/test/scenes.ts opens iris with no outputs, runs the command, and shows the

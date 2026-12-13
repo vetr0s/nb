@@ -13,7 +13,8 @@
 // reports only those that changed or went. Markdown cells have no run to replay (#93).
 //
 // Runs go one at a time, in the order requested; the code is taken when the
-// run is requested. Each run is recorded in SQLite. Interrupt stops the running
+// run is requested. A cell that doesn't end `ok` drops the rest of its `run` op's
+// cells, as `nb run` stops there. Each run is recorded in SQLite. Interrupt stops the running
 // cell and drops the queue. Cancel does that too, but spares the runs of other
 // clients. The kernel gets a run's code once it is `ready`, so a run interrupted
 // before that ends here and its code never runs. An interrupt between that and
@@ -130,6 +131,7 @@ import type {
   PinsBroadcast,
   PythonEnv,
   RunFinishedBroadcast,
+  RunOp,
   RunStatus,
   ScratchEntry,
   ServerBroadcast,
@@ -226,6 +228,8 @@ interface QueuedRun {
   readonly pin: Pin | null;
   /** The client that asked for it. Absent for a re-run after an outside save. */
   readonly from?: SessionClient;
+  /** The `run` op that asked for it, whose later cells don't run once it fails. */
+  readonly op?: RunOp;
 }
 
 interface StartedRun extends QueuedRun {
@@ -252,6 +256,7 @@ interface StartedRun extends QueuedRun {
 }
 
 const DELETED_FIRST = "The cell was not run, because it was deleted first. Add it back if you need it.";
+const FAILED_FIRST = "The cells after the one that failed were not run. Fix it, then run them again.";
 const STOP_SERVER = 'Run "nb server stop", then open the notebook again. This stops all kernels, so their variables are lost.';
 const LOST_ADVICE = `${STOP_SERVER} Recent runs may be missing from the database.`;
 const EDIT_BELOW = "The cell above changed in the file before an edit made here was saved. This cell holds the edit. Keep one and delete the other.";
@@ -791,7 +796,7 @@ export class Session {
         for (const cellId of op.cellIds) {
           const target = this.find(cellId);
           if (target === undefined) continue;
-          this.queue.push({ cellId, code: target.cell.source, hash: cellHash(target.cell), pin: pinOf(target.cell), from });
+          this.queue.push({ cellId, code: target.cell.source, hash: cellHash(target.cell), pin: pinOf(target.cell), from, op });
           delete target.edit;
         }
         this.pump();
@@ -1155,6 +1160,7 @@ export class Session {
   /** End the active run and start the next one. */
   private end(run: StartedRun, status: RunStatus, reads: readonly string[], writes?: readonly string[]): void {
     this.finish(run, status, reads, writes);
+    if (status !== "ok" && run.op !== undefined) this.dropQueued(FAILED_FIRST, (queued) => queued.op === run.op);
     this.pump();
   }
 

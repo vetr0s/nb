@@ -415,6 +415,20 @@ describe("Session with two clients", () => {
     expect(b.types()).not.toContain("rejected");
   });
 
+  test.each([
+    ["fails", "1 / 0", "error"],
+    ["raises KeyboardInterrupt itself", "raise KeyboardInterrupt", "interrupted"], // no interrupt op drops the queue here
+  ])("a cell that %s drops the rest of its run's cells, as `nb run` stops there, and later runs go on", async (_why, code, status) => {
+    const { session, a, b } = setup(`# %%\nx = 1\n\n# %%\n${code}\n\n# %%\ny = 2\n\n# %%\nprint(x)\n`);
+    const idle = a.next(kernelIs("idle"));
+    session.apply(a, { type: "run", cellIds: ["c1", "c2", "c3"] });
+    session.apply(a, { type: "run", cellIds: ["c4"] });
+    await idle;
+    expect(a.got.flatMap((m) => (m.type === "runFinished" ? [[m.cellId, m.status]] : []))).toEqual([["c1", "ok"], ["c2", status], ["c4", "ok"]]);
+    expect(a.got).toContainEqual({ type: "rejected", op: { type: "run", cellIds: ["c3"] }, message: expect.stringContaining("failed") });
+    expect(b.types()).not.toContain("rejected");
+  });
+
   test("cancel ends the runs its sender or nobody asked for, and spares those of other clients", async () => {
     const wait = "import os, time\nprint('go')\nwhile not os.path.exists('go'): time.sleep(0.01)\n";
     const rest = "\n# %%\ny = 2\n\n# %%\nopen('go', 'w').close()\n";
@@ -623,6 +637,16 @@ json.loads = load_slowly`;
       session.apply(a, { type: "scratch", source: "x\n" });
       await done;
       expect(a.got.flatMap((m) => (m.type === "runStarted" ? [m.cellId] : []))).toEqual(["c1", "c3", "c4"]);
+    });
+
+    test("that fails drops none of the code queued after it, as no `run` op asked for both", async () => {
+      const { session, a } = setup();
+      const idle = a.next(kernelIs("idle"));
+      session.apply(a, { type: "scratch", source: "1 / 0\n" });
+      session.apply(a, { type: "scratch", source: "print(1)\n" });
+      await idle;
+      expect(a.got.flatMap((m) => (m.type === "runFinished" ? [[m.cellId, m.status]] : []))).toEqual([["c4", "error"], ["c5", "ok"]]);
+      expect(a.types()).not.toContain("rejected");
     });
 
     test("a client that joins late gets the scratch entries, also after a restart and an outside edit", async () => {

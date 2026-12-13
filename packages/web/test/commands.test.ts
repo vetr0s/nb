@@ -33,12 +33,13 @@ function sends(store: Store, cellId: string | null, label: string): ClientOp[] {
   return sent;
 }
 
-const NO_CELL = ["Insert code cell below", "Interrupt kernel", "Restart kernel"];
+const NO_CELL = ["Run all cells", "Insert code cell below", "Interrupt kernel", "Restart kernel"];
 
 test("a cell in the middle gets every cell command, in order", () => {
   const store = storeWith();
   expect(shown(listed(store, "c3").list)).toEqual([
     ["Run cell", "⇧↵", undefined],
+    ["Run all cells", undefined, undefined],
     ["Insert code cell below", undefined, undefined],
     ["Delete cell", undefined, undefined],
     ["Move cell up", undefined, undefined],
@@ -48,27 +49,27 @@ test("a cell in the middle gets every cell command, in order", () => {
   ]);
   let pinned = 0;
   const { list } = listed(store, "c3", () => pinned++);
-  expect(shown(list.slice(4, 6))).toEqual([
+  expect(shown(list.slice(5, 7))).toEqual([
     ["Move cell down", undefined, undefined],
     ["Pin output to file…", "⌘⇧P", undefined],
   ]);
-  list[5]!.run();
+  list[6]!.run();
   expect(pinned).toBe(1);
   let compared = 0;
   const compare = (): void => void compared++;
   const both = listed(store, "c3", () => pinned++, compare).list;
-  expect(shown(both.slice(4, 8))).toEqual([
+  expect(shown(both.slice(5, 9))).toEqual([
     ["Move cell down", undefined, undefined],
     ["Pin output to file…", "⌘⇧P", undefined],
     ["Compare output versions", "⌘⇧H", undefined],
     ["Interrupt kernel", undefined, undefined],
   ]);
   const unpinned = listed(store, "c3", undefined, compare).list;
-  expect(shown(unpinned.slice(4, 6))).toEqual([
+  expect(shown(unpinned.slice(5, 7))).toEqual([
     ["Move cell down", undefined, undefined],
     ["Compare output versions", "⌘⇧H", undefined],
   ]);
-  unpinned[5]!.run();
+  unpinned[6]!.run();
   expect(compared).toBe(1);
   expect(labels(listed(store, null, undefined, compare).list)).toEqual(NO_CELL);
 });
@@ -89,7 +90,7 @@ test("without a cell, only the commands that need none", () => {
 test("scratch entries add a promote of the newest", () => {
   const entries = [{ id: "s1", source: "a\n", at: 1 }, { id: "s2", source: "b\n", at: 2 }];
   const store = storeWith({ type: "scratch", entries });
-  expect(labels(listed(store, null).list)).toEqual(["Insert code cell below", "Promote latest scratch entry", "Interrupt kernel", "Restart kernel"]);
+  expect(labels(listed(store, null).list)).toEqual(["Run all cells", "Insert code cell below", "Promote latest scratch entry", "Interrupt kernel", "Restart kernel"]);
   expect(labels(listed(store, "c3").list).slice(-3)).toEqual(["Promote latest scratch entry", "Interrupt kernel", "Restart kernel"]);
   expect(sends(store, null, "Promote latest scratch entry")).toEqual([{ type: "promote", entryId: "s2" }]);
 });
@@ -134,6 +135,18 @@ test("each command sends its op", () => {
   expect(sends(short, "c3", "Move cell up")).toEqual([{ type: "move", cellId: "c3", after: null }]);
   const empty = storeWith(snapshot([]));
   expect(sends(empty, null, "Insert code cell below")).toEqual([{ type: "insert", after: null, kind: "code", source: "" }]);
+});
+
+test("run all sends the code cells from the top in one run, without `skip` ones, and needs one to run", () => {
+  const skip = { key: "skip", value: null, raw: "skip" };
+  const cells = [cell("c1", "md"), cell("c2"), { ...cell("c3"), attrs: [skip] }, cell("c4", "md"), cell("c5")];
+  const store = storeWith(snapshot(cells), { type: "cellMoved", cellId: "c5", after: "c1" });
+  for (const cellId of ["c2", null]) expect(sends(store, cellId, "Run all cells")).toEqual([{ type: "run", cellIds: ["c5", "c2"] }]);
+  applyBroadcast(store, { type: "cellAttrs", cellId: "c5", attrs: [skip] });
+  expect(sends(store, null, "Run all cells")).toEqual([{ type: "run", cellIds: ["c2"] }]);
+  applyBroadcast(store, { type: "cellAttrs", cellId: "c2", attrs: [skip] });
+  expect(labels(listed(store, "c2").list)).not.toContain("Run all cells");
+  expect(labels(listed(storeWith(snapshot([cell("c1", "md")])), null).list)).not.toContain("Run all cells");
 });
 
 test("nothing is listed before the snapshot or once closed", () => {

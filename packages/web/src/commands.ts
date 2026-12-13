@@ -31,6 +31,9 @@ export function commands(
   const list: Command[] = [];
   const last = cells.at(-1)?.id ?? null;
   if (cell !== undefined) list.push({ label: "Run cell", keys: "⇧↵", run: () => send({ type: "run", cellIds: [cell.id] }) });
+  // As `nb run`: the server stops at the first cell that fails.
+  const all = cells.flatMap(({ id, kind, attrs }) => (kind === "code" && !attrs.some(({ key }) => key === "skip") ? [id] : []));
+  if (all.length > 0) list.push({ label: "Run all cells", run: () => send({ type: "run", cellIds: all }) });
   list.push({ label: "Insert code cell below", run: () => send({ type: "insert", after: cell?.id ?? last, kind: "code", source: "" }) });
   if (cell !== undefined) {
     list.push({ label: "Delete cell", run: () => send({ type: "delete", cellId: cell.id }) });

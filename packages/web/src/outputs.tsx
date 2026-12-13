@@ -243,6 +243,8 @@ function Html({ html }: { readonly html: string }) {
   const frame = useRef<HTMLIFrameElement>(null);
   const [height, setHeight] = useState<number>();
   const [focused, setFocused] = useState(false);
+  const [restarts, setRestarts] = useState(0);
+  const loaded = useRef(false);
   // A layout effect, so it listens before the frame's page can start. It hears no keys to forward to the
   // app's shortcuts, as the frame's scripts could send those too.
   useLayoutEffect(() => {
@@ -254,10 +256,19 @@ function Html({ html }: { readonly html: string }) {
     addEventListener("message", hear);
     return () => removeEventListener("message", hear);
   }, []);
+  // A later load is another page, from a script or a link that `pageStart` can't stop, so a new frame shows the output again.
+  const load = (): void => {
+    loaded.current = !loaded.current;
+    if (loaded.current) return;
+    setFocused(false);
+    setRestarts((count) => count + 1);
+  };
   // Never `allow-same-origin`: scripts in the HTML could then use the app, and the token's cookie with it.
   return (
     <iframe
+      key={restarts}
       ref={frame}
+      onLoad={load}
       class={focused ? "output-html output-html-focused" : "output-html"}
       sandbox="allow-scripts"
       srcdoc={pageStart() + html}
@@ -294,6 +305,13 @@ function pageStart(): string {
   new MutationObserver(() => {
     for (const frame of document.querySelectorAll("iframe[srcdoc]")) if (!frame.srcdoc.startsWith(start)) frame.srcdoc = start + frame.srcdoc;
   }).observe(document, { childList: true, subtree: true, attributeFilter: ["srcdoc"] });
+  // A frame without scripts can't stop its links, so as in the app, a later load shows its page again.
+  const loaded = new WeakSet();
+  document.addEventListener("load", ({ target }) => {
+    if (!target.matches("iframe[srcdoc]")) return;
+    if (loaded.delete(target)) target.srcdoc = target.srcdoc;
+    else loaded.add(target);
+  }, true);
 }</script>
 <meta name="color-scheme" content="light dark">
 <style>body { margin: 0; font: ${size}/${lineHeight} ${font}; outline: none }</style>

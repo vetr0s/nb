@@ -214,13 +214,17 @@ One line per decision that the code and its comments can't show, with its reason
   they don't know. A narrow window shows `⇄ 1`, as it shows only `⌁`.
 - **Outputs:** a table is drawn from the CSV, as HTML runs only in the sandboxed iframe. Images are `data:` URLs, as an
   SVG's object URL in a tab of its own would run as the app. HTML may run scripts and load from the network, but not
-  open tabs or download, as the item asked for no more. Only `#` links work. It follows the theme. A frame's CSV has its
-  first 1,000 rows and 100 columns, as all of it took seconds to make (#55). Copy, save, `nb out --to` and a typst export
-  get only those, and `nb out` and a caption in the export say so. Its shape is a mime of its own, as a field needs an
-  output_data column. Only a .csv pin writes all of it, as only the kernel has the frame. Printed text keeps only SGR
-  colours with a token: red, green, yellow, blue and magenta, bright ones as those. Bold, backgrounds and other colours
-  show plain, as DESIGN.md has no token for them. Blank data is skipped, and an image that won't load shows the next
-  type. A figure has none, so it stays with its tools.
+  open tabs or download, as a tab out of the sandbox and a saved file both reach past it. Forms never send, without
+  `allow-forms`. Only `#` links work. A page that loads another anyway, by a script, a closed shadow root or a frame
+  without scripts, starts again from its HTML, as an opaque origin gets no `navigate` event. So does `location.href =
+  "#x"`, as `#x` goes by the `nb.invalid` base. A nested page's own `<base>` loses to ours, as no library is known
+  to set one. It follows the theme.
+  A frame's CSV has its first 1,000 rows and 100 columns, as all of it took seconds to make (#55). Copy, save, `nb out
+  --to` and a typst export get only those, and `nb out` and a caption in the export say so. Its shape is a mime of its
+  own, as a field needs an output_data column. Only a .csv pin writes all of it, as only the kernel has the frame. Printed
+  text keeps only SGR colours with a token: red, green, yellow, blue and magenta, bright ones as those. Bold, backgrounds
+  and other colours show plain, as DESIGN.md has no token for them. Blank data is skipped, and an image that won't load
+  shows the next type. A figure has none, so it stays with its tools.
 - **Columns:** a column's menu inserts code below its cell and runs nothing. Only a frame whose index counts its rows
   gets menus. `Sort · Filter…` is out, as no wireframe shows its input. The minibuffer lists a focused column's actions.
 - **Pins:** the kernel writes the file, as only it has the figure. Pinning runs nothing, as a run can take hours.

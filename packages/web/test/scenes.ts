@@ -1195,7 +1195,12 @@ async function clickProse(view: Bun.WebView): Promise<void> {
   // The notebook scrolls with it, where it can.
   await view.click(".cell:nth-child(3) p:nth-child(2)");
   await view.evaluate("new Promise(requestAnimationFrame)"); // the editor scrolls to its caret
-  await view.evaluate(`${SCROLL_TOP} += ${box(".cell-code")}.top - 250`);
+  // Twice, as a frame after a scroll the editor draws the lines that came into view, whose height it had guessed.
+  for (let i = 0; i < 2; i++) {
+    await view.evaluate(`${SCROLL_TOP} += ${box(".cell-code")}.top - 250`);
+    await view.evaluate("new Promise(requestAnimationFrame)");
+  }
+  await expectValue(view, `Math.round(${box(".cell-code")}.top)`, 250);
   await view.click(270, 265);
   await expectValue(view, `document.querySelectorAll(".prose").length`, 4);
   await expectValue(view, `Math.round(${box(".cell-code:focus-within")}.top)`, 250);

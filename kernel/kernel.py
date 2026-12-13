@@ -21,6 +21,9 @@ A run reads no requests. So fd 3 raises SIGIO when it has news, and a run whose
 server hung up ends the process at once, as the SIGKILL of a stop would. A
 thread would make each fork in a cell warn. Idle, the kernel reads EOF and
 exits normally, so a cell's atexit handlers still run.
+SIGIO cuts a blocked system call short, as SIGINT does, so a cell that waits on
+a socket or a subprocess ends too. Python retries its own calls after the
+handler. A C extension that retries one itself runs on until it returns.
 
 Streams: each run starts with the kernel's own sys.stdout and sys.stderr. Their
 writes are queued and neighbours of one stream are sent as one `stream`
@@ -540,7 +543,6 @@ class Kernel:
         self.reads.install()
         signal.signal(signal.SIGINT, self.on_sigint)
         signal.signal(signal.SIGIO, self.end_if_orphaned)
-        signal.siginterrupt(signal.SIGIO, False)  # a C extension in a cell may not retry a call that SIGIO cuts short
         self.chan.watch_hangup()  # after the handler, as SIGIO ends a process by default on Linux
         self.chan.send({"type": "ready"})
         for line in self.chan.rx:

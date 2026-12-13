@@ -11,7 +11,7 @@
 //   happened to a code cell above it (input changes mark the cells below too).
 // - order: a code cell above it ran after it (a higher seq), or was changed
 //   (edited, inserted, added by an outside edit) at or after its run, or a
-//   cell above it was deleted at or after its run (`orderedAt`), or the kernel
+//   cell above it that had run was deleted at or after its run (`orderedAt`), or the kernel
 //   was lost at or after its run (`kernelLostAt`): restarted, crashed or
 //   stopped when idle. The state that output came from is gone, so the first
 //   cell's output is marked too.
@@ -31,7 +31,7 @@ export interface FreshnessCell {
   readonly run?: { readonly seq: number; readonly hash: string };
   /** When the cell itself was last changed; absent if unchanged since the file was loaded. */
   readonly changedAt?: number;
-  /** When a cell above it was last deleted; absent if none was. */
+  /** When a cell above it that had run was last deleted; absent if none was. */
   readonly orderedAt?: number;
   /** When a file this cell read last changed; absent if none did. */
   readonly inputsChangedAt?: number;

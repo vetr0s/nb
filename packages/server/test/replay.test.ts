@@ -422,6 +422,13 @@ describe("outputs restored after a server restart", () => {
     expect(replay(setup(db).session)).toEqual([started("c1", 1, "x = 1\n"), finished("c1", 1), order("c1")]);
   });
 
+  test("a restored run carries its stored code, not the cell's source", () => {
+    const db = openDb(":memory:");
+    const store = new RunStore(db);
+    store.finish(store.start("demo.nb.py", hash(SOURCES.c1!), 0, "x = 1"), "ok", 0); // same hash, as cellHash drops the final newline
+    expect(replay(setup(db).session)).toEqual([started("c1", 1, "x = 1"), finished("c1", 1), order("c1")]);
+  });
+
   test("two cells of one text both show its latest run, each under its own id", () => {
     const twice = "# %%\nprint(1)\n\n# %%\nprint(1)\n";
     const { db, run } = setup(undefined, twice);

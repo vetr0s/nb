@@ -2,8 +2,9 @@
 // extension, and decorations draw the tree in place: classes on heading, quote and code lines, marks on emphasis, code
 // and links, and replaces that hide the syntax. The rendered text and the source are one layout, so a click needs no
 // mapping. Syntax shows only on caret lines: the lines the selection touches while the editor has focus. A press keeps
-// the lines it started with until it is released, else a reveal would move text under the pointer. A table is one
-// block widget of marked's HTML until the caret enters it. Block widgets must come from a state field.
+// the lines it started with until it is released and no second click follows, else a reveal would move text under the
+// pointer. A table is one block widget of marked's HTML until the caret enters it. Block widgets must come from a state
+// field.
 import { Prec, StateEffect, StateField, type EditorState, type Extension, type Range } from "@codemirror/state";
 import { Decoration, EditorView, ViewPlugin, WidgetType, keymap, type DecorationSet } from "@codemirror/view";
 import { parser, Table } from "@lezer/markdown";
@@ -21,6 +22,10 @@ const MARKS: Readonly<Record<string, Decoration>> = {
 };
 const HIDE = Decoration.replace({});
 const WEB = /^(https?:|mailto:)/i;
+const MAC = /Mac/.test(navigator.platform);
+
+/** Whether a press moves the caret. On macOS Ctrl+click opens the context menu, which takes the release. */
+const selects = (event: MouseEvent): boolean => event.button === 0 && !(MAC && event.ctrlKey);
 
 class Bullet extends WidgetType {
   toDOM(): HTMLElement {
@@ -51,7 +56,7 @@ class TableWidget extends WidgetType {
     for (const link of block.querySelectorAll("a")) link.tabIndex = -1;
     block.addEventListener("mousedown", (event) => {
       event.preventDefault();
-      if ((event.target as Element).closest("a") !== null) return; // its click opens it
+      if ((event.target as Element).closest("a") !== null || !selects(event)) return; // a link's own click opens it
       // A click right of a short row is on no row. The `|---|` line shows no row.
       const rows = [...block.querySelectorAll("tr")];
       const found = rows.findIndex((row) => row.getBoundingClientRect().bottom > event.clientY);
@@ -181,16 +186,42 @@ const preview = StateField.define<Preview>({
   provide: (field) => EditorView.decorations.from(field, (value) => value.decorations),
 });
 
-/** Keeps the caret lines as they are until the press ends anywhere in the page. */
+// How long a release waits for the next press of a double click, as on Windows and macOS by default.
+// shortcut: a slower double click selects moved text, as browsers hide the OS's time. Reuse the first press's lines then.
+const CLICK_MS = 500;
+
+let held: { readonly view: EditorView; readonly done: AbortController } | undefined;
+
+/**
+ * Keeps the caret lines of `view` as they are while the button is down anywhere in the page, then until a key or input,
+ * or until CLICK_MS pass with no new press. So each press of a double or triple click lands on the text the first saw.
+ */
 function hold(view: EditorView): void {
-  view.dispatch({ effects: press.of(true) });
-  const released = new AbortController();
-  const release = (): void => {
-    released.abort();
-    view.dispatch({ effects: press.of(false) });
-  };
-  addEventListener("mouseup", release, { signal: released.signal });
-  addEventListener("dragend", release, { signal: released.signal });
+  if (held?.view === view) held.done.abort();
+  else {
+    release();
+    view.dispatch({ effects: press.of(true) });
+  }
+  const done = new AbortController();
+  const { signal } = done;
+  held = { view, done };
+  // The context menu or a switch to another window can take the release.
+  for (const type of ["dragend", "contextmenu", "blur"]) addEventListener(type, release, { signal });
+  addEventListener("mouseup", () => {
+    setTimeout(() => {
+      if (!signal.aborted) release();
+    }, CLICK_MS);
+    // Before the key or the text goes in, as text typed into a drawn table would land beside it.
+    for (const type of ["keydown", "beforeinput"]) addEventListener(type, release, { signal, capture: true });
+  }, { signal, once: true });
+}
+
+function release(): void {
+  if (held === undefined) return;
+  const { view, done } = held;
+  held = undefined;
+  done.abort();
+  view.dispatch({ effects: press.of(false) });
 }
 
 /** Puts the caret on a drawn table's first line, or going up its last, where the arrow key would pass over the table. */
@@ -229,7 +260,7 @@ export const livePreview: Extension = [
         event.preventDefault();
         return true;
       }
-      hold(view);
+      if (selects(event)) hold(view);
       return false;
     },
   }),

@@ -157,11 +157,11 @@ One line per decision that the code and its comments can't show, with its reason
   switched with ⌘⇧M, as in Jupyter. A switch is an insert and a delete, so the cell drops its outputs, history and marker.
 - **Hints:** `--fg` at size 12 after the first top-level `=` binding the name, as `--fg-dim` is under 7:1 on `--bg-dim`.
 - **Prose:** a markdown cell is always its editor, drawn as in Obsidian's live preview, so a click lands where it points.
-  Syntax shows only on the caret's lines while the cell has focus, and a press shows it only once released, else a
-  reveal moves text under the pointer. Only top-level code blocks and tables are drawn, as a list's or quote's prefix
-  splits their lines. A table is marked's HTML until the caret enters it. Raw HTML shows as text and only web and mail
-  links open, in a drawn table too, as a script in the app's page could run code. Headings have no margin, unlike v2Notebook's title, as a
-  blank line is the gap.
+  Syntax shows only on the caret's lines while the cell has focus. A left press shows it once released and then a key,
+  input or 500 ms with no new press comes, else a reveal moves text under the pointer or under a double click. Only
+  top-level code blocks and tables are drawn, as a list's or quote's prefix splits their lines. A table is marked's HTML
+  until the caret enters it. Raw HTML shows as text and only web and mail links open, in a drawn table too, as a script
+  in the app's page could run code. Headings have no margin, unlike v2Notebook's title, as a blank line is the gap.
 - **Mode line:** `env` is read from `.venv/pyvenv.cfg`. Unlike v2Notebook, `idle` shows no time and `following editor` no
   program, as no message has them. `terms` waits for its own item.
 - **Outputs:** a table is drawn from the CSV, as HTML runs only in the sandboxed iframe. Images are `data:` URLs, as an

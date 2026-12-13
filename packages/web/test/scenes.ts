@@ -848,11 +848,13 @@ async function drag(view: Bun.WebView, selector: string): Promise<void> {
   }
 }
 
-/** Presses the mouse at this point in the window, moves it `slide` px right, and releases it there. */
-async function clickAt(view: Bun.WebView, x: number, y: number, slide = 0): Promise<void> {
+/** Presses the mouse at this point in the window, moves it `slide` px right, and releases it there, `clicks` times in a row. */
+async function clickAt(view: Bun.WebView, x: number, y: number, slide = 0, clicks = 1): Promise<void> {
   const steps: [string, number][] = [["mousePressed", 0], ...(slide === 0 ? [] : [["mouseMoved", slide] as [string, number]]), ["mouseReleased", slide]];
-  for (const [type, right] of steps) {
-    await view.cdp("Input.dispatchMouseEvent", { type, x: x + right, y, button: "left", buttons: type === "mouseReleased" ? 0 : 1, clickCount: 1 });
+  for (let clickCount = 1; clickCount <= clicks; clickCount++) {
+    for (const [type, right] of steps) {
+      await view.cdp("Input.dispatchMouseEvent", { type, x: x + right, y, button: "left", buttons: type === "mouseReleased" ? 0 : 1, clickCount });
+    }
   }
 }
 
@@ -967,7 +969,7 @@ async function showProse(view: Bun.WebView): Promise<void> {
 }
 
 const PROSE = "# Title\n\nOne [link](https://example.com).\n\n## Sub";
-const BELOW = "[Below](https://example.com).";
+const BELOW = "[Below](https://example.com).\n\n| a |\n|-|\n| [b](https://example.com) |";
 // A save tidies the first marker.
 const PROSE_NOTEBOOK = `${markdownCell(PROSE).replace("%% ", "%%   ")}\n${markdownCell(BELOW)}\n# %% [md]\n\n# %%\nx = 1\n`;
 
@@ -1005,6 +1007,15 @@ async function editProse(view: Bun.WebView): Promise<void> {
   await press(view, "ArrowRight");
   await expectValue(view, linesOf(1), ["Titles", "", "One [link](https://example.com).", "", "Sub"]);
 
+  // A right press keeps no lines, as the context menu can take its release, so the arrow keys still show syntax.
+  const [x, y] = await view.evaluate<[number, number]>(middleOf(box(".cell-prose .cm-line:nth-child(3)")));
+  await view.cdp("Input.dispatchMouseEvent", { type: "mousePressed", x, y, button: "right", buttons: 2, clickCount: 1 });
+  await press(view, "ArrowUp", "ArrowUp");
+  await expectValue(view, linesOf(1), ["# Titles", "", "One link.", "", "Sub"]);
+  await press(view, "ArrowDown", "ArrowDown");
+  await view.cdp("Input.dispatchMouseEvent", { type: "mouseReleased", x, y, button: "right", buttons: 0, clickCount: 1 });
+  await expectValue(view, linesOf(1), ["Titles", "", "One [link](https://example.com).", "", "Sub"]);
+
   // Enter breaks the line, and Esc changes nothing.
   await press(view, "End", "Enter");
   await view.type("Two.");
@@ -1014,13 +1025,16 @@ async function editProse(view: Bun.WebView): Promise<void> {
   await expectValue(view, `document.activeElement === window.editor && window.editor.matches(".cell-prose:nth-child(1) .cm-content")`, true);
   await expectValue(view, linesOf(1), ["Titles", "", "One link.", "Two.", "", "Sub"]);
 
-  // Tab goes from editor to editor, and every line of a cell without focus is drawn. A link is no Tab stop.
+  // Tab goes from editor to editor, and every line of a cell without focus is drawn. A link is no Tab stop, in a table too.
   await press(view, "Tab");
   await expectFocusIn(view, ".cell-prose", 1);
   await expectValue(view, linesOf(1), ["Titles", "", "One link.", "Two.", "", "Sub"]);
+  await expectTexts(view, ".cell-prose:nth-child(2) .md-table a", ["b"]);
   await view.press("Tab", { modifiers: ["Shift"] });
   await expectFocusIn(view, ".cell-prose", 0);
-  await press(view, "Tab", "Tab", "Tab");
+  await press(view, "Tab", "Tab");
+  await expectFocusIn(view, ".cell-prose", 2);
+  await press(view, "Tab");
   await expectFocusIn(view, ".cell-code", 0);
   await expectInFile(file, "\n# One [link](https://example.com).\n# Two.\n");
 
@@ -1029,7 +1043,7 @@ async function editProse(view: Bun.WebView): Promise<void> {
   const outside = (await Bun.file(file).text()).replace("Below", "**Below**");
   await Bun.write(file, outside);
   await expectTexts(view, ".cell-prose:nth-child(2) .md-strong", ["Below"]);
-  await expectValue(view, linesOf(2), ["Below."]);
+  await expectValue(view, linesOf(2), ["Below.", ""]);
   await expectNoSave(file, outside);
 }
 
@@ -1112,6 +1126,13 @@ async function clickProse(view: Bun.WebView): Promise<void> {
   await expectValue(view, `${line}.textContent.startsWith("**Bold** !start")`, true);
   await press(view, "Backspace");
   await edited(view);
+
+  // A double click selects the word under it, though its first release would show the `**` and move the word.
+  await view.evaluate("document.activeElement.blur()");
+  await expectValue(view, `${line}.textContent.startsWith("Bold start")`, true);
+  await clickAt(view, ...(await view.evaluate<[number, number]>(middleOf(textBox(line, "start")))), 0, 2);
+  await expectValue(view, `${line}.textContent.startsWith("**Bold** start")`, true);
+  await expectValue(view, "getSelection().toString()", "start");
 
   // A click goes to the line it is on, far down a cell, and on a blank line too.
   await openNotebook(view, "paragraphs.nb.py", markdownCell(paragraphs(30)));

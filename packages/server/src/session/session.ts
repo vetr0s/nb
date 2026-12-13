@@ -585,7 +585,7 @@ export class Session {
           conflict(mine.id, "This cell was removed from the file before an edit made here was saved, so it was kept. Delete it if you don't need it.");
           continue;
         }
-        if (mine.cell.kind === "code") removedAt.push(match.oldIndex); // markdown holds no state
+        if (mine.cell.kind === "code" && this.runOf.has(mine.id)) removedAt.push(match.oldIndex); // only a run leaves state
         next.delete(mine.id);
         this.runOf.delete(mine.id);
         this.readsOf.delete(mine.id);
@@ -638,7 +638,7 @@ export class Session {
     this.eol = parsed.eol;
     this.bom = parsed.bom;
     this.watchInputs();
-    // Cells below a removed code cell lost something that ran above them.
+    // Cells below a removed code cell that ran lost something that ran above them.
     for (const oldIndex of removedAt) {
       const below = new Set(oldIndexes.flatMap((index) => (index > oldIndex ? [before[index]?.id] : [])));
       const from = this.cells.findIndex((c) => below.has(c.id));
@@ -781,9 +781,9 @@ export class Session {
       }
       case "delete": {
         const index = this.cells.findIndex((c) => c.id === op.cellId);
-        const wasCode = this.cells[index]?.cell.kind === "code"; // markdown holds no state
+        const ran = this.cells[index]?.cell.kind === "code" && this.runOf.has(op.cellId); // only a run leaves state
         this.cells = this.cells.filter((c) => c.id !== op.cellId);
-        if (wasCode) for (const cell of this.cells.slice(index)) cell.orderedAt = this.clock;
+        if (ran) for (const cell of this.cells.slice(index)) cell.orderedAt = this.clock;
         this.dropQueued(DELETED_FIRST, (run) => run.cellId === op.cellId);
         this.runOf.delete(op.cellId);
         this.readsOf.delete(op.cellId);
@@ -938,7 +938,7 @@ export class Session {
     const kept = new Set(cells.map(({ id }) => id));
     old.forEach(({ id, cell }, index) => {
       if (kept.has(id)) return;
-      if (cell.kind === "code") for (const below of old.slice(index + 1)) below.orderedAt = this.clock; // markdown holds no state
+      if (cell.kind === "code" && this.runOf.has(id)) for (const below of old.slice(index + 1)) below.orderedAt = this.clock; // only a run leaves state
       this.dropQueued(DELETED_FIRST, (run) => run.cellId === id);
       this.runOf.delete(id);
       this.readsOf.delete(id);

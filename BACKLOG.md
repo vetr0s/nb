@@ -910,7 +910,7 @@ finds that is not a bug goes to `IDEAS.md`.
   both rows the freshness column starts at the same display column as measured by
   `Bun.stringWidth` of the text before it. `--json` for the first cell still has the tab
   in `firstLine`.
-- [ ] `delete-unrun-order` **Deleting a code cell that never ran marks the cells below
+- [x] `delete-unrun-order` **Deleting a code cell that never ran marks the cells below
   it order.** In packages/server/src/session/session.ts:778-780, the `delete` op sets
   `orderedAt` on every cell below a deleted code cell, even when that cell never ran.
   The outside-save merge does the same at session.ts:925 and session.ts:636-640. A cell
@@ -941,6 +941,32 @@ finds that is not a bug goes to `IDEAS.md`.
   value name and its date, such as `('v', 2024-01-01 00:00:00)`. A tuple label that
   holds an instance of a user class still gives `<tuple>`. The test fails on the current
   code.
+- [ ] `vars-wide-columns` **nb vars misaligns columns for wide-character names.**
+  `listing` in packages/cli/src/vars.ts:34-44 measures names with `String.length` and
+  pads them with `padEnd`, which both count UTF-16 units. A terminal draws a CJK
+  character two columns wide and an emoji usually two. So a global named `データ`, or a
+  DataFrame column labelled in Japanese or with an emoji, pushes its type or dtype out
+  of line with the rows around it. #214 fixed the same fault in `nb status` with
+  `Bun.stringWidth` (status.ts:78-81). Measure and pad the name column and the
+  column-label column with `Bun.stringWidth` in the same way. `--json` output stays
+  unchanged. deps: none. Accept: A CLI test runs a cell binding `データ = 1` and `x = 2`,
+  then a DataFrame with columns `名前` and `a`. In the text output of `nb vars`, the type
+  on the `データ` row and on the `x` row starts at the same display column, measured with
+  `Bun.stringWidth` of the text before it. The dtypes of `名前` and `a` also line up.
+- [ ] `delete-lost-run-order` **Deleting a cell whose only run came before a restart
+  marks the cells below order.** `kernelGone`
+  (packages/server/src/session/session.ts:1321-1325) clears only `vars` from each
+  `runOf` entry and keeps the entry itself. The delete op at session.ts:778 counts a
+  cell as having run if it has a `runOf` entry, so a cell that last ran before a
+  restart, crash or idle stop still sets `orderedAt` on every cell below it. That run's
+  state went with the kernel. Repro: run c2, restart, run c1 (c1 is fresh), delete c2,
+  and c1 turns `◆ order`. `kernelLostAt` is the newest seq issued when the kernel was
+  lost, so only a run with `seq > kernelLostAt` left state that still exists. Apply that
+  check at the delete op (session.ts:778) and at both outside-save removal paths
+  (session.ts:582 and session.ts:925). deps: none. Accept: A test in
+  packages/server/test/freshness.test.ts runs c2, restarts the kernel, runs c1, and
+  deletes c2. c1 stays fresh. The same holds when the file is saved from outside without
+  c2. Deleting a cell that ran after the restart still marks the cells below it `order`.
 
 ## Phase 0: Scaffold
 
@@ -1484,6 +1510,4 @@ Review notes. The loop handles a note with the item it is tagged with. It sorts 
 - [run-json] packages/cli/src/main.ts:43 `--json` is now a shared option, so `nb run x --json` quietly prints text, as `--to` and `--restore` are quietly ignored elsewhere → have run-json use it, or reject `--json` on commands that don't take it.
 - [run-json] packages/cli/src/main.ts:43 `json` is now a global `parseArgs` option. Before this change, `nb run x --json`, `nb check x --json` and `nb ls --json` failed with an unknown-option error. Now they exit 0 and print text. → When `run-json` lands, reject `--json` on commands that have no JSON form.
 - [run-json] packages/cli/src/main.ts:43 `json` is now an option for every command. Until this change, `nb run a.nb.py --json` failed as an unknown option. Now it prints text and exits 0, so an agent that expects JSON gets no error. → When run-json lands, make `--json` mean something for `run`. Reject it for commands that don't support it.
-- [standalone] CLAUDE.md:1 the file is 198 lines (main was already at 196), above the ~170 limit in "Maintaining this file" → shorten the decisions log entries.
-- [standalone] packages/cli/src/vars.ts:36 `listing` pads names and column labels with `padEnd`, which counts UTF-16 units. Main's #214 fixed the same problem in `nb status` by padding with `Bun.stringWidth` (status.ts:79-80). A global named `データ`, or a frame column with a CJK or emoji label, will misalign the `nb vars` columns. I found this by reading the code and did not run it. → Pad by `Bun.stringWidth` as status.ts does. Add a CLI test with a wide-character global name.
-- [standalone] CLAUDE.md:1 Reported by the engineer: the file is 198 lines, above the ~170 limit. Main was already at 196. → Shorten the decisions log entries.
+- [restore-outputs] packages/server/src/session/session.ts:582,778,925 The new guard asks only whether the cell has an entry in `runOf`. That entry survives a kernel restart, crash or idle stop: line 1322 clears only `vars`. So a cell that last ran before the kernel was lost still counts as having left state. Deleting it marks cells that ran after the restart `order`, though the kernel no longer holds anything from it. Once `restore-outputs` fills `runOf` from SQLite on reopen, this will happen on every reopened notebook. → Count a cell as having run only when its run's `seq > this.kernelLostAt`, in one shared helper that all three paths call. Test it with: run A, restart, run c1, delete A, c1 stays fresh.

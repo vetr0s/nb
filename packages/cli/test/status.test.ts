@@ -187,6 +187,15 @@ test("a notebook that isn't open shows every cell as never run, and isn't opened
   expect(existsSync(join(project, ".nb", "nb.db"))).toBe(false); // a session would have made it
 });
 
+test("columns line up as a terminal draws them, with wide and combining characters", async () => {
+  const path = notebook("print('日本語')", "print('ab')", "print('e\u0301')");
+  const { code, out, err } = await nb("status", path);
+  expect({ code, err }).toEqual({ code: 0, err: "" });
+  const lines = out.trimEnd().split("\n");
+  // "1  " and `print('日本語')`, 15 columns wide, then two spaces
+  expect(lines.map((line) => Bun.stringWidth(line.slice(0, line.indexOf("never run"))))).toEqual([20, 20, 20]);
+});
+
 test("a command that can't be run says why", async () => {
   const path = notebook("x = 1");
   const usage = '"nb status" takes one notebook. Run nb status <file> [--json].';

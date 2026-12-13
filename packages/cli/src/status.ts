@@ -72,8 +72,9 @@ function row(cell: CellStatus): string[] {
   return [String(cell.number), cell.name ?? "", cell.firstLine, cell.freshness ?? "never run", cell.status ?? "", cell.outputLine ?? ""];
 }
 
-/** The rows in columns that line up, two spaces apart. A column empty in every row is left out. */
+/** The rows in columns that line up in a terminal, two spaces apart. A column empty in every row is left out. */
 function table(rows: readonly string[][]): string {
-  const widths = rows[0]?.map((_, i) => Math.max(...rows.map((r) => r[i]?.length ?? 0))) ?? [];
-  return rows.map((r) => `${r.map((v, i) => v.padEnd(widths[i] ?? 0)).filter((_, i) => widths[i] !== 0).join("  ").trimEnd()}\n`).join("");
+  const widths = rows[0]?.map((_, i) => Math.max(...rows.map((r) => Bun.stringWidth(r[i] ?? "")))) ?? [];
+  const pad = (v: string, i: number): string => v + " ".repeat((widths[i] ?? 0) - Bun.stringWidth(v));
+  return rows.map((r) => `${r.map(pad).filter((_, i) => widths[i] !== 0).join("  ").trimEnd()}\n`).join("");
 }

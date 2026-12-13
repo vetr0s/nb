@@ -107,8 +107,10 @@ test("two nb at once each open their own notebook", async () => {
   await nb(["server", "start"]);
   const results = await Promise.all([nb([], join(project, "one")), nb([], join(project, "two"))]);
   expect(results.map(({ code, err }) => ({ code, err }))).toEqual([{ code: 0, err: "" }, { code: 0, err: "" }]);
-  const links = readFileSync(read, "utf8").split("\n").filter((line) => line !== "");
-  expect(links.map((page) => new URL(link(page)).searchParams.get("path")).sort()).toEqual(["one/one.nb.py", "two/two.nb.py"]);
+  // nb counts an opener still running after 2 s as opened, so a slow machine may read the pages after nb exits.
+  const links = (): string[] => (existsSync(read) ? readFileSync(read, "utf8").split("\n").filter((line) => line !== "") : []);
+  while (links().length < 2) await Bun.sleep(10);
+  expect(links().map((page) => new URL(link(page)).searchParams.get("path")).sort()).toEqual(["one/one.nb.py", "two/two.nb.py"]);
 });
 
 test("the server deletes the pages that nb opened when it stops, and those a crash left when it starts", async () => {
@@ -155,6 +157,69 @@ test("when the browser can't be opened, nb gives the link to open by hand", asyn
   const url = `http://127.0.0.1:${port}/?${new URLSearchParams({ token, project, path: "a.nb.py" })}`;
   const name = process.platform === "darwin" ? "open" : "xdg-open";
   expect({ code, out, err }).toEqual({ code: 1, out: "", err: `nb: The browser could not be opened (${name} exited with code 3). Open this link in it: ${url}\n` });
+});
+
+test("an opener that runs the browser in the foreground, as xdg-open does without a desktop, doesn't keep nb waiting", async () => {
+  const pid = join(root, "opener.pid");
+  opener(`printf '%s\\n' "$@" >> '${opened}'\necho $$ > '${pid}'\nexec sleep 30`);
+  notebook(join(project, "a.nb.py"));
+  await nb(["server", "start"]);
+  const start = Date.now();
+  try {
+    const { code, out, err } = await nb([]);
+    expect({ code, out, err }).toEqual({ code: 0, out: `Opened a.nb.py in the browser. If it shows no notebook, open ${link()}\n`, err: "" });
+    expect(Date.now() - start).toBeLessThan(5000);
+  } finally {
+    process.kill(Number(readFileSync(pid, "utf8")));
+  }
+}, 15_000);
+
+test("under bun run dev, nb opens the notebook on the page that Vite serves, not the server's built one", async () => {
+  notebook(join(project, "a.nb.py"));
+  // The server's own page is old or missing under dev, and doesn't matter. Vite passes the health check on to it.
+  const health = (req: Request): Response =>
+    new URL(req.url).pathname === "/api/health" && req.headers.get("authorization") === "Bearer t"
+      ? Response.json({ ok: true, pid: process.pid, version: PROTOCOL_VERSION })
+      : new Response("not found", { status: 404 });
+  const server = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch: health });
+  const vite = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch: health });
+  const state = join(root, "state", "nb");
+  await writeServerInfo(state, { port: server.port ?? 0, token: "t", pid: process.pid, page: vite.url.origin });
+  try {
+    const url = `${vite.url.origin}/?${new URLSearchParams({ token: "t", project, path: "a.nb.py" })}`;
+    expect(await nb([])).toEqual({ code: 0, out: `Opened a.nb.py in the browser. If it shows no notebook, open ${url}\n`, err: "" });
+    expect(link()).toBe(url);
+  } finally {
+    await Promise.all([server.stop(true), vite.stop(true)]);
+    rmSync(state, { recursive: true }); // it names this process, which "nb server stop" must not end
+  }
+});
+
+test("under bun run dev, nb opens the server's own page when Vite's port doesn't lead to this server", async () => {
+  notebook(join(project, "a.nb.py"));
+  const server = Bun.serve({
+    hostname: "127.0.0.1",
+    port: 0,
+    fetch: (req) => (new URL(req.url).pathname === "/api/health" ? Response.json({ ok: true, pid: process.pid, version: PROTOCOL_VERSION }) : new Response("<!doctype html>nb")),
+  });
+  const closed = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch: () => new Response() });
+  const nothing = closed.url.origin;
+  await closed.stop(true);
+  // Nothing on the port, another app that took it from Vite, and a Vite that passes requests to another nb server.
+  const otherApp = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch: () => new Response("<!doctype html>another app") });
+  const otherNb = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch: () => Response.json({ ok: true, pid: process.pid + 1, version: PROTOCOL_VERSION }) });
+  const state = join(root, "state", "nb");
+  try {
+    for (const page of [nothing, otherApp.url.origin, otherNb.url.origin]) {
+      await writeServerInfo(state, { port: server.port ?? 0, token: "t", pid: process.pid, page });
+      const url = `http://127.0.0.1:${server.port}/?${new URLSearchParams({ token: "t", project, path: "a.nb.py" })}`;
+      expect({ page, ...(await nb([])) }).toEqual({ page, code: 0, out: `Opened a.nb.py in the browser. If it shows no notebook, open ${url}\n`, err: "" });
+      expect(link()).toBe(url);
+    }
+  } finally {
+    await Promise.all([server.stop(true), otherApp.stop(true), otherNb.stop(true)]);
+    rmSync(state, { recursive: true }); // it names this process, which "nb server stop" must not end
+  }
 });
 
 test("a server that can't show the page is reported, and no browser opens", async () => {

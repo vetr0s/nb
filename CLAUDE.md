@@ -135,7 +135,8 @@ One line per decision that the code and its comments can't show, with its reason
   first read has no watch. A replaced folder is watched anew as a run starts, as on macOS its parent's watch gets every
   event below it. Chips read `◆ stale` or `◆ order` and take a row above the cell, as in v2Notebook, so a cell's first
   edit moves it down a row. v2Editor's re-run lines are out, as no message says which runs an outside save started.
-  A restart, crash or idle stop marks all outputs `order`, as their state is gone. A run after it is judged as on open.
+  A restart, crash, idle stop or server restart marks all outputs `order`, as their state is gone. A run after it is judged
+  as on open. On open, each code cell that isn't blank shows its hash's latest run, and cells of one hash share it.
   A project module that a cell's `import` names counts as an input. A run whose import finds it changed since this kernel
   imported it stays stale and says to restart, as the kernel keeps the old code. Only a cell's own imports count: those
   run with the cell's globals, so a module's import inside one of its functions doesn't.
@@ -152,6 +153,9 @@ One line per decision that the code and its comments can't show, with its reason
   run, else exit 0 could mean nothing was compared. `nb gc` cleans only the project it runs in. `nb new` opens no
   browser. `nb` opens the folder's notebook that changed last, and a folder without one is an error. `--cell` takes a
   number, else a code cell's `name=`, so `--cell 2` keeps its meaning. A name on two cells is an error, not a guess.
+  Under `bun run dev`, `nb` opens Vite's page, as the built one may be old. It opens the server's own if Vite's port
+  doesn't pass on a health check, as another app may hold it. An opener still running after 2 s counts
+  as opened, so one that fails at once is still reported, and xdg-open's foreground browser doesn't hold `nb`.
   `nb status` and `nb out` join read-only, so a notebook that isn't open shows its cells as never run. `nb out` exits 0
   after any run, as it showed it. `--to` writes the last output of its type, as a pin does, so it refuses a running cell
   and doesn't wait, as a run can take hours. A figure is stored as a PNG, so the iris test writes `fig.png` and `fig.svg`
@@ -163,6 +167,9 @@ One line per decision that the code and its comments can't show, with its reason
   `nb interrupt` sends the web's `interrupt`, so it also drops queued runs. It waits 5 s, then points to `nb restart`.
   `nb restart` starts no kernel for a notebook that has none. `nb run` names the cell it waits for by the going run's
   cell id, so a scratch entry's run is `another run`.
+  `nb run --json` outputs are the protocol's, with only text/plain, images, CSV and its shape, as the item names no more.
+  A PNG always gets a path, but an SVG or CSV only past 256 KiB, as shorter text has no blob. A stream's chunks are joined
+  but stdout and stderr stay apart. Other commands refuse `--json`, so text can't pass.
 - **Editing:** an editor shows the server's text only while none of its own edits are on their way, as a late echo would
   undo typing. Tab moves between cells, so nobody gets stuck. Completion is out, as no wireframe has it. ⌘↵ inserts a
   cell below, as CodeMirror's inserts a line, so it doesn't run in place as Jupyter's does. A markdown cell is a code cell

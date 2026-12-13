@@ -13,7 +13,7 @@
 // than an HTTP request may, and a browser can't read why an upgrade failed.
 // With &fresh=1 it gets a session of its own instead, which ends with the socket.
 //
-// Any other GET is a file of the built web app, `/` its index.html. The page
+// Any other GET or HEAD is a file of the built web app, `/` its index.html. The page
 // reads its notebook from `?project=&path=`, as the link that `nb` opens has them.
 // `fetch` serves them, never Bun's HTML routes, which skip the token check.
 import { timingSafeEqual } from "node:crypto";
@@ -119,7 +119,7 @@ export function createServer({ port, token, allowedOrigins = [], sessions = new 
         srv.timeout(req, 0);
         return collectGarbage(sessions, url.searchParams.get("project") ?? "");
       }
-      if (req.method === "GET" && !url.pathname.startsWith("/api/")) return webFile(web, url.pathname);
+      if ((req.method === "GET" || req.method === "HEAD") && !url.pathname.startsWith("/api/")) return webFile(web, url.pathname);
       return new Response("not found", { status: 404 });
     },
     websocket: {
@@ -233,7 +233,9 @@ async function webFile(web: string, pathname: string): Promise<Response> {
   const file = Bun.file(path);
   // The URL has no `..` left, but `//etc/passwd` reaches `resolve` as an absolute path.
   if (path.startsWith(web + sep) && (await file.exists())) {
-    return new Response(file, pathname === "/" ? { headers: { "cache-control": "no-cache" } } : undefined);
+    const headers: Record<string, string> = { "content-type": file.type }; // else Bun leaves it out of a HEAD answer
+    if (pathname === "/") headers["cache-control"] = "no-cache";
+    return new Response(file, { headers });
   }
   if (pathname === "/") return new Response('The web app has not been built. Run "bun run build:web", then try again.', { status: 404 });
   return new Response("not found", { status: 404 });
@@ -245,7 +247,8 @@ function firstPageLoad(url: URL, valid: boolean): Response {
   const clean = new URL(url);
   clean.searchParams.delete("token");
   // Not a 303, whose next request goes without the cookie when another site, such as the file nb opens, started the load.
-  const href = (clean.pathname + clean.search).replaceAll("&", "&amp;");
+  // A browser reads `//host/` as another server, and `new URL` has already made `/\host/` into it.
+  const href = (clean.pathname.replace(/^\/+/, "/") + clean.search).replaceAll("&", "&amp;");
   return new Response(`<!doctype html><meta http-equiv="refresh" content="0;url=${href}"><a href="${href}">Open nb</a>\n`, {
     headers: {
       "content-type": "text/html;charset=utf-8",

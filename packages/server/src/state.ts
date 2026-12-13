@@ -1,5 +1,5 @@
 // `server.json` in the user's state folder: how the CLI finds the running
-// server (port, token, pid). It is a short-lived handoff between processes,
+// server (port, token, pid, page). It is a short-lived handoff between processes,
 // not long-term storage (CLAUDE.md core rule 4), and it holds the token, so
 // it is written atomically and readable by the owner only. The pages that `nb`
 // hands the browser hold the token too. A server deletes them as it starts and stops.
@@ -21,6 +21,8 @@ export interface ServerInfo {
   readonly port: number;
   readonly token: string;
   readonly pid: number;
+  /** The origin that serves the web app when this server's own build isn't the one to show: Vite's under `bun run dev`. */
+  readonly page?: string;
 }
 
 /** `version` is the one `/api/health` reports, undefined from a server that predates it. */
@@ -54,9 +56,9 @@ export async function readServerInfo(dir: string): Promise<ServerInfo | null> {
   try {
     const data: unknown = JSON.parse(await readFile(join(dir, "server.json"), "utf8"));
     if (typeof data !== "object" || data === null) return null;
-    const { port, token, pid } = data as Record<string, unknown>;
+    const { port, token, pid, page } = data as Record<string, unknown>;
     if (typeof port !== "number" || typeof token !== "string" || typeof pid !== "number") return null;
-    return { port, token, pid };
+    return typeof page === "string" ? { port, token, pid, page } : { port, token, pid };
   } catch {
     return null;
   }
@@ -100,17 +102,26 @@ export function isAlive(pid: number): boolean {
   }
 }
 
-/** Send the server a request without a body. Not with fetch, which would send the token to HTTP_PROXY. */
-export function askServer({ port, token }: ServerInfo, path: string, options: { method?: "POST"; signal?: AbortSignal } = {}): Promise<IncomingMessage> {
+/** Send the server a request without a body, at its own port unless `origin` is a proxy to it. Not with fetch, which would send the token to HTTP_PROXY. */
+export function askServer(
+  { port, token }: ServerInfo,
+  path: string,
+  { origin = `http://127.0.0.1:${port}`, ...options }: { method?: "POST"; signal?: AbortSignal; origin?: string } = {},
+): Promise<IncomingMessage> {
   return new Promise((resolve, reject) => {
-    request(`http://127.0.0.1:${port}${path}`, { ...options, headers: { authorization: `Bearer ${token}` } }, resolve).on("error", reject).end();
+    request(`${origin}${path}`, { ...options, headers: { authorization: `Bearer ${token}` } }, resolve).on("error", reject).end();
   });
 }
 
+/** Whether `origin` leads to this server, as Vite's page does under `bun run dev` while no other app holds its port. */
+export async function leadsHere(info: ServerInfo, origin: string): Promise<boolean> {
+  return (await askHealth(info, HEALTH_TIMEOUT_MS, origin)) !== null;
+}
+
 /** The health answer, or null when it isn't nb's for this pid. */
-async function askHealth(info: ServerInfo, timeoutMs: number): Promise<{ version?: unknown } | null> {
+async function askHealth(info: ServerInfo, timeoutMs: number, origin?: string): Promise<{ version?: unknown } | null> {
   try {
-    const res = await askServer(info, "/api/health", { signal: AbortSignal.timeout(timeoutMs) });
+    const res = await askServer(info, "/api/health", { signal: AbortSignal.timeout(timeoutMs), origin });
     const body = (await json(res)) as { pid?: unknown; version?: unknown } | null;
     return res.statusCode === 200 && body?.pid === info.pid ? body : null;
   } catch {

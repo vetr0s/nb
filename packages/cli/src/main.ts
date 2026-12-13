@@ -6,6 +6,7 @@ import { attachCommand } from "./attach.ts";
 import { checkCommand } from "./check.ts";
 import { exportCommand } from "./export.ts";
 import { gcCommand } from "./gc.ts";
+import { AGENT_GUIDE } from "./guide.ts";
 import { historyCommand } from "./history.ts";
 import { interruptCommand } from "./interrupt.ts";
 import { lsCommand } from "./ls.ts";
@@ -35,10 +36,11 @@ const usage = `usage:
   nb history <file> [--restore N]   saved versions of the notebook, or restore one
   nb ls                      known projects, the one opened last first
   nb gc                      delete old outputs of this project, and forget deleted projects
-  nb server start|stop|status`;
+  nb server start|stop|status
+  nb help agents             a guide for agents: read, edit, run and inspect a notebook from a shell`;
 
 // The switch in main must handle exactly these, which tsc checks.
-const COMMANDS = ["server", "new", "run", "status", "out", "attach", "vars", "restart", "interrupt", "add", "export", "check", "history", "ls", "gc"] as const;
+const COMMANDS = ["server", "new", "run", "status", "out", "attach", "vars", "restart", "interrupt", "add", "export", "check", "history", "ls", "gc", "help"] as const;
 
 /** Run the command line. Resolves to the exit code. */
 async function main(args: string[]): Promise<number> {
@@ -113,6 +115,10 @@ async function main(args: string[]): Promise<number> {
     case "gc":
       if (target !== undefined) throw new Error('"nb gc" takes no arguments. Run nb gc in the project\'s folder.');
       return gcCommand();
+    case "help":
+      if (target !== "agents" || rest.length > 0) throw new Error('"nb help" has one topic. Run nb help agents, or nb --help for the commands.');
+      console.log(AGENT_GUIDE);
+      return 0;
   }
 }
 

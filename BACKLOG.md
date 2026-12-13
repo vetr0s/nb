@@ -1303,7 +1303,7 @@ Core rule 10 holds this for every later change.
   deps: none. Accept: a CLI test runs iris's first code cell, then `nb vars` lists `df`
   with shape `(150, 5)` and its columns with dtypes. A kernel test lists a global whose
   repr raises, by its type.
-- [ ] `nb-restart` (spec) **`nb restart <file>` and `nb interrupt <file>`.** Restart starts
+- [x] `nb-restart` (spec) **`nb restart <file>` and `nb interrupt <file>`.** Restart starts
   a fresh kernel, so an edited project module is read again. Today that takes `nb server
   stop`. Interrupt stops the running cell, whoever asked for it. A cell whose imported
   project module changed is marked stale, with a note to restart. deps: none. Accept: an
@@ -1472,8 +1472,6 @@ leaving the keyboard, and edit prose as rendered text.
 Review notes. The loop handles a note with the item it is tagged with. It sorts the
 `[standalone]` ones into Bugs and `IDEAS.md`. Keep this section last.
 
-- [nb-restart] packages/server/src/session/session.ts:493 From reading the code, not reproduced: if `nb run` is killed, or ctrl-c is pressed twice on a cell that catches KeyboardInterrupt, the cell keeps running for a client that has left. A later `nb run` waits behind it, and its ctrl-c can't stop it. → Add a CLI way to interrupt a notebook, and have `nb run` say what it is waiting for. Don't let `cancel` stop every departed client's run, as a reloaded tab's long run would die too.
-- [nb-restart] kernel/kernel.py:903 An edited project module is not picked up, and nothing says so. I reproduced it by running a notebook that prints `helper.answer`, changing the value in `helper.py`, and running `nb run` again. It exits 0 and prints the old value, because the live kernel keeps the imported module. The CLI has no restart command, only `nb server stop`. Imports are also left out of `done.reads`, so the cell is never marked stale. → Decide how nb handles this. One option is to mark cells stale when an imported project file changes and tell the user to restart the kernel. A CLI restart would also help.
 - [freshness-edges] packages/server/src/session/inputs.ts:113 The folder watches have no `error` listener, and neither does `NotebookFile`. If Bun on Linux emits `error` when a watched folder is deleted, the server would throw. I could not run Linux here and did not reproduce this → Delete a watched input folder on Linux and see what Bun emits.
 - [freshness-edges] packages/server/src/session/inputs.ts:41 `writtenSince` compares mtimes in whole ms. On filesystems that store mtime in whole seconds (HFS+, ext3, FAT), a write during the first second of a run is floored to before `since` and missed. → Count a coarse mtime that equals the start's second as changed, or check against the file's look at the start of the run.
 - [freshness-edges] packages/server/src/session/inputs.ts:73 Links are resolved only in `set`, which runs at a run's end and on cell changes. A test reproduced it: point `data.csv` at `store/v2.csv`, then edit `v2.csv` with no run. The relink was reported, but the edit was not reported until the next run started. → Resolve the file's links again when its watch reports a change, so the new target's folder gets watched.
@@ -1535,3 +1533,7 @@ Review notes. The loop handles a note with the item it is tagged with. It sorts 
 - [agent-guide] docs/brief.md:184 The `nb run` line lacks `[--json]` → add it when the guide lists the commands.
 - [table-cap-edges] packages/cli/src/run.ts:69 `--json` drops `application/vnd.nb.shape`. An agent that reads a CSV `text` or `path` from a frame over 1,000 rows or 100 columns cannot tell the table was cut. `nb out` says so in text mode. → When cap notices land, give `nb run --json` the frame's real shape, or a `cut` flag on the CSV entry.
 - [table-cap-edges] packages/cli/src/run.ts:267 `--json` gives a frame's `text/csv` and drops `FRAME_SHAPE`. On a real 2000-row frame, the CSV in the JSON line had 1000 data rows and nothing said it was cut. Only pandas' own text/plain line `[2000 rows x 2 columns]` hints at it. → When the stored shape shows the CSV was cut, add a field such as `"cut": {"rows": true}` or the shape itself, as the fix planned for `nb out --to` does.
+- [standalone] CLAUDE.md:1 The file is 217 lines, but "Maintaining this file" asks for about 170. Both merged branches added to the decisions log. → Shorten the decisions log, starting with the CLI and Freshness entries.
+- [standalone] IDEAS.md:176 The `outputs-html` heightsTold flake is found and fixed in `packages/web/test/scenes.ts` → Delete the note.
+- [standalone] IDEAS.md:176 The `outputs-html` extra-height flake this note describes is fixed in packages/web/test/scenes.ts:1913 on this branch. → Delete the note when this item merges.
+- [standalone] packages/web/test/scenes.ts:1913 The scene now accepts one late height message that changes nothing. It no longer asks why a frame already at its 640px max-height sends another height (694). → Check whether packages/web/src/outputs.tsx should stop posting heights once a frame has hit max-height. If it should, tighten the scene again.

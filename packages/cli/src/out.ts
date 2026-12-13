@@ -41,7 +41,7 @@ export async function outCommand(file: string, cell: string, to: string | undefi
       throw new Error(`${to} could not be written (${err.message}). Check the path, then try again.`);
     });
     const cut = csvCut(shown);
-    if (cut.rows || cut.columns) {
+    if (mime === "text/csv" && (cut.rows || cut.columns)) {
       const shape = shown.find((d) => d.mime === FRAME_SHAPE)?.text;
       const advice = `To write all of it, add pin=<path>.csv to the cell's # %% line, then run the cell.`;
       await write(process.stderr, `${ownLine(`${to} holds at most the first ${CSV_ROWS} rows and ${CSV_COLUMNS} columns of a ${shape} frame. ${advice}`)}\n`);

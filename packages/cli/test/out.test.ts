@@ -242,6 +242,7 @@ test.skipIf(!hasDeps)("--to of a frame's CSV says when nb stored only part of th
   const long = join(project, "long.csv");
   expect(await nb("out", path, "2", "--to", long)).toEqual({ code: 0, out: "", err: notice(long, "1001×1") });
   expect(readFileSync(long, "utf8").split("\n")).toHaveLength(1 + 1000 + 1); // the header, the rows, and "" after the last
+  expect(await nb("out", path, "2", "--to", join(project, "long.html"))).toEqual({ code: 0, out: "", err: "" }); // pandas' own HTML, not cut by nb
   const wide = join(project, "wide.csv");
   expect(await nb("out", path, "3", "--to", wide)).toEqual({ code: 0, out: "", err: notice(wide, "1×101") });
   expect(readFileSync(wide, "utf8").split("\n")[0]!.split(",")).toHaveLength(1 + 100); // the index, then the columns

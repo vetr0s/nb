@@ -2034,6 +2034,13 @@ const TELL_SCROLL = `<script>addEventListener("scroll", () => parent.postMessage
 // It takes up room, as it does with a mouse on a Mac.
 const WIDE_SCROLLBAR = `<style>::-webkit-scrollbar { width: 20px }</style>`;
 
+/** A chart redrawn once a resize has been quiet for 50 ms, below boxes that wrap in a narrower frame. It tells the page its height. */
+function redrawnChart(name: string, height: string): string {
+  return `<div style="display: flex; flex-wrap: wrap">${`<div style="width: 180px; height: 60px"></div>`.repeat(4)}</div><svg id="chart" style="display: block"></svg>
+<script>const fit = () => chart.setAttribute("height", ${height}); fit(); let redraw; addEventListener("resize", () => { clearTimeout(redraw); redraw = setTimeout(fit, 50); });
+setInterval(() => parent.postMessage(["tall", "${name}", document.body.offsetHeight], "*"), 100);</script>`;
+}
+
 // What the other HTML outputs hold. The first one tells the page about its look, over and over.
 const HTML = [
   `<style>table { border-collapse: collapse; } th, td { padding: 0 12px 0 0; } .high { background: #ffe97f; color: #000000; }</style>
@@ -2054,7 +2061,7 @@ setInterval(() => {
 <script>setTimeout(() => grown.setAttribute("height", 200), 300)</script>`,
   // Too long for a message, and wider than the column. Its scrollbar takes up room, as it does with a mouse on a Mac.
   `<!--${"x".repeat(300_000)}--><style>::-webkit-scrollbar { height: 20px }</style><div style="width: 2000px; height: 60px"></div>`,
-  // Always taller than its frame.
+  // Always a paragraph taller than its frame, so it fits the frame it starts in and scrolls.
   `<div style="height: 100vh"></div><p>The end</p>${TELL_SCROLL}`,
   // A link within a long page. The frame's middle is in it.
   `<a href="#end" style="display: block; height: 2000px">To the end</a><p id="end">The end</p>${TELL_SCROLL}`,
@@ -2083,8 +2090,11 @@ setInterval(() => {
   `<svg id="chart" style="display: block"></svg>
 <script>const fit = () => chart.setAttribute("height", Math.max(0, innerHeight - 40)); fit(); addEventListener("resize", fit);</script>`,
   `<div id="chart"></div><script>window.onresize = () => (chart.style.height = innerHeight * 0.8 + "px"); onresize();</script>`,
+  // Charts a quarter as tall as their frame is wide, and a grid of small multiples that gets shorter as it gets wider.
+  redrawnChart("wide", "Math.round(innerWidth / 4)"),
+  redrawnChart("grid", "Math.ceil(24 / Math.floor(innerWidth / 60)) * 50"),
 ];
-const HTML_HEIGHTS = [96, 200, 80, 640, 640, 75, 240, 300, 150, 0, 400, 600, 300, 252, 170, 400, 110, 120];
+const HTML_HEIGHTS = [96, 200, 80, 204, 640, 75, 240, 300, 150, 0, 400, 600, 300, 252, 170, 400, 110, 120, 250, 160];
 
 /** Shows HTML outputs, and throws if one of them can get at the app. */
 async function showHtml(view: Bun.WebView): Promise<void> {
@@ -2128,7 +2138,7 @@ async function showHtml(view: Bun.WebView): Promise<void> {
   // From the fourth one on, they start out below the window.
   await expectValue(view, `${box(nth(8))}.top >= innerHeight`, true);
   await expectValue(view, frames("frame.clientHeight"), [174, ...HTML_HEIGHTS, 24], 10_000);
-  // A frame at its max-height still tells one more height, which changes nothing and can come after this.
+  // Until no frame has told a height for 500 ms, as one can tell a height that its max-height keeps from changing it.
   await expectValue(view, "performance.now() - window.heightAt >= 500", true, 5_000);
   await expectValue(view, frames("frame.clientHeight"), [174, ...HTML_HEIGHTS, 24], 0); // and they stay so
   // It loaded the library, and can't tell where the project is.
@@ -2172,9 +2182,22 @@ async function showHtml(view: Bun.WebView): Promise<void> {
   await press(view, "Escape");
   await expectValue(view, focused, 11);
 
-  await resize(view, 420);
-  await expectNoSidewaysScroll(view, ".document");
-  await resize(view, 1280);
+  // The charts that follow their width end as tall as their pages, where their frame's resize to the boxes re-arms their
+  // redraw. At 1280px, the grid's redraw shrinks it after its frame shrank to the boxes.
+  const charts = [["wide", HTML.length - 1, 250], ["grid", HTML.length, 160]] as const;
+  for (const width of [420, 1280]) {
+    await resize(view, width);
+    if (width === 420) await expectNoSidewaysScroll(view, ".document");
+    for (const [name, i, wide] of charts) {
+      const chart = `document.querySelectorAll("iframe.output-html")[${i}]`;
+      const fits = `${chart}.clientHeight === window.told.findLast(([what, which]) => what === "tall" && which === "${name}")[2]`;
+      await view.evaluate(`${chart}.scrollIntoView({ block: "center" })`);
+      await expectValue(view, fits, true, 5_000);
+      await Bun.sleep(500);
+      await expectValue(view, fits, true, 0);
+      await expectValue(view, `${chart}.clientHeight === ${wide}`, width === 1280, 0);
+    }
+  }
   await view.evaluate(SCROLL_TO_START);
   await Bun.sleep(300); // until Chrome draws the frames, as it doesn't while they are out of view
 }
@@ -2209,6 +2232,136 @@ async function clickHtmlLinks(view: Bun.WebView): Promise<void> {
     await expectValue(view, `${frame}.clientHeight`, 240, 0);
   }
   await expectValue(view, `window.told.findLast(([, where]) => where === "frame")[2] > 0`, true);
+}
+
+const ADD_ROW = `rows.append(Object.assign(document.createElement("div"), { style: "height: 20px" }))`;
+// Timers that run as d3's do: in one loop, which sleeps in a timeout until the next is due and steps in frames.
+const D3_TIMERS = `const timers = new Set();
+let alarm, stepping = false;
+const wake = () => {
+  stepping = false;
+  for (const timer of timers) if (timer.at <= performance.now() && !timer.step(performance.now())) timers.delete(timer);
+  sleep();
+};
+const sleep = () => {
+  clearTimeout(alarm);
+  const wait = Math.min(...[...timers].map((timer) => timer.at)) - performance.now();
+  if (stepping || wait === Infinity) return;
+  if (wait > 24) alarm = setTimeout(wake, wait);
+  else (stepping = true), requestAnimationFrame(wake);
+};
+const timer = (step, at = 0) => (timers.add({ step, at }), sleep());`;
+
+// Pages whose height changes after they start, as charts and animations change theirs, each with the height its frame ends at.
+const SIZING_HTML = {
+  // Charts that fit their frames, once a resize has been quiet for 50 ms or in the frame after it. Each fits the frame it starts in.
+  debounced: [`<svg id="chart" style="display: block"></svg>
+<script>const fit = () => chart.setAttribute("height", innerHeight / 2); fit(); addEventListener("resize", () => setTimeout(fit, 50));</script>`, 75],
+  nextFrame: [`<div id="chart"></div>
+<script>const fit = () => (chart.style.height = innerHeight * 0.8 + "px"); fit(); onresize = () => requestAnimationFrame(fit);</script>`, 120],
+  // It shrinks twice, 16 ms apart.
+  twice: [`<div id="box" style="height: 400px"></div>
+<script>addEventListener("load", () => setTimeout(() => { box.style.height = "200px"; setTimeout(() => (box.style.height = "100px"), 16); }, 300));</script>`, 100],
+  // Always 40px taller than its frame.
+  padded: [`<style>body { min-height: 100vh; padding: 20px; }</style><p>Short</p>`, 190],
+  // It adds a row on every frame.
+  rows: [`<div id="rows"></div>
+<script>const add = () => rows.children.length < 20 && (${ADD_ROW}, requestAnimationFrame(add)); requestAnimationFrame(add);</script>`, 400],
+  // Feeds that add a row every 300 ms, 10 in all: one whose resize handler adds the next row at once, one drawn by a frame
+  // loop that a resize starts, and one in d3's loop while a resize starts a transition in it.
+  redrawn: [`<div id="rows"></div>
+<script>let next; const add = () => rows.children.length < 10 && (${ADD_ROW}, (next = setTimeout(add, 300))); next = setTimeout(add, 300);
+addEventListener("resize", () => { clearTimeout(next); next = setTimeout(add, 0); });</script>`, 200],
+  drawn: [`<div id="rows"></div>
+<script>let fed = 0, drawn = 0, drawing = false; const feed = setInterval(() => ++fed === 10 && clearInterval(feed), 300);
+const draw = () => { for (; drawn < fed; drawn++) ${ADD_ROW}; requestAnimationFrame(draw); };
+addEventListener("resize", () => drawing || ((drawing = true), requestAnimationFrame(draw)));</script>`, 200],
+  shared: [`<div id="rows"></div>
+<script>${D3_TIMERS}
+timer(function (now) { ${ADD_ROW}; this.at = now + 300; return rows.children.length < 10; }, performance.now() + 300);
+addEventListener("resize", () => { const end = performance.now() + 100; timer((now) => ((rows.style.opacity = String(Math.min(1, 0.5 + (now - end + 100) / 200))), now < end)); });</script>`, 200],
+  // It grows to 300px when told to, which the history view hides it for.
+  grows: [`<div id="box" style="height: 100px"></div><script>addEventListener("message", () => (box.style.height = "300px"))</script>`, 100],
+  // They collapse after they load: in a transition, and in steps.
+  transition: [`<div id="box" style="height: 400px; transition: height 300ms"></div>
+<script>addEventListener("load", () => setTimeout(() => (box.style.height = "100px"), 100));</script>`, 100],
+  steps: [`<div id="box" style="height: 400px"></div>
+<script>addEventListener("load", () => { const step = setInterval(() => { box.style.height = box.offsetHeight - 50 + "px"; if (box.offsetHeight <= 100) clearInterval(step); }, 30); });</script>`, 100],
+} as const;
+type Sizing = keyof typeof SIZING_HTML;
+// In view, the race of `twice` with its frame's resize goes either way, so it runs often.
+const FEEDS: readonly Sizing[] = ["redrawn", "drawn", "shared", "grows"];
+const IN_VIEW: readonly Sizing[] = ["debounced", "nextFrame", ...Array.from({ length: 8 }, (): Sizing => "twice"), "padded", "rows", "transition", "steps", ...FEEDS];
+const OUT_OF_VIEW: readonly Sizing[] = ["debounced", "nextFrame", "nextFrame", "nextFrame", "nextFrame", "twice", "padded", "rows", "transition", "steps", ...FEEDS];
+// It counts how often it is measured, as a frame's script reads its size each time.
+const MEASURED = `<p>Measured</p><script>{
+  const page = document.documentElement;
+  let reads = 0;
+  for (const name of ["offsetWidth", "offsetHeight", "scrollWidth", "scrollHeight", "clientWidth", "clientHeight"]) {
+    const { get } = Object.getOwnPropertyDescriptor(Element.prototype, name) ?? Object.getOwnPropertyDescriptor(HTMLElement.prototype, name);
+    Object.defineProperty(page, name, { get() { reads++; return get.call(this); } });
+  }
+  setInterval(() => parent.postMessage(["reads", reads], "*"), 100);
+}</script>`;
+
+/** Shows HTML outputs whose height changes, in view and below the window, and throws unless each frame ends as tall as its page. */
+async function sizeHtml(view: Bun.WebView): Promise<void> {
+  await view.cdp("Page.addScriptToEvaluateOnNewDocument", { source: KEEP_TOLD });
+  await resize(view, 1280, 8000); // so the first ones start in view, the tallest at 400px each
+  const project = projectOf(view);
+  const pages = [...IN_VIEW.map((name) => SIZING_HTML[name][0]), ...OUT_OF_VIEW.map((name) => SIZING_HTML[name][0]), MEASURED];
+  await Bun.write(join(project, "page.py"), `class Page:\n    def __init__(self, n):\n        self.n = n\n\n    def _repr_html_(self):\n        with open(f"{self.n}.html") as file:\n            return file.read()\n`);
+  // Filled, so the shot shows how much of each frame they take.
+  for (const [i, html] of pages.entries()) await Bun.write(join(project, `${i}.html`), `<style>#chart, #box, #rows { background: #0031a9; }</style>${html}`);
+  const cells = pages.map((_, i) => `${i === 0 ? "from page import Page\n\n" : ""}Page(${i})`);
+  // Text taller than the window, which is drawn before the frames below it.
+  cells.splice(IN_VIEW.length, 0, "for n in range(300):\n    print(n)");
+  await runCells(view, "sizing.nb.py", ...cells);
+  const frame = (i: number): string => `document.querySelectorAll("iframe.output-html")[${i}]`;
+  const heights = `[...document.querySelectorAll("iframe.output-html")].map((frame) => frame.clientHeight)`;
+  const below = IN_VIEW.length;
+  const outOfView = `${frame(below)}?.getBoundingClientRect().top >= innerHeight`;
+  await expectValue(view, outOfView, true);
+  await expectValue(view, `${heights}.slice(0, ${below})`, IN_VIEW.map((name) => SIZING_HTML[name][1]), 10_000);
+  await Bun.sleep(1_000);
+  await expectValue(view, `${heights}.slice(0, ${below})`, IN_VIEW.map((name) => SIZING_HTML[name][1]), 0); // and they stay so
+  await expectValue(view, outOfView, true);
+  // The last was in view even while the frames above it were at their tallest: 75 + 30 + 8 × 300 + 2 × 300px taller in all.
+  await expectValue(view, `${frame(below - 1)}.getBoundingClientRect().top + 3105 < innerHeight`, true);
+
+  await resize(view, 1280);
+  for (const [i, name] of OUT_OF_VIEW.entries()) {
+    await view.evaluate(`${frame(below + i)}.scrollIntoView({ block: "center" })`);
+    await expectValue(view, `${frame(below + i)}.clientHeight`, SIZING_HTML[name][1], 5_000);
+  }
+  await Bun.sleep(1_000);
+  await expectValue(view, `${heights}.slice(${below}, ${below + OUT_OF_VIEW.length})`, OUT_OF_VIEW.map((name) => SIZING_HTML[name][1]), 0);
+
+  // While the history hides the notebook, its frames are measured no more, though the two that grow are told to.
+  const [growsInView, growsBelow] = [IN_VIEW.indexOf("grows"), below + OUT_OF_VIEW.indexOf("grows")];
+  const reads = `window.told.findLast(([what]) => what === "reads")?.[1]`;
+  await expectValue(view, `${reads} > 0`, true);
+  await view.evaluate(`${frame(growsInView)}.scrollIntoView({ block: "center" })`);
+  await view.evaluate(`${frame(growsInView)}.closest(".document > *").previousElementSibling.querySelector(".cm-content").focus({ preventScroll: true })`);
+  await pressChord(view, "h", true);
+  await expectValue(view, `document.querySelector(".document").hidden`, true);
+  for (const i of [growsInView, growsBelow]) await view.evaluate(`${frame(i)}.contentWindow.postMessage("grow", "*")`);
+  await Bun.sleep(1_500);
+  const hidden = await view.evaluate<number>(reads);
+  await Bun.sleep(2_500);
+  await expectValue(view, reads, hidden, 0);
+  await press(view, "Escape");
+  await expectValue(view, `document.querySelector(".document").hidden`, false);
+  // Shown again, the one in view takes its new height, and the other once scrolled into view. The rest keep theirs.
+  await expectValue(view, `${frame(growsInView)}.clientHeight`, 300, 5_000);
+  await expectValue(view, `${frame(growsInView)}.getBoundingClientRect().top < innerHeight / 2`, true);
+  await view.evaluate(`${frame(growsBelow)}.scrollIntoView({ block: "center" })`);
+  await expectValue(view, `${frame(growsBelow)}.clientHeight`, 300, 5_000);
+  await Bun.sleep(1_000);
+  const grown = (name: Sizing): number => (name === "grows" ? 300 : SIZING_HTML[name][1]);
+  await expectValue(view, `${heights}.slice(0, ${pages.length - 1})`, [...IN_VIEW, ...OUT_OF_VIEW].map(grown), 0);
+  await view.evaluate(SCROLL_TO_START);
+  await Bun.sleep(300); // until Chrome draws the frames, as it doesn't while they are out of view
 }
 
 // Answers each request for a blob as the server does when it is gone. A real refusal would be a console error.
@@ -3865,6 +4018,7 @@ export const SCENES: readonly Scene[] = [
   { name: "column-commands", steps: showColumnCommands },
   { name: "outputs-html", steps: showHtml },
   { name: "outputs-html-links", steps: clickHtmlLinks },
+  { name: "outputs-html-sizing", steps: sizeHtml },
   { name: "outputs-error", steps: showErrors },
   { name: "install-offer", steps: showInstalls },
   { name: "pins", steps: showPins },

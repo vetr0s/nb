@@ -353,7 +353,7 @@ body {
   border: 1px solid var(--border);
 }
 
-/* Content as tall as its frame, such as 100vh, would make the frame grow without end. */
+/* A longer page scrolls inside its frame. */
 .output-html {
   display: block;
   width: 100%;

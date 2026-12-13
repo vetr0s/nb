@@ -75,12 +75,15 @@ test.skipIf(!hasDeps)("iris: each example command in the guide exits 0, in the g
   mkdirSync(join(iris, ".venv", "bin"), { recursive: true });
   writeFileSync(join(iris, ".venv", "bin", "python"), `#!/bin/sh\nexec '${python}' "$@"\n`, { mode: 0o755 });
   const file = join(iris, "iris.nb.py");
-  // The guide's edit step, as its examples reach the plot cell by name.
-  const marker = '# %% pin="figures/petal.svg" hide\n';
-  expect(readFileSync(file, "utf8")).toContain(marker);
-  writeFileSync(file, readFileSync(file, "utf8").replace(marker, '# %% pin="figures/petal.svg" hide name=plot\n'));
+  const guide = (await nb("help", "agents")).out;
+  // The guide's edit step, as its examples reach the plot cell by name. Its line is iris's own with name=plot added.
+  const edit = /^ *((# %% .+) name=plot)$/m.exec(guide);
+  expect(edit).not.toBeNull();
+  const [, named, marker] = edit!;
+  expect(readFileSync(file, "utf8")).toContain(`${marker}\n`);
+  writeFileSync(file, readFileSync(file, "utf8").replace(`${marker}\n`, `${named}\n`));
 
-  const commands = examples((await nb("help", "agents")).out);
+  const commands = examples(guide);
   expect(commands.length).toBeGreaterThan(4);
   for (const command of commands) expect({ command, ...(await spawn(["/bin/sh", "-c", command], iris)) }).toMatchObject({ command, code: 0 });
 }, 180_000);

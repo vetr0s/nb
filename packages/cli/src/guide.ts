@@ -1,5 +1,5 @@
 // `nb help agents`: how an agent drives nb from a shell. It is a string in the CLI, so it always matches the binary.
-// help.test.ts runs each `$ ` line on a copy of iris whose plot cell is named `plot`, and checks each `nb <word>` against
+// help.test.ts runs each `$ ` line on a copy of iris edited by its `# %%` line, and checks each `nb <word>` against
 // the usage, so prose never puts a word after "nb" that isn't a command.
 export const AGENT_GUIDE = `nb: a guide for agents
 
@@ -13,15 +13,17 @@ pyproject.toml. nb ls lists the projects opened in nb, the one opened last first
   $ nb ls
 
 Read the file, then see each code cell's number, name, first line, freshness, last status
-and first output line. Nothing runs. "stale" means its code, a cell above it or a file it
-read changed after it ran. "order" means a cell above it ran after it, or the kernel
-restarted. Until a run or a tab opens the notebook, every cell shows "never run".
+and first output line. Nothing runs. "stale" means that after it ran, its code changed or
+a file that it or a code cell above it read changed. "order" means that after it ran, a
+code cell above it ran, was edited, added or deleted, or the kernel restarted or stopped.
+Until a run or a tab opens the notebook, every cell shows "never run".
   $ nb status iris.nb.py
 
 Edit the .nb.py file itself. A tab saves a person's edits to it at once, so read it again
-first. While a tab is open, your save runs the cells you changed. Name a cell on its
-"# %%" line, so a reference to it survives a cell inserted above:
-  # %% name=plot
+first. While a tab is open, your save runs the cells you changed. Name a cell so a
+reference to it survives a cell inserted above. Add name= to the end of its "# %%" line
+and keep the flags already there. In iris the plot is the last cell:
+  # %% pin="figures/petal.svg" hide name=plot
 
 Run every code cell from the top, or one cell by number or name. Numbers count code cells
 from 1. A run uses the live kernel and prints text outputs. It stops at the first error,

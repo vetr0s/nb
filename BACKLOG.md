@@ -983,6 +983,16 @@ finds that is not a bug goes to `IDEAS.md`.
   `pivot_table(index='k', columns='d', values='v', dropna=False)`, `layout()` names the
   missing-date column `NaT`. With `values=['v']`, it names it `('v', NaT)`. Neither name
   contains `<NaTType>` or `<tuple>`.
+- [ ] `out-to-case` **nb out --to refuses an upper-case extension such as FIG.PNG.**
+  packages/cli/src/out.ts:21 looks up `extname(to).slice(1)` in `TYPES` without changing
+  its case. So `nb out <file> <cell> --to FIG.PNG` fails with "--to takes a path that
+  ends in .png, .svg, .csv or .html." Pins already accept any case: pins.ts:27
+  lower-cases the extension and kernel.py:1106 does the same. Lower-case the extension
+  before the lookup, so `.PNG` and `.Svg` select the same type as `.png` and `.svg`.
+  Keep the path as given when writing the file. deps: none. Accept: A CLI test writes a
+  cell's stored SVG with `--to FIG.SVG`. It exits 0 with empty stderr, and FIG.SVG
+  matches the stored blob byte for byte. `--to fig.JPG` still exits 1 with the usage
+  message.
 
 ## Phase 0: Scaffold
 
@@ -1263,7 +1273,7 @@ Core rule 10 holds this for every later change.
   in the browser. deps: cell-names. Accept: a CLI test runs the first two code cells of
   iris, edits the second, and `nb status` shows them `fresh` and `stale` and the third as
   never run; `--json` gives the same facts.
-- [ ] `nb-out` **`nb out <file> <cell>`.** Prints a cell's latest outputs as `nb run` does,
+- [x] `nb-out` **`nb out <file> <cell>`.** Prints a cell's latest outputs as `nb run` does,
   and runs nothing. With `--to <path>`, it writes the output whose type matches the
   extension, such as `.png`, `.svg` or `.csv`. If none matches, it exits 1 and names the
   types the cell has. An agent with vision reads a plot this way. deps: cell-names.
@@ -1522,3 +1532,6 @@ Review notes. The loop handles a note with the item it is tagged with. It sorts 
 - [run-json] packages/cli/src/main.ts:43 `json` is now a global `parseArgs` option. Before this change, `nb run x --json`, `nb check x --json` and `nb ls --json` failed with an unknown-option error. Now they exit 0 and print text. → When `run-json` lands, reject `--json` on commands that have no JSON form.
 - [run-json] packages/cli/src/main.ts:43 `json` is now an option for every command. Until this change, `nb run a.nb.py --json` failed as an unknown option. Now it prints text and exits 0, so an agent that expects JSON gets no error. → When run-json lands, make `--json` mean something for `run`. Reject it for commands that don't support it.
 - [restore-outputs] packages/server/src/session/session.ts:582,778,925 The new guard asks only whether the cell has an entry in `runOf`. That entry survives a kernel restart, crash or idle stop: line 1322 clears only `vars`. So a cell that last ran before the kernel was lost still counts as having left state. Deleting it marks cells that ran after the restart `order`, though the kernel no longer holds anything from it. Once `restore-outputs` fills `runOf` from SQLite on reopen, this will happen on every reopened notebook. → Count a cell as having run only when its run's `seq > this.kernelLostAt`, in one shared helper that all three paths call. Test it with: run A, restart, run c1, delete A, c1 stays fresh.
+- [table-cap-edges] packages/cli/src/out.ts:33 `--to x.csv` writes the stored CSV, which holds only the first 1,000 rows and 100 columns of a larger frame, and says nothing → print a notice on stderr when the frame's stored shape shows it was cut, and say that a .csv pin writes all of it.
+- [agent-guide] packages/cli/src/out.ts:28 `nb out` of a cell that only shows a figure prints nothing and exits 0, as `nb run` does, so an agent can't tell a plot is there → have the guide say to check `nb status` for `Figure` and use `--to fig.png`, or print a hint on stderr.
+- [agent-guide] docs/brief.md:175 still lists `nb out <file> <cell> > fig.png` under Later, and the CLI list at line 181 lacks `nb out` → update both when the guide lists the commands.

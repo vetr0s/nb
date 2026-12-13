@@ -10,6 +10,7 @@ import { historyCommand } from "./history.ts";
 import { lsCommand } from "./ls.ts";
 import { newCommand } from "./new.ts";
 import { openCommand } from "./open.ts";
+import { outCommand } from "./out.ts";
 import { ownLine, runCommand } from "./run.ts";
 import { serverCommand } from "./server.ts";
 import { statusCommand } from "./status.ts";
@@ -20,6 +21,7 @@ const usage = `usage:
   nb new [name]              scratch project + notebook
   nb run <file> [--cell N|name]   headless run; prints text outputs
   nb status <file> [--json]  each code cell's freshness, status and output; runs nothing
+  nb out <file> <cell> [--to <path>]   a cell's latest outputs, or one of them as .png|.svg|.csv|.html; runs nothing
   nb attach <file>           REPL on the live kernel; entries land in Scratch
   nb vars <file> [--json]    the live kernel's globals and their types; runs nothing
   nb add <pkg...>            install into the project env
@@ -65,6 +67,9 @@ async function main(args: string[]): Promise<number> {
     case "status":
       if (target === undefined || rest.length > 0) throw new Error('"nb status" takes one notebook. Run nb status <file> [--json].');
       return statusCommand(target, values.json === true);
+    case "out":
+      if (target === undefined || rest.length !== 1) throw new Error('"nb out" takes one notebook and one cell. Run nb out <file> <cell> [--to <path>].');
+      return outCommand(target, rest[0]!, values.to);
     case "attach":
       if (target === undefined || rest.length > 0) throw new Error('"nb attach" takes one notebook. Run nb attach <file>.');
       return attachCommand(target);

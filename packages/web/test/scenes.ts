@@ -1865,6 +1865,8 @@ async function showHtml(view: Bun.WebView): Promise<void> {
   const tries = `window.told.filter(([what]) => what === "tries")`;
   const failed = ["tries", "SecurityError", "SecurityError", "SecurityError", "TypeError", "error"];
   await expectValue(view, tries, [failed]);
+  // Not `view.url`, which a frame's navigation can change.
+  const href = await view.evaluate<string>("location.href");
   // Without the sandbox, every try works, though a script never sees the cookie.
   await view.evaluate(`(() => {
     const unsafe = document.querySelector("iframe.output-html").cloneNode();
@@ -1872,7 +1874,7 @@ async function showHtml(view: Bun.WebView): Promise<void> {
     unsafe.id = "unsafe";
     document.body.append(unsafe);
   })()`);
-  await expectValue(view, tries, [failed, ["tries", "", "nb", view.url, "200", "open"]]);
+  await expectValue(view, tries, [failed, ["tries", "", "nb", href, "200", "open"]]);
   await view.evaluate(`document.querySelector("#unsafe").remove()`);
 
   // From the fourth one on, they start out below the window.

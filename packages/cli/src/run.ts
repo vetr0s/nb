@@ -136,10 +136,10 @@ export function chooseCells(cells: readonly CellView[], wanted: string | undefin
   if (numbered.length > 0) return numbered;
   const named = code.filter((c) => c.name === wanted);
   if (named.length === 1) return named;
-  if (named.length > 1) throw new Error(`Cells ${named.map((c) => c.number).join(", ")} are all named ${wanted}. Rename all but one, or give --cell a number.`);
+  if (named.length > 1) throw new Error(`Cells ${named.map((c) => c.number).join(", ")} are all named ${wanted}. Rename all but one, or give a number.`);
   const names = code.flatMap((c) => c.name ?? []);
   const listed = names.length === 0 ? "None has a name=." : `Their names are ${names.join(", ")}.`;
-  throw new Error(`There is no cell ${wanted}. The notebook has ${code.length} code cell${code.length === 1 ? "" : "s"}. ${listed} Give --cell a number from 1, not counting markdown cells, or a name.`);
+  throw new Error(`There is no cell ${wanted}. The notebook has ${code.length} code cell${code.length === 1 ? "" : "s"}. ${listed} Give a number from 1, not counting markdown cells, or a name.`);
 }
 
 export function codeCells(cells: readonly CellView[]): CodeCell[] {

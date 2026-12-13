@@ -91,4 +91,4 @@ export type {
 } from "./client.ts";
 export { CSV_COLUMNS, CSV_ROWS, FRAME_SHAPE } from "./kernel.ts";
 export { FILE_LIMIT, PROTOCOL_VERSION } from "./client.ts";
-export { asTerminal, chomp, errorText, joinStreams } from "./output.ts";
+export { asTerminal, chomp, csvCut, errorText, joinStreams } from "./output.ts";

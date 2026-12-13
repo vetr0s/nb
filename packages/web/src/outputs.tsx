@@ -299,16 +299,16 @@ function pageStart(): string {
   const app = parent, later = setTimeout, nextFrame = requestAnimationFrame, styleOf = getComputedStyle;
   const [frameWidth, frameHeight, eventOf] = ["innerWidth", "innerHeight", "event"].map((name) => Object.getOwnPropertyDescriptor(window, name).get);
   const page = document.documentElement;
-  let told = -1, last = {}, resizing = false, fitting = 0, due;
-  // Content can be as tall as a part of its frame, or taller by a margin. What the frame's own resizes make the page
-  // do, in its layout or its scripts, only fits it to the frame: following that, both would shrink or grow without end.
-  const fits = () => fitting > 0 || (resizing && eventOf()?.type === "resize");
-  // \`cause\` is "fit" for what fits the page to its frame, "change" for what its scripts change on their own, "end" for
-  // a transition's end, else unknown.
+  let told = -1, last = {}, resizing = false, shrank = false, sized = frameHeight(), due;
+  // Content can be as tall as a part of its frame, or taller by a margin, so following what the frame's own resizes do
+  // to it, both would shrink or grow without end. Scripts' growth is still told, as a feed's row can come with a resize.
+  const shrinking = () => shrank && eventOf()?.type === "resize";
+  // \`cause\` is "fit" for what the frame's own resize does to the layout, "shrink" for what scripts do for one that shrank
+  // the frame, "change" for what they do on their own, "end" for a transition's end, else unknown.
   const tell = (cause) => {
     if (document.readyState === "loading") return; // too early to tell
+    if (page.offsetWidth === 0) return; // hidden, as under the history view, though \`innerWidth\` isn't 0
     const frame = frameHeight(), width = frameWidth(); // scrollbars don't change these
-    if (width === 0) return; // hidden, as under the history view, until a resize shows it
     const { body } = document;
     const { scrollWidth, scrollHeight, clientWidth, clientHeight } = page;
     const tall = scrollHeight > clientHeight;
@@ -321,21 +321,20 @@ function pageStart(): string {
     // All it shows is out of the flow, such as a map that fills the frame, so the frame stays as tall as it is.
     if (height === 0 && [...body.querySelectorAll("*")].some((element) => /absolute|fixed/.test(styleOf(element).position))) return;
     // Seen first here, a resize of the frame alone can only have changed the layout.
-    const fitted = cause === "fit" || (cause === undefined && frame !== last.frame && width === last.width);
+    const fitted = cause === "fit" || (cause === "shrink" && height < last.height) || (cause === undefined && frame !== last.frame && width === last.width);
     const since = cause === "end" ? told : last.height;
     if (!fitted && height !== since && height !== told) app.postMessage(told = height, "*");
     last = { height, frame, width };
   };
-  // Timers and frames that code run by such a resize asks for fit the page too, as a chart's debounced redraw does.
+  // A timer or frame that a handler of such a resize asks for runs for it too, as a chart's debounced redraw does. Not
+  // those that it asks for in turn, as a loop that feeds the page rows can start there.
   for (const name of ["setTimeout", "requestAnimationFrame"]) {
     const ask = window[name];
-    window[name] = (callback, ...rest) => typeof callback !== "function" || !fits() ? ask(callback, ...rest) : ask((...given) => {
-      fitting++;
+    window[name] = (callback, ...rest) => typeof callback !== "function" || !shrinking() ? ask(callback, ...rest) : ask((...given) => {
       try {
         return callback(...given);
       } finally {
-        fitting--;
-        tell("fit");
+        tell("shrink");
       }
     }, ...rest);
   }
@@ -350,14 +349,18 @@ function pageStart(): string {
     watch();
     // At once, so that a change the page makes isn't first seen once the frame's resize has mixed in.
     new MutationObserver(() => {
-      tell(fits() ? "fit" : "change");
+      tell(shrinking() ? "shrink" : "change");
       due ??= later(watch, 16);
     }).observe(page, { childList: true, subtree: true, attributes: true, characterData: true });
   });
-  // One that keeps the frame's width is its own, or its return from being hidden.
+  // One that changes the frame's height alone is its own. One that a script sends, or that shows the frame again after
+  // the history view hid it, changes neither.
   addEventListener("resize", () => {
-    resizing = frameWidth() === last.width;
-    nextFrame(() => (resizing = false));
+    const frame = frameHeight();
+    resizing = frameWidth() === last.width && frame !== sized;
+    shrank = resizing && frame < sized;
+    sized = frame;
+    nextFrame(() => (resizing = shrank = false));
     tell(resizing ? "fit" : "change");
   });
   // A transition steps before a resize in the same frame, so its last step can be taken for the resize's doing.

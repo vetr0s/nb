@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, spyOn, test } from "bun:test";
-import { mkdirSync, mkdtempSync, renameSync, rmSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, mkdtempSync, realpathSync, renameSync, rmSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import type { ServerBroadcast } from "@nb/protocol";
@@ -18,7 +18,7 @@ afterEach(async () => {
 
 const idle = (m: ServerBroadcast): boolean => m.type === "kernel" && m.state === "idle";
 
-function setup(text: string): { session: Session; client: FakeClient; dir: string } {
+function setup(text: string): { session: Session; client: FakeClient; dir: string; kernel: KernelProcess } {
   const dir = mkdtempSync(join(tmpdir(), "nb-inputs-"));
   writeFileSync(join(dir, "data.csv"), "a,b\n1,2\n");
   writeFileSync(join(dir, "other.csv"), "x\n");
@@ -29,7 +29,7 @@ function setup(text: string): { session: Session; client: FakeClient; dir: strin
   cleanups.push(() => session.stopWatching());
   const client = new FakeClient();
   session.join(client);
-  return { session, client, dir };
+  return { session, client, dir, kernel };
 }
 
 async function runAll(session: Session, client: FakeClient, cellIds: string[]): Promise<void> {
@@ -119,6 +119,30 @@ describe("input-file staleness", () => {
     await read;
     writeFileSync(join(dir, "data.csv"), "changed during the first run\n");
     await done;
+    const states = new Map<string, string>();
+    for (const m of client.got) if (m.type === "freshness") for (const c of m.cells) states.set(c.cellId, c.state);
+    expect(states.get("c1")).toBe("stale");
+  });
+
+  test.each<[how: string, end: (dir: string, kernel: KernelProcess) => void]>([
+    ["ends", (dir) => rmSync(join(dir, "hold"))],
+    ["dies with its kernel", (_dir, kernel) => process.kill(kernel.pid ?? 0, "SIGKILL")],
+  ])("a file changed during a run that %s marks its cell stale, though a whole-second mtime dates it before the run", async (_how, end) => {
+    const hold = "import os, time\nrows = open('data.csv').read()\nprint('read')\nwhile os.path.exists('hold'): time.sleep(0.01)\n";
+    const { session, client, dir, kernel } = setup(`# %%\n${hold}\n# %%\nsame = open('data.csv').read()\n`);
+    await runAll(session, client, ["c1", "c2"]); // watch data.csv
+    writeFileSync(join(dir, "hold"), "");
+    const start = Math.floor(Date.now() / 1000); // the second a disk that keeps whole seconds dates a write in
+    const read = client.next((m) => m.type === "output" && m.cellId === "c1");
+    session.apply(client, { type: "run", cellIds: ["c1"] });
+    await read;
+    const seen = client.next((m) => m.type === "freshness" && m.cells.some(({ cellId, state }) => cellId === "c2" && state === "stale"));
+    writeFileSync(join(dir, "data.csv"), "changed during the run\n");
+    utimesSync(join(dir, "data.csv"), start, start);
+    await seen; // the watch reported it while c1 ran
+    const ended = client.next((m) => m.type === "kernel" && (m.state === "idle" || m.state === "dead"));
+    end(dir, kernel);
+    await ended;
     const states = new Map<string, string>();
     for (const m of client.got) if (m.type === "freshness") for (const c of m.cells) states.set(c.cellId, c.state);
     expect(states.get("c1")).toBe("stale");
@@ -315,7 +339,7 @@ describe("InputWatcher", () => {
     expect(changes).toEqual([join(dir, "data.csv")]);
   });
 
-  test("a link that is pointed elsewhere is reported (#105)", async () => {
+  test("a link that is pointed elsewhere is reported, and so is a change to where it leads now, with no run between (#105)", async () => {
     const { dir, changes, inputs } = watcher();
     mkdirSync(join(dir, "store"));
     writeFileSync(join(dir, "store", "v1.csv"), "1");
@@ -327,6 +351,54 @@ describe("InputWatcher", () => {
     renameSync(join(dir, "data.tmp"), join(dir, "data.csv"));
     await reported(changes, 1);
     expect(changes).toEqual([join(dir, "data.csv")]);
+    writeFileSync(join(dir, "store", "v2.csv"), "changed");
+    await reported(changes, 2);
+    expect(changes).toEqual([join(dir, "data.csv"), join(dir, "data.csv")]);
+  });
+
+  test("a folder that was unreadable when its watch started is watched once a run starts after it is readable", async () => {
+    const { dir, changes, inputs } = watcher();
+    const path = join(realpathSync(dir), "sub", "data.csv"); // else macOS can't resolve the folder until it is readable, and the new real path is armed
+    mkdirSync(join(dir, "sub"));
+    writeFileSync(path, "1");
+    chmodSync(join(dir, "sub"), 0o000);
+    inputs.set(new Set([path]));
+    chmodSync(join(dir, "sub"), 0o755);
+    inputs.check(); // reports the file, which it could not look at before
+    await Bun.sleep(300);
+    expect(changes).toEqual([path]);
+    writeFileSync(path, "2");
+    await reported(changes, 2);
+    expect(changes).toEqual([path, path]);
+  });
+
+  // Only Linux can fail this, if Bun emits `error` there for a deleted folder and nothing catches it.
+  test("a deleted folder throws nothing, and its file is reported gone once a run starts, if not before", async () => {
+    const { dir, changes, inputs } = watcher();
+    const path = join(dir, "sub", "data.csv");
+    mkdirSync(join(dir, "sub"));
+    writeFileSync(path, "1");
+    inputs.set(new Set([path]));
+    await Bun.sleep(100);
+    rmSync(join(dir, "sub"), { recursive: true });
+    await Bun.sleep(300); // what the watch emits: nothing, on macOS
+    inputs.check();
+    expect(changes).toEqual([path]);
+  });
+
+  test("a folder watch that fails, as Linux's may once the folder is deleted, throws nothing and is started again once a run starts", async () => {
+    const { dir, changes, inputs } = watcher();
+    const path = join(dir, "data.csv");
+    writeFileSync(path, "1");
+    inputs.set(new Set([path]));
+    await Bun.sleep(100);
+    const [folder] = inputs["folders"].values();
+    folder?.watcher?.emit("error", new Error("the folder is gone"));
+    inputs.check();
+    await Bun.sleep(300);
+    writeFileSync(path, "2");
+    await reported(changes, 1);
+    expect(changes).toEqual([path]);
   });
 
   test("a folder link that is pointed elsewhere is watched where it leads once a run starts (#105)", async () => {

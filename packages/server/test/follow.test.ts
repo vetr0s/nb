@@ -220,6 +220,25 @@ describe("follow mode", () => {
     expect(started(client)).toEqual(["c1"]);
   });
 
+  test("a change to a queued cell of a Run all drops the op's cells after it, as a failure does, so the changed cell re-runs next", async () => {
+    const wait = "import os, time\nprint('go')\nwhile not os.path.exists('go'): time.sleep(0.01)\n";
+    const text = `# %%\n${wait}\n# %%\nb = 1\n\n# %%\nc = b\n\n# %%\nd = 1\n`;
+    const { session, client, dir } = setup(text);
+    const going = client.next((m) => m.type === "output" && m.cellId === "c1");
+    session.apply(client, { type: "run", cellIds: ["c1", "c2", "c3"] });
+    session.apply(client, { type: "run", cellIds: ["c4"] }); // another op goes on
+    await going;
+    session.reload(text.replace("b = 1", "b = 2"));
+    const done = client.next(idle);
+    writeFileSync(join(dir, "go"), "");
+    await done;
+    expect(started(client)).toEqual(["c1", "c4", "c2"]);
+    expect(client.got.filter((m) => m.type === "rejected")).toEqual([
+      { type: "rejected", op: { type: "run", cellIds: ["c2"] }, message: expect.stringContaining("it changed in the file first") },
+      { type: "rejected", op: { type: "run", cellIds: ["c3"] }, message: expect.stringContaining("after one that changed in the file") },
+    ]);
+  });
+
   test("a client joining late gets the freshness of non-fresh cells (#78)", async () => {
     const { session, client } = setup();
     await runFirst(session, client, ["c1", "c3"]);

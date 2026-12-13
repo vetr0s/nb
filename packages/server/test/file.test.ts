@@ -241,6 +241,16 @@ describe("NotebookFile", () => {
     expect(changes).toEqual(["# %%\ntheirs = 1\n"]);
   });
 
+  test("a folder watch that fails, as Linux's may once the folder is deleted, throws nothing, and writes are still reported", async () => {
+    const { path, file, changes } = setup();
+    await file.read();
+    file.watch((text) => changes.push(text));
+    file["watcher"]?.emit("error", new Error("the folder is gone"));
+    writeFileSync(path, "# %%\ntheirs = 1\n");
+    await reported(changes, 1);
+    expect(changes).toEqual(["# %%\ntheirs = 1\n"]);
+  });
+
   test("a write with the same content as the last save is ignored", async () => {
     const { path, file, changes } = setup();
     file.watch((text) => changes.push(text));

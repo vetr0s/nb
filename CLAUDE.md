@@ -120,6 +120,7 @@ One line per decision that the code and its comments can't show, with its reason
 - **Re-runs:** changed cells re-run after an outside save only while a client that isn't `headless` is connected, else
   nobody can stop them and `nb run` would run them twice. A client's runs outlive it, so a reload kills no long run.
   A `run` op stops at its first cell that fails, as `nb run` does, so Run all is one op. No wireframe gives it keys.
+  It also stops at a queued cell that an outside save changes, as the cells after it would miss the new code.
 - **Storage:** tables are STRICT and output data is relational (#37). Only the kernel writes blobs. A new `.nb` is 0700.
   A client's edits of a cell between two runs make one `lineage` link. `lineage` is never pruned, as ids are reused.
   A run is pruned once each cell that may have made it has N newer ones. Blobs go only on `nb gc`, after 10 minutes.
@@ -130,11 +131,14 @@ One line per decision that the code and its comments can't show, with its reason
   `idle-timeout-minutes` is set, as that loses work. Each run shows its warnings again, else `nb check` sees a change.
   A run whose server is gone ends the kernel at once, as a stop's SIGKILL would, so a cell can't catch it and go on.
 - **Freshness:** markers replace execution counts. Reads during imports or of system folders don't count, as config and
-  fonts aren't data. A run's own writes don't make its cell stale, even if another program wrote too, else a cell that
-  saves and reads back is never fresh. A write is a file opened to write or renamed onto, or a path given to pandas'
+  fonts aren't data. A thread that an import starts counts, as #62 keeps the import depth per thread and no library is
+  known to read config so. A run's own writes don't make its cell stale, even if another program wrote too, else a cell
+  that saves and reads back is never fresh. A write is a file opened to write or renamed onto, or a path given to pandas'
   `to_parquet` or `to_hdf`, as its other writers use `open` and the brief names only pandas. A read file changed
-  during its run if its mtime is past the run's start, as a first read has no watch. A replaced folder is watched
-  anew as a run starts, as on macOS its parent's watch gets every event below it.
+  during its run if the watch saw it change then or its mtime is past the run's start, as a first read has no watch.
+  So on a disk with whole-second mtimes, a first read misses a change made in the second its run started. A run that
+  dies with its kernel goes by the watch alone, as its reads never come. A replaced folder is watched anew as a run
+  starts, as on macOS its parent's watch gets every event below it.
   Chips read `◆ stale` or `◆ order` and take a row above the cell, as in v2Notebook, so a cell's first
   edit moves it down a row. v2Editor's re-run lines are out, as no message says which runs an outside save started.
   A restart, crash, idle stop or server restart marks all outputs `order`, as their state is gone. A run after it is judged

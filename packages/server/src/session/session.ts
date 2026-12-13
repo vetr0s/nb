@@ -55,7 +55,8 @@
 // first change as `order` without running them (core rule 6); a changed cell
 // that can't run (dead or stopped kernel) shows as `stale`. So does one changed
 // while only headless clients or none are connected: nobody would see or stop
-// its re-run, and `nb run` would wait for it, then run the cell again. If the file
+// its re-run, and `nb run` would wait for it, then run the cell again. A changed
+// cell's queued run is dropped, and so is the rest of its `run` op. If the file
 // is deleted, the session keeps its document; the next save writes it back.
 //
 // Saving: every client edit is written to the followed file at once, and edits
@@ -249,6 +250,8 @@ interface StartedRun extends QueuedRun {
   readonly startedAt: number;
   /** `Date.now()` as it started, to compare with file times. `startedAt` is by the session's clock, which tests set. */
   readonly since: number;
+  /** The watched files the watch saw change while it ran, as a whole-second mtime can date a change before `since`. */
+  readonly changedInputs: Set<string>;
   /** The kernel sent its `started`, so an interrupt reaches it. */
   interruptible: boolean;
   /** It was interrupted before that, so the kernel must still be told. */
@@ -265,6 +268,7 @@ interface StartedRun extends QueuedRun {
 
 const DELETED_FIRST = "The cell was not run, because it was deleted first. Add it back if you need it.";
 const FAILED_FIRST = "The cells after the one that failed were not run. Fix it, then run them again.";
+const CHANGED_FIRST = "The cells after one that changed in the file were not run, as they would miss its new code. Run them again.";
 const STOP_SERVER = 'Run "nb server stop", then open the notebook again. This stops all kernels, so their variables are lost.';
 const LOST_ADVICE = `${STOP_SERVER} Recent runs may be missing from the database.`;
 const EDIT_BELOW = "The cell above changed in the file before an edit made here was saved. This cell holds the edit. Keep one and delete the other.";
@@ -658,8 +662,16 @@ export class Session {
       const from = this.cells.findIndex((c) => below.has(c.id));
       if (from !== -1) for (const cell of this.cells.slice(from)) cell.orderedAt = this.clock;
     }
-    // A queued run of a changed cell holds code that is no longer in the file.
+    // A queued run of a changed cell holds code that is no longer in the file. The rest of its op would miss the new code, as after a failure.
+    const cut = new Set<RunOp>();
+    const after = new Set<QueuedRun>();
+    for (const run of this.queue) {
+      if (run.op === undefined) continue;
+      if (cut.has(run.op)) after.add(run);
+      else if (changed.has(run.cellId)) cut.add(run.op);
+    }
     this.dropQueued("The cell was not run, because it changed in the file first. Run the cell again.", (run) => changed.has(run.cellId));
+    this.dropQueued(CHANGED_FIRST, (run) => after.has(run));
     this.broadcast(this.snapshot());
     for (const message of conflicts) this.broadcast(message);
     void this.save(); // the clients' side of the merge
@@ -1120,7 +1132,7 @@ export class Session {
     const pinError = pin === null ? null : pinProblem(this.project, pin.path, pin.size);
     const pinned = pinError === null ? { pin } : { pin: null, pinError };
     const vars = this.runOf.get(next.cellId)?.vars;
-    this.active = { ...next, ...pinned, seq, execId: `run-${seq}`, startedAt, since, interruptible: false, heldInterrupt: false, outputs: 0, vars };
+    this.active = { ...next, ...pinned, seq, execId: `run-${seq}`, startedAt, since, changedInputs: new Set(), interruptible: false, heldInterrupt: false, outputs: 0, vars };
     const told = this.kernelMessage !== undefined;
     this.kernelMessage = undefined; // a restart or crash notice is old news once a run starts
     if (told && this.kernelState === "busy") this.broadcast(this.kernelBroadcast()); // so is that of the queue's previous run
@@ -1295,8 +1307,9 @@ export class Session {
     this.watchInputs();
     // The run's own writes leave its cell fresh. The watch may report them late, so the cells that read them are marked now.
     for (const path of this.inputs.wrote(writes)) this.inputChanged(path, run.cellId);
-    // The rest of what the run read goes by its time, as the watch left this cell to its end.
-    if (cell !== undefined) for (const path of reads) if (!writes.includes(path) && writtenSince(path, run.since)) this.inputChanged(path);
+    // The rest of what the run read goes by the watch and by its time, as the watch left this cell to its end.
+    const changed = (path: string): boolean => run.changedInputs.has(path) || writtenSince(path, run.since);
+    if (cell !== undefined) for (const path of reads) if (!writes.includes(path) && changed(path)) this.inputChanged(path);
     this.reportFinished(run, status, reads);
   }
 
@@ -1341,6 +1354,7 @@ export class Session {
         traceback: [],
       });
       this.active = null;
+      for (const path of run.changedInputs) this.inputChanged(path); // the end that would judge its cell never comes
       this.reportFinished(run, "error", []);
     }
     this.kernelGone();
@@ -1374,6 +1388,7 @@ export class Session {
 
   /** A watched input file changed: mark the cells that read it, never run them. The cell whose run may have changed it is judged at the run's end. */
   private inputChanged(path: string, by = this.active?.cellId): void {
+    this.active?.changedInputs.add(path);
     let marked = false;
     for (const cell of this.cells) {
       if (cell.id !== by && this.readsOf.get(cell.id)?.includes(path)) {

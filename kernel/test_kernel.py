@@ -1376,6 +1376,31 @@ class Globals(KernelTest):
         self.shutdown()
         self.assertEqual(self.proc.stdout.read(), b"")
 
+    @unittest.skipUnless(importlib.util.find_spec("pandas"), "pandas is not installed")
+    def test_a_tuple_label_with_dates_is_written_as_a_tuple(self):
+        self.allow_cold_import()
+        self.execute(
+            "import pandas as pd\n"
+            "class Label:\n    def __repr__(self):\n        print('RAN repr')\n        return 'label'\n    __str__ = __repr__\n"
+            "raw = pd.DataFrame({'g': ['a', 'b'], 'd': pd.to_datetime(['2024-01-01', '2024-01-02']), 'v': [1, 2], 'w': [3.0, 4.0]})\n"
+            "pivot = raw.pivot_table(index='g', columns='d', values=['v', 'w'])\n"
+            "single = pd.DataFrame([[1, 2]], columns=pd.MultiIndex.from_tuples([(pd.Period('2024-01', 'M'),), (pd.Timedelta(days=1),)]))\n"
+            "odd = pd.DataFrame({('v', pd.Timestamp('2024-01-01'), Label()): [1]})\n"
+            "class Pair(tuple):\n    def __iter__(self):\n        print('RAN iter')\n        return tuple.__iter__(self)\n"
+            "sub = pd.DataFrame([[1]], columns=pd.Index([Pair(('v', pd.Timestamp('2024-01-01')))], tupleize_cols=False))")
+        columns = {g["name"]: [c["name"] for c in g["columns"]] for g in self.globals() if g["name"] != "raw"}
+        self.assertEqual(columns, {
+            "pivot": [
+                "('v', 2024-01-01 00:00:00)", "('v', 2024-01-02 00:00:00)",
+                "('w', 2024-01-01 00:00:00)", "('w', 2024-01-02 00:00:00)",
+            ],
+            "single": ["(2024-01,)", "(1 days 00:00:00,)"],
+            "odd": ["<tuple>"],
+            "sub": ["<Pair>"],
+        })
+        self.shutdown()
+        self.assertEqual(self.proc.stdout.read(), b"")
+
 
 class FileReads(KernelTest):
     def setUp(self):

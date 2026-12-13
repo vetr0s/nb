@@ -4,7 +4,16 @@ A local-first notebook. Notebooks are `.nb.py` files: valid Python with `# %%`
 cell markers, editable in any editor. A local Bun server runs Python kernels and
 keeps output history in SQLite. A web UI and the `nb` CLI are both clients of it.
 
-Status: scaffold. The work list is in `BACKLOG.md`.
+Status: the v1 backlog in `BACKLOG.md` is built. Ideas for what comes next are in `IDEAS.md`.
+
+## Try it
+
+```sh
+bun install && bun run build:cli
+cd examples/iris
+../../dist/nb run iris.nb.py         # runs it headless; the first run creates .venv
+../../dist/nb                        # opens the same live session in the browser
+```
 
 ## Requirements
 

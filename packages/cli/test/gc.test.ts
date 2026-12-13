@@ -4,6 +4,7 @@ import { afterEach, beforeEach, expect, test } from "bun:test";
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, realpathSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
+import { PROTOCOL_VERSION } from "@nb/protocol";
 import { writeServerInfo } from "@nb/server/state";
 
 const NB = [process.execPath, resolve(import.meta.dir, "../src/main.ts")];
@@ -82,7 +83,7 @@ test("a server of an older nb, which can't do it, is reported", async () => {
   const server = Bun.serve({
     hostname: "127.0.0.1",
     port: 0,
-    fetch: (req) => (new URL(req.url).pathname === "/api/health" ? Response.json({ ok: true, pid: process.pid }) : new Response("not found", { status: 404 })),
+    fetch: (req) => (new URL(req.url).pathname === "/api/health" ? Response.json({ ok: true, pid: process.pid, version: PROTOCOL_VERSION }) : new Response("not found", { status: 404 })),
   });
   const state = join(root, "state", "nb");
   await writeServerInfo(state, { port: server.port ?? 0, token: "t", pid: process.pid });

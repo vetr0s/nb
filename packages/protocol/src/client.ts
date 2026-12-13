@@ -14,8 +14,9 @@
 import type { DoneMessage, ErrorMessage, OutputData, RunStatus, VarInfo } from "./kernel.ts";
 
 /**
- * Raise it when a client message changes in a way that the other side of an older nb would misread
- * or wait for. A server that predates it sends none. 1: `joined`. 2: `&fresh=1`. 3: `fileHistory` and `restore`.
+ * nb's version. Raise it when a client message or an `/api` answer changes in a way that the other side of an
+ * older nb would misread or wait for. A server that predates it sends none. 1: `joined`. 2: `&fresh=1`.
+ * 3: `fileHistory` and `restore`.
  */
 export const PROTOCOL_VERSION = 3;
 
@@ -446,6 +447,14 @@ export interface RejectedBroadcast {
 // ── HTTP ─────────────────────────────────────────────────────────────────────
 
 export const FILE_LIMIT = 1000;
+
+/** The body of `GET /api/health`. A server that predates `version` sends none. */
+export interface ServerHealth {
+  readonly ok: true;
+  readonly pid: number;
+  /** The server's `PROTOCOL_VERSION`. The CLI refuses a server of another one before it asks anything else. */
+  readonly version: number;
+}
 
 /**
  * The body of `GET /api/listing?project=<absolute folder>`. `files` holds each entry under the folder that isn't a

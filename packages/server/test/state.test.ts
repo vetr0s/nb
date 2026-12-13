@@ -77,7 +77,7 @@ test("a server that waits for a locked database before it answers is still runni
   const server = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch: busy });
   const info = { port: server.port ?? 0, token: "a", pid: process.pid };
   await writeServerInfo(dir, info);
-  expect(await findServer(dir)).toEqual({ state: "running", info });
+  expect(await findServer(dir)).toEqual({ state: "running", info, version: undefined });
   await server.stop(true);
 }, 10_000);
 

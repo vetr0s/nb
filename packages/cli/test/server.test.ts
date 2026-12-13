@@ -3,6 +3,7 @@ import { afterEach, beforeEach, expect, test } from "bun:test";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
+import { PROTOCOL_VERSION } from "@nb/protocol";
 import { findServer, readServerInfo, writeServerInfo, type ServerInfo } from "@nb/server/state";
 import { FakeClient } from "../../server/test/fixtures/fake-client.ts";
 
@@ -233,7 +234,7 @@ test.each([
   const pid = bystander();
   const answer = async (): Promise<Response> => {
     await Bun.sleep(answerAfter);
-    return Response.json({ ok: true, pid });
+    return Response.json({ ok: true, pid, version: PROTOCOL_VERSION });
   };
   const winner = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch: answer });
   const port = winner.port ?? 0;
@@ -245,6 +246,33 @@ test.each([
   expect(await start).toEqual({ code: 0, out: `nb server is already running on http://127.0.0.1:${port} (pid ${pid}).\n`, err: "" });
   await winner.stop(true);
 }, 15_000);
+
+test.each<[what: string, health: { version?: number }, said: string]>([
+  ["another version", { version: PROTOCOL_VERSION + 1 }, `The running server is nb version ${PROTOCOL_VERSION + 1}, and this nb is version ${PROTOCOL_VERSION}.`],
+  ["no version", {}, `The running server is an older nb that reports no version, and this nb is version ${PROTOCOL_VERSION}.`],
+])("a server that reports %s is refused at once by every command but stop, which stops it", async (_, health, said) => {
+  const pid = bystander();
+  const old = Bun.serve({
+    hostname: "127.0.0.1",
+    port: 0,
+    fetch: (req, srv) => (srv.upgrade(req) ? undefined : Response.json({ ok: true, pid, ...health })),
+    websocket: { message() {} }, // it never sends the snapshot that nb run waits for
+  });
+  await writeServerInfo(state, { port: old.port ?? 0, token: "old", pid });
+  const notebook = join(root, "demo.nb.py");
+  writeFileSync(notebook, "# %%\nx = 1\n");
+  const refused = { code: 1, out: "", err: `nb: ${said} Run "nb server stop", then try again.\n` };
+  try {
+    const begun = performance.now();
+    expect(await run([...SOURCE, "run", notebook])).toEqual(refused);
+    expect(performance.now() - begun).toBeLessThan(2000);
+    expect(await nbServer("status")).toEqual(refused);
+    expect(await nbServer("start")).toEqual(refused);
+    expect(await nbServer("stop")).toEqual({ code: 0, out: `nb server stopped (pid ${pid}).\n`, err: "" });
+  } finally {
+    await old.stop(true);
+  }
+}, 10_000);
 
 test("start says why the server could not start", async () => {
   const other = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch: () => new Response() });

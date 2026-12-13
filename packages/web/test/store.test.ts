@@ -5,9 +5,9 @@ import { effect, Signal } from "@preact/signals";
 import { PROTOCOL_VERSION, type CellView, type InsertOp, type KernelState, type Output, type ScratchEntry, type ServerBroadcast } from "@nb/protocol";
 import { applyBroadcast, createStore, type RunOutput, type Store } from "../src/store.ts";
 
-/** Printed text as the text its terminal shows, and any other output as it is. */
+/** Printed text as the text its scrollback shows, and any other output as it is. */
 const printedText = (output: RunOutput): RunOutput | string =>
-  output.kind === "printed" ? [...output.terminal.lines, output.terminal.line].map((line) => line.map((span) => span.text).join("")).join("\n") : output;
+  output.kind === "printed" ? [...output.scrollback.lines, output.scrollback.line].map((line) => line.map((span) => span.text).join("")).join("\n") : output;
 
 const C1: CellView = { id: "c1", kind: "code", source: "x = 1\n", attrs: [] };
 const C2: CellView = { id: "c2", kind: "md", source: "Notes\n", attrs: [] };

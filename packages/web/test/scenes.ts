@@ -1341,7 +1341,7 @@ async function showText(view: Bun.WebView): Promise<void> {
     `from tqdm import tqdm\n\nfor step in tqdm(range(100)):\n    pass\nwords = "${words}".split()\nprint(" ".join(f"\\033[{31 + i}m{word}\\033[0m" for i, word in enumerate(words)))`,
     `print("\\r \\r", end="")`,
     `print("loaded 150 rows")\n"a value"`,
-    `for n in range(1, 3001):\n    print("line", n)`,
+    `for n in range(1, 3001):\n    print("line", n)\nprint("\\n" * 1500, end="")`, // the empty lines at the end hide none of it
     `class Letters:\n    def __repr__(self):\n        return "w" * 300_000\n\nLetters()`,
     `for n in range(1, 12_001):\n    print(f"epoch {n}: loss=0.123456 acc=0.98765", flush=True)`, // each line is a message of its own
   );

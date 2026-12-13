@@ -4,7 +4,7 @@
 import { useSignalEffect } from "@preact/signals";
 import type { ComponentChildren, VNode } from "preact";
 import { useEffect, useLayoutEffect, useRef, useState } from "preact/hooks";
-import { chomp, csvCut, errorText, type CellId, type ClientOp, type InstallOffer, type Output, type OutputData, type Span, type Terminal } from "@nb/protocol";
+import { chomp, csvCut, errorText, type CellId, type ClientOp, type InstallOffer, type Output, type OutputData, type Scrollback, type Span } from "@nb/protocol";
 import { ColumnHead, ColumnMenu, useColumns, type TableCell } from "./columns.tsx";
 import { PinButton, PinChip, type PinProps } from "./pin.tsx";
 import { LINES, type Run, type RunOutput, type Store } from "./store.ts";
@@ -90,7 +90,7 @@ export type ShownOutput = Exclude<RunOutput, { readonly kind: "printed" }> | Pri
 /** A run's outputs, without those that show nothing. */
 export function shownOutputs(outputs: readonly RunOutput[]): ShownOutput[] {
   return outputs
-    .map((output) => (output.kind === "printed" ? lastLines(output.terminal) : output))
+    .map((output) => (output.kind === "printed" ? lastLines(output.scrollback) : output))
     .filter((output) => {
       if (output.kind === "error") return true;
       if (output.kind === "printed") return output.earlier > 0 || output.lines.some((line) => line.some((span) => span.text.trim() !== ""));
@@ -100,7 +100,7 @@ export function shownOutputs(outputs: readonly RunOutput[]): ShownOutput[] {
 }
 
 /** The last lines that a terminal shows, without empty ones at the end. */
-function lastLines({ lines, line, dropped }: Terminal): PrintedLines {
+function lastLines({ lines, line, dropped }: Scrollback): PrintedLines {
   const all = [...lines, line];
   let end = all.length;
   while (end > 0 && all[end - 1]!.length === 0) end--;

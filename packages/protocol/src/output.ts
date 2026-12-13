@@ -32,11 +32,7 @@ const UNFINISHED = /\u001b(?:\[[0-?]*[ -/]*)?$/y;
  * Stream text as a terminal leaves it, written a piece at a time: each line from its last `\r`, a trailing one aside.
  * Of CSI sequences, only SGR colours count. One split between two pieces counts once the second comes.
  */
-export class Terminal {
-  /** The lines that ended. Once it has twice `keep`, it drops all but the last `keep`. */
-  readonly lines: Span[][] = [];
-  /** How many lines it dropped. */
-  dropped = 0;
+class Terminal {
   /** The line being written. */
   line: Span[] = [];
   private color: number | null = null;
@@ -45,7 +41,8 @@ export class Terminal {
   /** An unfinished CSI sequence that ended the last piece. */
   private rest = "";
 
-  constructor(private readonly keep = Infinity) {}
+  /** `ended` gets each line as its `\n` comes. */
+  constructor(private readonly ended: (line: Span[]) => void) {}
 
   write(piece: string): void {
     let text = this.rest + piece;
@@ -56,9 +53,10 @@ export class Terminal {
     text.split("\n").forEach((part, i) => {
       if (i > 0) this.endLine();
       let at = 0;
-      for (const match of part.matchAll(CONTROL)) {
+      // Not `matchAll`, as an iterator for each line took half of the time of `asTerminal`.
+      for (let match: RegExpExecArray | null; (match = CONTROL.exec(part)) !== null; ) {
         this.add(part.slice(at, match.index));
-        at = match.index + match[0].length;
+        at = CONTROL.lastIndex;
         if (match[0] === "\r") this.returned = true;
         else if (match[1] !== undefined) this.setColor(match[1]);
       }
@@ -76,12 +74,9 @@ export class Terminal {
   }
 
   private endLine(): void {
-    this.lines.push(this.line);
+    this.ended(this.line);
     this.line = [];
     this.returned = false;
-    if (this.lines.length < 2 * this.keep) return;
-    this.dropped += this.lines.length - this.keep;
-    this.lines.splice(0, this.lines.length - this.keep);
   }
 
   /** Follows an SGR sequence's foreground colours. Background colours and 256 or RGB colours past the first 16 show as none. */
@@ -101,11 +96,58 @@ export class Terminal {
   }
 }
 
+/** The last lines of stream text that a terminal shows, written a piece at a time. */
+export class Scrollback {
+  /** The lines that ended. Once it has twice `keep`, it drops all but the last `keep`. */
+  readonly lines: Span[][] = [];
+  /** How many lines it dropped. */
+  dropped = 0;
+  /** Empty lines that ended after `lines`. They drop no lines until text follows, so a blank end can't push text out. */
+  private blanks = 0;
+  private readonly terminal = new Terminal((line) => this.end(line));
+
+  constructor(private readonly keep: number) {}
+
+  /** The line being written. */
+  get line(): readonly Span[] {
+    return this.terminal.line;
+  }
+
+  write(piece: string): void {
+    this.terminal.write(piece);
+    if (this.line.length > 0) this.flush();
+  }
+
+  private end(line: Span[]): void {
+    if (line.length === 0) return void this.blanks++;
+    this.flush();
+    this.push(line);
+  }
+
+  private flush(): void {
+    for (; this.blanks > 0; this.blanks--) this.push([]);
+  }
+
+  private push(line: Span[]): void {
+    this.lines.push(line);
+    if (this.lines.length < 2 * this.keep) return;
+    this.dropped += this.lines.length - this.keep;
+    this.lines.splice(0, this.lines.length - this.keep);
+  }
+}
+
 /** Stream text as a terminal leaves it, without colours. */
 export function asTerminal(text: string): string {
-  const terminal = new Terminal();
+  const lines: string[] = [];
+  const terminal = new Terminal((line) => lines.push(plain(line)));
   terminal.write(text);
-  return [...terminal.lines, terminal.line].map((line) => line.map((span) => span.text).join("")).join("\n");
+  lines.push(plain(terminal.line));
+  return lines.join("\n");
+}
+
+/** A line's text. One span is the usual case, and joining each took twice as long as all else in `asTerminal`. */
+function plain(line: readonly Span[]): string {
+  return line.length === 1 ? line[0]!.text : line.map((span) => span.text).join("");
 }
 
 /** Whether a frame has rows, or columns, past those of its CSV. Its shape says, as the CSV has a line per column level. */

@@ -47,6 +47,12 @@ test("printed text keeps its last 1,000 lines", () => {
   expect(shownOutputs(kept([stream("stdout", lines(1, 3000).join("\n") + "\n\n\n")]))).toEqual([printed(lines(2001, 3000), 2000)]);
   // Its last lines are blank, but the notice of those before them still shows.
   expect(shownOutputs(kept([stream("stdout", lines(1, 3000).join("\n") + "\n" + " \n".repeat(1000))]))).toEqual([printed(Array(1000).fill(" "), 3000)]);
+  // Empty lines at the end push out no text, in one piece or many, but count once text follows them.
+  expect(shownOutputs(kept([stream("stdout", lines(1, 3000).join("\n") + "\n".repeat(1500))]))).toEqual([printed(lines(2001, 3000), 2000)]);
+  expect(shownOutputs(kept([stream("stdout", "done\n" + "\n".repeat(1999))]))).toEqual([printed(["done"])]);
+  const blankEnd = [stream("stdout", lines(1, 1500).join("\n")), ...Array.from({ length: 2500 }, () => stream("stderr", "\n"))];
+  expect(shownOutputs(kept(blankEnd))).toEqual([printed(lines(501, 1500), 500)]);
+  expect(shownOutputs(kept([...blankEnd, stream("stdout", "x")]))).toEqual([printed([...Array<string>(999).fill(""), "x"], 3000)]);
 });
 
 test("10 MB printed in 100 pieces is shown in under 1 s", () => {
@@ -71,7 +77,7 @@ test("10 MB printed in 100 pieces is shown in under 1 s", () => {
   const bar = [{ text: frames.at(-1)!.slice(1), color: null }];
   expect(shown).toEqual([{ kind: "printed", lines: [...Array<unknown>(999).fill(line), bar], earlier: 100 * 1001 - 1000 }]);
   const [printedText] = store.runs.value.get("c1")?.outputs ?? [];
-  expect(printedText?.kind === "printed" && printedText.terminal.lines.length).toBeLessThan(2000); // not all 100,100 lines
+  expect(printedText?.kind === "printed" && printedText.scrollback.lines.length).toBeLessThan(2000); // not all 100,100 lines
 });
 
 test("an output shows as its best type", () => {

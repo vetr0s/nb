@@ -3,7 +3,7 @@
 // except the connection, which sets `closed` and clears `rejected`, `history` and `fileHistory`,
 // commands.ts, which sets `inserting`, and the cells, which clear `focus`. Values are
 // the objects the server sent, so a view can tell by identity what changed. Printed
-// text is the exception: it goes to a terminal, in a new object for each piece.
+// text is the exception: it goes to a scrollback, in a new object for each piece.
 //
 // Run messages for a cell that is markdown or unknown here are ignored, and so
 // are `output` and `runFinished` for a seq this client never saw start: a cell
@@ -11,7 +11,7 @@
 // for a client that joined meanwhile.
 import { batch, signal, type Signal } from "@preact/signals";
 import {
-  Terminal,
+  Scrollback,
   type CellId,
   type CellView,
   type FileHistoryBroadcast,
@@ -32,26 +32,26 @@ import {
 /** How many lines of printed text the page shows. */
 export const LINES = 1000;
 
-/** Neighbouring pieces of printed text, as a terminal shows them. Its terminal grows while the run prints. */
+/** Neighbouring pieces of printed text, as a terminal shows them. Its scrollback grows while the run prints. */
 export interface Printed {
   readonly kind: "printed";
-  readonly terminal: Terminal;
+  readonly scrollback: Scrollback;
 }
 
 /** An output as the page keeps it. */
 export type RunOutput = Exclude<Output, { readonly kind: "stream" }> | Printed;
 
 /**
- * Adds an output. Printed text goes to the terminal of the printed text before it, as processing all that a long
+ * Adds an output. Printed text goes to the scrollback of the printed text before it, as processing all that a long
  * run printed again for each new piece would freeze the page. That one is replaced, so a view can tell it changed.
  */
 export function append(outputs: RunOutput[], output: Output): void {
   if (output.kind !== "stream") return void outputs.push(output);
   const last = outputs.at(-1);
-  const terminal = last?.kind === "printed" ? last.terminal : new Terminal(LINES);
-  terminal.write(output.text);
+  const scrollback = last?.kind === "printed" ? last.scrollback : new Scrollback(LINES);
+  scrollback.write(output.text);
   if (last?.kind === "printed") outputs.pop();
-  outputs.push({ kind: "printed", terminal });
+  outputs.push({ kind: "printed", scrollback });
 }
 
 /** A cell's latest run. */

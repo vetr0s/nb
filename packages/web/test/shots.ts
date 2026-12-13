@@ -46,20 +46,25 @@ async function shoot(origin: string, scene: Scene, theme: Theme): Promise<void> 
   // CDP needs a page before it can be used.
   await view.navigate("about:blank");
   await view.cdp("Runtime.enable");
+  await view.cdp("Page.enable");
   view.addEventListener("Runtime.exceptionThrown", (event) => {
     const { exceptionDetails } = (event as MessageEvent<{ exceptionDetails: { text: string; exception?: { description?: string } } }>).data;
     report(exceptionDetails.exception?.description ?? exceptionDetails.text);
   });
+  // `view.loading` misses a load the page starts itself, and a `navigate` begun during one can throw.
+  let loading = true;
+  view.addEventListener("Page.frameStartedLoading", () => void (loading = true));
+  view.addEventListener("Page.frameStoppedLoading", () => void (loading = false));
   // The window size includes browser chrome, so set the page size itself.
   await view.cdp("Emulation.setDeviceMetricsOverride", { ...SIZE, deviceScaleFactor: 1, mobile: false });
   await emulate(view, theme);
   // Shots share the browser's storage, and a theme that one chose would win over `emulate` in the next.
   await view.cdp("Storage.clearDataForOrigin", { origin, storageTypes: "local_storage" });
   await view.navigate(url);
-  // The token's page moves on by itself, after its own load.
+  // The token's page moves on by itself, after its own load. `view.url` changes as the notebook's page starts.
   const deadline = performance.now() + 10_000;
-  while (view.url.includes("token=") || view.loading) {
-    if (performance.now() > deadline) throw new Error("the page with the token didn't move on to the notebook within 10 s");
+  while (view.url.includes("token=") || loading) {
+    if (performance.now() > deadline) throw new Error("the page with the token didn't move on to the notebook and load it within 10 s");
     await Bun.sleep(10);
   }
   await scene.steps?.(view);

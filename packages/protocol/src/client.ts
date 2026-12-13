@@ -120,6 +120,8 @@ export interface DeleteOp {
 /**
  * Run these cells in the order given. One that doesn't end `ok` drops the rest of them.
  * The sender hears about each of them: a `runStarted` marked `yours`, or a `rejected` if the run was dropped first.
+ * A queued re-run after an outside save of one of them, with the same code, becomes the sender's run of it. So does a
+ * running one of the first cell. Its `runStarted` then comes again, followed by its outputs so far.
  */
 export interface RunOp {
   readonly type: "run";
@@ -133,7 +135,7 @@ export interface InterruptOp {
 
 /**
  * Drop the sender's queued runs, and stop the running cell if the sender asked for it.
- * Re-runs after an outside save are nobody's, so they end too. Other clients' runs go on.
+ * Re-runs after an outside save are nobody's unless a `run` took them over, so they end too. Other clients' runs go on.
  */
 export interface CancelOp {
   readonly type: "cancel";
@@ -294,7 +296,7 @@ export interface RunStartedBroadcast {
   readonly seq: number;
   /** The code it runs. The cell may have other code by now. */
   readonly source: string;
-  /** Only in the copy for the client that asked for this run, and never in a replay. */
+  /** Only in the copy for the client that asked for this run, and never in a replay. See `RunOp` for a late one. */
   readonly yours?: true;
 }
 

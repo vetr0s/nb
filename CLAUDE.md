@@ -120,6 +120,8 @@ One line per decision that the code and its comments can't show, with its reason
 - **Re-runs:** changed cells re-run after an outside save only while a client that isn't `headless` is connected, else
   nobody can stop them and `nb run` would run them twice. A client's runs outlive it, so a reload kills no long run.
   A `run` op stops at its first cell that fails, as `nb run` does, so Run all is one op. No wireframe gives it keys.
+  A client's run takes over a re-run of its cell and code only while it is queued, or running as the op's first cell, as
+  the op's order holds then. A finished one runs again, so `nb run` still runs an edited cell twice after a cell above it.
 - **Storage:** tables are STRICT and output data is relational (#37). Only the kernel writes blobs. A new `.nb` is 0700.
   A client's edits of a cell between two runs make one `lineage` link. `lineage` is never pruned, as ids are reused.
   A run is pruned once each cell that may have made it has N newer ones. Blobs go only on `nb gc`, after 10 minutes.

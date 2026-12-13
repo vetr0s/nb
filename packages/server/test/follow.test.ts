@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, test } from "bun:test";
+import type { Database } from "bun:sqlite";
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -6,7 +7,7 @@ import type { ServerBroadcast } from "@nb/protocol";
 import { openDb } from "../src/db/db.ts";
 import { NotebookFile } from "../src/session/file.ts";
 import { KernelProcess } from "../src/kernel/process.ts";
-import { Session, cellHash } from "../src/session/session.ts";
+import { Session, cellHash, type SessionClient } from "../src/session/session.ts";
 import { FakeClient } from "./fixtures/fake-client.ts";
 
 const python = process.env.NB_TEST_PYTHON ?? "python3";
@@ -17,17 +18,18 @@ afterEach(async () => {
 
 const NOTEBOOK = "# %%\na = 1\n\n# %% [md]\n# Notes\n\n# %%\nb = a + 1\n\n# %%\nprint(b)\n";
 
-function setup(text = NOTEBOOK): { session: Session; client: FakeClient; leave: () => void; dir: string } {
+function setup(text = NOTEBOOK): { session: Session; client: FakeClient; leave: () => void; dir: string; db: Database } {
   const dir = mkdtempSync(join(tmpdir(), "nb-follow-"));
   const kernel = new KernelProcess({ python, cwd: dir, env: { NB_BLOB_DIR: join(dir, "blobs") } });
   cleanups.push(() => rmSync(dir, { recursive: true, force: true }));
   cleanups.push(() => kernel.shutdown());
-  const session = new Session({ project: dir, path: "demo.nb.py", text, kernel, db: openDb(":memory:") });
+  const db = openDb(":memory:");
+  const session = new Session({ project: dir, path: "demo.nb.py", text, kernel, db });
   cleanups.push(() => session.stopWatching());
   const client = new FakeClient();
   const leave = session.join(client);
   client.clear();
-  return { session, client, leave, dir };
+  return { session, client, leave, dir, db };
 }
 
 function snapshotIds(client: FakeClient): string[][] {
@@ -218,6 +220,120 @@ describe("follow mode", () => {
     session.reload(NOTEBOOK.replace("a = 1", "a = 4"));
     await done;
     expect(started(client)).toEqual(["c1"]);
+  });
+
+  /** A cell's start: it prints, then waits for the file `go`. */
+  const WAITS = "import os, time\nprint('before', flush=True)\nwhile not os.path.exists('go'): time.sleep(0.01)\n";
+
+  /** Join as `nb run` does. */
+  function joinHeadless(session: Session): { cli: FakeClient; headless: SessionClient } {
+    const cli = new FakeClient();
+    const headless: SessionClient = { headless: true, send: (message) => cli.send(message) };
+    session.join(headless);
+    cli.clear();
+    return { cli, headless };
+  }
+
+  const notebook = (...cells: string[]): string => cells.map((cell) => `# %%\n${cell}`).join("\n");
+
+  /** Save these cells as another program would, one of which starts with WAITS, and resolve once its re-run waits. */
+  async function rerunWaiting(session: Session, client: FakeClient, ...cells: string[]): Promise<void> {
+    const printed = client.next((m) => m.type === "output" && m.output.kind === "stream" && m.output.text === "before\n");
+    session.reload(notebook(...cells));
+    await printed;
+  }
+
+  test("a client's run of a cell whose re-run is running takes it over: it runs once, and the client gets all of it", async () => {
+    const { session, client, dir } = setup(notebook("print('v1')\n"));
+    await runFirst(session, client, ["c1"]);
+    const source = `${WAITS}print('after')\n`;
+    await rerunWaiting(session, client, source);
+    const { cli, headless } = joinHeadless(session);
+    const done = client.next(idle);
+    session.apply(headless, { type: "run", cellIds: ["c1"] });
+    session.apply(client, { type: "cancel" }); // the run is no longer nobody's, so this leaves it alone
+    writeFileSync(join(dir, "go"), "");
+    await done;
+    expect(started(client)).toEqual(["c1"]);
+    const stdout = (text: string): ServerBroadcast => ({ type: "output", cellId: "c1", seq: 2, output: { kind: "stream", name: "stdout", text } });
+    expect(cli.got.filter(({ type }) => type === "runStarted" || type === "output" || type === "runFinished")).toEqual([
+      { type: "runStarted", cellId: "c1", seq: 2, source, yours: true },
+      stdout("before\n"),
+      stdout("after\n"),
+      { type: "runFinished", cellId: "c1", seq: 2, status: "ok", reads: [] },
+    ]);
+  });
+
+  test("a client's run of a cell whose re-run is queued takes it over: it runs once, in the client's turn", async () => {
+    const { session, client, dir } = setup(notebook(WAITS, "print('v1')\n"));
+    const printed = client.next((m) => m.type === "output");
+    session.apply(client, { type: "run", cellIds: ["c1"] });
+    await printed;
+    session.reload(notebook(WAITS, "print('v2')\n"));
+    const { cli, headless } = joinHeadless(session);
+    const done = client.next(idle);
+    session.apply(headless, { type: "run", cellIds: ["c2"] });
+    writeFileSync(join(dir, "go"), "");
+    await done;
+    expect(started(client)).toEqual(["c1", "c2"]);
+    expect(cli.got).toContainEqual({ type: "runStarted", cellId: "c2", seq: 2, source: "print('v2')\n", yours: true });
+  });
+
+  test("when a taken-over re-run fails, the client's later cells don't run", async () => {
+    const { session, client, dir } = setup(notebook("print('v1')\n", "print('next')\n"));
+    await runFirst(session, client, ["c1", "c2"]);
+    await rerunWaiting(session, client, `${WAITS}1 / 0\n`, "print('next')\n");
+    const { cli, headless } = joinHeadless(session);
+    const done = client.next(idle);
+    session.apply(headless, { type: "run", cellIds: ["c1", "c2"] });
+    writeFileSync(join(dir, "go"), "");
+    await done;
+    expect(started(client)).toEqual(["c1"]);
+    expect(cli.got).toContainEqual({ type: "rejected", op: { type: "run", cellIds: ["c2"] }, message: expect.stringContaining("after the one that failed") });
+  });
+
+  test("a running re-run is not taken over if SQLite lacks an output of it, as the client would miss that", async () => {
+    const { session, client, dir, db } = setup(notebook("print('v1')\n"));
+    await runFirst(session, client, ["c1"]);
+    db.run("CREATE TRIGGER full BEFORE INSERT ON outputs BEGIN SELECT RAISE(ABORT, 'disk is full'); END");
+    await rerunWaiting(session, client, `${WAITS}print('after')\n`);
+    const { headless } = joinHeadless(session);
+    const done = client.next(idle);
+    session.apply(headless, { type: "run", cellIds: ["c1"] });
+    writeFileSync(join(dir, "go"), "");
+    await done;
+    expect(started(client)).toEqual(["c1", "c1"]);
+  });
+
+  test("a running re-run is not taken over by a run of another cell with the same code", async () => {
+    const source = `${WAITS}print('after')\n`;
+    const { session, client, dir } = setup(notebook(source, "print('v1')\n"));
+    writeFileSync(join(dir, "go"), "");
+    await runFirst(session, client, ["c1", "c2"]);
+    rmSync(join(dir, "go"));
+    await rerunWaiting(session, client, source, source);
+    const { headless } = joinHeadless(session);
+    const done = client.next(idle);
+    session.apply(headless, { type: "run", cellIds: ["c1"] });
+    writeFileSync(join(dir, "go"), "");
+    await done;
+    expect(started(client)).toEqual(["c2", "c1"]);
+  });
+
+  test.each<[what: string, cellIds: string[], edited: boolean, runs: string[]]>([
+    ["the cell was edited since it started", ["c2"], true, ["c2", "c2"]],
+    ["a cell before it was asked for first", ["c1", "c2"], false, ["c2", "c1", "c2"]],
+  ])("a running re-run is not taken over if %s", async (_what, cellIds, edited, runs) => {
+    const { session, client, dir } = setup(notebook("x = 1\n", "print('v1')\n"));
+    await runFirst(session, client, ["c1", "c2"]);
+    await rerunWaiting(session, client, "x = 1\n", `${WAITS}print('after')\n`);
+    if (edited) session.apply(client, { type: "edit", cellId: "c2", source: `${WAITS}print('edited')\n`, version: 1 });
+    const { headless } = joinHeadless(session);
+    const done = client.next(idle);
+    session.apply(headless, { type: "run", cellIds });
+    writeFileSync(join(dir, "go"), "");
+    await done;
+    expect(started(client)).toEqual(runs);
   });
 
   test("a client joining late gets the freshness of non-fresh cells (#78)", async () => {

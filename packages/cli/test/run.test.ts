@@ -362,6 +362,23 @@ test("ctrl-c also stops a re-run that an open tab caused", async () => {
   expect(await nbRun(path, "--cell", "1")).toEqual({ code: 0, out: "tab\n", err: "" });
 }, 15_000);
 
+test("with a tab open, nb run takes over an edited cell's re-run, so it runs once and all of it is printed", async () => {
+  const path = notebook(logs("v1"), "print('tab', flush=True)");
+  await nbRun(path);
+  await runInTab("demo.nb.py", "c2");
+  notebook(logs("v2", `print('before', flush=True)\n${STARTED}\nimport os\nwhile not os.path.exists('go'): time.sleep(0.01)\nprint('after')`), "print('tab', flush=True)");
+  await until(() => existsSync(join(project, "started")));
+  const child = spawn([...NB, "run", path]);
+  const err = new Response(child.stderr).text();
+  let out = "";
+  for await (const chunk of child.stdout) {
+    out += new TextDecoder().decode(chunk);
+    if (out === "before\n") writeFileSync(join(project, "go"), ""); // printed only once nb run took the re-run over
+  }
+  expect({ code: await child.exited, out, err: await err }).toEqual({ code: 0, out: "before\nafter\ntab\n", err: "" });
+  expect(logged()).toBe("v1\nv2\n");
+}, 15_000);
+
 /** Run `nb run <path>` with its stdout piped into a shell command, in a process group of their own. */
 async function pipeInto(reader: string, path: string, state = join(root, "state"), pipe = "|"): Promise<{ out: string; err: string }> {
   const piped = Bun.spawn(["sh", "-c", `"$@" ${pipe} { ${reader}; }`, "sh", ...NB, "run", path], {

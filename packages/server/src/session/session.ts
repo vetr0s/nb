@@ -55,7 +55,10 @@
 // first change as `order` without running them (core rule 6); a changed cell
 // that can't run (dead or stopped kernel) shows as `stale`. So does one changed
 // while only headless clients or none are connected: nobody would see or stop
-// its re-run, and `nb run` would wait for it, then run the cell again. If the file
+// its re-run, and `nb run` would wait for it, then run the cell again. A client's run of
+// the same cell and code takes a queued re-run over, so the cell runs once, in the client's
+// turn. It takes a running one over only as its op's first cell, as the rest of the op runs
+// after it. Its client then gets the run's start and its outputs so far, from SQLite. If the file
 // is deleted, the session keeps its document; the next save writes it back.
 //
 // Saving: every client edit is written to the followed file at once, and edits
@@ -238,6 +241,9 @@ interface QueuedRun {
 }
 
 interface StartedRun extends QueuedRun {
+  /** A client's run of the same code takes over a re-run after an outside save, see `takeOver`. */
+  from?: SessionClient | undefined;
+  op?: RunOp | undefined;
   /** The file it is to write. Null also if it can't be, which `pinError` explains. */
   readonly pin: Pin | null;
   pinError?: string | undefined;
@@ -813,8 +819,13 @@ export class Session {
         for (const cellId of op.cellIds) {
           const target = this.find(cellId);
           if (target === undefined) continue;
-          this.queue.push({ cellId, code: target.cell.source, hash: cellHash(target.cell), pin: pinOf(target.cell), from, op });
+          const run: QueuedRun = { cellId, code: target.cell.source, hash: cellHash(target.cell), pin: pinOf(target.cell), from, op };
           delete target.edit;
+          // The running cell runs before the rest of the op, so only the op's first can take it over.
+          if (cellId === op.cellIds[0] && this.takeOver(run)) continue;
+          const rerun = this.queue.findIndex((queued) => isRerunOf(queued, run));
+          if (rerun !== -1) this.queue.splice(rerun, 1);
+          this.queue.push(run);
         }
         this.pump();
         return;
@@ -1136,6 +1147,28 @@ export class Session {
     const size = parseSize(pin?.size ?? "");
     const pinned = pin === null ? {} : { pin: { path: pin.path, ...(size === null ? {} : { size }), scale: PIN_SCALE } };
     this.kernel.send({ type: "execute", exec_id: run.execId, code: run.code, ...pinned });
+  }
+
+  /**
+   * Make the running re-run after an outside save `run`'s, if it runs the same cell and code. Its client gets what it
+   * missed: the run's start, marked `yours`, and its outputs so far. Returns whether it did.
+   */
+  private takeOver(run: QueuedRun): boolean {
+    const active = this.active;
+    // Only SQLite has the outputs so far, so it must hold all of them.
+    if (active === null || !isRerunOf(active, run) || active.unrecorded !== undefined) return false;
+    let outputs: Output[];
+    try {
+      outputs = this.runs.outputs(active.seq);
+    } catch {
+      return false; // the client's run is queued, and the queue says why if the database is lost
+    }
+    active.from = run.from;
+    active.op = run.op;
+    const { cellId, seq, code } = active;
+    run.from?.send({ type: "runStarted", cellId, seq, source: code, yours: true });
+    for (const output of outputs) run.from?.send({ type: "output", cellId, seq, output: withModuleAdvice(output, this.project, this.path) });
+    return true;
   }
 
   /** Interrupt the active run: here if the kernel doesn't have its code yet, else once its code can take it. */
@@ -1529,6 +1562,11 @@ export function withoutSession(path: string, text: string): ServerBroadcast[] {
 
 function sentence(error: Error): string {
   return error.message.replace(/\.?$/, ".");
+}
+
+/** Whether `rerun` is a re-run after an outside save of the cell and code that `run` asks for. */
+function isRerunOf(rerun: QueuedRun, run: QueuedRun): boolean {
+  return rerun.from === undefined && rerun.cellId === run.cellId && rerun.hash === run.hash;
 }
 
 /** Why the kernel stopped, and what SQLite lacks of the run that this ended. */

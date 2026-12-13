@@ -57,6 +57,8 @@ DESIGN.md           design system: Modus tokens, primitives, layout rules
    access to the app's page.
 8. **Keep the kernel stdlib-only and out of the venv.**
 9. **Change the database schema only through a new numbered migration.** Never edit an applied migration.
+10. **Agents are first-class users.** Whatever a person can see or change in the web UI, an agent can reach
+    through the CLI or the `.nb.py` file. Output an agent reads has a `--json` form; text for people stays the default.
 
 ## Dependency policy
 

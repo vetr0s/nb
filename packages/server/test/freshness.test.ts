@@ -116,6 +116,12 @@ async function insertedAbove(): Promise<Setup> {
   return { session, client, db, run };
 }
 
+async function restart({ session, client }: Setup): Promise<void> {
+  const idle = client.next((m) => m.type === "kernel" && m.state === "idle");
+  session.apply(client, { type: "restart" });
+  await idle;
+}
+
 /** The last freshness the client was told for the cell. */
 function stateOf(client: FakeClient, cellId: string): Freshness {
   return client.got.flatMap((m) => (m.type === "freshness" ? m.cells : [])).findLast((c) => c.cellId === cellId)?.state ?? "fresh";
@@ -150,6 +156,28 @@ describe("a code cell removed above a run", () => {
 
     test(`that ran, by ${how}, marks the run order`, async () => {
       const setup = await insertedAbove();
+      setup.run("c2");
+      setup.run("c1");
+      expect(stateOf(setup.client, "c1")).toBe("fresh");
+      await remove(setup);
+      expect(setup.session.cellIds()).toEqual(["c1"]);
+      expect(stateOf(setup.client, "c1")).toBe("order");
+    });
+
+    test(`that last ran before a restart, by ${how}, leaves a later run fresh`, async () => {
+      const setup = await insertedAbove();
+      setup.run("c2");
+      await restart(setup);
+      setup.run("c1");
+      expect(stateOf(setup.client, "c1")).toBe("fresh");
+      await remove(setup);
+      expect(setup.session.cellIds()).toEqual(["c1"]);
+      expect(stateOf(setup.client, "c1")).toBe("fresh");
+    });
+
+    test(`that ran after a restart, by ${how}, marks the run order`, async () => {
+      const setup = await insertedAbove();
+      await restart(setup);
       setup.run("c2");
       setup.run("c1");
       expect(stateOf(setup.client, "c1")).toBe("fresh");

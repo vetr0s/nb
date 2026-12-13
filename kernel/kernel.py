@@ -1079,15 +1079,25 @@ DATE_LABELS = ("Timestamp", "Timedelta", "Period")
 
 
 def label_text(label):
-    """A column label as text. One that isn't a plain built-in value or a pandas date is named by its type, as its str is user code."""
+    """A column label as text. One that isn't a plain built-in value, a pandas date or an exact tuple of those is named
+    by its type, as its str is user code."""
     klass = type(label)
     if klass is str:
         return label
     if has_plain_repr(label):
         return repr(label)
-    if any(klass is library_class("pandas", name) for name in DATE_LABELS):
+    if is_date(label):
         return str(label)
+    # `klass is tuple` first: iterating a subclass could run its __iter__.
+    if klass is tuple and all(is_date(item) or any(type(item) is t for t in SCALARS) for item in label):
+        items = [str(item) if is_date(item) else repr(item) for item in label]
+        return f"({', '.join(items)}{',' if len(items) == 1 else ''})"
     return f"<{TYPE_QUALNAME.__get__(klass)}>"
+
+
+def is_date(value):
+    """Whether a value is pandas' NaT, or an exact pandas Timestamp, Timedelta or Period."""
+    return value is library_class("pandas", "NaT") or any(type(value) is library_class("pandas", name) for name in DATE_LABELS)
 
 
 def library_class(module, name):

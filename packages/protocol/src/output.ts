@@ -1,5 +1,6 @@
 // The rules for showing outputs as text. The page, reports and `nb run` share them, so they show the same.
 import type { Output } from "./client.ts";
+import { CSV_COLUMNS, CSV_ROWS, FRAME_SHAPE, type OutputData } from "./kernel.ts";
 
 export function chomp(text: string): string {
   return text.replace(/\n+$/, "");
@@ -29,6 +30,12 @@ export function asTerminal(text: string): string {
       return kept.slice(kept.lastIndexOf("\r") + 1);
     })
     .join("\n");
+}
+
+/** Whether a frame has rows, or columns, past those of its CSV. Its shape says, as the CSV has a line per column level. */
+export function csvCut(data: readonly OutputData[]): { rows: boolean; columns: boolean } {
+  const [rows = 0, columns = 0] = data.find((d) => d.mime === FRAME_SHAPE)?.text?.split("×").map(Number) ?? [];
+  return { rows: rows > CSV_ROWS, columns: columns > CSV_COLUMNS };
 }
 
 /** The traceback, or the error's type and message when it has none. */

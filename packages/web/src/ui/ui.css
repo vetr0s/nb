@@ -261,7 +261,7 @@
   font-weight: 500;
 }
 
-/* The path gives way, then the freshness, so the kernel and the theme stay in view. */
+/* The path gives way, then the freshness, so the kernel, the terms and the theme stay in view. */
 .mode-line-left > :nth-child(n + 2) {
   flex-shrink: 1;
   overflow: hidden;

@@ -57,6 +57,8 @@ export interface Store {
   readonly installs: Signal<ReadonlyMap<string, InstallBroadcast>>;
   /** Oldest first. */
   readonly scratch: Signal<readonly ScratchEntry[]>;
+  /** How many `nb run` and `nb attach` are connected. */
+  readonly terms: Signal<number>;
   /** The latest op the server refused from this client, until it sends another. */
   readonly rejected: Signal<RejectedBroadcast | null>;
   /** The answer to the latest `history` op, until another is sent. */
@@ -88,6 +90,7 @@ export function createStore(): Store {
     saveError: signal(null),
     installs: signal(new Map()),
     scratch: signal([]),
+    terms: signal(0),
     rejected: signal(null),
     history: signal(null),
     fileHistory: signal(null),
@@ -208,6 +211,9 @@ export function applyBroadcast(store: Store, message: ServerBroadcast): void {
       return;
     case "scratchRemoved":
       store.scratch.value = store.scratch.value.filter((entry) => entry.id !== message.entryId);
+      return;
+    case "terms":
+      store.terms.value = message.count;
       return;
     case "openFailed":
       store.closed.value = message.message;

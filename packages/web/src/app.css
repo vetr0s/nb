@@ -710,8 +710,8 @@ body {
     gap: var(--space-8);
   }
 
-  /* Only ⌁ shows, but a screen reader still says the words. */
-  .following {
+  /* Only ⌁ and ⇄ 1 show, but a screen reader still says the words. */
+  .segment-words {
     font-size: 0;
   }
 }

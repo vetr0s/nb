@@ -140,6 +140,7 @@ import type {
   RunStatus,
   ScratchEntry,
   ServerBroadcast,
+  TermsBroadcast,
   VarsBroadcast,
 } from "@nb/protocol";
 import { PROTOCOL_VERSION } from "@nb/protocol";
@@ -156,6 +157,8 @@ import { RunStore, type PinTry, type PinWrite } from "./runs.ts";
 export interface SessionClient {
   /** It runs the cells itself, so an outside save re-runs none for it. */
   readonly headless?: boolean;
+  /** It runs code from a terminal, as `nb run` and `nb attach` do. Clients hear how many are connected. */
+  readonly term?: boolean;
   send(message: ServerBroadcast): void;
 }
 
@@ -694,9 +697,18 @@ export class Session {
     if (this.saveError !== null) client.send({ type: "save", error: this.saveError });
     for (const message of this.installing.values()) client.send(message);
     if (this.scratch.length > 0) client.send({ type: "scratch", entries: this.scratch });
+    const terms = this.terms();
+    if (terms.count > 0) client.send(terms);
     client.send({ type: "joined" });
+    if (client.term === true) for (const other of this.clients) if (other !== client) other.send(terms);
     this.pruneRuns();
-    return () => this.clients.delete(client);
+    return () => {
+      if (this.clients.delete(client) && client.term === true) this.broadcast(this.terms());
+    };
+  }
+
+  private terms(): TermsBroadcast {
+    return { type: "terms", count: [...this.clients].filter((client) => client.term === true).length };
   }
 
   /** The runs whose outputs the cells show. Throws if the database they are in is lost. */

@@ -86,6 +86,7 @@ export type {
   ServerBroadcast,
   ServerHealth,
   SnapshotBroadcast,
+  TermsBroadcast,
   VarsBroadcast,
   Version,
 } from "./client.ts";

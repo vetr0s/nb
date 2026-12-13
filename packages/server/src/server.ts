@@ -19,7 +19,7 @@
 import { timingSafeEqual } from "node:crypto";
 import { isAbsolute, resolve, sep } from "node:path";
 import type { Server, ServerWebSocket } from "bun";
-import { FILE_LIMIT, type ProjectListing } from "@nb/protocol";
+import { FILE_LIMIT, PROTOCOL_VERSION, type ProjectListing, type ServerHealth } from "@nb/protocol";
 import { BlobStore, blobDir, isBlobHash } from "./blobs/store.ts";
 import { readDependencies } from "./config.ts";
 import { listFiles } from "./files.ts";
@@ -99,7 +99,9 @@ export function createServer({ port, token, allowedOrigins = [], sessions = new 
         if (srv.upgrade(req, { data })) return undefined;
         return new Response("expected a WebSocket upgrade", { status: 400 });
       }
-      if (req.method === "GET" && url.pathname === "/api/health") return Response.json({ ok: true, pid: process.pid });
+      if (req.method === "GET" && url.pathname === "/api/health") {
+        return Response.json({ ok: true, pid: process.pid, version: PROTOCOL_VERSION } satisfies ServerHealth);
+      }
       if (req.method === "GET" && url.pathname === "/api/projects") return Response.json(sessions.projects());
       if (req.method === "GET" && url.pathname.startsWith(BLOBS)) {
         return blob(url.pathname.slice(BLOBS.length), url.searchParams.get("project") ?? "");

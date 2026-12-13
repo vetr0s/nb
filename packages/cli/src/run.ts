@@ -1,4 +1,4 @@
-// `nb run <file> [--cell N]`: run a notebook's code cells in its live kernel and
+// `nb run <file> [--cell N|name]`: run a notebook's code cells in its live kernel and
 // print their text outputs. This is one more client of the notebook's session, so
 // the runs are recorded, and open browser tabs show them. If a run could not be fully
 // recorded, or the file its cell is pinned to was not written, a notice on stderr names
@@ -18,7 +18,7 @@ import { realpath } from "node:fs/promises";
 import { constants } from "node:os";
 import { dirname, join, relative, resolve } from "node:path";
 import { buffer } from "node:stream/consumers";
-import { PROTOCOL_VERSION, errorText, type BlobHash, type CellId, type CellView, type ClientOp, type KernelBroadcast, type Output, type RunOp, type RunStatus, type ScratchOp, type ServerBroadcast, type SnapshotBroadcast } from "@nb/protocol";
+import { PROTOCOL_VERSION, errorText, type BlobHash, type CellId, type CellView, type ClientOp, type Freshness, type KernelBroadcast, type Output, type RunOp, type RunStatus, type ScratchOp, type ServerBroadcast, type SnapshotBroadcast } from "@nb/protocol";
 import { askServer, type ServerInfo } from "@nb/server/state";
 import { startServer } from "./server.ts";
 
@@ -33,6 +33,16 @@ type OpenMode = "readonly" | "fresh";
 interface LatestRun {
   readonly outputs: Output[];
   status?: RunStatus;
+  freshness: Freshness;
+}
+
+/** A code cell, numbered from 1 among the code cells, as `--cell` counts them. */
+export interface CodeCell {
+  readonly id: CellId;
+  readonly number: number;
+  readonly name: string | null;
+  readonly skip: boolean;
+  readonly source: string;
 }
 
 /** The server refused to run code, or dropped it from the queue. */
@@ -90,11 +100,17 @@ export async function openNotebook(file: string, mode?: OpenMode): Promise<{ ses
   }
 }
 
-/** What a joining client is sent of each cell's latest run. One without a `status` hasn't finished. */
+/** What a joining client is sent of each cell's latest run, and its freshness. One without a `status` hasn't finished. */
 export async function latestRuns(session: Connection): Promise<Map<CellId, LatestRun>> {
   const runs = new Map<CellId, LatestRun>();
   for (let message = await session.next(); message.type !== "joined"; message = await session.next()) {
-    if (message.type === "runStarted") runs.set(message.cellId, { outputs: [] });
+    if (message.type === "runStarted") runs.set(message.cellId, { outputs: [], freshness: "fresh" });
+    if (message.type === "freshness") {
+      for (const { cellId, state } of message.cells) {
+        const run = runs.get(cellId);
+        if (run !== undefined) run.freshness = state;
+      }
+    }
     const run = "cellId" in message ? runs.get(message.cellId) : undefined;
     if (run === undefined) continue;
     if (message.type === "output") run.outputs.push(message.output);
@@ -112,13 +128,28 @@ export function projectOf(folder: string): string {
   }
 }
 
-/** The cells to run, numbered from 1 among the code cells. */
-export function chooseCells(cells: readonly CellView[], wanted: string | undefined): { id: CellId; number: number }[] {
-  const code = cells.filter((c) => c.kind === "code").map(({ id, attrs }, i) => ({ id, number: i + 1, skip: attrs.some((a) => a.key === "skip") }));
+/** The cells to run. `wanted` is a number, else a code cell's `name=`. */
+export function chooseCells(cells: readonly CellView[], wanted: string | undefined): CodeCell[] {
+  const code = codeCells(cells);
   if (wanted === undefined) return code.filter((c) => !c.skip);
-  const chosen = code.filter((c) => String(c.number) === wanted);
-  if (chosen.length > 0) return chosen;
-  throw new Error(`There is no cell ${wanted}. The notebook has ${code.length} code cell${code.length === 1 ? "" : "s"}. Give --cell a number from 1, not counting markdown cells.`);
+  const numbered = code.filter((c) => String(c.number) === wanted);
+  if (numbered.length > 0) return numbered;
+  const named = code.filter((c) => c.name === wanted);
+  if (named.length === 1) return named;
+  if (named.length > 1) throw new Error(`Cells ${named.map((c) => c.number).join(", ")} are all named ${wanted}. Rename all but one, or give --cell a number.`);
+  const names = code.flatMap((c) => c.name ?? []);
+  const listed = names.length === 0 ? "None has a name=." : `Their names are ${names.join(", ")}.`;
+  throw new Error(`There is no cell ${wanted}. The notebook has ${code.length} code cell${code.length === 1 ? "" : "s"}. ${listed} Give --cell a number from 1, not counting markdown cells, or a name.`);
+}
+
+export function codeCells(cells: readonly CellView[]): CodeCell[] {
+  return cells.filter((c) => c.kind === "code").map(({ id, attrs, source }, i) => ({
+    id,
+    number: i + 1,
+    name: attrs.find((a) => a.key === "name")?.value ?? null,
+    skip: attrs.some((a) => a.key === "skip"),
+    source,
+  }));
 }
 
 /** The signals that end a run. */

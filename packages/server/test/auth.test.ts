@@ -1,4 +1,5 @@
 import { afterAll, expect, test } from "bun:test";
+import { PROTOCOL_VERSION } from "@nb/protocol";
 import { createServer } from "../src/server.ts";
 
 const server = createServer({ port: 0, token: "secret" });
@@ -21,7 +22,7 @@ test("rejects a wrong token", async () => {
 test("accepts the right token", async () => {
   const res = await fetch(health, { headers: { authorization: "Bearer secret" } });
   expect(res.status).toBe(200);
-  expect(await res.json()).toEqual({ ok: true, pid: process.pid });
+  expect(await res.json()).toEqual({ ok: true, pid: process.pid, version: PROTOCOL_VERSION });
 });
 
 // ── first page load, cookie, WebSocket ─────────────────────────────────────────

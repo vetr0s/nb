@@ -21,8 +21,10 @@ export interface ServerInfo {
   readonly pid: number;
 }
 
+/** `version` is the one `/api/health` reports, undefined from a server that predates it. */
 export type FoundServer =
-  | { readonly state: "running" | "silent"; readonly info: ServerInfo }
+  | { readonly state: "running"; readonly info: ServerInfo; readonly version: number | undefined }
+  | { readonly state: "silent"; readonly info: ServerInfo }
   | { readonly state: "stopped" };
 
 /** `$XDG_STATE_HOME/nb`, or `~/.local/state/nb`. */
@@ -67,7 +69,9 @@ export async function removeServerInfo(dir: string): Promise<void> {
 export async function findServer(dir: string, timeoutMs = HEALTH_TIMEOUT_MS): Promise<FoundServer> {
   const info = await readServerInfo(dir);
   if (info === null || !isAlive(info.pid)) return { state: "stopped" };
-  return { state: (await answers(info, timeoutMs)) ? "running" : "silent", info };
+  const health = await askHealth(info, timeoutMs);
+  if (health === null) return { state: "silent", info };
+  return { state: "running", info, version: typeof health.version === "number" ? health.version : undefined };
 }
 
 /** False for another user's process too: the server runs as this user. */
@@ -87,12 +91,13 @@ export function askServer({ port, token }: ServerInfo, path: string, options: { 
   });
 }
 
-async function answers(info: ServerInfo, timeoutMs: number): Promise<boolean> {
+/** The health answer, or null when it isn't nb's for this pid. */
+async function askHealth(info: ServerInfo, timeoutMs: number): Promise<{ version?: unknown } | null> {
   try {
     const res = await askServer(info, "/api/health", { signal: AbortSignal.timeout(timeoutMs) });
-    const body = (await json(res)) as { pid?: unknown } | null;
-    return res.statusCode === 200 && body?.pid === info.pid;
+    const body = (await json(res)) as { pid?: unknown; version?: unknown } | null;
+    return res.statusCode === 200 && body?.pid === info.pid ? body : null;
   } catch {
-    return false;
+    return null;
   }
 }

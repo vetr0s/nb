@@ -114,7 +114,9 @@ One line per decision that the code and its comments can't show, with its reason
   title is Jupytext's, and nb's flags after it still count. `# %% hide [md]` is an error, as Jupytext would drop `hide`.
   Bare `{...}` metadata isn't read, as Jupytext writes `key=value`. Clients show the title only in the pin dialog.
 - **Protocol:** snake_case for kernel messages, camelCase for clients. Positions are anchored to cell ids, and offsets
-  are UTF-16 code units. Only the CLI checks `PROTOCOL_VERSION`. Every request and asked-for run gets an answer (#15).
+  are UTF-16 code units. Every request and asked-for run gets an answer (#15). `PROTOCOL_VERSION` is nb's version, as nb
+  has no release number and only a protocol change leaves a reply unsent. Only the CLI checks it, from `/api/health`
+  first. Every command but `nb server stop` refuses a server that reports another version or none.
 - **Re-runs:** changed cells re-run after an outside save only while a client that isn't `headless` is connected, else
   nobody can stop them and `nb run` would run them twice. A client's runs outlive it, so a reload kills no long run.
   A `run` op stops at its first cell that fails, as `nb run` does, so Run all is one op. No wireframe gives it keys.
@@ -144,7 +146,10 @@ One line per decision that the code and its comments can't show, with its reason
   `nb --help` lists only commands that exist. A project is the nearest folder up with `pyproject.toml` or `.nb/nb.db`.
   `nb run` uses the live kernel, as a fresh one is `nb check`'s job. `nb check` fails if a cell has no finished live
   run, else exit 0 could mean nothing was compared. `nb gc` cleans only the project it runs in. `nb new` opens no
-  browser. `nb` opens the folder's notebook that changed last, and a folder without one is an error.
+  browser. `nb` opens the folder's notebook that changed last, and a folder without one is an error. `--cell` takes a
+  number, else a code cell's `name=`, so `--cell 2` keeps its meaning. A name on two cells is an error, not a guess.
+  `nb status` joins read-only, so a notebook that isn't open shows its cells as never run. Its lines are each cell's
+  first that isn't blank, cut at 60 characters, as a value's can be all of it. An error's line is its type and message.
 - **Editing:** an editor shows the server's text only while none of its own edits are on their way, as a late echo would
   undo typing. Tab moves between cells, so nobody gets stuck. Completion is out, as no wireframe has it. ⌘↵ inserts a
   cell below, as CodeMirror's inserts a line, so it doesn't run in place as Jupyter's does. A markdown cell is a code cell

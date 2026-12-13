@@ -239,6 +239,40 @@ describe("follow mode", () => {
     ]);
   });
 
+  test("a change to the running cell of a Run all drops the op's queued cells, so the changed cell re-runs next", async () => {
+    const wait = "import os, time\nprint('go')\nwhile not os.path.exists('go'): time.sleep(0.01)\n";
+    const text = `# %%\n${wait}a = 1\n\n# %%\nb = a\n\n# %%\nc = b\n`;
+    const { session, client, dir } = setup(text);
+    const going = client.next((m) => m.type === "output" && m.cellId === "c1");
+    session.apply(client, { type: "run", cellIds: ["c1", "c2", "c3"] });
+    await going;
+    session.reload(text.replace("a = 1", "a = 2"));
+    const done = client.next(idle);
+    writeFileSync(join(dir, "go"), "");
+    await done;
+    expect(started(client)).toEqual(["c1", "c1"]);
+    expect(client.got.filter((m) => m.type === "rejected")).toEqual([
+      { type: "rejected", op: { type: "run", cellIds: ["c2", "c3"] }, message: expect.stringContaining("after one that changed in the file") },
+    ]);
+  });
+
+  test("a change to a cell that a Run all already ran drops the op's queued cells", async () => {
+    const wait = "import os, time\nprint('go')\nwhile not os.path.exists('go'): time.sleep(0.01)\n";
+    const text = `# %%\na = 1\n\n# %%\n${wait}\n# %%\nc = a\n`;
+    const { session, client, dir } = setup(text);
+    const going = client.next((m) => m.type === "output" && m.cellId === "c2");
+    session.apply(client, { type: "run", cellIds: ["c1", "c2", "c3"] });
+    await going;
+    session.reload(text.replace("a = 1", "a = 2"));
+    const done = client.next(idle);
+    writeFileSync(join(dir, "go"), "");
+    await done;
+    expect(started(client)).toEqual(["c1", "c2", "c1"]);
+    expect(client.got.filter((m) => m.type === "rejected")).toEqual([
+      { type: "rejected", op: { type: "run", cellIds: ["c3"] }, message: expect.stringContaining("after one that changed in the file") },
+    ]);
+  });
+
   test("a client joining late gets the freshness of non-fresh cells (#78)", async () => {
     const { session, client } = setup();
     await runFirst(session, client, ["c1", "c3"]);

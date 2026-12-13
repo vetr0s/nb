@@ -56,8 +56,9 @@
 // that can't run (dead or stopped kernel) shows as `stale`. So does one changed
 // while only headless clients or none are connected: nobody would see or stop
 // its re-run, and `nb run` would wait for it, then run the cell again. A changed
-// cell's queued run is dropped, and so is the rest of its `run` op. If the file
-// is deleted, the session keeps its document; the next save writes it back.
+// cell's queued run is dropped, and so is the rest of any `run` op that queued,
+// runs or ran the cell. If the file is deleted, the session keeps its document;
+// the next save writes it back.
 //
 // Saving: every client edit is written to the followed file at once, and edits
 // made during a save go into the next one. `disk` holds the cells as the file
@@ -373,7 +374,7 @@ export class Session {
   private readonly env: PythonEnv | undefined;
   private idleTimer: ReturnType<typeof setTimeout> | undefined;
   /** The run each cell's shown output came from. One restored from SQLite has only what SQLite keeps. */
-  private readonly runOf = new Map<CellId, Pick<StartedRun, "seq" | "hash" | "code" | "vars" | "finished">>();
+  private readonly runOf = new Map<CellId, Pick<StartedRun, "seq" | "hash" | "code" | "vars" | "finished" | "op">>();
   /** Freshness as last broadcast; cells not in it are fresh. */
   private freshness = new Map<CellId, Freshness>();
   private readonly others: () => readonly Session[];
@@ -662,8 +663,9 @@ export class Session {
       const from = this.cells.findIndex((c) => below.has(c.id));
       if (from !== -1) for (const cell of this.cells.slice(from)) cell.orderedAt = this.clock;
     }
-    // A queued run of a changed cell holds code that is no longer in the file. The rest of its op would miss the new code, as after a failure.
-    const cut = new Set<RunOp>();
+    // A queued run of a changed cell holds code that is no longer in the file. The rest of its op, or of the op
+    // that runs or ran the cell, would miss the new code, as after a failure.
+    const cut = new Set(this.cells.flatMap(({ id }) => (changed.has(id) ? (this.runOf.get(id)?.op ?? []) : [])));
     const after = new Set<QueuedRun>();
     for (const run of this.queue) {
       if (run.op === undefined) continue;

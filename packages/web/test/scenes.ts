@@ -2006,6 +2006,13 @@ const TELL_SCROLL = `<script>addEventListener("scroll", () => parent.postMessage
 // It takes up room, as it does with a mouse on a Mac.
 const WIDE_SCROLLBAR = `<style>::-webkit-scrollbar { width: 20px }</style>`;
 
+/** A chart redrawn once a resize has been quiet for 50 ms, below boxes that wrap in a narrower frame. It tells the page its height. */
+function redrawnChart(name: string, height: string): string {
+  return `<div style="display: flex; flex-wrap: wrap">${`<div style="width: 180px; height: 60px"></div>`.repeat(4)}</div><svg id="chart" style="display: block"></svg>
+<script>const fit = () => chart.setAttribute("height", ${height}); fit(); let redraw; addEventListener("resize", () => { clearTimeout(redraw); redraw = setTimeout(fit, 50); });
+setInterval(() => parent.postMessage(["tall", "${name}", document.body.offsetHeight], "*"), 100);</script>`;
+}
+
 // What the other HTML outputs hold. The first one tells the page about its look, over and over.
 const HTML = [
   `<style>table { border-collapse: collapse; } th, td { padding: 0 12px 0 0; } .high { background: #ffe97f; color: #000000; }</style>
@@ -2055,13 +2062,11 @@ setInterval(() => {
   `<svg id="chart" style="display: block"></svg>
 <script>const fit = () => chart.setAttribute("height", Math.max(0, innerHeight - 40)); fit(); addEventListener("resize", fit);</script>`,
   `<div id="chart"></div><script>window.onresize = () => (chart.style.height = innerHeight * 0.8 + "px"); onresize();</script>`,
-  // A chart a quarter as tall as its frame is wide, redrawn once a resize has been quiet for 50 ms, below boxes that wrap
-  // in a narrower frame. It tells the page how tall it is.
-  `<div style="display: flex; flex-wrap: wrap">${`<div style="width: 180px; height: 60px"></div>`.repeat(4)}</div><svg id="chart" style="display: block"></svg>
-<script>const fit = () => chart.setAttribute("height", Math.round(innerWidth / 4)); fit(); let redraw; addEventListener("resize", () => { clearTimeout(redraw); redraw = setTimeout(fit, 50); });
-setInterval(() => parent.postMessage(["tall", document.body.offsetHeight], "*"), 100);</script>`,
+  // Charts a quarter as tall as their frame is wide, and a grid of small multiples that gets shorter as it gets wider.
+  redrawnChart("wide", "Math.round(innerWidth / 4)"),
+  redrawnChart("grid", "Math.ceil(24 / Math.floor(innerWidth / 60)) * 50"),
 ];
-const HTML_HEIGHTS = [96, 200, 80, 204, 640, 75, 240, 300, 150, 0, 400, 600, 300, 252, 170, 400, 110, 120, 250];
+const HTML_HEIGHTS = [96, 200, 80, 204, 640, 75, 240, 300, 150, 0, 400, 600, 300, 252, 170, 400, 110, 120, 250, 160];
 
 /** Shows HTML outputs, and throws if one of them can get at the app. */
 async function showHtml(view: Bun.WebView): Promise<void> {
@@ -2149,17 +2154,21 @@ async function showHtml(view: Bun.WebView): Promise<void> {
   await press(view, "Escape");
   await expectValue(view, focused, 11);
 
-  // The chart that follows its width ends as tall as its page, where its frame's resize to the boxes re-arms its redraw.
-  const chart = `document.querySelectorAll("iframe.output-html")[${HTML.length}]`;
-  const fitsChart = `${chart}.clientHeight === window.told.findLast(([what]) => what === "tall")[1]`;
+  // The charts that follow their width end as tall as their pages, where their frame's resize to the boxes re-arms their
+  // redraw. At 1280px, the grid's redraw shrinks it after its frame shrank to the boxes.
+  const charts = [["wide", HTML.length - 1, 250], ["grid", HTML.length, 160]] as const;
   for (const width of [420, 1280]) {
     await resize(view, width);
     if (width === 420) await expectNoSidewaysScroll(view, ".document");
-    await view.evaluate(`${chart}.scrollIntoView({ block: "center" })`);
-    await expectValue(view, fitsChart, true, 5_000);
-    await Bun.sleep(500);
-    await expectValue(view, fitsChart, true, 0);
-    await expectValue(view, `${chart}.clientHeight === 250`, width === 1280, 0);
+    for (const [name, i, wide] of charts) {
+      const chart = `document.querySelectorAll("iframe.output-html")[${i}]`;
+      const fits = `${chart}.clientHeight === window.told.findLast(([what, which]) => what === "tall" && which === "${name}")[2]`;
+      await view.evaluate(`${chart}.scrollIntoView({ block: "center" })`);
+      await expectValue(view, fits, true, 5_000);
+      await Bun.sleep(500);
+      await expectValue(view, fits, true, 0);
+      await expectValue(view, `${chart}.clientHeight === ${wide}`, width === 1280, 0);
+    }
   }
   await view.evaluate(SCROLL_TO_START);
   await Bun.sleep(300); // until Chrome draws the frames, as it doesn't while they are out of view

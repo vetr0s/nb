@@ -299,10 +299,10 @@ function pageStart(): string {
   const app = parent, later = setTimeout, nextFrame = requestAnimationFrame, styleOf = getComputedStyle;
   const [frameWidth, frameHeight, eventOf] = ["innerWidth", "innerHeight", "event"].map((name) => Object.getOwnPropertyDescriptor(window, name).get);
   const page = document.documentElement;
-  let told = -1, last = {}, resizing = false, shrank = false, sized = frameHeight(), due;
+  let told = -1, last = {}, resizing = false, shrank = false, widened = false, sized = frameHeight(), due;
   // Content can be as tall as a part of its frame, or taller by a margin, so following what the frame's own resizes do
   // to it, both would shrink or grow without end. Scripts' growth is still told, as a feed's row can come with a resize.
-  const shrinking = () => shrank && eventOf()?.type === "resize";
+  const shrinking = () => shrank && !widened && eventOf()?.type === "resize";
   // \`cause\` is "fit" for what the frame's own resize does to the layout, "shrink" for what scripts do for one that shrank
   // the frame, "change" for what they do on their own, "end" for a transition's end, else unknown.
   const tell = (cause) => {
@@ -328,15 +328,28 @@ function pageStart(): string {
   };
   // A timer or frame that a handler of such a resize asks for runs for it too, as a chart's debounced redraw does. Not
   // those that it asks for in turn, as a loop that feeds the page rows can start there.
-  for (const name of ["setTimeout", "requestAnimationFrame"]) {
-    const ask = window[name];
-    window[name] = (callback, ...rest) => typeof callback !== "function" || !shrinking() ? ask(callback, ...rest) : ask((...given) => {
-      try {
-        return callback(...given);
-      } finally {
-        tell("shrink");
-      }
-    }, ...rest);
+  for (const [name, cancel] of [["setTimeout", "clearTimeout"], ["requestAnimationFrame", "cancelAnimationFrame"]]) {
+    const ask = window[name], drop = window[cancel], forWidth = new Set();
+    // One that a change of width asks for is for the width, so its shrink is told. So is one that a later resize asks
+    // for after it cancels that one, as a debounce does.
+    window[cancel] = (id) => {
+      if (forWidth.delete(id) && eventOf()?.type === "resize") widened = true;
+      drop(id);
+    };
+    window[name] = (callback, ...rest) => {
+      const width = widened && eventOf()?.type === "resize", shrink = shrinking();
+      if (typeof callback !== "function" || !(width || shrink)) return ask(callback, ...rest);
+      const id = ask((...given) => {
+        forWidth.delete(id);
+        try {
+          return callback(...given);
+        } finally {
+          if (shrink) tell("shrink");
+        }
+      }, ...rest);
+      if (width) forWidth.add(id);
+      return id;
+    };
   }
   const sizes = new ResizeObserver(() => tell());
   const watch = () => {
@@ -357,7 +370,8 @@ function pageStart(): string {
   // the history view hid it, changes neither.
   addEventListener("resize", () => {
     const frame = frameHeight();
-    resizing = frameWidth() === last.width && frame !== sized;
+    widened = frameWidth() !== last.width;
+    resizing = !widened && frame !== sized;
     shrank = resizing && frame < sized;
     sized = frame;
     nextFrame(() => (resizing = shrank = false));

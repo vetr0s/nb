@@ -198,7 +198,19 @@ async function sendOps(view: Bun.WebView, ...ops: readonly ClientOp[]): Promise<
   })`);
 }
 
-/** Takes a notebook's freshness from five fresh cells to one of each state, and leaves the mode line full. */
+/** Connects a client as `nb attach` does, which stays until the page closes it: `nbTerms` holds them. */
+async function attachTerm(view: Bun.WebView): Promise<void> {
+  await view.evaluate(`new Promise((resolve, reject) => {
+    const ws = new WebSocket("ws://" + location.host + "/ws" + location.search + "&headless=1");
+    (window.nbTerms ??= []).push(ws);
+    ws.onerror = () => reject(new Error("the WebSocket of nb attach failed"));
+    ws.onmessage = ({ data }) => {
+      if (JSON.parse(data).type === "joined") resolve(true);
+    };
+  })`);
+}
+
+/** Takes a notebook's freshness from five fresh cells to one of each state, and leaves the mode line full, with one nb attach. */
 async function showModeLine(view: Bun.WebView): Promise<void> {
   const notebook = (d: number): string => `# %% [md]\n# # Iris quick look\n\n# %%\na = 1\n\n# %%\nb = 2\n\n# %%\nc = 3\n\n# %%\nd = ${d}\n\n# %%\ne = 5\n`;
   const project = await openNotebook(view, "analysis.nb.py", notebook(4));
@@ -207,7 +219,13 @@ async function showModeLine(view: Bun.WebView): Promise<void> {
   await Bun.write(join(project, "analysis.nb.py"), notebook(40));
   await expectModeLine(view, "nb", "iris/analysis.nb.py", "● 4 fresh ◆ 1 order", "⌁ following editor", "uv · py3.12", "idle");
   await sendOps(view, { type: "edit", cellId: "c5", source: "d = 41\n", version: 1 });
-  const segments = ["nb", "iris/analysis.nb.py", "● 3 fresh ◆ 1 stale ◆ 1 order", "⌁ following editor", "uv · py3.12", "idle"];
+  const alone = ["nb", "iris/analysis.nb.py", "● 3 fresh ◆ 1 stale ◆ 1 order", "⌁ following editor", "uv · py3.12", "idle"];
+  await expectModeLine(view, ...alone);
+  await attachTerm(view);
+  await attachTerm(view);
+  await expectModeLine(view, ...alone, "⇄ 2 terms");
+  await view.evaluate("window.nbTerms[0].close()");
+  const segments = [...alone, "⇄ 1 term"];
   await expectModeLine(view, ...segments);
 
   await expectModeLineAtBottom(view);
@@ -222,20 +240,31 @@ async function showModeLine(view: Bun.WebView): Promise<void> {
   }
 }
 
-/** Leaves a busy kernel and all segments in a narrow window, where the path gives way. */
+/** Leaves a busy kernel and all segments in a narrow window, where the path gives way, and the freshness too once nb attach joins. */
 async function showNarrowModeLine(view: Bun.WebView): Promise<void> {
   await resize(view, 420);
   await Bun.write(join(projectOf(view), ".venv", "pyvenv.cfg"), "version = 3.12.0\n"); // `venv` is wider than `uv`
   const project = await openNotebook(view, "sleep.nb.py", "# %%\n600\n");
   await Bun.write(join(project, "sleep.nb.py"), "# %%\nimport time\ntime.sleep(600)\n"); // the cell runs, as it changed
-  await expectModeLine(view, "nb", "iris/sleep.nb.py", "● 1 fresh", "⌁ following editor", "venv · py3.12", "busy");
+  const segments = ["nb", "iris/sleep.nb.py", "● 1 fresh", "⌁ following editor", "venv · py3.12", "busy"];
+  await expectModeLine(view, ...segments);
   const path = ".mode-line-left > :nth-child(2)";
   await expectValue(view, `document.querySelector("${path}").scrollWidth > document.querySelector("${path}").clientWidth`, true);
   await expectStyle(view, path, { "text-overflow": "ellipsis" });
   await expectValue(view, `document.querySelector("${path}").title`, "iris/sleep.nb.py");
   // The others show in full: none is cut, and those on the right start after the left part ends.
-  await expectValue(view, `[...document.querySelectorAll(".mode-line-left, .mode-line span:not(${path}, .spinner)")].filter((segment) => segment.scrollWidth > segment.clientWidth).length`, 0);
-  await expectValue(view, `document.querySelector(".mode-line-left").getBoundingClientRect().right <= document.querySelector(".mode-line > span").getBoundingClientRect().left`, true);
+  const cut = (selector: string): string => `[...document.querySelectorAll("${selector}")].filter((segment) => segment.scrollWidth > segment.clientWidth).length`;
+  const rightOfLeft = `document.querySelector(".mode-line-left").getBoundingClientRect().right <= document.querySelector(".mode-line > span").getBoundingClientRect().left`;
+  await expectValue(view, cut(`.mode-line-left, .mode-line span:not(${path}, .spinner)`), 0);
+  await expectValue(view, rightOfLeft, true);
+  await expectFlushRight(view);
+
+  // The words drop, as following's do, and those on the right still show in full.
+  await attachTerm(view);
+  await expectModeLine(view, ...segments, "⇄ 1 term");
+  await expectValue(view, `[...document.querySelectorAll(".mode-line .segment-words")].map((words) => words.getBoundingClientRect().width)`, [0, 0]);
+  await expectValue(view, cut(".mode-line > span"), 0);
+  await expectValue(view, rightOfLeft, true);
   await expectFlushRight(view);
 
   await expectTexts(view, ".mode-line > span > .spinner[aria-hidden=true]", [""]);
@@ -305,6 +334,20 @@ async function followFile(view: Bun.WebView): Promise<void> {
   await expectStyle(view, `${cellOf("c4")} > .chip-stale`, { color: "var(--warn)", "background-color": "var(--bg-warn)" });
 }
 
+/** Runs two cells, then gives their runs to a notebook that no session has opened, as a new server would see them, and opens it. */
+async function showRestoredOutputs(view: Bun.WebView): Promise<void> {
+  const project = await openNotebook(view, "before.nb.py", followNotebook(1));
+  await sendOps(view, { type: "run", cellIds: ["c2", "c3"] });
+  await expectTexts(view, OUTPUT_TEXTS, ["1", "2"]);
+  using db = new Database(join(project, ".nb", "nb.db"));
+  db.run("UPDATE runs SET notebook = 'restored.nb.py'");
+  await openNotebook(view, "restored.nb.py", followNotebook(1));
+  await expectTexts(view, OUTPUT_TEXTS, ["1", "2"]);
+  await expectValue(view, CHIPS, [["c2", "◆ order"], ["c3", "◆ order"]]);
+  await expectModeLine(view, "nb", "iris/restored.nb.py", "◆ 2 order", "uv · py3.12", "idle"); // c4 never ran, so it isn't counted
+  await expectValue(view, `document.querySelectorAll(".var-hint").length`, 0);
+}
+
 /** Runs two cells, of which only the first one's output can't be recorded, and leaves the notice of that. */
 async function showUnrecorded(view: Bun.WebView): Promise<void> {
   const project = await openNotebook(view, "two.nb.py", "# %%\nprint('one')\n\n# %%\nprint('two')\n");
@@ -319,6 +362,22 @@ async function showUnrecorded(view: Bun.WebView): Promise<void> {
   await connected(view);
   await expectModeLine(view, ...segments);
   await expectTexts(view, ".mode-line + .echo-area > .toast", [notice]);
+}
+
+/** Runs a cell that imports a project module, edits the module, and runs the cell again, which keeps the old code. */
+async function showChangedModule(view: Bun.WebView): Promise<void> {
+  const project = projectOf(view);
+  await Bun.write(join(project, "helper.py"), "answer = 1\n");
+  await openNotebook(view, "mod.nb.py", "# %%\nimport helper\nprint(helper.answer)\n");
+  await sendOps(view, { type: "run", cellIds: ["c1"] });
+  await expectTexts(view, OUTPUT_TEXTS, ["1"]);
+  await Bun.write(join(project, "helper.py"), "answer = 22\n"); // a new size, as a .pyc of the same size and second would be trusted
+  await expectValue(view, CHIPS, [["c1", "◆ stale"]]);
+  await sendOps(view, { type: "run", cellIds: ["c1"] });
+  const notice = "cell 1 · helper.py changed after the kernel imported it, so this run used the old code. Restart the kernel, then run the cell again.";
+  await expectTexts(view, ".toast", [notice]);
+  await expectValue(view, CHIPS, [["c1", "◆ stale"]]);
+  await expectTexts(view, OUTPUT_TEXTS, ["1"]);
 }
 
 // Stands in for the browser's notifications, which a headless page can't show: grants them when asked, and records them.
@@ -1845,12 +1904,12 @@ async function showColumnCommands(view: Bun.WebView): Promise<void> {
   ]);
 }
 
-// Keeps the lists that the scripts of HTML outputs send to the page, and counts the heights.
+// Keeps the lists that the scripts of HTML outputs send to the page, and when the last height came.
 const KEEP_TOLD = `window.told = [];
-window.heightsTold = 0;
+window.heightAt = 0;
 addEventListener("message", ({ data }) => {
   if (Array.isArray(data)) window.told.push(data);
-  if (typeof data === "number") window.heightsTold++;
+  if (typeof data === "number") window.heightAt = performance.now();
 });`;
 
 /** HTML with a script that tries to get at the token, or to use it, and tells the page what came of each try. */
@@ -1978,9 +2037,9 @@ async function showHtml(view: Bun.WebView): Promise<void> {
   // From the fourth one on, they start out below the window.
   await expectValue(view, `${box(nth(8))}.top >= innerHeight`, true);
   await expectValue(view, frames("frame.clientHeight"), [174, ...HTML_HEIGHTS, 24], 10_000);
-  const heightsTold = await view.evaluate("window.heightsTold");
-  await Bun.sleep(500);
-  await expectValue(view, "window.heightsTold", heightsTold, 0); // and they stay so
+  // A frame at its max-height still tells one more height, which changes nothing and can come after this.
+  await expectValue(view, "performance.now() - window.heightAt >= 500", true, 5_000);
+  await expectValue(view, frames("frame.clientHeight"), [174, ...HTML_HEIGHTS, 24], 0); // and they stay so
   // It loaded the library, and can't tell where the project is.
   await expectValue(view, `window.told.find(([what]) => what === "drawn")`, ["drawn", "http://nb.invalid/"]);
   await expectGap(view, nth(1), `${nth(2)} iframe`, 12);
@@ -3691,6 +3750,7 @@ export const SCENES: readonly Scene[] = [
   { name: "mode-line", steps: showModeLine },
   { name: "mode-line-narrow", steps: showNarrowModeLine },
   { name: "follow-mode", steps: followFile },
+  { name: "restored-outputs", steps: showRestoredOutputs },
   { name: "minibuffer", steps: showMinibuffer },
   { name: "commands", steps: useCommands },
   { name: "keyboard-report", steps: writeReport },
@@ -3700,6 +3760,7 @@ export const SCENES: readonly Scene[] = [
   { name: "sidebar-files", steps: showFilesTab },
   { name: "sidebar-packages", steps: showPackagesTab },
   { name: "unrecorded", steps: showUnrecorded },
+  { name: "changed-module", steps: showChangedModule },
   { name: "long-run-notice", steps: notifyLongRun },
   { name: "scratch", steps: showScratch },
   { name: "outputs-text", steps: showText },

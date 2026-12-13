@@ -11,6 +11,8 @@
 // from SQLite. Variables are kept in memory and dropped when the kernel that
 // holds them restarts or dies (#83). A cell's next run keeps them, as the kernel
 // reports only those that changed or went. Markdown cells have no run to replay (#93).
+// A new session starts with the latest run in SQLite of each code cell's hash, blank cells
+// aside, and those runs show `order`, as no kernel of this session made them.
 //
 // Runs go one at a time, in the order requested; the code is taken when the
 // run is requested. A cell that doesn't end `ok` drops the rest of its `run` op's
@@ -53,7 +55,10 @@
 // first change as `order` without running them (core rule 6); a changed cell
 // that can't run (dead or stopped kernel) shows as `stale`. So does one changed
 // while only headless clients or none are connected: nobody would see or stop
-// its re-run, and `nb run` would wait for it, then run the cell again. If the file
+// its re-run, and `nb run` would wait for it, then run the cell again. A client's run of
+// the same cell and code takes a queued re-run over, so the cell runs once, in the client's
+// turn. It takes a running one over only as its op's first cell, as the rest of the op runs
+// after it. Its client then gets the run's start and its outputs so far, from SQLite. If the file
 // is deleted, the session keeps its document; the next save writes it back.
 //
 // Saving: every client edit is written to the followed file at once, and edits
@@ -101,6 +106,10 @@
 // each run starts with a check: else a cell that reads what the one above has just
 // written would seem to have read it too early. A run's own write of a file, which the
 // kernel reports in `done.writes`, doesn't make its cell stale, so a cell can save and read back.
+// The project modules that a cell's `import` statements named (`done.imports`) are watched the
+// same way. The kernel keeps a module's first code, so a run whose import finds the file changed
+// since (`done.old_imports`) marks every cell that imported it stale, its own included, and its
+// `runFinished` says to restart the kernel.
 //
 // Installs: a client can ask for a package, e.g. the one in an error's offer. All
 // clients hear how it goes, and so does one that joins meanwhile. It goes on when
@@ -121,6 +130,7 @@
 // notebook of the project can pin to the same file, so its session is told of each try. The list
 // of the states is worked out with freshness and after each try, and broadcast when it changes.
 import { createHash } from "node:crypto";
+import { relative } from "node:path";
 import { SQLiteError, type Database } from "bun:sqlite";
 import { getAttr, isMarkerLine, markerLine, matchCells, parse, parseSize, serialize, withPin, type Cell, type Eol } from "@nb/format";
 import type {
@@ -128,6 +138,7 @@ import type {
   CellView,
   ClientOp,
   CompleteBroadcast,
+  DoneMessage,
   Freshness,
   GlobalsBroadcast,
   InspectBroadcast,
@@ -143,6 +154,7 @@ import type {
   RunStatus,
   ScratchEntry,
   ServerBroadcast,
+  TermsBroadcast,
   VarsBroadcast,
 } from "@nb/protocol";
 import { PROTOCOL_VERSION } from "@nb/protocol";
@@ -159,6 +171,8 @@ import { RunStore, type PinTry, type PinWrite } from "./runs.ts";
 export interface SessionClient {
   /** It runs the cells itself, so an outside save re-runs none for it. */
   readonly headless?: boolean;
+  /** It runs code from a terminal, as `nb run` and `nb attach` do. Clients hear how many are connected. */
+  readonly term?: boolean;
   send(message: ServerBroadcast): void;
 }
 
@@ -241,6 +255,9 @@ interface QueuedRun {
 }
 
 interface StartedRun extends QueuedRun {
+  /** A client's run of the same code takes over a re-run after an outside save, see `takeOver`. */
+  from?: SessionClient | undefined;
+  op?: RunOp | undefined;
   /** The file it is to write. Null also if it can't be, which `pinError` explains. */
   readonly pin: Pin | null;
   pinError?: string | undefined;
@@ -251,8 +268,8 @@ interface StartedRun extends QueuedRun {
   readonly since: number;
   /** The kernel sent its `started`, so an interrupt reaches it. */
   interruptible: boolean;
-  /** It was interrupted before that, so the kernel must still be told. */
-  heldInterrupt: boolean;
+  /** It was interrupted. If that came before `started`, the kernel is told then. */
+  stopped: boolean;
   /** How many outputs it has in SQLite. */
   outputs: number;
   /** Why SQLite lacks a part of it, as the clients were told. */
@@ -371,8 +388,8 @@ export class Session {
   private readonly dropOutputs: boolean;
   private readonly env: PythonEnv | undefined;
   private idleTimer: ReturnType<typeof setTimeout> | undefined;
-  /** The run each cell's shown output came from. */
-  private readonly runOf = new Map<CellId, StartedRun>();
+  /** The run each cell's shown output came from. One restored from SQLite has only what SQLite keeps. */
+  private readonly runOf = new Map<CellId, Pick<StartedRun, "seq" | "hash" | "code" | "vars" | "finished">>();
   /** Freshness as last broadcast; cells not in it are fresh. */
   private freshness = new Map<CellId, Freshness>();
   private readonly others: () => readonly Session[];
@@ -382,7 +399,7 @@ export class Session {
   private pins: PinsBroadcast["cells"] = [];
   /** The newest run seq issued; changes are stamped with it. */
   private clock = 0;
-  /** The clock when the kernel was last restarted, crashed or stopped when idle. */
+  /** The clock when the kernel was last restarted, crashed or stopped when idle, or the server restarted. */
   private kernelLostAt = -Infinity;
   /** The edits whose link in SQLite is missing or out of date. */
   private readonly unlinked = new Set<Edit>();
@@ -417,7 +434,16 @@ export class Session {
     this.runs.closeStale(this.path);
     this.others = options.others ?? (() => []);
     this.pinTries = this.runs.pins();
-    this.updatePins();
+    const latest = new Map(this.runs.latestRuns(this.path).map((run) => [run.hash, run]));
+    for (const { id: cellId, cell } of this.cells) {
+      const run = cell.kind === "code" && !isBlank(cell) ? latest.get(cellHash(cell)) : undefined;
+      if (run === undefined) continue;
+      const { seq, hash, status, source } = run;
+      this.runOf.set(cellId, { seq, hash, code: source ?? cell.source, finished: { type: "runFinished", cellId, seq, status, reads: [] } });
+      this.clock = Math.max(this.clock, seq);
+      this.kernelLostAt = this.clock; // no kernel of this session holds what the restored runs left
+    }
+    this.updateFreshness();
     this.unsubscribe = [
       this.kernel.onMessage((message) => this.onKernelMessage(message)),
       this.kernel.onExit((code, signal, error) => this.onKernelExit(code, signal, error)),
@@ -691,9 +717,18 @@ export class Session {
     if (this.saveError !== null) client.send({ type: "save", error: this.saveError });
     for (const message of this.installing.values()) client.send(message);
     if (this.scratch.length > 0) client.send({ type: "scratch", entries: this.scratch });
+    const terms = this.terms();
+    if (terms.count > 0) client.send(terms);
     client.send({ type: "joined" });
+    if (client.term === true) for (const other of this.clients) if (other !== client) other.send(terms);
     this.pruneRuns();
-    return () => this.clients.delete(client);
+    return () => {
+      if (this.clients.delete(client) && client.term === true) this.broadcast(this.terms());
+    };
+  }
+
+  private terms(): TermsBroadcast {
+    return { type: "terms", count: [...this.clients].filter((client) => client.term === true).length };
   }
 
   /** The runs whose outputs the cells show. Throws if the database they are in is lost. */
@@ -810,8 +845,13 @@ export class Session {
         for (const cellId of op.cellIds) {
           const target = this.find(cellId);
           if (target === undefined) continue;
-          this.queue.push({ cellId, code: target.cell.source, hash: cellHash(target.cell), pin: pinOf(target.cell), from, op });
+          const run: QueuedRun = { cellId, code: target.cell.source, hash: cellHash(target.cell), pin: pinOf(target.cell), from, op };
           delete target.edit;
+          // The running cell runs before the rest of the op, so only the op's first can take it over.
+          if (cellId === op.cellIds[0] && this.takeOver(run)) continue;
+          const rerun = this.queue.findIndex((queued) => isRerunOf(queued, run));
+          if (rerun !== -1) this.queue.splice(rerun, 1);
+          this.queue.push(run);
         }
         this.pump();
         return;
@@ -1120,7 +1160,7 @@ export class Session {
     const pinError = pin === null ? null : pinProblem(this.project, pin.path, pin.size);
     const pinned = pinError === null ? { pin } : { pin: null, pinError };
     const vars = this.runOf.get(next.cellId)?.vars;
-    this.active = { ...next, ...pinned, seq, execId: `run-${seq}`, startedAt, since, interruptible: false, heldInterrupt: false, outputs: 0, vars };
+    this.active = { ...next, ...pinned, seq, execId: `run-${seq}`, startedAt, since, interruptible: false, stopped: false, outputs: 0, vars };
     const told = this.kernelMessage !== undefined;
     this.kernelMessage = undefined; // a restart or crash notice is old news once a run starts
     if (told && this.kernelState === "busy") this.broadcast(this.kernelBroadcast()); // so is that of the queue's previous run
@@ -1150,11 +1190,33 @@ export class Session {
     this.kernel.send({ type: "execute", exec_id: run.execId, code: run.code, ...pinned });
   }
 
+  /**
+   * Make the running re-run after an outside save `run`'s, if it runs the same cell and code. Its client gets what it
+   * missed: the run's start, marked `yours`, and its outputs so far. Returns whether it did.
+   */
+  private takeOver(run: QueuedRun): boolean {
+    const active = this.active;
+    // Only SQLite has the outputs so far, so it must hold all of them. A stopped run would end the client's interrupted.
+    if (active === null || !isRerunOf(active, run) || active.unrecorded !== undefined || active.stopped) return false;
+    let outputs: Output[];
+    try {
+      outputs = this.runs.outputs(active.seq);
+    } catch {
+      return false; // the client's run is queued, and the queue says why if the database is lost
+    }
+    active.from = run.from;
+    active.op = run.op;
+    const { cellId, seq, code } = active;
+    run.from?.send({ type: "runStarted", cellId, seq, source: code, yours: true });
+    for (const output of outputs) run.from?.send({ type: "output", cellId, seq, output: withModuleAdvice(output, this.project, this.path) });
+    return true;
+  }
+
   /** Interrupt the active run: here if the kernel doesn't have its code yet, else once its code can take it. */
   private interrupt(run: StartedRun): void {
-    if (!this.kernel.ready) this.end(run, "interrupted", []);
+    run.stopped = true;
+    if (!this.kernel.ready) this.end(run, "interrupted");
     else if (run.interruptible) this.kernel.interrupt();
-    else run.heldInterrupt = true;
   }
 
   private onKernelMessage(message: KernelMessage): void {
@@ -1172,7 +1234,7 @@ export class Session {
     switch (message.type) {
       case "started":
         run.interruptible = true;
-        if (run.heldInterrupt) this.kernel.interrupt();
+        if (run.stopped) this.kernel.interrupt();
         return;
       case "stream":
         this.output(run, { kind: "stream", name: message.name, text: message.text });
@@ -1200,14 +1262,14 @@ export class Session {
       }
       case "done":
         run.pinError ??= message.pin_error;
-        this.end(run, message.status, message.reads, message.writes);
+        this.end(run, message.status, message);
         return;
     }
   }
 
-  /** End the active run and start the next one. */
-  private end(run: StartedRun, status: RunStatus, reads: readonly string[], writes?: readonly string[]): void {
-    this.finish(run, status, reads, writes);
+  /** End the active run and start the next one. A run without its `done` used no file that nb knows of. */
+  private end(run: StartedRun, status: RunStatus, done?: DoneMessage): void {
+    this.finish(run, status, done);
     if (status !== "ok" && run.op !== undefined) this.dropQueued(FAILED_FIRST, (queued) => queued.op === run.op);
     this.pump();
   }
@@ -1275,31 +1337,36 @@ export class Session {
   }
 
   /** Record the end of a run, then tell the clients. A replay repeats `finished`. */
-  private reportFinished(run: StartedRun, status: RunStatus, reads: readonly string[]): void {
+  private reportFinished(run: StartedRun, status: RunStatus, reads: readonly string[], oldImports: readonly string[] = []): void {
     const pinError = status === "ok" ? run.pinError : undefined;
     this.record(run, () => this.runs.finish(run.seq, status, this.now() - run.startedAt));
     if (status !== "ok") this.recordPin(run, { status: "pending" });
     else this.recordPin(run, pinError === undefined ? { status: "written" } : { status: "failed", message: pinError });
     this.noteLoss(run); // SQLite can go on writing to a deleted file
     const { cellId, seq, unrecorded } = run;
-    const notices = { ...(unrecorded === undefined ? {} : { unrecorded }), ...(pinError === undefined ? {} : { pinError }) };
+    const old = oldImports.length === 0 ? {} : { oldImports: oldCode(oldImports.map((path) => relative(this.project, path))) };
+    const notices = { ...(unrecorded === undefined ? {} : { unrecorded }), ...(pinError === undefined ? {} : { pinError }), ...old };
     run.finished = { type: "runFinished", cellId, seq, status, reads, ...notices };
     this.broadcast(run.finished);
     this.updatePins();
   }
 
-  private finish(run: StartedRun, status: RunStatus, reads: readonly string[], writes: readonly string[] = []): void {
+  private finish(run: StartedRun, status: RunStatus, done?: DoneMessage): void {
+    const { reads = [], writes = [], imports = [], old_imports: oldImports = [] } = done ?? {};
+    const used = [...reads, ...imports];
     this.active = null;
     const cell = this.find(run.cellId);
-    if (cell !== undefined) this.readsOf.set(run.cellId, reads); // nothing would remove a scratch entry's
+    if (cell !== undefined) this.readsOf.set(run.cellId, used); // nothing would remove a scratch entry's
     // An input change stamped before this run started is answered by it.
     if (cell?.inputsChangedAt !== undefined && cell.inputsChangedAt < run.seq) delete cell.inputsChangedAt;
     this.watchInputs();
     // The run's own writes leave its cell fresh. The watch may report them late, so the cells that read them are marked now.
     for (const path of this.inputs.wrote(writes)) this.inputChanged(path, run.cellId);
     // The rest of what the run read goes by its time, as the watch left this cell to its end.
-    if (cell !== undefined) for (const path of reads) if (!writes.includes(path) && writtenSince(path, run.since)) this.inputChanged(path);
-    this.reportFinished(run, status, reads);
+    if (cell !== undefined) for (const path of used) if (!writes.includes(path) && writtenSince(path, run.since)) this.inputChanged(path);
+    // The kernel keeps a module's code from its first import, so this run and every cell that imported it ran old code.
+    for (const path of oldImports) this.inputChanged(path);
+    this.reportFinished(run, status, reads, oldImports);
   }
 
   /** Watch the files that the cells' last runs read. */
@@ -1314,7 +1381,7 @@ export class Session {
     if (this.kernelState !== "stopped") this.dropQueued("The code was not run, because the kernel was restarted first. Run it again.");
     this.setKernelState("starting");
     const run = this.active;
-    if (run !== null) this.finish(run, "interrupted", []); // its done will never come
+    if (run !== null) this.finish(run, "interrupted"); // its done will never come
     this.kernelGone();
     const failure = await this.kernel
       .restart()
@@ -1543,6 +1610,17 @@ export function withoutSession(path: string, text: string): ServerBroadcast[] {
 
 function sentence(error: Error): string {
   return error.message.replace(/\.?$/, ".");
+}
+
+/** What a run that used the old code of these module files, named from the project folder, says to do. */
+function oldCode(files: readonly string[]): string {
+  const it = files.length === 1 ? "it" : "them";
+  return `${files.join(", ")} changed after the kernel imported ${it}, so this run used the old code. Restart the kernel, then run the cell again.`;
+}
+
+/** Whether `rerun` is a re-run after an outside save of the cell and code that `run` asks for. */
+function isRerunOf(rerun: QueuedRun, run: QueuedRun): boolean {
+  return rerun.from === undefined && rerun.cellId === run.cellId && rerun.hash === run.hash;
 }
 
 /** Why the kernel stopped, and what SQLite lacks of the run that this ended. */

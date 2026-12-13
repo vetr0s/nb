@@ -107,8 +107,10 @@ test("two nb at once each open their own notebook", async () => {
   await nb(["server", "start"]);
   const results = await Promise.all([nb([], join(project, "one")), nb([], join(project, "two"))]);
   expect(results.map(({ code, err }) => ({ code, err }))).toEqual([{ code: 0, err: "" }, { code: 0, err: "" }]);
-  const links = readFileSync(read, "utf8").split("\n").filter((line) => line !== "");
-  expect(links.map((page) => new URL(link(page)).searchParams.get("path")).sort()).toEqual(["one/one.nb.py", "two/two.nb.py"]);
+  // nb counts an opener still running after 2 s as opened, so a slow machine may read the pages after nb exits.
+  const links = (): string[] => (existsSync(read) ? readFileSync(read, "utf8").split("\n").filter((line) => line !== "") : []);
+  while (links().length < 2) await Bun.sleep(10);
+  expect(links().map((page) => new URL(link(page)).searchParams.get("path")).sort()).toEqual(["one/one.nb.py", "two/two.nb.py"]);
 });
 
 test("the server deletes the pages that nb opened when it stops, and those a crash left when it starts", async () => {

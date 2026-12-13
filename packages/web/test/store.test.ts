@@ -210,6 +210,15 @@ const cases: Record<ServerBroadcast["type"], readonly [string, () => void]> = {
       expect(store.scratch.value).toEqual([entry("c5")]);
     },
   ],
+  terms: [
+    "terms replaces the count of connected CLI clients",
+    () => {
+      const store = storeWith();
+      expect(store.terms.value).toBe(0);
+      applyAll(store, [{ type: "terms", count: 2 }, { type: "terms", count: 1 }]);
+      expect(store.terms.value).toBe(1);
+    },
+  ],
   openFailed: [
     "openFailed sets the closed message",
     () => {

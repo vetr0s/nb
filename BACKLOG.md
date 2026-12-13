@@ -993,7 +993,7 @@ finds that is not a bug goes to `IDEAS.md`.
   cell's stored SVG with `--to FIG.SVG`. It exits 0 with empty stderr, and FIG.SVG
   matches the stored blob byte for byte. `--to fig.JPG` still exits 1 with the usage
   message.
-- [ ] `json-check-unknown-command` **nb <typo> --json reports a missing --json form
+- [x] `json-check-unknown-command` **nb <typo> --json reports a missing --json form
   instead of an unknown command.** In packages/cli/src/main.ts the `--json` guard runs
   before the `switch` that rejects unknown commands. The guard only checks whether the
   command is in ["run", "status", "vars"]. So `nb stauts --json`, a typo an agent makes
@@ -1303,14 +1303,14 @@ Core rule 10 holds this for every later change.
   deps: none. Accept: a CLI test runs iris's first code cell, then `nb vars` lists `df`
   with shape `(150, 5)` and its columns with dtypes. A kernel test lists a global whose
   repr raises, by its type.
-- [ ] `nb-restart` (spec) **`nb restart <file>` and `nb interrupt <file>`.** Restart starts
+- [x] `nb-restart` (spec) **`nb restart <file>` and `nb interrupt <file>`.** Restart starts
   a fresh kernel, so an edited project module is read again. Today that takes `nb server
   stop`. Interrupt stops the running cell, whoever asked for it. A cell whose imported
   project module changed is marked stale, with a note to restart. deps: none. Accept: an
   edited `helper.py` marks the cell that imports it `stale`, and after `nb restart`, `nb
   run` prints the new value. A test interrupts a `while True` cell left by a killed `nb
   run`.
-- [ ] `cli-presence` **Show connected CLI clients in the web UI.** The mode line gets the
+- [x] `cli-presence` **Show connected CLI clients in the web UI.** The mode line gets the
   `⇄ 1 term` segment from DESIGN.md and v2Notebook, counting `nb attach` and `nb run`
   clients. A person sees when an agent is working in their notebook. deps: none.
   Accept: a scene with one `nb attach` connected shows `⇄ 1 term` in both themes.
@@ -1344,14 +1344,14 @@ Ideas promoted from IDEAS.md. Each item's notes in the Inbox have the details.
   load leaves the server, the dev link assumes port 5173, `nb` under `bun run dev` serves
   old files, and Linux `nb` waits for a foreground browser. deps: none. Accept: a test
   for each note, or a logged decision where it can't be tested here.
-- [ ] `restore-outputs` (spec) **Show outputs after a server restart.** A reopened notebook
+- [x] `restore-outputs` (spec) **Show outputs after a server restart.** A reopened notebook
   shows no outputs, though SQLite has them. Show each cell's latest run of the same text,
   marked `order` as after a crash. deps: none. Accept: a test restarts the server, and a
   joining client gets each cell's last output with `order`; a scene shows them on open.
-- [ ] `run-once` **Run an edited cell once.** With a tab open, `nb run` runs an edited cell
+- [x] `run-once` **Run an edited cell once.** With a tab open, `nb run` runs an edited cell
   twice. A client's request takes over the automatic re-run of the same cell and text.
   deps: none. Accept: a test with a tab connected counts one run.
-- [ ] `write-tracking` **Count replace and rename as writes.** A cell that saves through a
+- [x] `write-tracking` **Count replace and rename as writes.** A cell that saves through a
   temp file and `os.replace`, as pandas and pyarrow do, goes stale after every run.
   deps: none. Accept: a kernel test where `df.to_parquet` or `os.replace` writes the
   cell's own input, and the cell stays `fresh`.
@@ -1472,12 +1472,6 @@ leaving the keyboard, and edit prose as rendered text.
 Review notes. The loop handles a note with the item it is tagged with. It sorts the
 `[standalone]` ones into Bugs and `IDEAS.md`. Keep this section last.
 
-- [nb-restart] packages/server/src/session/session.ts:493 From reading the code, not reproduced: if `nb run` is killed, or ctrl-c is pressed twice on a cell that catches KeyboardInterrupt, the cell keeps running for a client that has left. A later `nb run` waits behind it, and its ctrl-c can't stop it. → Add a CLI way to interrupt a notebook, and have `nb run` say what it is waiting for. Don't let `cancel` stop every departed client's run, as a reloaded tab's long run would die too.
-- [nb-restart] kernel/kernel.py:903 An edited project module is not picked up, and nothing says so. I reproduced it by running a notebook that prints `helper.answer`, changing the value in `helper.py`, and running `nb run` again. It exits 0 and prints the old value, because the live kernel keeps the imported module. The CLI has no restart command, only `nb server stop`. Imports are also left out of `done.reads`, so the cell is never marked stale. → Decide how nb handles this. One option is to mark cells stale when an imported project file changes and tell the user to restart the kernel. A CLI restart would also help.
-- [cli-presence] packages/web/src/status.tsx `rightSegments` The mode line has no `⇄ 1 term` segment, though DESIGN.md and v2Notebook show one → Have the server tell clients how many `nb attach` are connected, and show it.
-- [restore-outputs] packages/server/src/session/session.ts `Session.runOf` starts empty, so a notebook reopened after a server restart shows no outputs, though SQLite has them. → Decide whether to show each cell's latest run with the same hash, how two cells with the same source share runs, and what freshness they get (see `restart-freshness`).
-- [run-once] packages/server/src/session/session.ts:379 From reading the code, and as the engineer says: with a browser tab open, an edited cell still runs twice on `nb run`, once for the tab and once for the command. The first run's output isn't printed. → Let a client's run request take over a queued or running automatic re-run of the same cell and hash, and test that the cell runs once with a tab connected.
-- [write-tracking] kernel/kernel.py:355 A run's writes are only seen when they go through `open`. A cell that rewrites its input with a temp file and `os.replace`, or through pyarrow's `to_parquet`, still goes stale after every run. → Also record the targets of `os.replace` and `os.rename` as writes, and decide whether pandas `to_*` writers count.
 - [freshness-edges] packages/server/src/session/inputs.ts:113 The folder watches have no `error` listener, and neither does `NotebookFile`. If Bun on Linux emits `error` when a watched folder is deleted, the server would throw. I could not run Linux here and did not reproduce this → Delete a watched input folder on Linux and see what Bun emits.
 - [freshness-edges] packages/server/src/session/inputs.ts:41 `writtenSince` compares mtimes in whole ms. On filesystems that store mtime in whole seconds (HFS+, ext3, FAT), a write during the first second of a run is floored to before `since` and missed. → Count a coarse mtime that equals the start's second as changed, or check against the file's look at the start of the run.
 - [freshness-edges] packages/server/src/session/inputs.ts:73 Links are resolved only in `set`, which runs at a run's end and on cell changes. A test reproduced it: point `data.csv` at `store/v2.csv`, then edit `v2.csv` with no run. The relink was reported, but the edit was not reported until the next run started. → Resolve the file's links again when its watch reports a change, so the new target's folder gets watched.
@@ -1533,10 +1527,13 @@ Review notes. The loop handles a note with the item it is tagged with. It sorts 
 - [kernel-completion] kernel/kernel.py:805 `inspect` on many numpy functions gives no usable help, as `np.sum` and `np.linspace` show `_ArrayFunctionDispatcher` → Describe numpy's dispatcher by the function it wraps, read statically, before help is shown in the editor.
 - [kernel-completion] packages/protocol/src/kernel.ts:36 Nothing can reach `complete` or `inspect`: no client op carries them, and code editing left completion and help out as no wireframe shows them → Decide whether nb has completion and help. If so, add the ops protocol first, with offsets in UTF-16 units.
 - [agent-guide] docs/brief.md:184 The CLI list doesn't mention `nb status` → add it when the agent guide lists the commands.
-- [restore-outputs] packages/server/src/session/session.ts:582,778,925 The new guard asks only whether the cell has an entry in `runOf`. That entry survives a kernel restart, crash or idle stop: line 1322 clears only `vars`. So a cell that last ran before the kernel was lost still counts as having left state. Deleting it marks cells that ran after the restart `order`, though the kernel no longer holds anything from it. Once `restore-outputs` fills `runOf` from SQLite on reopen, this will happen on every reopened notebook. → Count a cell as having run only when its run's `seq > this.kernelLostAt`, in one shared helper that all three paths call. Test it with: run A, restart, run c1, delete A, c1 stays fresh.
 - [table-cap-edges] packages/cli/src/out.ts:33 `--to x.csv` writes the stored CSV, which holds only the first 1,000 rows and 100 columns of a larger frame, and says nothing → print a notice on stderr when the frame's stored shape shows it was cut, and say that a .csv pin writes all of it.
 - [agent-guide] packages/cli/src/out.ts:28 `nb out` of a cell that only shows a figure prints nothing and exits 0, as `nb run` does, so an agent can't tell a plot is there → have the guide say to check `nb status` for `Figure` and use `--to fig.png`, or print a hint on stderr.
 - [agent-guide] docs/brief.md:175 still lists `nb out <file> <cell> > fig.png` under Later, and the CLI list at line 181 lacks `nb out` → update both when the guide lists the commands.
 - [agent-guide] docs/brief.md:184 The `nb run` line lacks `[--json]` → add it when the guide lists the commands.
 - [table-cap-edges] packages/cli/src/run.ts:69 `--json` drops `application/vnd.nb.shape`. An agent that reads a CSV `text` or `path` from a frame over 1,000 rows or 100 columns cannot tell the table was cut. `nb out` says so in text mode. → When cap notices land, give `nb run --json` the frame's real shape, or a `cut` flag on the CSV entry.
 - [table-cap-edges] packages/cli/src/run.ts:267 `--json` gives a frame's `text/csv` and drops `FRAME_SHAPE`. On a real 2000-row frame, the CSV in the JSON line had 1000 data rows and nothing said it was cut. Only pandas' own text/plain line `[2000 rows x 2 columns]` hints at it. → When the stored shape shows the CSV was cut, add a field such as `"cut": {"rows": true}` or the shape itself, as the fix planned for `nb out --to` does.
+- [standalone] CLAUDE.md:1 The file is 217 lines, but "Maintaining this file" asks for about 170. Both merged branches added to the decisions log. → Shorten the decisions log, starting with the CLI and Freshness entries.
+- [standalone] IDEAS.md:176 The `outputs-html` heightsTold flake is found and fixed in `packages/web/test/scenes.ts` → Delete the note.
+- [standalone] IDEAS.md:176 The `outputs-html` extra-height flake this note describes is fixed in packages/web/test/scenes.ts:1913 on this branch. → Delete the note when this item merges.
+- [standalone] packages/web/test/scenes.ts:1913 The scene now accepts one late height message that changes nothing. It no longer asks why a frame already at its 640px max-height sends another height (694). → Check whether packages/web/src/outputs.tsx should stop posting heights once a frame has hit max-height. If it should, tighten the scene again.

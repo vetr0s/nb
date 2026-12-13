@@ -319,6 +319,21 @@ test("ctrl-c while another client's cell runs takes back the cell, and the other
   expect(await nbRun(path, "--cell", "3")).toEqual({ code: 0, out: "well False\n", err: "" });
 });
 
+test("a run that waits for another client's cell says which, and nb interrupt ends the wait", async () => {
+  const path = notebook(`${STARTED}\nwhile True: pass`, "print('next')");
+  const killed = start(["run", path]);
+  await until(() => existsSync(join(project, "started")));
+  killed.child.kill("SIGKILL");
+  await killed.child.exited;
+  const waiting = start(["run", path, "--cell", "2"]);
+  await Bun.sleep(2000);
+  expect(await start(["interrupt", path]).result).toEqual({ code: 0, out: "", err: "" });
+  const { code, out, err } = await waiting.result;
+  expect({ code, out }).toEqual({ code: 1, out: "" });
+  expect(err).toContain(`nb: Cell 2 waits for cell 1 to finish. Run "nb interrupt ${path}" to stop it.`);
+  expect(err).toContain("The code was not run, because the notebook was interrupted first.");
+}, 15_000);
+
 /** A cell that adds a line to the file `log`, and then does `more`. */
 const logs = (line: string, more = ""): string => `with open('log', 'a') as f: print('${line}', file=f)\n${more}`;
 const logged = (): string => readFileSync(join(project, "log"), "utf8");
@@ -360,6 +375,23 @@ test("ctrl-c also stops a re-run that an open tab caused", async () => {
   child.kill("SIGINT");
   expect(await result).toEqual({ code: 1, out: "", err: expect.stringContaining("cancelled first") });
   expect(await nbRun(path, "--cell", "1")).toEqual({ code: 0, out: "tab\n", err: "" });
+}, 15_000);
+
+test("with a tab open, nb run takes over an edited cell's re-run, so it runs once and all of it is printed", async () => {
+  const path = notebook(logs("v1"), "print('tab', flush=True)");
+  await nbRun(path);
+  await runInTab("demo.nb.py", "c2");
+  notebook(logs("v2", `print('before', flush=True)\n${STARTED}\nimport os\nwhile not os.path.exists('go'): time.sleep(0.01)\nprint('after')`), "print('tab', flush=True)");
+  await until(() => existsSync(join(project, "started")));
+  const child = spawn([...NB, "run", path]);
+  const err = new Response(child.stderr).text();
+  let out = "";
+  for await (const chunk of child.stdout) {
+    out += new TextDecoder().decode(chunk);
+    if (out === "before\n") writeFileSync(join(project, "go"), ""); // printed only once nb run took the re-run over
+  }
+  expect({ code: await child.exited, out, err: await err }).toEqual({ code: 0, out: "before\nafter\ntab\n", err: "" });
+  expect(logged()).toBe("v1\nv2\n");
 }, 15_000);
 
 /** Run `nb run <path>` with its stdout piped into a shell command, in a process group of their own. */
@@ -774,6 +806,14 @@ test("--json is refused by a command without a JSON form, before it does anythin
   }
   expect(existsSync(join(project, "ran")) || existsSync(join(project, ".nb"))).toBe(false);
   expect((await start(["--help"]).result).out).toContain("nb run <file> [--cell N|name] [--json]");
+});
+
+test("an unknown command with --json is reported as unknown, not as lacking a JSON form", async () => {
+  const { code, out, err } = await start(["bogus", "--json"]).result;
+  expect({ code, out }).toEqual({ code: 1, out: "" });
+  expect(err).toStartWith('nb: unknown command "bogus". Run "nb --help" for the list.\n');
+  expect(err).toContain("nb run <file> [--cell N|name] [--json]"); // the usage text
+  expect(err).not.toContain("--json form");
 });
 
 // The acceptance check. It runs where pandas and matplotlib are installed (set NB_TEST_PYTHON to such a python).

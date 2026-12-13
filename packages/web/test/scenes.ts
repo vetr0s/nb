@@ -1341,7 +1341,12 @@ async function clickProse(view: Bun.WebView): Promise<void> {
   // The notebook scrolls with it, where it can.
   await view.click(".cell:nth-child(3) p:nth-child(2)");
   await view.evaluate("new Promise(requestAnimationFrame)"); // the editor scrolls to its caret
-  await view.evaluate(`${SCROLL_TOP} += ${box(".cell-code")}.top - 250`);
+  // Twice, as a frame after a scroll the editor draws the lines that came into view, whose height it had guessed.
+  for (let i = 0; i < 2; i++) {
+    await view.evaluate(`${SCROLL_TOP} += ${box(".cell-code")}.top - 250`);
+    await view.evaluate("new Promise(requestAnimationFrame)");
+  }
+  await expectValue(view, `Math.round(${box(".cell-code")}.top)`, 250);
   await view.click(270, 265);
   await expectValue(view, `document.querySelectorAll(".prose").length`, 4);
   await expectValue(view, `Math.round(${box(".cell-code:focus-within")}.top)`, 250);
@@ -1454,6 +1459,24 @@ async function expectKept(view: Bun.WebView, ...files: readonly (readonly [strin
   await expectValue(view, `window.kept.map(([name, type, text], i) => [name, type, text.slice(0, ${starts}[i])])`, files);
 }
 
+/** A stand-in for tqdm, which isn't installed. It writes to stderr as tqdm does: each frame after a `\r`, then a newline. */
+const TQDM = `import sys
+
+
+def tqdm(iterable):
+    items = list(iterable)
+    for done in range(len(items) + 1):
+        bar = "█" * (10 * done // len(items))
+        sys.stderr.write(f"\\r{100 * done // len(items):3d}%|{bar:10}| {done}/{len(items)} [00:0{2 * done // len(items)}<00:00, 50.00it/s]")
+        sys.stderr.flush()
+        if done < len(items):
+            yield items[done]
+    sys.stderr.write("\\n")
+`;
+
+/** The words a cell prints in each ANSI colour, and the tokens that DESIGN.md gives them. Cyan has none, so it stays text-coloured. */
+const ANSI_WORDS = [["red", "--err"], ["green", "--ok"], ["yellow", "--warn"], ["blue", "--accent"], ["magenta", "--keyword"], ["cyan", "--fg"]] as const;
+
 /** Checks a markdown cell under outputs. Runs cells that print and that end in a value, and leaves the first ones in view. */
 async function showText(view: Bun.WebView): Promise<void> {
   await openNotebook(view, "below.nb.py", `# %%\nprint("above")\n\n${markdownCell("Below.")}`);
@@ -1461,13 +1484,15 @@ async function showText(view: Bun.WebView): Promise<void> {
   await expectValue(view, `document.querySelector(".outputs + .cell-prose > .prose > p")?.textContent`, "Below.", 10_000);
   await expectGap(view, ".outputs", ".cell-prose", 28);
 
+  await Bun.write(join(projectOf(view), "tqdm.py"), TQDM);
+  const words = ANSI_WORDS.map(([word]) => word).join(" ");
   await runCells(
     view,
     "text.nb.py",
-    `import sys\nfor done in (0, 50, 100):\n    print(f"\\r{done}%", end="", file=sys.stderr)\nprint("\\n\\033[31mred\\033[0m")`,
+    `from tqdm import tqdm\n\nfor step in tqdm(range(100)):\n    pass\nwords = "${words}".split()\nprint(" ".join(f"\\033[{31 + i}m{word}\\033[0m" for i, word in enumerate(words)))`,
     `print("\\r \\r", end="")`,
     `print("loaded 150 rows")\n"a value"`,
-    `for n in range(1, 3001):\n    print("line", n)`,
+    `for n in range(1, 3001):\n    print("line", n)\nprint("\\n" * 1500, end="")`, // the empty lines at the end hide none of it
     `class Letters:\n    def __repr__(self):\n        return "w" * 300_000\n\nLetters()`,
     `for n in range(1, 12_001):\n    print(f"epoch {n}: loss=0.123456 acc=0.98765", flush=True)`, // each line is a message of its own
   );
@@ -1476,13 +1501,18 @@ async function showText(view: Bun.WebView): Promise<void> {
     text.length < 50 ? text : [text.slice(0, 10), text.length])`;
   const lines = Array.from({ length: 1000 }, (_, i) => `line ${i + 2001}`).join("\n");
   const epochs = Array.from({ length: 1000 }, (_, i) => `epoch ${i + 11_001}: loss=0.123456 acc=0.98765`).join("\n");
-  const shown = ["100%\nred", "loaded 150 rows", "'a value'", ["line 2001\n", lines.length], ["wwwwwwwwww", 300_000], ["epoch 1100", epochs.length]];
+  // The bar's last frame, alone on its line.
+  const printed = `100%|██████████| 100/100 [00:02<00:00, 50.00it/s]\n${words}`;
+  const shown = [[printed.slice(0, 10), printed.length], "loaded 150 rows", "'a value'", ["line 2001\n", lines.length], ["wwwwwwwwww", 300_000], ["epoch 1100", epochs.length]];
   for (const reload of [false, true]) {
     if (reload) {
       await view.navigate(view.url);
       await connected(view);
     }
     await expectValue(view, texts, shown, 10_000);
+    await expectTexts(view, `${nth(2)} .output-text`, [printed]);
+    const spans = `[...document.querySelectorAll(${JSON.stringify(`${nth(2)} .output-text > span`)})].map((span) => [span.className, span.textContent])`;
+    await expectValue(view, spans, ANSI_WORDS.slice(0, 5).map(([word]) => [`ansi-${word}`, word]));
     await expectTexts(view, ".output-more", [2, 11].map((thousand) => `… ${thousand},000 earlier lines · nb export shows them all`));
     // The second cell's output shows nothing.
     await expectValue(view, `[...document.querySelector(".document").children].map((element) => element.classList[0])`, [
@@ -1498,6 +1528,7 @@ async function showText(view: Bun.WebView): Promise<void> {
   await expectGap(view, `${nth(5)} .output:nth-child(2) > .output-text`, nth(6), 28);
   const type = { "font-family": "var(--font-code)", "font-size": "var(--size-code)" };
   await expectStyle(view, ".output-text", { ...type, color: "var(--fg)", "white-space": "pre-wrap" });
+  for (const [word, token] of ANSI_WORDS.slice(0, 5)) await expectStyle(view, `.ansi-${word}`, { color: `var(${token})` });
   await expectStyle(view, ".output-more", { color: "var(--fg-dim)" });
   await resize(view, 420);
   await expectNoSidewaysScroll(view, ".document");

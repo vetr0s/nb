@@ -6,7 +6,7 @@ import type { RefObject } from "preact";
 import { useLayoutEffect, useRef, useState } from "preact/hooks";
 import type { CellId, ClientOp, Version } from "@nb/protocol";
 import { OutputList, shownOutputs, type Read } from "./outputs.tsx";
-import type { Store } from "./store.ts";
+import { append, type RunOutput, type Store } from "./store.ts";
 import { Button } from "./ui/button.tsx";
 
 interface HistoryProps {
@@ -93,7 +93,9 @@ function Compare({ versions, selected, strip, onSelect, restorable, onRestore, s
   const chosen = versions[selected]!;
   const latest = versions[last]!;
   const pane = (i: number, version: Version, side: string) => {
-    const outputs = shownOutputs(version.outputs);
+    const kept: RunOutput[] = [];
+    for (const output of version.outputs) append(kept, output);
+    const outputs = shownOutputs(kept);
     return (
       <div class="history-side">
         <h3 class={`history-label history-label-${side}`}>{label(i)}</h3>

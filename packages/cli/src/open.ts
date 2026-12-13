@@ -7,7 +7,7 @@ import { spawn } from "node:child_process";
 import { readdirSync, realpathSync, statSync } from "node:fs";
 import { basename, dirname, join, relative } from "node:path";
 import { text } from "node:stream/consumers";
-import { askServer, stateDir, writeStateFile } from "@nb/server/state";
+import { askServer, stateDir, writeOpenPage } from "@nb/server/state";
 import { OTHER_VERSION, projectOf } from "./run.ts";
 import { startServer } from "./server.ts";
 
@@ -45,9 +45,7 @@ async function openInBrowser(url: string): Promise<void> {
   const failed = (reason: string): Error => new Error(`The browser could not be opened (${reason}). Open this link in it: ${url}`);
   // URLSearchParams encodes every other character that HTML would read.
   const href = url.replaceAll("&", "&amp;");
-  // shortcut: two nb started at once may both open the later one's notebook, name the file per run if that matters
-  await writeStateFile(stateDir(), "open.html", `<!doctype html><meta http-equiv="refresh" content="0;url=${href}"><a href="${href}">Open the notebook</a>\n`);
-  const redirect = join(stateDir(), "open.html");
+  const redirect = await writeOpenPage(stateDir(), `<!doctype html><meta http-equiv="refresh" content="0;url=${href}"><a href="${href}">Open the notebook</a>\n`);
   return new Promise((resolve, reject) => {
     // Ignored, as a browser that xdg-open starts would keep writing to this terminal.
     const child = spawn(opener, [redirect], { stdio: "ignore" });

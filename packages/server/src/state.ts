@@ -1,16 +1,18 @@
 // `server.json` in the user's state folder: how the CLI finds the running
 // server (port, token, pid). It is a short-lived handoff between processes,
 // not long-term storage (CLAUDE.md core rule 4), and it holds the token, so
-// it is written atomically and readable by the owner only.
+// it is written atomically and readable by the owner only. The pages that `nb`
+// hands the browser hold the token too. A server deletes them as it starts and stops.
 //
 // A crash leaves the file behind and the system reuses pids. So a server counts
 // as running only when its process is alive and /api/health takes its token and
 // answers with its pid.
-import { chmod, mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
+import { chmod, mkdir, readdir, readFile, rename, rm, writeFile } from "node:fs/promises";
 import { request, type IncomingMessage } from "node:http";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { json } from "node:stream/consumers";
+import { isMissing } from "./blobs/store.ts";
 
 /** A server answers nothing while it waits for a locked database, which takes up to 5 s. */
 const HEALTH_TIMEOUT_MS = 6000;
@@ -60,9 +62,23 @@ export async function readServerInfo(dir: string): Promise<ServerInfo | null> {
   }
 }
 
-/** Remove server.json, unless it records another process. */
+/** Remove server.json and the pages that hold its token, unless it records another process. */
 export async function removeServerInfo(dir: string): Promise<void> {
-  if ((await readServerInfo(dir))?.pid === process.pid) await rm(join(dir, "server.json"), { force: true });
+  if ((await readServerInfo(dir))?.pid !== process.pid) return;
+  await Promise.all([rm(join(dir, "server.json"), { force: true }), removeOpenPages(dir)]);
+}
+
+/** Write the page that `nb` hands the browser opener. One per run, so two at once each open their own notebook. Resolves to its path. */
+export async function writeOpenPage(dir: string, html: string): Promise<string> {
+  const name = `open-${process.pid}.html`;
+  await writeStateFile(dir, name, html);
+  return join(dir, name);
+}
+
+/** Remove every run's page, and the one page of an older nb. They outlive the opener, as a browser may read them late. */
+export async function removeOpenPages(dir: string): Promise<void> {
+  const names = await readdir(dir).catch((err: unknown) => (isMissing(err) ? [] : Promise.reject(err)));
+  await Promise.all(names.filter((name) => /^open(-\d+)?\.html$/.test(name)).map((name) => rm(join(dir, name), { force: true })));
 }
 
 /** The recorded server: `silent` when its pid is alive but doesn't answer as nb. */

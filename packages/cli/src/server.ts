@@ -11,7 +11,7 @@ import { join } from "node:path";
 import { PROTOCOL_VERSION } from "@nb/protocol";
 import { findServer, isAlive, stateDir, type FoundServer, type ServerInfo } from "@nb/server/state";
 
-/** The new server first waits up to 6 s for a recorded one to answer, and then up to 5 s for a locked index.db. */
+/** The new server may wait up to 6 s for one recorded after our look, and then up to 5 s for a locked index.db. */
 const START_TIMEOUT_MS = 15_000;
 /** How long another server that took the port first has to write server.json. Several looks of START_ANSWER_MS must fit. */
 const LOST_RACE_MS = 3000;
@@ -63,7 +63,9 @@ export async function startServer(): Promise<{ info: ServerInfo; started: boolea
   const logStart = fstatSync(log).size;
   const program = Bun.isStandaloneExecutable ? [] : [Bun.main];
   // In the state folder, so the server doesn't depend on the folder it was started from.
-  const child = spawn(process.execPath, [...program, "server", "run"], { cwd: dir, detached: true, stdio: ["ignore", log, log] });
+  // NB_SILENT_PID spares it a second wait for the silent server that we already waited for.
+  const env = { ...process.env, NB_SILENT_PID: before.state === "silent" ? String(before.info.pid) : "" };
+  const child = spawn(process.execPath, [...program, "server", "run"], { cwd: dir, env, detached: true, stdio: ["ignore", log, log] });
   closeSync(log);
   child.unref();
 
@@ -72,8 +74,9 @@ export async function startServer(): Promise<{ info: ServerInfo; started: boolea
   child.once("exit", () => (deadline = Math.min(deadline, Date.now() + LOST_RACE_MS)));
   while (Date.now() < deadline) {
     let found = await findServer(dir, START_ANSWER_MS);
-    // A new server gets a full look. A busy one answers late, and ours may have lost the port to it.
-    if (found.state === "silent" && found.info.token !== old) found = await findServer(dir);
+    // A new server gets a look until the deadline. A busy one answers late, and ours may have lost the port to it.
+    if (found.state === "silent" && found.info.token !== old) found = await findServer(dir, Math.max(0, deadline - Date.now()));
+    if (found.state === "running" && found.version !== PROTOCOL_VERSION) child.kill(); // sameVersion throws, and ours may still be starting
     if (found.state === "running") return { info: sameVersion(found), started: found.info.pid === child.pid };
     await Bun.sleep(POLL_MS);
   }

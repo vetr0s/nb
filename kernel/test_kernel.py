@@ -408,6 +408,43 @@ class Streams(KernelTest):
         self.chan.close()
         self.proc.wait(timeout=5)
 
+    def leave_mid_run(self, code, blocked=False):
+        """Close the server's end while `code` runs, or once it is `blocked` in a system call,
+        and give the kernel 5 s to end."""
+        self.begin(f"print('blocking', flush=True)\n{code}" if blocked else code)
+        if blocked:
+            self.assertEqual(self.recv()["text"], "blocking\n")
+            time.sleep(0.3)  # for the cell to enter the call
+        self.lines.close()
+        self.chan.close()
+        try:
+            self.proc.wait(timeout=5)
+        except subprocess.TimeoutExpired:
+            self.fail("the kernel outlived the server")
+
+    def test_a_busy_cell_ends_when_the_server_is_gone(self):
+        self.leave_mid_run("while True: pass")
+
+    def test_a_sleeping_cell_ends_when_the_server_is_gone(self):
+        self.leave_mid_run("import time\ntime.sleep(60)")
+
+    def test_a_cell_blocked_in_recv_ends_when_the_server_is_gone(self):
+        self.leave_mid_run("import socket\na, b = socket.socketpair()\na.recv(1)", blocked=True)
+
+    def test_a_cell_waiting_for_a_subprocess_ends_when_the_server_is_gone(self):
+        # cat ends once the kernel is gone and its stdin closes, so no process is left behind.
+        self.leave_mid_run("import subprocess\nsubprocess.Popen(['cat'], stdin=subprocess.PIPE).wait()", blocked=True)
+
+    def test_an_idle_kernel_still_ends_normally_when_the_server_is_gone(self):
+        # Python flushes files and runs atexit handlers only at a normal exit.
+        with tempfile.TemporaryDirectory() as folder:
+            mark = Path(folder) / "mark"
+            self.execute(f"import atexit\n_ = atexit.register(open({str(mark)!r}, 'w').close)")
+            self.lines.close()
+            self.chan.close()
+            self.assertEqual(self.proc.wait(timeout=5), 0)
+            self.assertTrue(mark.exists())
+
     def test_rebinding_the_streams_lasts_for_one_run(self):
         msgs = self.execute("import io, sys\nsys.stdout = io.StringIO()\nsys.stderr = None\nprint('kept by the cell')")
         self.assertEqual([m["type"] for m in msgs], ["done"])

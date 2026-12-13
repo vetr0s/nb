@@ -881,6 +881,18 @@ finds that is not a bug goes to `IDEAS.md`.
   `- after`, then a `>` quote holding the same fenced block followed by `> after`,
   clicks the rendered `after` in the list and in the quote. Each time the editor opens
   with its caret on that `after` source line.
+- [ ] `status-display-width` **nb status columns drift when a cell has CJK or combining
+  characters.** `table()` in packages/cli/src/status.ts:76-78 measures each column with
+  `String.length` and pads with `padEnd`, both counted in UTF-16 units. A terminal draws
+  East Asian wide characters two columns wide and combining marks zero wide. A first
+  line or output line of `日本語` is 3 units long but 6 columns wide, so every column after
+  it in that row shifts three places right, and the table no longer lines up. Measure
+  and pad each value by `Bun.stringWidth`, which needs no new dependency: compute widths
+  with it and pad with spaces up to the column's width. The `firstLine` cut at 60
+  characters can stay as it is. deps: none. Accept: A test in packages/cli/test runs `nb
+  status` text output, or the exported table helper, on two cells whose first lines are
+  `print('日本語')` and `print('ab')`. In both rows the freshness column starts at the same
+  display column as measured by `Bun.stringWidth` of the text before it.
 
 ## Phase 0: Scaffold
 
@@ -1150,12 +1162,12 @@ Every item here adds or updates its scenes in `packages/web/test/scenes.ts`.
 An agent with a shell should find nb as easy to drive as a person finds the web UI.
 Core rule 10 holds this for every later change.
 
-- [ ] `cell-names` **Address a cell by name.** `--cell` takes a number or the value of a
+- [x] `cell-names` **Address a cell by name.** `--cell` takes a number or the value of a
   cell's `name=`, so an agent's reference survives a cell inserted above. An unknown name
   exits 1 and lists the names the notebook has. deps: none. Accept: a CLI test inserts a
   cell above one marked `name=load`, then `nb run --cell load` runs the named cell; an
   unknown name exits 1 and lists `load`.
-- [ ] `nb-status` **`nb status <file>`.** Prints each code cell's number, name, first line,
+- [x] `nb-status` **`nb status <file>`.** Prints each code cell's number, name, first line,
   freshness, last run's status and the first line of its latest output, and runs nothing.
   `--json` prints one object per cell instead. An agent uses it to see what a person did
   in the browser. deps: cell-names. Accept: a CLI test runs the first two code cells of
@@ -1418,3 +1430,6 @@ Review notes. The loop handles a note with the item it is tagged with. It sorts 
 - [kernel-completion] kernel/kernel.py:690,697 A global whose name is not a string no longer ends the kernel, but it still breaks completion. `global_names` returns that name, `n.startswith` raises on it, and the `except` sends an empty reply. I reproduced it: with `{2024: 1, "alpha": 2}` as globals, completing `alp` gives no matches, and it gives `alpha` once 2024 is removed. → Leave names that aren't strings out of `global_names`, with a test.
 - [kernel-completion] kernel/kernel.py:805 `inspect` on many numpy functions gives no usable help, as `np.sum` and `np.linspace` show `_ArrayFunctionDispatcher` → Describe numpy's dispatcher by the function it wraps, read statically, before help is shown in the editor.
 - [kernel-completion] packages/protocol/src/kernel.ts:36 Nothing can reach `complete` or `inspect`: no client op carries them, and code editing left completion and help out as no wireframe shows them → Decide whether nb has completion and help. If so, add the ops protocol first, with offsets in UTF-16 units.
+- [agent-guide] docs/brief.md:184 The CLI list doesn't mention `nb status` → add it when the agent guide lists the commands.
+- [run-json] packages/cli/src/main.ts:43 `json` is parsed for every command, so `nb run x --json` gives no error and prints text. Other flags such as `--to` behave the same way today. → When `run-json` lands, make sure `--json` is honoured there. Reject the flag on commands that don't support it, so an agent can't mistake text for JSON.
+- [run-json] packages/cli/src/main.ts:43 `json` is a global `parseArgs` option, so `nb run x --json`, `nb check x --json` and `nb ls --json` exit 0 and print text with no warning. An agent that guesses at `--json` gets output it can't parse. → Until `run-json` lands, reject `--json` on commands that don't take it, or add `--json` to each command as it gains the form.

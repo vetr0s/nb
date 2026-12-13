@@ -1794,6 +1794,32 @@ class ProjectImports(KernelTest):
         self.assertEqual(msgs[-1].get("old_imports"), [str(self.cwd / "helper.py")])
         self.assertNotIn("old_imports", self.done("x = 1")[-1])
 
+    def test_a_module_loaded_before_a_cell_names_it_is_old_from_its_load(self):
+        (self.cwd / "wrap.py").write_text("import helper\n")
+        (self.cwd / "other.py").write_text("answer = 1\n")
+        self.start()
+        self.done("import wrap\nimport importlib\nimportlib.import_module('other')")
+        for name in ("helper", "other"):
+            with self.subTest(name=name):
+                (self.cwd / f"{name}.py").write_text("answer = 4242\n")
+                msgs = self.done(f"import {name}\n{name}.answer")
+                self.assertNotEqual(msgs[0].get("data"), [{"mime": "text/plain", "text": "4242"}], msgs[0])
+                self.assertEqual(msgs[-1].get("old_imports"), [str(self.cwd / f"{name}.py")])
+
+    def test_a_deleted_module_is_old(self):
+        self.start()
+        self.done("import helper")
+        (self.cwd / "helper.py").unlink()
+        done = self.done("import helper\nhelper.answer")[-1]
+        self.assertEqual(done.get("imports"), [str(self.cwd / "helper.py")])
+        self.assertEqual(done.get("old_imports"), [str(self.cwd / "helper.py")])
+
+    def test_an_import_inside_a_modules_function_is_not_the_cells(self):
+        (self.cwd / "helper.py").write_text("def g():\n    import other\n")
+        (self.cwd / "other.py").write_text("")
+        self.start()
+        self.assertEqual(self.done("import helper\nhelper.g()")[-1].get("imports"), [str(self.cwd / "helper.py")])
+
     def test_a_reloaded_module_is_not_old(self):
         self.start()
         self.done("import helper")

@@ -74,6 +74,15 @@ test("an edited module marks its importer and the cells below stale, a run says 
   expect(await freshness()).toEqual(["fresh", "fresh"]);
 }, 30_000);
 
+test("a deleted module leaves its importer stale, and a run says to restart", async () => {
+  writeFileSync(join(project, "helper.py"), "answer = 1\n");
+  writeFileSync(join(project, "demo.nb.py"), "# %%\nimport helper\nprint(helper.answer)\n\n# %%\nx = 1\n");
+  expect(await nb("run", "demo.nb.py")).toEqual({ code: 0, out: "1\n", err: "" });
+  rmSync(join(project, "helper.py"));
+  expect(await nb("run", "demo.nb.py")).toEqual({ code: 0, out: "1\n", err: OLD_CODE });
+  expect((await freshness())[0]).toBe("stale");
+}, 30_000);
+
 test("a notebook without a kernel gets none", async () => {
   writeFileSync(join(project, "a.nb.py"), "# %%\nx = 1\n");
   expect(await nb("restart", "a.nb.py")).toEqual({ code: 0, out: "No kernel runs for a.nb.py. Its next run starts a fresh one.\n", err: "" });

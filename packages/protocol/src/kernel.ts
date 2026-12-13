@@ -145,10 +145,10 @@ export interface DoneMessage {
   readonly writes?: readonly string[];
   /**
    * The files of the project modules that the cell's own `import` statements named, whether this run or an earlier one
-   * loaded them, as `reads` lists paths. Only if there are any.
+   * loaded them, as `reads` lists paths. A file this kernel loaded is listed even once it is gone. Only if there are any.
    */
   readonly imports?: readonly string[];
-  /** Those of `imports` whose file changed or went since this kernel first imported it, so the cell ran old code. Only if there are any. */
+  /** Those of `imports` whose file changed or went since this kernel last loaded it, so the cell ran old code. Only if there are any. */
   readonly old_imports?: readonly string[];
   /** Why the file of the request's `pin` was not written, and what to do. Only with `ok`. */
   readonly pin_error?: string;

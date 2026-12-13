@@ -1,7 +1,7 @@
 // `nb out`. The tests share one server, which the first command starts, and each has its own project.
 import { afterAll, beforeAll, beforeEach, expect, test } from "bun:test";
 import { Database } from "bun:sqlite";
-import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 
@@ -155,6 +155,18 @@ test("--to takes only a path whose extension names a type, and says so before op
   expect(await nb("out", path, "1", "--to", join(project, "fig"))).toEqual({ code: 1, out: "", err: usage });
   expect(existsSync(join(project, ".nb", "nb.db"))).toBe(false);
 });
+
+test("--to takes an extension in any case, as a pin does, and writes to the path as given", async () => {
+  const big = `<svg xmlns="http://www.w3.org/2000/svg"><!--${"é".repeat(150_000)}--></svg>`; // over the inline limit, so a blob
+  const path = notebook(`class Svg:\n    def _repr_svg_(self): return '<svg xmlns="http://www.w3.org/2000/svg"><!--' + 'é' * 150_000 + '--></svg>'\nSvg()`);
+  await runCells(path, "1");
+  const svg = join(project, "FIG.SVG");
+  expect(await nb("out", path, "1", "--to", svg)).toEqual({ code: 0, out: "", err: "" });
+  expect(readdirSync(project)).toContain("FIG.SVG");
+  expect(storedBlob(project, readFileSync(svg))).toEqual(Buffer.from(big));
+  const usage = "nb: --to takes a path that ends in .png, .svg, .csv or .html.\n";
+  expect(await nb("out", path, "1", "--to", join(project, "fig.JPG"))).toEqual({ code: 1, out: "", err: usage });
+}, 20_000);
 
 test("a path that can't be written says so, and what to do", async () => {
   const path = demo();

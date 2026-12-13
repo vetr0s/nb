@@ -967,7 +967,7 @@ finds that is not a bug goes to `IDEAS.md`.
   packages/server/test/freshness.test.ts runs c2, restarts the kernel, runs c1, and
   deletes c2. c1 stays fresh. The same holds when the file is saved from outside without
   c2. Deleting a cell that ran after the restart still marks the cells below it `order`.
-- [ ] `vars-nat-labels` **nb vars names a missing-date column <NaTType> or <tuple>.**
+- [x] `vars-nat-labels` **nb vars names a missing-date column <NaTType> or <tuple>.**
   `is_date` (kernel/kernel.py:1063) accepts only exact `Timestamp`, `Timedelta` and
   `Period`. `pd.NaT` has type `NaTType`, so `label_text` (kernel/kernel.py:1048) names a
   bare `NaT` label `<NaTType>` and a tuple label holding it `<tuple>`. A date column
@@ -983,7 +983,7 @@ finds that is not a bug goes to `IDEAS.md`.
   `pivot_table(index='k', columns='d', values='v', dropna=False)`, `layout()` names the
   missing-date column `NaT`. With `values=['v']`, it names it `('v', NaT)`. Neither name
   contains `<NaTType>` or `<tuple>`.
-- [ ] `out-to-case` **nb out --to refuses an upper-case extension such as FIG.PNG.**
+- [x] `out-to-case` **nb out --to refuses an upper-case extension such as FIG.PNG.**
   packages/cli/src/out.ts:21 looks up `extname(to).slice(1)` in `TYPES` without changing
   its case. So `nb out <file> <cell> --to FIG.PNG` fails with "--to takes a path that
   ends in .png, .svg, .csv or .html." Pins already accept any case: pins.ts:27
@@ -1328,7 +1328,7 @@ Ideas promoted from IDEAS.md. Each item's notes in the Inbox have the details.
 - [x] `server-start-edges` **Server start and stop edge cases.** A kernel outlives a
   SIGKILLed server, a hung recorded server makes commands take 12 s, start can take 21 s,
   and two `nb` at once share `open.html`. deps: none. Accept: a test for each note.
-- [ ] `server-http-edges` **HTTP and opener edge cases.** HEAD gets 404, a `//host` token
+- [x] `server-http-edges` **HTTP and opener edge cases.** HEAD gets 404, a `//host` token
   load leaves the server, the dev link assumes port 5173, `nb` under `bun run dev` serves
   old files, and Linux `nb` waits for a foreground browser. deps: none. Accept: a test
   for each note, or a logged decision where it can't be tested here.
@@ -1463,11 +1463,6 @@ Review notes. The loop handles a note with the item it is tagged with. It sorts 
 - [nb-restart] packages/server/src/session/session.ts:493 From reading the code, not reproduced: if `nb run` is killed, or ctrl-c is pressed twice on a cell that catches KeyboardInterrupt, the cell keeps running for a client that has left. A later `nb run` waits behind it, and its ctrl-c can't stop it. → Add a CLI way to interrupt a notebook, and have `nb run` say what it is waiting for. Don't let `cancel` stop every departed client's run, as a reloaded tab's long run would die too.
 - [nb-restart] kernel/kernel.py:903 An edited project module is not picked up, and nothing says so. I reproduced it by running a notebook that prints `helper.answer`, changing the value in `helper.py`, and running `nb run` again. It exits 0 and prints the old value, because the live kernel keeps the imported module. The CLI has no restart command, only `nb server stop`. Imports are also left out of `done.reads`, so the cell is never marked stale. → Decide how nb handles this. One option is to mark cells stale when an imported project file changes and tell the user to restart the kernel. A CLI restart would also help.
 - [cli-presence] packages/web/src/status.tsx `rightSegments` The mode line has no `⇄ 1 term` segment, though DESIGN.md and v2Notebook show one → Have the server tell clients how many `nb attach` are connected, and show it.
-- [server-http-edges] packages/server/src/main.ts:6 The printed link and the allowed origins hard-code port 5173. Vite runs without `strictPort`, so when 5173 is taken it moves to 5174. The link then points at the wrong app, and the server refuses the page's Origin. → Run Vite with `strictPort` in dev, or pass the port in from one place.
-- [server-http-edges] packages/cli/src/open.ts:39 `nb` waits for the opener to exit. When no desktop environment is running, xdg-open runs the browser in the foreground. If the browser was not already open, `nb` then hangs until the browser quits. I could not test this on Linux. → Detach and unref the opener on Linux, and treat only a spawn error as a failure, or bound the wait.
-- [server-http-edges] packages/server/src/server.ts:119 A HEAD request for the page or an asset gets 404, because only GET reaches `webFile`. → Serve HEAD like GET.
-- [server-http-edges] packages/server/src/server.ts:243 With a valid token, a load of `//evil.example/?token=…` sends the browser to `//evil.example/`, a link that leaves the server. The old 303 did the same. → Build the target from `clean.pathname` with leading slashes collapsed to one.
-- [server-http-edges] packages/server/src/server.ts:41 When `bun run dev` is the user's one server, `nb` opens port 7878. That port serves whatever is in `packages/web/dist`, which may be old, or the "not built" page. It does not serve the Vite page the developer is editing. → Have `nb` open the Vite origin when the server runs in dev, or say in the "not built" page that dev users should open the Vite link.
 - [restore-outputs] packages/server/src/session/session.ts `Session.runOf` starts empty, so a notebook reopened after a server restart shows no outputs, though SQLite has them. → Decide whether to show each cell's latest run with the same hash, how two cells with the same source share runs, and what freshness they get (see `restart-freshness`).
 - [run-once] packages/server/src/session/session.ts:379 From reading the code, and as the engineer says: with a browser tab open, an edited cell still runs twice on `nb run`, once for the tab and once for the command. The first run's output isn't printed. → Let a client's run request take over a queued or running automatic re-run of the same cell and hash, and test that the cell runs once with a tab connected.
 - [write-tracking] kernel/kernel.py:355 A run's writes are only seen when they go through `open`. A cell that rewrites its input with a temp file and `os.replace`, or through pyarrow's `to_parquet`, still goes stale after every run. → Also record the targets of `os.replace` and `os.rename` as writes, and decide whether pandas `to_*` writers count.
@@ -1535,3 +1530,4 @@ Review notes. The loop handles a note with the item it is tagged with. It sorts 
 - [table-cap-edges] packages/cli/src/out.ts:33 `--to x.csv` writes the stored CSV, which holds only the first 1,000 rows and 100 columns of a larger frame, and says nothing → print a notice on stderr when the frame's stored shape shows it was cut, and say that a .csv pin writes all of it.
 - [agent-guide] packages/cli/src/out.ts:28 `nb out` of a cell that only shows a figure prints nothing and exits 0, as `nb run` does, so an agent can't tell a plot is there → have the guide say to check `nb status` for `Figure` and use `--to fig.png`, or print a hint on stderr.
 - [agent-guide] docs/brief.md:175 still lists `nb out <file> <cell> > fig.png` under Later, and the CLI list at line 181 lacks `nb out` → update both when the guide lists the commands.
+- [standalone] CLAUDE.md:1 The file is 207 lines and its "Maintaining this file" rule caps it at about 170 → prune old detail from the decisions log, starting with the longest entries (CLI, Freshness, Outputs).

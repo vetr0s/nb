@@ -110,6 +110,9 @@ One line per decision that the code and its comments can't show, with its reason
 - **Stack:** Bun + TS server and CLI, Preact web, stdlib Python kernel: small, one language for app code.
 - **Environments:** uv, else `venv` + pip. A missing `.venv` is made on open, so a fresh clone runs. An existing one is
   the user's: nb only offers a missing module, and `nb add` says to list the package, as pip can't write it there.
+  An offer that says to restart, as setuptools' for distutils, has `restart`, and its `install` op sends it back, as
+  `import setuptools` gets an offer of the same package that needs none. Then the install's message says to restart.
+  `nb add` keeps its message, as it knows no offer.
 - **Format:** metadata is only on the marker line, so a notebook is valid Python. A bad marker still opens a cell. A
   title is Jupytext's, and nb's flags after it still count. `# %% hide [md]` is an error, as Jupytext would drop `hide`.
   Bare `{...}` metadata isn't read, as Jupytext writes `key=value`. Clients show the title only in the pin dialog.
@@ -185,6 +188,10 @@ One line per decision that the code and its comments can't show, with its reason
   but stdout and stderr stay apart. Other commands refuse `--json`, so text can't pass.
   `nb help` has one topic, `agents`, and alone is an error. The guide's examples run on iris as written, its plot cell
   named by the guide's edit step. A plot's `nb out` prints nothing, so the guide points to `Figure` and `--to fig.png`.
+  `nb export --to typst` writes beside the notebook, as `typst compile` writes beside its input, and prints the path.
+  Its images and tables go in `<name>_files/`, as nbconvert's do, so no file of the user's is replaced. It refuses that
+  folder if a name nb doesn't write is in it, dotfiles aside, as no record says which files nb wrote.
+  `--to pdf` keeps the `.typ` and its files, as the item compiles what `--to typst` writes. Without typst it writes nothing.
 - **Editing:** an editor shows the server's text only while none of its own edits are on their way, as a late echo would
   undo typing. Tab moves between cells, so nobody gets stuck. Completion and help come from the live kernel, as only it
   knows a frame's columns. Completion opens after a `.` outside comments and strings, or on Ctrl-Space, as Enter takes a
@@ -198,7 +205,9 @@ One line per decision that the code and its comments can't show, with its reason
 - **Hints:** `--fg` at size 12 after the first top-level `=` binding the name, as `--fg-dim` is under 7:1 on `--bg-dim`.
 - **Prose:** raw HTML shows as text and only web and mail links work, as a script in the app's page could run code. A
   click keeps its line: its row in any code or table, else its height below the last code or table above it in its
-  block, or below the block's top. A gap goes to the nearer block.
+  block, or below the block's top. A gap goes to the nearer block. An image beside the notebook shows its alt text, as
+  the server serves no project files. Web and `data:` images load, as in Jupyter, though a web one tells its site. A cell
+  that `marked` throws any error on shows its source, as Firefox's stack overflow is an InternalError, not a RangeError.
 - **Mode line:** `env` is read from `.venv/pyvenv.cfg`. Unlike v2Notebook, `idle` shows no time and `following editor` no
   program, as no message has them. `terms` counts clients with `&headless=1` and no `&readonly=1`, as the item names only
   `nb run` and `nb attach`, so `nb history` counts while it waits. It kept `PROTOCOL_VERSION`, as clients skip a message
@@ -214,10 +223,12 @@ One line per decision that the code and its comments can't show, with its reason
   a gap of one step. Timers those ask for in turn aren't tracked, as a feed's loop can start there, and nor are
   promises. So a chart a margin taller than its frame grows to the max-height.
   A hidden frame tells nothing, as it measures 0, and tells what changed once shown. A frame's CSV has its first 1,000
-  rows and 100 columns, as all of it took seconds to make (#55). Copy, save and `nb out --to` get only those, and
-  `nb out` says so. Its shape is a mime of its own, as a field needs an output_data column. Only a .csv pin writes all
-  of it, as `nb export` has no CSV. Printed text keeps only SGR colours with a token: red, green, yellow, blue and
-  magenta, bright ones as those. Bold, backgrounds and other colours show plain, as DESIGN.md has no token for them.
+  rows and 100 columns, as all of it took seconds to make (#55). Copy, save, `nb out --to` and a typst export get only
+  those, and `nb out` and a caption in the export say so. Its shape is a mime of its own, as a field needs an
+  output_data column. Only a .csv pin writes all of it, as only the kernel has the frame. Printed text keeps only SGR
+  colours with a token: red, green, yellow, blue and magenta, bright ones as those. Bold, backgrounds and other colours
+  show plain, as DESIGN.md has no token for them. Blank data is skipped, and an image that won't load shows the next
+  type. A figure has none, so it stays with its tools.
 - **Columns:** a column's menu inserts code below its cell and runs nothing. Only a frame whose index counts its rows
   gets menus. `Sort · Filter…` is out, as no wireframe shows its input. The minibuffer lists a focused column's actions.
 - **Pins:** the kernel writes the file, as only it has the figure. Pinning runs nothing, as a run can take hours.

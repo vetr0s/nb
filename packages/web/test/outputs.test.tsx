@@ -100,3 +100,16 @@ test("an output shows as its best type", () => {
     expect(shownData([{ mime: "text/csv", text }, plain])).toBe(plain);
   }
 });
+
+test("an output whose better type is empty shows as the next one", () => {
+  const png: OutputData = { mime: "image/png", blob: "0".repeat(64) };
+  const plain: OutputData = { mime: "text/plain", text: "<Picture 300x100>" };
+  for (const empty of ["", " \n"]) {
+    const svg: OutputData = { mime: "image/svg+xml", text: empty };
+    expect(shownData([svg, png, plain])).toBe(png);
+    expect(shownData([svg, plain])).toBe(plain);
+    expect(shownData([{ mime: "text/html", text: empty }, { mime: "text/csv", text: empty }, plain])).toBe(plain);
+    const value: Output = { kind: "result", data: [svg, plain] };
+    expect(shownOutputs([value])).toEqual([value]);
+  }
+});

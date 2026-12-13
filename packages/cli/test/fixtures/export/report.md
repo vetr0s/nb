@@ -32,7 +32,7 @@ setosa   5.0
 fig = df.plot.scatter(x="petal_length", y="petal_width")
 ```
 
-![Figure](data:image/png;base64,iVBORw==)
+![Figure](data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAAAAAA6fptVAAAACklEQVR4nGNgAAAAAgABSK+kcQAAAABJRU5ErkJggg==)
 
 ```python
 Logo()

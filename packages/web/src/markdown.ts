@@ -1,5 +1,7 @@
 // Markdown as HTML that is safe in the app's own page, where a script could run code as the user. `marked` escapes
-// text, but passes raw HTML through and links to anything.
+// text, but passes raw HTML through and links to anything. It recurses once per level of nesting, so thousands of
+// levels overflow the stack. Firefox throws InternalError for that, not RangeError, so any error `marked` throws
+// is caught. Such a cell shows its source as a code block, and a click in it goes to its start.
 import { Marked, Renderer, type Token } from "marked";
 
 const marked = new Marked({
@@ -10,11 +12,19 @@ const marked = new Marked({
       if (!/^(https?:|mailto:)/i.test(token.href)) return this.parser.parseInline(token.tokens);
       return Renderer.prototype.link.call(this, token).replace("<a ", '<a target="_blank" rel="noreferrer" ');
     },
+    // The server has no route for the files beside the notebook, so such an image is its alt text.
+    image(token) {
+      return /^(https?|data):/i.test(token.href) ? false : this.parser.parseInline(token.tokens);
+    },
   },
 });
 
 export function renderMarkdown(source: string): string {
-  return marked.parse(source, { async: false });
+  try {
+    return marked.parse(source, { async: false });
+  } catch {
+    return new Renderer().code({ type: "code", raw: source, text: source });
+  }
 }
 
 /**
@@ -28,8 +38,14 @@ export function blockSpan(
   index: number,
   part = 0,
 ): { readonly from: number; readonly top: number; readonly after: number; readonly to: number } | undefined {
+  let tokens: Token[];
+  try {
+    tokens = marked.lexer(source);
+  } catch {
+    return undefined;
+  }
   let from = 0;
-  for (const token of marked.lexer(source)) {
+  for (const token of tokens) {
     // These two render nothing.
     if (token.type !== "space" && token.type !== "def" && index-- === 0) {
       const found = [[token, 0] as const, ...inside(token)][part];

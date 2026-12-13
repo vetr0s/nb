@@ -3,6 +3,7 @@ import { afterEach, beforeAll, beforeEach, expect, test } from "bun:test";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
+import { PROTOCOL_VERSION } from "@nb/protocol";
 import { readServerInfo, writeServerInfo, type ServerInfo } from "@nb/server/state";
 import { OTHER_VERSION } from "../src/run.ts";
 
@@ -134,7 +135,7 @@ test("a server that can't show the page is reported, and no browser opens", asyn
     const server = Bun.serve({
       hostname: "127.0.0.1",
       port: 0,
-      fetch: (req) => (new URL(req.url).pathname === "/api/health" ? Response.json({ ok: true, pid: process.pid }) : new Response(body, { status: 404 })),
+      fetch: (req) => (new URL(req.url).pathname === "/api/health" ? Response.json({ ok: true, pid: process.pid, version: PROTOCOL_VERSION }) : new Response(body, { status: 404 })),
     });
     const state = join(root, "state", "nb");
     await writeServerInfo(state, { port: server.port ?? 0, token: "t", pid: process.pid });

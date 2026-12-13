@@ -982,13 +982,32 @@ function lines(count: number): string {
 
 const SCROLL_TOP = `document.querySelector(".document").scrollTop`;
 
-/** Clicks rendered text at this point in the window, and throws unless typing goes into its source line, or into `line`. */
+// Counts the page's edits and the server's answers, as rendered text is the server's and lags behind them.
+const COUNT_EDITS = `window.WebSocket = class extends WebSocket {
+  edits = 0;
+  edited = 0;
+  constructor(...args) {
+    super(...args);
+    if (new URL(this.url).pathname !== "/ws" || (window.nbSocket ??= this) !== this) return;
+    this.addEventListener("message", ({ data }) => this.edited += JSON.parse(data).type === "cellEdited");
+  }
+  send(data) {
+    if (this === window.nbSocket) this.edits += JSON.parse(data).type === "edit";
+    super.send(data);
+  }
+};`;
+
+/**
+ * Clicks rendered text at this point in the window, and throws unless typing goes into its source line, or into `line`.
+ * Waits for the server's answers, else a "!" that split a block could still show, so the next click finds another block.
+ */
 async function clickLine(view: Bun.WebView, y: number, line?: string, x = 270): Promise<void> {
   line ??= await view.evaluate<string>(`document.caretPositionFromPoint(${x}, ${y}).offsetNode.textContent.trim()`);
   await view.click(x, y);
   await view.type("!");
   await expectValue(view, `[...document.querySelectorAll(".cm-line")].map((line) => line.textContent.trim()).filter((line) => line.includes("!")).map((line) => line.replace("!", "").replace(/^- /, ""))`, [line]);
   await press(view, "Backspace");
+  await expectValue(view, "nbSocket.edited === nbSocket.edits", true);
 }
 
 const TALL = [
@@ -997,6 +1016,7 @@ const TALL = [
 
 /** Clicks in and around long markdown cells, and leaves an editor open at the notebook's end. */
 async function clickProse(view: Bun.WebView): Promise<void> {
+  await view.cdp("Page.addScriptToEvaluateOnNewDocument", { source: COUNT_EDITS });
   // A click goes to the source of the paragraph it was on, though the source is taller than the text.
   await openNotebook(view, "paragraphs.nb.py", markdownCell(paragraphs(30)));
   for (const paragraph of [".prose > p:nth-child(24)", ".prose > p:first-child"]) {

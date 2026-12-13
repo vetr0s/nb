@@ -1,5 +1,6 @@
 // `nb server start|stop|status`. The recorded pid is sent a signal only when
-// `findServer` says that it is a running nb server.
+// `findServer` says that it is a running nb server. Every command refuses a
+// server of another version, except `stop`, which is how to replace it.
 //
 // `start` runs this same program again, detached, as `nb server run`. That
 // action is internal: it is the server process, and its output goes to
@@ -7,7 +8,8 @@
 import { spawn } from "node:child_process";
 import { closeSync, fstatSync, mkdirSync, openSync, readFileSync } from "node:fs";
 import { join } from "node:path";
-import { findServer, isAlive, stateDir, type ServerInfo } from "@nb/server/state";
+import { PROTOCOL_VERSION } from "@nb/protocol";
+import { findServer, isAlive, stateDir, type FoundServer, type ServerInfo } from "@nb/server/state";
 
 /** The new server first waits up to 6 s for a recorded one to answer, and then up to 5 s for a locked index.db. */
 const START_TIMEOUT_MS = 15_000;
@@ -35,7 +37,7 @@ export async function serverCommand(action: string | undefined): Promise<number>
     case "status": {
       const found = await findServer(stateDir());
       if (found.state === "silent") throw silent(found.info);
-      console.log(found.state === "running" ? `nb server is running on ${where(found.info)}.` : 'nb server is not running. Start it with "nb server start".');
+      console.log(found.state === "running" ? `nb server is running on ${where(sameVersion(found))}.` : 'nb server is not running. Start it with "nb server start".');
       return found.state === "running" ? 0 : 1;
     }
     case "run": {
@@ -52,7 +54,7 @@ export async function serverCommand(action: string | undefined): Promise<number>
 export async function startServer(): Promise<{ info: ServerInfo; started: boolean }> {
   const dir = stateDir();
   const before = await findServer(dir);
-  if (before.state === "running") return { info: before.info, started: false };
+  if (before.state === "running") return { info: sameVersion(before), started: false };
 
   mkdirSync(dir, { recursive: true, mode: 0o700 });
   const logPath = join(dir, "server.log");
@@ -72,7 +74,7 @@ export async function startServer(): Promise<{ info: ServerInfo; started: boolea
     let found = await findServer(dir, START_ANSWER_MS);
     // A new server gets a full look. A busy one answers late, and ours may have lost the port to it.
     if (found.state === "silent" && found.info.token !== old) found = await findServer(dir);
-    if (found.state === "running") return { info: found.info, started: found.info.pid === child.pid };
+    if (found.state === "running") return { info: sameVersion(found), started: found.info.pid === child.pid };
     await Bun.sleep(POLL_MS);
   }
   child.kill();
@@ -93,6 +95,13 @@ async function stopServer(): Promise<number | null> {
     await Bun.sleep(POLL_MS);
   }
   return pid;
+}
+
+/** The server's info, unless it is of another nb, which could leave a command waiting for a reply it never sends. */
+function sameVersion({ info, version }: Extract<FoundServer, { state: "running" }>): ServerInfo {
+  if (version === PROTOCOL_VERSION) return info;
+  const server = version === undefined ? "an older nb that reports no version" : `nb version ${version}`;
+  throw new Error(`The running server is ${server}, and this nb is version ${PROTOCOL_VERSION}. Run "nb server stop", then try again.`);
 }
 
 function silent({ pid, port }: ServerInfo): Error {

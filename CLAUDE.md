@@ -198,7 +198,7 @@ One line per decision that the code and its comments can't show, with its reason
   click keeps its line: its row in any code or table, else its height below the last code or table above it in its
   block, or below the block's top. A gap goes to the nearer block. An image beside the notebook shows its alt text, as
   the server serves no project files. Web and `data:` images load, as in Jupyter, though a web one tells its site. A cell
-  nested too deep for `marked` shows its source.
+  that `marked` throws any error on shows its source, as Firefox's stack overflow is an InternalError, not a RangeError.
 - **Mode line:** `env` is read from `.venv/pyvenv.cfg`. Unlike v2Notebook, `idle` shows no time and `following editor` no
   program, as no message has them. `terms` counts clients with `&headless=1` and no `&readonly=1`, as the item names only
   `nb run` and `nb attach`, so `nb history` counts while it waits. It kept `PROTOCOL_VERSION`, as clients skip a message

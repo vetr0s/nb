@@ -1,6 +1,7 @@
 // Markdown as HTML that is safe in the app's own page, where a script could run code as the user. `marked` escapes
 // text, but passes raw HTML through and links to anything. It recurses once per level of nesting, so thousands of
-// levels overflow the stack. Such a cell shows its source as a code block, and a click in it goes to its start.
+// levels overflow the stack. Firefox throws InternalError for that, not RangeError, so any error `marked` throws
+// is caught. Such a cell shows its source as a code block, and a click in it goes to its start.
 import { Marked, Renderer, type Token } from "marked";
 
 const marked = new Marked({
@@ -21,8 +22,7 @@ const marked = new Marked({
 export function renderMarkdown(source: string): string {
   try {
     return marked.parse(source, { async: false });
-  } catch (err) {
-    if (!(err instanceof RangeError)) throw err;
+  } catch {
     return new Renderer().code({ type: "code", raw: source, text: source });
   }
 }
@@ -41,8 +41,7 @@ export function blockSpan(
   let tokens: Token[];
   try {
     tokens = marked.lexer(source);
-  } catch (err) {
-    if (!(err instanceof RangeError)) throw err;
+  } catch {
     return undefined;
   }
   let from = 0;

@@ -1,5 +1,6 @@
 // What a markdown cell's source renders as. It goes into the app's own page, so a notebook's text must never be code there.
-import { expect, test } from "bun:test";
+import { expect, spyOn, test } from "bun:test";
+import { Lexer } from "marked";
 import { blockSpan, renderMarkdown } from "../src/markdown.ts";
 
 test("markdown renders as HTML", () => {
@@ -107,6 +108,18 @@ test("markdown nested too deep for marked shows its source as text, and a click 
   const source = `${">".repeat(30_000)} <b>x</b>`;
   expect(renderMarkdown(source)).toBe(`<pre><code>${"&gt;".repeat(30_000)} &lt;b&gt;x&lt;/b&gt;\n</code></pre>\n`);
   expect(blockSpan(source, 0)).toBeUndefined();
+});
+
+test("markdown that marked throws any error on shows its source, as Firefox's stack overflow is no RangeError", () => {
+  const lex = spyOn(Lexer.prototype, "lex").mockImplementation(() => {
+    throw new Error("too much recursion");
+  });
+  try {
+    expect(renderMarkdown("> <b>x</b>")).toBe("<pre><code>&gt; &lt;b&gt;x&lt;/b&gt;\n</code></pre>\n");
+    expect(blockSpan("> <b>x</b>", 0)).toBeUndefined();
+  } finally {
+    lex.mockRestore();
+  }
 });
 
 test("an image beside the notebook shows its alt text, and one on the web or in the text loads", () => {

@@ -1096,8 +1096,8 @@ def label_text(label):
 
 
 def is_date(value):
-    """Whether a value is an exact pandas Timestamp, Timedelta or Period."""
-    return any(type(value) is library_class("pandas", name) for name in DATE_LABELS)
+    """Whether a value is pandas' NaT, or an exact pandas Timestamp, Timedelta or Period."""
+    return value is library_class("pandas", "NaT") or any(type(value) is library_class("pandas", name) for name in DATE_LABELS)
 
 
 def library_class(module, name):

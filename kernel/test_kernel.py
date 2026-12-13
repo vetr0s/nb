@@ -1438,6 +1438,20 @@ class Globals(KernelTest):
         self.shutdown()
         self.assertEqual(self.proc.stdout.read(), b"")
 
+    @unittest.skipUnless(importlib.util.find_spec("pandas"), "pandas is not installed")
+    def test_a_missing_date_label_is_written_as_nat(self):
+        self.allow_cold_import()
+        self.execute(
+            "import pandas as pd\n"
+            "raw = pd.DataFrame({'k': ['a', 'b'], 'd': pd.to_datetime(['2024-01-01', None]), 'v': [1, 2]})\n"
+            "bare = raw.pivot_table(index='k', columns='d', values='v', dropna=False)\n"
+            "listed = raw.pivot_table(index='k', columns='d', values=['v'], dropna=False)")
+        columns = {g["name"]: [c["name"] for c in g["columns"]] for g in self.globals() if g["name"] != "raw"}
+        self.assertEqual(columns, {
+            "bare": ["2024-01-01 00:00:00", "NaT"],
+            "listed": ["('v', 2024-01-01 00:00:00)", "('v', NaT)"],
+        })
+
 
 class FileReads(KernelTest):
     def setUp(self):

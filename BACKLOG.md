@@ -967,7 +967,7 @@ finds that is not a bug goes to `IDEAS.md`.
   packages/server/test/freshness.test.ts runs c2, restarts the kernel, runs c1, and
   deletes c2. c1 stays fresh. The same holds when the file is saved from outside without
   c2. Deleting a cell that ran after the restart still marks the cells below it `order`.
-- [ ] `vars-nat-labels` **nb vars names a missing-date column <NaTType> or <tuple>.**
+- [x] `vars-nat-labels` **nb vars names a missing-date column <NaTType> or <tuple>.**
   `is_date` (kernel/kernel.py:1063) accepts only exact `Timestamp`, `Timedelta` and
   `Period`. `pd.NaT` has type `NaTType`, so `label_text` (kernel/kernel.py:1048) names a
   bare `NaT` label `<NaTType>` and a tuple label holding it `<tuple>`. A date column

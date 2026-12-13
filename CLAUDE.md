@@ -150,6 +150,8 @@ One line per decision that the code and its comments can't show, with its reason
   number, else a code cell's `name=`, so `--cell 2` keeps its meaning. A name on two cells is an error, not a guess.
   `nb status` joins read-only, so a notebook that isn't open shows its cells as never run. Its lines are each cell's
   first that isn't blank, cut at 60 characters, as a value's can be all of it. An error's line is its type and message.
+  `nb vars` lists the names and kinds the hints show, and a shape only for an ndarray or a DataFrame, as the item names
+  only those. It waits for a running cell, as the kernel reads requests between cells. Its `--json` is a line per global.
 - **Editing:** an editor shows the server's text only while none of its own edits are on their way, as a late echo would
   undo typing. Tab moves between cells, so nobody gets stuck. Completion is out, as no wireframe has it. ⌘↵ inserts a
   cell below, as CodeMirror's inserts a line, so it doesn't run in place as Jupyter's does. A markdown cell is a code cell

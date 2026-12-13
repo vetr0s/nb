@@ -41,6 +41,7 @@ function isOp({ type, cellId, cellIds, entryId, after, kind, source, version, pa
     case "cancel":
     case "restart":
     case "fileHistory":
+    case "globals":
       return true;
     default:
       known satisfies never; // a new operation without a case fails the typecheck

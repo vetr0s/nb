@@ -257,6 +257,16 @@ const cases: Record<ServerBroadcast["type"], readonly [string, () => void]> = {
       expect(values()).toEqual(before);
     },
   ],
+  globals: [
+    "globals changes nothing, as the page never asks for them",
+    () => {
+      const store = storeWith([started("c1", 7), { type: "vars", cellId: "c1", vars: VARS }]);
+      const values = (): unknown[] => Object.values(store).map((value: unknown) => (value instanceof Signal ? value.value : value));
+      const before = values();
+      applyBroadcast(store, { type: "globals", globals: [{ name: "x", type: "int" }] });
+      expect(values()).toEqual(before);
+    },
+  ],
 };
 
 for (const [name, check] of Object.values(cases)) test(name, check);

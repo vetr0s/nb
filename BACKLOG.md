@@ -925,6 +925,22 @@ finds that is not a bug goes to `IDEAS.md`.
   code cell above it, deletes that cell, and c1 stays fresh. The same holds when the
   empty cell is removed by an outside save. Deleting a code cell that did run still
   marks c1 `order`.
+- [ ] `vars-tuple-date-labels` **nb vars names every column of a pivot with date columns
+  <tuple>.** `label_text` (kernel/kernel.py:1048) checks for a pandas date only when the
+  label itself is one. `has_plain_repr` (kernel/kernel.py:982) accepts a tuple only when
+  every item is a built-in scalar. So a MultiIndex column label that holds a Timestamp
+  is named by its type. This happens in ordinary use: `df.pivot_table(index="g",
+  columns="d", values=["v", "w"])` with a datetime column `d` gives four columns, and
+  `layout()` names all four `<tuple>`. An agent then can't learn the column names, and
+  that is the reason `nb vars` exists. Fix: when a label is an exact tuple and every
+  item is a built-in scalar or an exact pandas `Timestamp`, `Timedelta` or `Period`,
+  compared by identity as `library_class` does, write it as a Python tuple. Built-in
+  items go in by repr and dates by str, as in `('v', 2024-01-01 00:00:00)`. A tuple that
+  holds any other object still shows as `<tuple>`. deps: none. Accept: A kernel test
+  builds that pivot_table frame. `layout()` gives four column names, each containing its
+  value name and its date, such as `('v', 2024-01-01 00:00:00)`. A tuple label that
+  holds an instance of a user class still gives `<tuple>`. The test fails on the current
+  code.
 
 ## Phase 0: Scaffold
 
@@ -1217,7 +1233,7 @@ Core rule 10 holds this for every later change.
   An error keeps its traceback text, and exit codes stay as they are. deps: nb-status.
   Accept: a CLI test parses each stdout line of `nb run --json` on iris into one object
   per code cell, and a failing cell gives `"status": "error"`, its traceback and exit 1.
-- [ ] `nb-vars` **`nb vars <file>`.** Lists the live kernel's globals with their types. A
+- [x] `nb-vars` **`nb vars <file>`.** Lists the live kernel's globals with their types. A
   DataFrame or array adds its shape, and a DataFrame its column names and dtypes. It runs
   no cell. `--json` too. So an agent learns a frame's columns without printing it.
   deps: none. Accept: a CLI test runs iris's first code cell, then `nb vars` lists `df`
@@ -1465,3 +1481,9 @@ Review notes. The loop handles a note with the item it is tagged with. It sorts 
 - [run-json] packages/cli/src/main.ts:43 `json` is parsed for every command, so `nb run x --json` gives no error and prints text. Other flags such as `--to` behave the same way today. → When `run-json` lands, make sure `--json` is honoured there. Reject the flag on commands that don't support it, so an agent can't mistake text for JSON.
 - [run-json] packages/cli/src/main.ts:43 `json` is a global `parseArgs` option, so `nb run x --json`, `nb check x --json` and `nb ls --json` exit 0 and print text with no warning. An agent that guesses at `--json` gets output it can't parse. → Until `run-json` lands, reject `--json` on commands that don't take it, or add `--json` to each command as it gains the form.
 - [server-start-edges] packages/cli/src/server.ts:77 Once `startServer` has spawned a child, `sameVersion` can throw inside the poll loop. That happens if a server of another version wins the port first. The throw skips `child.kill()`. I found this by reading the code and did not reproduce it. The child should normally fail to listen and exit by itself. → Kill the child before rethrowing, or check the version only after the loop.
+- [run-json] packages/cli/src/main.ts:43 `--json` is now a shared option, so `nb run x --json` quietly prints text, as `--to` and `--restore` are quietly ignored elsewhere → have run-json use it, or reject `--json` on commands that don't take it.
+- [run-json] packages/cli/src/main.ts:43 `json` is now a global `parseArgs` option. Before this change, `nb run x --json`, `nb check x --json` and `nb ls --json` failed with an unknown-option error. Now they exit 0 and print text. → When `run-json` lands, reject `--json` on commands that have no JSON form.
+- [run-json] packages/cli/src/main.ts:43 `json` is now an option for every command. Until this change, `nb run a.nb.py --json` failed as an unknown option. Now it prints text and exits 0, so an agent that expects JSON gets no error. → When run-json lands, make `--json` mean something for `run`. Reject it for commands that don't support it.
+- [standalone] CLAUDE.md:1 the file is 198 lines (main was already at 196), above the ~170 limit in "Maintaining this file" → shorten the decisions log entries.
+- [standalone] packages/cli/src/vars.ts:36 `listing` pads names and column labels with `padEnd`, which counts UTF-16 units. Main's #214 fixed the same problem in `nb status` by padding with `Bun.stringWidth` (status.ts:79-80). A global named `データ`, or a frame column with a CJK or emoji label, will misalign the `nb vars` columns. I found this by reading the code and did not run it. → Pad by `Bun.stringWidth` as status.ts does. Add a CLI test with a wide-character global name.
+- [standalone] CLAUDE.md:1 Reported by the engineer: the file is 198 lines, above the ~170 limit. Main was already at 196. → Shorten the decisions log entries.

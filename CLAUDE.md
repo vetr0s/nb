@@ -149,9 +149,10 @@ One line per decision that the code and its comments can't show, with its reason
   browser. `nb` opens the folder's notebook that changed last, and a folder without one is an error. `--cell` takes a
   number, else a code cell's `name=`, so `--cell 2` keeps its meaning. A name on two cells is an error, not a guess.
   `nb status` and `nb out` join read-only, so a notebook that isn't open shows its cells as never run. `nb out` exits 0
-  after any run, as it showed it. `--to` writes the last output of its type, as a pin does. A figure is stored as a PNG,
-  so the iris test writes `fig.png` and `fig.svg` names `png`, the item's reverse. Status lines are each cell's
-  first that isn't blank, cut at 60 characters, as a value's can be all of it. An error's line is its type and message.
+  after any run, as it showed it. `--to` writes the last output of its type, as a pin does, so it refuses a running cell
+  and doesn't wait, as a run can take hours. A figure is stored as a PNG, so the iris test writes `fig.png` and `fig.svg`
+  names `png`, the item's reverse. Status lines are each cell's first that isn't blank, cut at 60 characters, as a
+  value's can be all of it. An error's line is its type and message.
   `nb vars` lists the names and kinds the hints show, and a shape only for an ndarray or a DataFrame, as the item names
   only those. It waits for a running cell, as the kernel reads requests between cells. Its `--json` is a line per global.
 - **Editing:** an editor shows the server's text only while none of its own edits are on their way, as a late echo would
@@ -167,8 +168,9 @@ One line per decision that the code and its comments can't show, with its reason
 - **Outputs:** a table is drawn from the CSV, as HTML runs only in the sandboxed iframe. Images are `data:` URLs, as an
   SVG's object URL in a tab of its own would run as the app. HTML may run scripts and load from the network, but not
   open tabs or download, as the item asked for no more. Only `#` links work. It follows the theme. A frame's CSV has its
-  first 1,000 rows and 100 columns, as all of it took seconds to make (#55). Copy and save get only those. Its shape is
-  a mime of its own, as a field needs an output_data column. Only a .csv pin writes all of it, as `nb export` has no CSV.
+  first 1,000 rows and 100 columns, as all of it took seconds to make (#55). Copy, save and `nb out --to` get only
+  those, and `nb out` says so. Its shape is a mime of its own, as a field needs an output_data column. Only a .csv pin
+  writes all of it, as `nb export` has no CSV.
 - **Columns:** a column's menu inserts code below its cell and runs nothing. Only a frame whose index counts its rows
   gets menus. `Sort · Filter…` is out, as no wireframe shows its input. The minibuffer lists a focused column's actions.
 - **Pins:** the kernel writes the file, as only it has the figure. Pinning runs nothing, as a run can take hours.

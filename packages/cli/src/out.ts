@@ -1,11 +1,12 @@
 // `nb out <file> <cell> [--to <path>]`: print a cell's latest outputs as `nb run` printed them, or write one to a file.
 // It joins the notebook's session read-only, as `nb status` does, so it runs nothing, and in a notebook that isn't open
 // every cell has never run. It exits 0 whatever the run's status, as the outputs were shown.
-// With --to, it writes the bytes of the last output of the path's type, as a pin takes the last figure.
+// With --to, it writes the bytes of the last output of the path's type, as a pin takes the last figure. A cell that is
+// still running has no last output yet, so --to refuses it, and without --to a notice follows its outputs so far.
 import { writeFile } from "node:fs/promises";
 import { extname } from "node:path";
-import type { Output, OutputData } from "@nb/protocol";
-import { chooseCells, latestRuns, openNotebook, print } from "./run.ts";
+import { CSV_COLUMNS, CSV_ROWS, csvCut, FRAME_SHAPE, type Output, type OutputData } from "@nb/protocol";
+import { chooseCells, latestRuns, openNotebook, ownLine, print, write } from "./run.ts";
 
 /** The types --to writes, by the extension that names them. */
 const TYPES = new Map([
@@ -27,15 +28,24 @@ export async function outCommand(file: string, cell: string, to: string | undefi
     if (run === undefined) throw new Error(`Cell ${number} has never run. Run it first, as with nb run ${file} --cell ${number}.`);
     if (to === undefined || mime === undefined) {
       for (const output of run.outputs) await print(output, session);
+      if (run.status === undefined) await write(process.stderr, `${ownLine(`Cell ${number} is still running. It may show more when it ends.`)}\n`);
       return 0;
     }
-    const data = run.outputs.flatMap(dataOf);
-    const found = data.findLast((d) => d.mime === mime);
-    if (found === undefined) throw new Error(`Cell ${number} has no ${type} output${typesOf(data, file, cell)}`);
+    if (run.status === undefined) throw new Error(`Cell ${number} is still running. Try again when it ends.`);
+    const outputs = run.outputs.map(dataOf);
+    const shown = outputs.findLast((data) => data.some((d) => d.mime === mime));
+    const found = shown?.find((d) => d.mime === mime);
+    if (shown === undefined || found === undefined) throw new Error(`Cell ${number} has no ${type} output${typesOf(outputs.flat(), file, cell)}`);
     const bytes = found.text === undefined ? await session.blob(found.blob) : new TextEncoder().encode(found.text);
     await writeFile(to, bytes).catch((err: Error) => {
       throw new Error(`${to} could not be written (${err.message}). Check the path, then try again.`);
     });
+    const cut = csvCut(shown);
+    if (cut.rows || cut.columns) {
+      const shape = shown.find((d) => d.mime === FRAME_SHAPE)?.text;
+      const advice = `To write all of it, add pin=<path>.csv to the cell's # %% line, then run the cell.`;
+      await write(process.stderr, `${ownLine(`${to} holds at most the first ${CSV_ROWS} rows and ${CSV_COLUMNS} columns of a ${shape} frame. ${advice}`)}\n`);
+    }
     return 0;
   } finally {
     session.close();

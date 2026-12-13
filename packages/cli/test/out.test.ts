@@ -41,14 +41,18 @@ interface Result {
   readonly err: string;
 }
 
-function nbIn(cwd: string, ...args: string[]): Promise<Result> {
-  const child = Bun.spawn([...NB, ...args], {
+function spawnNb(cwd: string, args: string[]) {
+  return Bun.spawn([...NB, ...args], {
     cwd,
     env: { ...process.env, XDG_STATE_HOME: join(root, "state"), NB_PORT: "0" },
     stdin: "ignore",
     stdout: "pipe",
     stderr: "pipe",
   });
+}
+
+function nbIn(cwd: string, ...args: string[]): Promise<Result> {
+  const child = spawnNb(cwd, args);
   const output = Promise.all([new Response(child.stdout).text(), new Response(child.stderr).text(), child.exited]);
   return output.then(([out, err]) => ({ code: child.exitCode, out, err }));
 }
@@ -172,6 +176,34 @@ test("a cell that never ran exits 1 and says to run it first, in an open noteboo
   expect(await nb("out", path, "5", "--to", join(project, "fig.png"))).toEqual(never(5));
 }, 20_000);
 
+test("a running cell prints its outputs so far and says it runs, and --to refuses it until it ends", async () => {
+  const go = join(project, "go");
+  const path = notebook(`import os, time\nprint('start', flush=True)\nwhile not os.path.exists(${JSON.stringify(go)}): time.sleep(0.05)\nprint('end')\nclass Svg:\n    def _repr_svg_(self): return ${JSON.stringify(SVG)}\nSvg()`);
+  writeFileSync(go, "");
+  await runCells(path, "1"); // so an SVG from an earlier run is stored
+  rmSync(go);
+  const running = spawnNb(root, ["run", path, "--cell", "1"]);
+  const stdout = running.stdout.pipeThrough(new TextDecoderStream()).getReader();
+  let printed = "";
+  while (!printed.includes("start\n")) {
+    const { value, done } = await stdout.read();
+    if (done) throw new Error(`nb run ended before the cell printed start: ${printed}`);
+    printed += value;
+  }
+
+  expect(await nb("out", path, "1")).toEqual({ code: 0, out: "start\n", err: "nb: Cell 1 is still running. It may show more when it ends.\n" });
+  const svg = join(project, "fig.svg");
+  expect(await nb("out", path, "1", "--to", svg)).toEqual({ code: 1, out: "", err: "nb: Cell 1 is still running. Try again when it ends.\n" });
+  expect(existsSync(svg)).toBe(false);
+
+  writeFileSync(go, "");
+  for (let chunk = await stdout.read(); !chunk.done; chunk = await stdout.read()) printed += chunk.value;
+  expect(await running.exited).toBe(0);
+  expect(await nb("out", path, "1")).toEqual({ code: 0, out: printed, err: "" });
+  expect(await nb("out", path, "1", "--to", svg)).toEqual({ code: 0, out: "", err: "" });
+  expect(readFileSync(svg)).toEqual(Buffer.from(SVG));
+}, 30_000);
+
 test("a command that can't be run says why", async () => {
   const path = notebook(" name=load\nx = 1");
   const usage = 'nb: "nb out" takes one notebook and one cell. Run nb out <file> <cell> [--to <path>].\n';
@@ -197,6 +229,23 @@ test.skipIf(!hasDeps)("--to writes the last output of its type, as a pin takes t
   expect(written).not.toEqual(Buffer.from(PNG));
   expect(storedBlob(project, written)).toEqual(written);
 }, 20_000);
+
+test.skipIf(!hasDeps)("--to of a frame's CSV says when nb stored only part of the frame, and how to write all of it", async () => {
+  const path = notebook("import pandas as pd\npd.DataFrame({'a': range(3)})", "pd.DataFrame({'a': range(1001)})", "pd.DataFrame([range(101)])");
+  await runCells(path, "1", "2", "3");
+  const notice = (csv: string, shape: string): string =>
+    `nb: ${csv} holds at most the first 1000 rows and 100 columns of a ${shape} frame. To write all of it, add pin=<path>.csv to the cell's # %% line, then run the cell.\n`;
+
+  const small = join(project, "small.csv");
+  expect(await nb("out", path, "1", "--to", small)).toEqual({ code: 0, out: "", err: "" });
+  expect(readFileSync(small, "utf8")).toBe(",a\n0,0\n1,1\n2,2\n");
+  const long = join(project, "long.csv");
+  expect(await nb("out", path, "2", "--to", long)).toEqual({ code: 0, out: "", err: notice(long, "1001×1") });
+  expect(readFileSync(long, "utf8").split("\n")).toHaveLength(1 + 1000 + 1); // the header, the rows, and "" after the last
+  const wide = join(project, "wide.csv");
+  expect(await nb("out", path, "3", "--to", wide)).toEqual({ code: 0, out: "", err: notice(wide, "1×101") });
+  expect(readFileSync(wide, "utf8").split("\n")[0]!.split(",")).toHaveLength(1 + 100); // the index, then the columns
+}, 60_000);
 
 // It runs where pandas and matplotlib are installed (set NB_TEST_PYTHON to such a python). The kernel stores a
 // figure as a PNG, so the plot is written to fig.png, and fig.svg names png.

@@ -4,7 +4,7 @@
 import { useSignalEffect } from "@preact/signals";
 import type { ComponentChildren, VNode } from "preact";
 import { useEffect, useLayoutEffect, useRef, useState } from "preact/hooks";
-import { asTerminal, chomp, CSV_COLUMNS, CSV_ROWS, errorText, FRAME_SHAPE, joinStreams, type CellId, type ClientOp, type InstallOffer, type Output, type OutputData } from "@nb/protocol";
+import { asTerminal, chomp, csvCut, errorText, joinStreams, type CellId, type ClientOp, type InstallOffer, type Output, type OutputData } from "@nb/protocol";
 import { ColumnHead, ColumnMenu, useColumns, type TableCell } from "./columns.tsx";
 import { PinButton, PinChip, type PinProps } from "./pin.tsx";
 import type { Run, Store } from "./store.ts";
@@ -102,12 +102,6 @@ export function shownData(data: readonly OutputData[]): OutputData | undefined {
 
 function isImage(output: Output): boolean {
   return "data" in output && (shownData(output.data)?.mime.startsWith("image/") ?? false);
-}
-
-/** Whether a frame has rows, or columns, past those of its CSV. Its shape says, as the CSV has a line per column level. */
-export function csvCut(data: readonly OutputData[]): { rows: boolean; columns: boolean } {
-  const [rows = 0, columns = 0] = data.find((d) => d.mime === FRAME_SHAPE)?.text?.split("×").map(Number) ?? [];
-  return { rows: rows > CSV_ROWS, columns: columns > CSV_COLUMNS };
 }
 
 /** The extensions of the files that a table or an image can be pinned to, best first. */

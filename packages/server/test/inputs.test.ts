@@ -164,6 +164,26 @@ describe("input-file staleness", () => {
     expect(stale).toEqual([]);
   });
 
+  test("a cell that rewrites the file it reads with pandas' to_parquet, which skips `open`, stays fresh, run after run", async () => {
+    const { session, client, dir } = setup("# %%\nimport pandas as pd\npd.read_parquet('data.parquet').to_parquet('data.parquet')\n");
+    writeFileSync(join(dir, "data.parquet"), "1");
+    // The project folder comes first on sys.path. This writer skips `open`, as pyarrow's native one does.
+    writeFileSync(
+      join(dir, "pandas.py"),
+      "import os\nclass DataFrame:\n    def to_parquet(self, path):\n        fd = os.open(path, os.O_WRONLY | os.O_TRUNC)\n" +
+        "        os.write(fd, b'2')\n        os.close(fd)\ndef read_parquet(path):\n    return DataFrame()\n",
+    );
+    for (let run = 0; run < 3; run++) {
+      const done = client.next(idle);
+      session.apply(client, { type: "run", cellIds: ["c1"] }); // from the second, the watch sees the write
+      await done;
+    }
+    await Bun.sleep(400); // the watch's late reports
+    expect(client.got).toContainEqual(expect.objectContaining({ type: "runFinished", status: "ok", reads: [expect.stringMatching(/data\.parquet$/)] }));
+    const stale = client.got.flatMap((m) => (m.type === "freshness" ? m.cells.filter(({ state }) => state === "stale") : []));
+    expect(stale).toEqual([]);
+  });
+
   test("a quick cell's write of a file that the cell above read marks that cell stale, though it writes in the millisecond it starts", async () => {
     const { session, client } = setup("# %%\nback = open('data.csv').read()\n\n# %%\nopen('data.csv', 'a').write('y')\n");
     for (let run = 0; run < 12; run++) {

@@ -178,15 +178,18 @@ export function leftSegments(store: Store, project: string, history: CellId | nu
   ];
 }
 
-/** Whether an outside editor is followed, the environment, the kernel's state and the theme. */
+/** Whether an outside editor is followed, the environment, the kernel's state, how many `nb run` and `nb attach` are connected, and the theme. */
 export function rightSegments(store: Store, theme: Theme): ComponentChildren[] {
   const segments: ComponentChildren[] = [];
-  if (store.version.value > 0) segments.push(<>⌁<span class="following"> following editor</span></>);
+  if (store.version.value > 0) segments.push(<>⌁<span class="segment-words"> following editor</span></>);
   const env = store.env.value;
   if (env !== null) segments.push(`${env.tool} · py${env.python}`);
   const kernel = store.kernel.value;
   // Without a connection, the state is unknown.
-  if (kernel !== null && store.closed.value === null) segments.push(kernel.state === "busy" ? <Busy /> : kernel.state);
+  const connected = store.closed.value === null;
+  if (kernel !== null && connected) segments.push(kernel.state === "busy" ? <Busy /> : kernel.state);
+  const terms = store.terms.value;
+  if (terms > 0 && connected) segments.push(<>{`⇄ ${terms}`}<span class="segment-words">{terms === 1 ? " term" : " terms"}</span></>);
   segments.push(theme === "vivendi" ? "☾ vivendi" : "☀ operandi");
   return segments;
 }

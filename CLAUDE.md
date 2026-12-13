@@ -120,6 +120,8 @@ One line per decision that the code and its comments can't show, with its reason
 - **Re-runs:** changed cells re-run after an outside save only while a client that isn't `headless` is connected, else
   nobody can stop them and `nb run` would run them twice. A client's runs outlive it, so a reload kills no long run.
   A `run` op stops at its first cell that fails, as `nb run` does, so Run all is one op. No wireframe gives it keys.
+  A client's run takes over a re-run of its cell and code only while it is queued, or running as the op's first cell, as
+  the op's order holds then. A finished one runs again, so `nb run` still runs an edited cell twice after a cell above it.
 - **Storage:** tables are STRICT and output data is relational (#37). Only the kernel writes blobs. A new `.nb` is 0700.
   A client's edits of a cell between two runs make one `lineage` link. `lineage` is never pruned, as ids are reused.
   A run is pruned once each cell that may have made it has N newer ones. Blobs go only on `nb gc`, after 10 minutes.
@@ -131,9 +133,11 @@ One line per decision that the code and its comments can't show, with its reason
   A run whose server is gone ends the kernel at once, as a stop's SIGKILL would, so a cell can't catch it and go on.
 - **Freshness:** markers replace execution counts. Reads during imports or of system folders don't count, as config and
   fonts aren't data. A run's own writes don't make its cell stale, even if another program wrote too, else a cell that
-  saves and reads back is never fresh. A read file changed during its run if its mtime is past the run's start, as a
-  first read has no watch. A replaced folder is watched anew as a run starts, as on macOS its parent's watch gets every
-  event below it. Chips read `◆ stale` or `◆ order` and take a row above the cell, as in v2Notebook, so a cell's first
+  saves and reads back is never fresh. A write is a file opened to write or renamed onto, or a path given to pandas'
+  `to_parquet` or `to_hdf`, as its other writers use `open` and the brief names only pandas. A read file changed
+  during its run if its mtime is past the run's start, as a first read has no watch. A replaced folder is watched
+  anew as a run starts, as on macOS its parent's watch gets every event below it.
+  Chips read `◆ stale` or `◆ order` and take a row above the cell, as in v2Notebook, so a cell's first
   edit moves it down a row. v2Editor's re-run lines are out, as no message says which runs an outside save started.
   A restart, crash, idle stop or server restart marks all outputs `order`, as their state is gone. A run after it is judged
   as on open. On open, each code cell that isn't blank shows its hash's latest run, and cells of one hash share it.
@@ -179,7 +183,9 @@ One line per decision that the code and its comments can't show, with its reason
   click keeps its line: its row in any code or table, else its height below the last code or table above it in its
   block, or below the block's top. A gap goes to the nearer block.
 - **Mode line:** `env` is read from `.venv/pyvenv.cfg`. Unlike v2Notebook, `idle` shows no time and `following editor` no
-  program, as no message has them. `terms` waits for its own item.
+  program, as no message has them. `terms` counts clients with `&headless=1` and no `&readonly=1`, as the item names only
+  `nb run` and `nb attach`, so `nb history` counts while it waits. It kept `PROTOCOL_VERSION`, as clients skip a message
+  they don't know. A narrow window shows `⇄ 1`, as it shows only `⌁`.
 - **Outputs:** a table is drawn from the CSV, as HTML runs only in the sandboxed iframe. Images are `data:` URLs, as an
   SVG's object URL in a tab of its own would run as the app. HTML may run scripts and load from the network, but not
   open tabs or download, as the item asked for no more. Only `#` links work. It follows the theme. A frame's CSV has its

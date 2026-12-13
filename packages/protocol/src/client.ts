@@ -9,6 +9,7 @@
 // changed by an outside save are re-run only while a client without it is connected.
 // `&readonly=1` is for a client that only reads, as `nb export` does. If the notebook isn't
 // open, it gets the file's cells, a `stopped` kernel and `joined`, and the connection closes.
+// Clients hear how many are connected with `&headless=1` and without `&readonly=1` (`terms`).
 // `&fresh=1` is for `nb check`: the client gets a session of its own, of the file as it is now,
 // with a new kernel. It records no runs and saves no edits, and it ends with the connection.
 import type { DoneMessage, ErrorMessage, GlobalInfo, OutputData, RunStatus, VarInfo } from "./kernel.ts";
@@ -120,6 +121,8 @@ export interface DeleteOp {
 /**
  * Run these cells in the order given. One that doesn't end `ok` drops the rest of them.
  * The sender hears about each of them: a `runStarted` marked `yours`, or a `rejected` if the run was dropped first.
+ * A queued re-run after an outside save of one of them, with the same code, becomes the sender's run of it. So does a
+ * running one of the first cell. Its `runStarted` then comes again, followed by its outputs so far.
  */
 export interface RunOp {
   readonly type: "run";
@@ -133,7 +136,7 @@ export interface InterruptOp {
 
 /**
  * Drop the sender's queued runs, and stop the running cell if the sender asked for it.
- * Re-runs after an outside save are nobody's, so they end too. Other clients' runs go on.
+ * Re-runs after an outside save are nobody's unless a `run` took them over, so they end too. Other clients' runs go on.
  */
 export interface CancelOp {
   readonly type: "cancel";
@@ -240,8 +243,8 @@ export interface PythonEnv {
  * `freshness` message listing the non-fresh cells (if any), then a `pins`
  * message (if it lists any), then a `save` message if the last save failed,
  * then an `install` message for each install that still runs, then a `scratch`
- * message with the entries (if any), so a client that joins late sees what the
- * others see, then `joined`. A replayed
+ * message with the entries (if any), then a `terms` message (if any are
+ * connected), so a client that joins late sees what the others see, then `joined`. A replayed
  * error has its traceback entries joined into one. A markdown cell has no run:
  * one that was code before shows no output. A scratch entry's run isn't replayed.
  */
@@ -294,7 +297,7 @@ export interface RunStartedBroadcast {
   readonly seq: number;
   /** The code it runs. The cell may have other code by now. */
   readonly source: string;
-  /** Only in the copy for the client that asked for this run, and never in a replay. */
+  /** Only in the copy for the client that asked for this run, and never in a replay. See `RunOp` for a late one. */
   readonly yours?: true;
 }
 
@@ -400,6 +403,12 @@ export interface ScratchRemovedBroadcast {
   readonly entryId: CellId;
 }
 
+/** How many clients with `&headless=1` and without `&readonly=1` are connected, such as `nb run` and `nb attach`. Sent when that changes. */
+export interface TermsBroadcast {
+  readonly type: "terms";
+  readonly count: number;
+}
+
 /** Sent instead of a snapshot when the notebook can't be opened; the connection then closes. */
 export interface OpenFailedBroadcast {
   readonly type: "openFailed";
@@ -502,6 +511,7 @@ export type ServerBroadcast =
   | InstallBroadcast
   | ScratchBroadcast
   | ScratchRemovedBroadcast
+  | TermsBroadcast
   | OpenFailedBroadcast
   | JoinedBroadcast
   | HistoryBroadcast

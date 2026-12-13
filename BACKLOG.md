@@ -1310,7 +1310,7 @@ Core rule 10 holds this for every later change.
   edited `helper.py` marks the cell that imports it `stale`, and after `nb restart`, `nb
   run` prints the new value. A test interrupts a `while True` cell left by a killed `nb
   run`.
-- [ ] `cli-presence` **Show connected CLI clients in the web UI.** The mode line gets the
+- [x] `cli-presence` **Show connected CLI clients in the web UI.** The mode line gets the
   `⇄ 1 term` segment from DESIGN.md and v2Notebook, counting `nb attach` and `nb run`
   clients. A person sees when an agent is working in their notebook. deps: none.
   Accept: a scene with one `nb attach` connected shows `⇄ 1 term` in both themes.
@@ -1348,10 +1348,10 @@ Ideas promoted from IDEAS.md. Each item's notes in the Inbox have the details.
   shows no outputs, though SQLite has them. Show each cell's latest run of the same text,
   marked `order` as after a crash. deps: none. Accept: a test restarts the server, and a
   joining client gets each cell's last output with `order`; a scene shows them on open.
-- [ ] `run-once` **Run an edited cell once.** With a tab open, `nb run` runs an edited cell
+- [x] `run-once` **Run an edited cell once.** With a tab open, `nb run` runs an edited cell
   twice. A client's request takes over the automatic re-run of the same cell and text.
   deps: none. Accept: a test with a tab connected counts one run.
-- [ ] `write-tracking` **Count replace and rename as writes.** A cell that saves through a
+- [x] `write-tracking` **Count replace and rename as writes.** A cell that saves through a
   temp file and `os.replace`, as pandas and pyarrow do, goes stale after every run.
   deps: none. Accept: a kernel test where `df.to_parquet` or `os.replace` writes the
   cell's own input, and the cell stays `fresh`.
@@ -1474,9 +1474,6 @@ Review notes. The loop handles a note with the item it is tagged with. It sorts 
 
 - [nb-restart] packages/server/src/session/session.ts:493 From reading the code, not reproduced: if `nb run` is killed, or ctrl-c is pressed twice on a cell that catches KeyboardInterrupt, the cell keeps running for a client that has left. A later `nb run` waits behind it, and its ctrl-c can't stop it. → Add a CLI way to interrupt a notebook, and have `nb run` say what it is waiting for. Don't let `cancel` stop every departed client's run, as a reloaded tab's long run would die too.
 - [nb-restart] kernel/kernel.py:903 An edited project module is not picked up, and nothing says so. I reproduced it by running a notebook that prints `helper.answer`, changing the value in `helper.py`, and running `nb run` again. It exits 0 and prints the old value, because the live kernel keeps the imported module. The CLI has no restart command, only `nb server stop`. Imports are also left out of `done.reads`, so the cell is never marked stale. → Decide how nb handles this. One option is to mark cells stale when an imported project file changes and tell the user to restart the kernel. A CLI restart would also help.
-- [cli-presence] packages/web/src/status.tsx `rightSegments` The mode line has no `⇄ 1 term` segment, though DESIGN.md and v2Notebook show one → Have the server tell clients how many `nb attach` are connected, and show it.
-- [run-once] packages/server/src/session/session.ts:379 From reading the code, and as the engineer says: with a browser tab open, an edited cell still runs twice on `nb run`, once for the tab and once for the command. The first run's output isn't printed. → Let a client's run request take over a queued or running automatic re-run of the same cell and hash, and test that the cell runs once with a tab connected.
-- [write-tracking] kernel/kernel.py:355 A run's writes are only seen when they go through `open`. A cell that rewrites its input with a temp file and `os.replace`, or through pyarrow's `to_parquet`, still goes stale after every run. → Also record the targets of `os.replace` and `os.rename` as writes, and decide whether pandas `to_*` writers count.
 - [freshness-edges] packages/server/src/session/inputs.ts:113 The folder watches have no `error` listener, and neither does `NotebookFile`. If Bun on Linux emits `error` when a watched folder is deleted, the server would throw. I could not run Linux here and did not reproduce this → Delete a watched input folder on Linux and see what Bun emits.
 - [freshness-edges] packages/server/src/session/inputs.ts:41 `writtenSince` compares mtimes in whole ms. On filesystems that store mtime in whole seconds (HFS+, ext3, FAT), a write during the first second of a run is floored to before `since` and missed. → Count a coarse mtime that equals the start's second as changed, or check against the file's look at the start of the run.
 - [freshness-edges] packages/server/src/session/inputs.ts:73 Links are resolved only in `set`, which runs at a run's end and on cell changes. A test reproduced it: point `data.csv` at `store/v2.csv`, then edit `v2.csv` with no run. The relink was reported, but the edit was not reported until the next run started. → Resolve the file's links again when its watch reports a change, so the new target's folder gets watched.

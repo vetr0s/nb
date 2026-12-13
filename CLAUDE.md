@@ -121,6 +121,8 @@ One line per decision that the code and its comments can't show, with its reason
   nobody can stop them and `nb run` would run them twice. A client's runs outlive it, so a reload kills no long run.
   A `run` op stops at its first cell that fails, as `nb run` does, so Run all is one op. No wireframe gives it keys.
   It also stops at a cell an outside save changes, queued, running or ran, as later cells would miss the new code.
+  A client's run takes over a re-run of its cell and code only while it is queued, or running as the op's first cell, as
+  the op's order holds then. A finished one runs again, so `nb run` still runs an edited cell twice after a cell above it.
 - **Storage:** tables are STRICT and output data is relational (#37). Only the kernel writes blobs. A new `.nb` is 0700.
   A client's edits of a cell between two runs make one `lineage` link. `lineage` is never pruned, as ids are reused.
   A run is pruned once each cell that may have made it has N newer ones. Blobs go only on `nb gc`, after 10 minutes.
@@ -130,6 +132,8 @@ One line per decision that the code and its comments can't show, with its reason
 - **Kernel:** forces Agg. Cells import from the project folder, not through PYTHONPATH. It never stops by itself unless
   `idle-timeout-minutes` is set, as that loses work. Each run shows its warnings again, else `nb check` sees a change.
   A run whose server is gone ends the kernel at once, as a stop's SIGKILL would, so a cell can't catch it and go on.
+  On 3.14+ help reads a copy of the function whose `__annotate__` has no globals, as Python's STRING format first runs
+  the real one with real globals (gh-138764). Below 3.14 help leaves out annotations like `list[int]`, as their repr runs.
 - **Freshness:** markers replace execution counts. Reads during imports or of system folders don't count, as config and
   fonts aren't data. A thread that an import starts counts, as #62 keeps the import depth per thread and no library is
   known to read config so. A run's own writes don't make its cell stale, even if another program wrote too, else a cell
@@ -144,6 +148,9 @@ One line per decision that the code and its comments can't show, with its reason
   edit moves it down a row. v2Editor's re-run lines are out, as no message says which runs an outside save started.
   A restart, crash, idle stop or server restart marks all outputs `order`, as their state is gone. A run after it is judged
   as on open. On open, each code cell that isn't blank shows its hash's latest run, and cells of one hash share it.
+  A project module that a cell's `import` names counts as an input. A run whose import finds it changed since this kernel
+  imported it stays stale and says to restart, as the kernel keeps the old code. Only a cell's own imports count: those
+  run with the cell's globals, so a module's import inside one of its functions doesn't.
 - **Saving:** edits are saved at once, and an outside edit is merged by cell. Where both changed a cell, the file's
   version stays and the client's goes in a new cell below (#89, #95). A save never opens a private notebook to others.
   Similarity compares a cell only within 20 places of where the exact pairs around it put it, as scoring all pairs
@@ -168,13 +175,20 @@ One line per decision that the code and its comments can't show, with its reason
   `nb vars` lists the names and kinds the hints show, and a shape only for an ndarray or a DataFrame, as the item names
   only those. It waits for a running cell, as the kernel reads requests between cells. Its `--json` is a line per global.
   A column label that is a tuple holding a tuple or list shows as `<tuple>`, as the item named only scalars and dates.
+  `nb interrupt` sends the web's `interrupt`, so it also drops queued runs. It waits 5 s, then points to `nb restart`.
+  `nb restart` starts no kernel for a notebook that has none. `nb run` names the cell it waits for by the going run's
+  cell id, so a scratch entry's run is `another run`.
   `nb run --json` outputs are the protocol's, with only text/plain, images, CSV and its shape, as the item names no more.
   A PNG always gets a path, but an SVG or CSV only past 256 KiB, as shorter text has no blob. A stream's chunks are joined
   but stdout and stderr stay apart. Other commands refuse `--json`, so text can't pass.
 - **Editing:** an editor shows the server's text only while none of its own edits are on their way, as a late echo would
-  undo typing. Tab moves between cells, so nobody gets stuck. Completion is out, as no wireframe has it. ⌘↵ inserts a
-  cell below, as CodeMirror's inserts a line, so it doesn't run in place as Jupyter's does. A markdown cell is a code cell
-  switched with ⌘⇧M, as in Jupyter. A switch is an insert and a delete, so the cell drops its outputs, history and marker.
+  undo typing. Tab moves between cells, so nobody gets stuck. Completion and help come from the live kernel, as only it
+  knows a frame's columns. Completion opens after a `.` outside comments and strings, or on Ctrl-Space, as Enter takes a
+  match. Help is ⌘I, as Tab moves between cells. Both answer nothing while a cell runs, as the kernel reads requests
+  only between runs. The list keeps the kernel's order among equal matches, and narrows by prefix as the kernel's does. Help closes when focus moves to another cell, not to the minibuffer.
+  ⌘↵ inserts a cell below, as CodeMirror's inserts a line, so it doesn't run in place as Jupyter's does. A markdown cell
+  is a code cell switched with ⌘⇧M, as in Jupyter. A switch is an insert and a delete, so the cell drops its outputs,
+  history and marker.
 - **Hints:** `--fg` at size 12 after the first top-level `=` binding the name, as `--fg-dim` is under 7:1 on `--bg-dim`.
 - **Prose:** raw HTML shows as text and only web and mail links work, as a script in the app's page could run code. A
   click keeps its line: its row in any code or table, else its height below the last code or table above it in its

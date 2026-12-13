@@ -19,7 +19,7 @@ afterEach(async () => {
 const idle = (m: ServerBroadcast): boolean => m.type === "kernel" && m.state === "idle";
 
 function setup(text: string): { session: Session; client: FakeClient; dir: string; kernel: KernelProcess } {
-  const dir = mkdtempSync(join(tmpdir(), "nb-inputs-"));
+  const dir = realpathSync(mkdtempSync(join(tmpdir(), "nb-inputs-"))); // real, as a session's project is
   writeFileSync(join(dir, "data.csv"), "a,b\n1,2\n");
   writeFileSync(join(dir, "other.csv"), "x\n");
   const kernel = new KernelProcess({ python, cwd: dir, env: { NB_BLOB_DIR: join(dir, "blobs") } });
@@ -249,6 +249,47 @@ describe("input-file staleness", () => {
     expect([...(watched.mock.lastCall?.[0] ?? [])]).toEqual([expect.stringMatching(/other\.csv$/)]);
     session.reload("# %%\nx = 1\n"); // an outside edit removes c1
     expect([...(watched.mock.lastCall?.[0] ?? [])]).toEqual([]);
+  });
+
+  const IMPORTS = "# %%\nx = 0\n\n# %%\nimport helper\n\n# %%\ny = helper.answer\n";
+  const OLD_CODE = "helper.py changed after the kernel imported it, so this run used the old code. Restart the kernel, then run the cell again.";
+
+  test("an edited module that a cell imported marks it and the cells below stale, and runs nothing", async () => {
+    const { session, client, dir } = setup(IMPORTS);
+    writeFileSync(join(dir, "helper.py"), "answer = 1\n");
+    await runAll(session, client, ["c1", "c2", "c3"]);
+    const marked = client.next((m) => m.type === "freshness");
+    writeFileSync(join(dir, "helper.py"), "answer = 22\n");
+    expect(await marked).toEqual({
+      type: "freshness",
+      cells: [
+        { cellId: "c2", state: "stale" },
+        { cellId: "c3", state: "stale" },
+      ],
+    });
+    await Bun.sleep(200);
+    expect(client.types()).toEqual(["freshness"]); // no run started
+  });
+
+  test("a run that imports a changed module stays stale and says to restart, until a restart", async () => {
+    const { session, client, dir } = setup(IMPORTS);
+    writeFileSync(join(dir, "helper.py"), "answer = 1\n");
+    await runAll(session, client, ["c1", "c2", "c3"]);
+    const marked = client.next((m) => m.type === "freshness");
+    writeFileSync(join(dir, "helper.py"), "answer = 22\n");
+    await marked;
+    const finished = client.next((m) => m.type === "runFinished");
+    await runAll(session, client, ["c2"]);
+    expect(await finished).toMatchObject({ type: "runFinished", cellId: "c2", status: "ok", oldImports: OLD_CODE });
+    session.apply(client, { type: "insert", after: "c3", kind: "md", source: "note\n" }); // recomputes freshness
+    expect(session["freshness"].get("c2")).toBe("stale");
+    const restarted = client.next(idle);
+    session.apply(client, { type: "restart" });
+    await restarted;
+    const again = client.next((m) => m.type === "runFinished");
+    await runAll(session, client, ["c2"]);
+    expect(await again).not.toHaveProperty("oldImports");
+    expect(session["freshness"].get("c2") ?? "fresh").toBe("fresh"); // it keeps only the cells that aren't fresh
   });
 
   test("files no cell read don't mark anything", async () => {

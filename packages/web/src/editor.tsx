@@ -1,5 +1,6 @@
 // A cell's CodeMirror editor. It sends each change the user makes, shows the changes that others make, and
-// shows the hints of the cell's variables. Made for the cell in `store.focus`, it takes focus. Its looks are in app.css.
+// shows the hints of the cell's variables. A code cell's completes and shows help from the kernel (assist.ts).
+// Made for the cell in `store.focus`, it takes focus. Its looks are in app.css.
 import { defaultKeymap, history, historyKeymap } from "@codemirror/commands";
 import { pythonLanguage } from "@codemirror/lang-python";
 import { HighlightStyle, indentUnit, syntaxHighlighting } from "@codemirror/language";
@@ -8,6 +9,7 @@ import { Decoration, EditorView, WidgetType, keymap } from "@codemirror/view";
 import { styleTags, tags } from "@lezer/highlight";
 import { useLayoutEffect, useRef } from "preact/hooks";
 import type { CellView, ClientOp, VarInfo } from "@nb/protocol";
+import { assist } from "./assist.ts";
 import { difference, sourceOf, takes, textOf, type Sync } from "./edits.ts";
 import { hintLines } from "./hints.ts";
 import type { Store } from "./store.ts";
@@ -88,7 +90,8 @@ export function Editor({ cell, store, send }: EditorProps) {
       sync.sent.push(source);
       send({ type: "edit", cellId: cell.id, source, version: store.version.value });
     });
-    const extensions = [EXTENSIONS, cell.kind === "code" ? CODE : MARKDOWN, readOnly.of([]), hints.of([]), sendEdits];
+    const kind = cell.kind === "code" ? [CODE, assist(store, send)] : MARKDOWN;
+    const extensions = [EXTENSIONS, kind, readOnly.of([]), hints.of([]), sendEdits];
     const view = new EditorView({ parent: parent.current!, doc: textOf(cell.source), extensions });
     editor.current = { view, sync };
     if (store.focus.peek() === cell.id) {

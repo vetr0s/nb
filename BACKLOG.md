@@ -1005,6 +1005,21 @@ finds that is not a bug goes to `IDEAS.md`.
   `nb bogus --json`. It exits 1, stderr contains `unknown command "bogus"`, and stderr
   does not contain `--json form`. `nb ls --json` still exits 1 with the existing no-JSON
   message.
+- [ ] `completion-narrowing` **An open completion list narrows differently from the
+  kernel.** `completionSource` in packages/web/src/assist.ts:47 returns `validFor:
+  /^\w*$/`, and `assist` (assist.ts:110) turns on CodeMirror's `filterStrict`. That
+  filter also keeps matches that differ only in case. The kernel's `complete`
+  (kernel/kernel.py:877-879) matches with a case-sensitive `startswith` and leaves out
+  names starting with `_` unless the partial starts with `_`. So two things go wrong.
+  After `df.`, typing `t` still lists `T`. Typing `df._` reuses the answer for `df.`,
+  which has no private names, so the list shows none and the kernel is never asked,
+  while Ctrl-Space at the same spot lists them. The CLAUDE.md Editing entry says the
+  list narrows by prefix as the kernel's does. Narrow an open list case-sensitively.
+  Treat a leading `_` as invalid unless the answer's own partial started with `_`, so
+  the kernel is asked again. deps: none. Accept: A test in
+  packages/web/test/assist.test.ts answers `df.` with matches `T`, `abs` and `to_csv`.
+  Typing `t` then shows only `to_csv`. Typing `_` right after `df.` sends a new
+  `complete` op, and the list shows the private names in that answer.
 
 ## Phase 0: Scaffold
 
@@ -1303,7 +1318,7 @@ Core rule 10 holds this for every later change.
   deps: none. Accept: a CLI test runs iris's first code cell, then `nb vars` lists `df`
   with shape `(150, 5)` and its columns with dtypes. A kernel test lists a global whose
   repr raises, by its type.
-- [ ] `nb-restart` (spec) **`nb restart <file>` and `nb interrupt <file>`.** Restart starts
+- [x] `nb-restart` (spec) **`nb restart <file>` and `nb interrupt <file>`.** Restart starts
   a fresh kernel, so an edited project module is read again. Today that takes `nb server
   stop`. Interrupt stops the running cell, whoever asked for it. A cell whose imported
   project module changed is marked stale, with a note to restart. deps: none. Accept: an
@@ -1348,7 +1363,7 @@ Ideas promoted from IDEAS.md. Each item's notes in the Inbox have the details.
   shows no outputs, though SQLite has them. Show each cell's latest run of the same text,
   marked `order` as after a crash. deps: none. Accept: a test restarts the server, and a
   joining client gets each cell's last output with `order`; a scene shows them on open.
-- [ ] `run-once` **Run an edited cell once.** With a tab open, `nb run` runs an edited cell
+- [x] `run-once` **Run an edited cell once.** With a tab open, `nb run` runs an edited cell
   twice. A client's request takes over the automatic re-run of the same cell and text.
   deps: none. Accept: a test with a tab connected counts one run.
 - [x] `write-tracking` **Count replace and rename as writes.** A cell that saves through a
@@ -1424,7 +1439,7 @@ leaving the keyboard, and edit prose as rendered text.
   the column are centered in it. Text stays left. A table narrower than the column is
   centered too. Change DESIGN.md first. deps: none. Accept: the outputs scenes show a
   centered plot and table in both themes.
-- [ ] `kernel-completion` (spec) **Completion and help from the live kernel.** The kernel
+- [x] `kernel-completion` (spec) **Completion and help from the live kernel.** The kernel
   already answers `complete` and `inspect`. Add client ops for them, complete in the
   editor, and show help for the name at the caret. The live kernel knows a frame's
   columns, which a static language server can't. Update the Editing decision. deps: none.
@@ -1472,9 +1487,6 @@ leaving the keyboard, and edit prose as rendered text.
 Review notes. The loop handles a note with the item it is tagged with. It sorts the
 `[standalone]` ones into Bugs and `IDEAS.md`. Keep this section last.
 
-- [nb-restart] packages/server/src/session/session.ts:493 From reading the code, not reproduced: if `nb run` is killed, or ctrl-c is pressed twice on a cell that catches KeyboardInterrupt, the cell keeps running for a client that has left. A later `nb run` waits behind it, and its ctrl-c can't stop it. → Add a CLI way to interrupt a notebook, and have `nb run` say what it is waiting for. Don't let `cancel` stop every departed client's run, as a reloaded tab's long run would die too.
-- [nb-restart] kernel/kernel.py:903 An edited project module is not picked up, and nothing says so. I reproduced it by running a notebook that prints `helper.answer`, changing the value in `helper.py`, and running `nb run` again. It exits 0 and prints the old value, because the live kernel keeps the imported module. The CLI has no restart command, only `nb server stop`. Imports are also left out of `done.reads`, so the cell is never marked stale. → Decide how nb handles this. One option is to mark cells stale when an imported project file changes and tell the user to restart the kernel. A CLI restart would also help.
-- [run-once] packages/server/src/session/session.ts:379 From reading the code, and as the engineer says: with a browser tab open, an edited cell still runs twice on `nb run`, once for the tab and once for the command. The first run's output isn't printed. → Let a client's run request take over a queued or running automatic re-run of the same cell and hash, and test that the cell runs once with a tab connected.
 - [freshness-edges] packages/server/src/session/inputs.ts:113 The folder watches have no `error` listener, and neither does `NotebookFile`. If Bun on Linux emits `error` when a watched folder is deleted, the server would throw. I could not run Linux here and did not reproduce this → Delete a watched input folder on Linux and see what Bun emits.
 - [freshness-edges] packages/server/src/session/inputs.ts:41 `writtenSince` compares mtimes in whole ms. On filesystems that store mtime in whole seconds (HFS+, ext3, FAT), a write during the first second of a run is floored to before `since` and missed. → Count a coarse mtime that equals the start's second as changed, or check against the file's look at the start of the run.
 - [freshness-edges] packages/server/src/session/inputs.ts:73 Links are resolved only in `set`, which runs at a run's end and on cell changes. A test reproduced it: point `data.csv` at `store/v2.csv`, then edit `v2.csv` with no run. The relink was reported, but the edit was not reported until the next run started. → Resolve the file's links again when its watch reports a change, so the new target's folder gets watched.
@@ -1525,10 +1537,6 @@ Review notes. The loop handles a note with the item it is tagged with. It sorts 
 - [keyboard-a11y] packages/web/src/ui/mode-line.tsx:16 Only the path gets a `title`. The freshness segment also cuts with an ellipsis in a narrow window and shows nothing on hover. A `title` also never reaches keyboard users. → Give every segment that can be cut a `title`, or list the full mode line in the minibuffer.
 - [browser-shortcuts] packages/web/src/commands.ts:33 Firefox reserves Ctrl+Shift+P (⌘⇧P on macOS) for a new private window, and a page cannot `preventDefault` it. So `Pin output to file… ⌘⇧P` never reaches the app in Firefox. I know this from how Firefox behaves and did not run it, because the scenes drive Chrome only. → Pick a pin shortcut that no browser reserves, or log that ⌘⇧P only works in Chromium and Safari.
 - [browser-shortcuts] packages/web/src/theme.ts:29 Desktop Chrome lists ⌘⇧T (Ctrl+Shift+T elsewhere) as reserved for reopening a closed tab, and Firefox uses the same key. A normal tab may never receive it. Firefox also uses ⌘⇧P to open a private window. The scenes can't catch this because CDP key events skip the browser's own shortcuts. → Try both keys in real Chrome, Firefox and Safari windows. If a browser swallows them, pick keys the page receives, then update DESIGN.md, docs/brief.md, v2Minibuffer and the CLAUDE.md Theme entry together. If they stay, record the limit in the Decisions log.
-- [kernel-completion] kernel/kernel.py:818 `inspect` still runs user code through annotations, though the file header says it never does. An annotation whose repr sleeps left `inspect` unanswered 3 s after a SIGINT. On Python 3.14+, `inspect.signature` also evaluates lazy annotations, so `def f(x: print('hi') = 1)` runs the call. `def f(x: Missing)`, as with an import under `TYPE_CHECKING`, raises a NameError there and loses the whole help text. main behaves the same → read annotations without evaluating them (`annotation_format=STRING` on 3.14+), hide those whose repr could run user code, and keep the title and docstring when the signature can't be read.
-- [kernel-completion] kernel/kernel.py:690,697 A global whose name is not a string no longer ends the kernel, but it still breaks completion. `global_names` returns that name, `n.startswith` raises on it, and the `except` sends an empty reply. I reproduced it: with `{2024: 1, "alpha": 2}` as globals, completing `alp` gives no matches, and it gives `alpha` once 2024 is removed. → Leave names that aren't strings out of `global_names`, with a test.
-- [kernel-completion] kernel/kernel.py:805 `inspect` on many numpy functions gives no usable help, as `np.sum` and `np.linspace` show `_ArrayFunctionDispatcher` → Describe numpy's dispatcher by the function it wraps, read statically, before help is shown in the editor.
-- [kernel-completion] packages/protocol/src/kernel.ts:36 Nothing can reach `complete` or `inspect`: no client op carries them, and code editing left completion and help out as no wireframe shows them → Decide whether nb has completion and help. If so, add the ops protocol first, with offsets in UTF-16 units.
 - [agent-guide] docs/brief.md:184 The CLI list doesn't mention `nb status` → add it when the agent guide lists the commands.
 - [table-cap-edges] packages/cli/src/out.ts:33 `--to x.csv` writes the stored CSV, which holds only the first 1,000 rows and 100 columns of a larger frame, and says nothing → print a notice on stderr when the frame's stored shape shows it was cut, and say that a .csv pin writes all of it.
 - [agent-guide] packages/cli/src/out.ts:28 `nb out` of a cell that only shows a figure prints nothing and exits 0, as `nb run` does, so an agent can't tell a plot is there → have the guide say to check `nb status` for `Figure` and use `--to fig.png`, or print a hint on stderr.
@@ -1536,3 +1544,5 @@ Review notes. The loop handles a note with the item it is tagged with. It sorts 
 - [agent-guide] docs/brief.md:184 The `nb run` line lacks `[--json]` → add it when the guide lists the commands.
 - [table-cap-edges] packages/cli/src/run.ts:69 `--json` drops `application/vnd.nb.shape`. An agent that reads a CSV `text` or `path` from a frame over 1,000 rows or 100 columns cannot tell the table was cut. `nb out` says so in text mode. → When cap notices land, give `nb run --json` the frame's real shape, or a `cut` flag on the CSV entry.
 - [table-cap-edges] packages/cli/src/run.ts:267 `--json` gives a frame's `text/csv` and drops `FRAME_SHAPE`. On a real 2000-row frame, the CSV in the JSON line had 1000 data rows and nothing said it was cut. Only pandas' own text/plain line `[2000 rows x 2 columns]` hints at it. → When the stored shape shows the CSV was cut, add a field such as `"cut": {"rows": true}` or the shape itself, as the fix planned for `nb out --to` does.
+- [standalone] kernel/kernel.py:932 Completion can still run user code. `isinstance(n, str)` lets a str subclass through, and line 933 then calls its own `startswith`. I confirmed it: a global keyed by `S("zz")`, whose class overrides `startswith`, printed `RAN startswith` twice when completing `zz`. → Use `type(n) is str` and add a test.
+- [standalone] kernel/kernel.py:937 Completion keeps any name that passes `isinstance(n, str)`. A `str` subclass used as a key in globals or in an attribute dict passes that check. The next line then calls the subclass's own `startswith`, and `sorted({...})` calls its `__hash__` and `__eq__`. So completion can still run user code. The engineer reproduced it: completing `zz` printed `RAN startswith` twice. `column_names` already uses `type(label) is str`. → Use `type(n) is str` here too, and add a kernel test with a global keyed by a `str` subclass that overrides `startswith`.

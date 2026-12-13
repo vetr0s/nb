@@ -135,6 +135,22 @@ async function connected(view: Bun.WebView): Promise<void> {
   if (alert !== null) throw new Error(`the page says: ${alert}`);
 }
 
+/**
+ * Loads `url` and waits until its page has replaced the old one. When the old page has only just loaded, Bun's
+ * `navigate` can resolve before the new page starts, and the next step would act on the page that is going away.
+ */
+async function navigate(view: Bun.WebView, url: string): Promise<void> {
+  let reached = "";
+  view.onNavigated = (to) => void (reached = to);
+  await view.navigate(url);
+  const deadline = performance.now() + 10_000;
+  while (reached !== url) {
+    if (performance.now() > deadline) throw new Error(`the page never moved to ${url}, only to ${reached || "nothing"}`);
+    await Bun.sleep(10);
+  }
+  view.onNavigated = null;
+}
+
 const THEME_SEGMENTS: Readonly<Record<Theme, string>> = { operandi: "☀ operandi", vivendi: "☾ vivendi" };
 /** The minibuffer's command that leaves each theme. */
 const SWITCH_FROM: Readonly<Record<Theme, string>> = { operandi: "Theme: switch to Modus Vivendi", vivendi: "Theme: switch to Modus Operandi" };
@@ -179,7 +195,7 @@ async function openNotebook(view: Bun.WebView, path: string, text: string): Prom
   const project = projectOf(view);
   await Bun.write(join(project, path), text);
   url.searchParams.set("path", path);
-  await view.navigate(url.href);
+  await navigate(view, url.href);
   await connected(view);
   return project;
 }
@@ -315,7 +331,7 @@ async function showUnrecorded(view: Bun.WebView): Promise<void> {
   const notice = "cell 1 · The cell's run was not fully recorded: disk is full. Fix this, then run the cell again to record it.";
   await expectModeLine(view, ...segments);
   await expectTexts(view, ".toast", [notice]);
-  await view.navigate(view.url);
+  await navigate(view, view.url);
   await connected(view);
   await expectModeLine(view, ...segments);
   await expectTexts(view, ".mode-line + .echo-area > .toast", [notice]);
@@ -426,7 +442,7 @@ async function openFailed(view: Bun.WebView): Promise<void> {
   const url = new URL(view.url);
   // Without a hyphen, which is all Chrome would break a path at.
   url.searchParams.set("path", `${"missing_".repeat(16)}.nb.py`);
-  await view.navigate(url.href);
+  await navigate(view, url.href);
   await waitFor(view, `document.querySelector(${JSON.stringify(ALERT)}) !== null`, "an alert");
   const text = await view.evaluate<string>(`document.querySelector(${JSON.stringify(ALERT)}).textContent`);
   if (!text.includes("could not be read")) throw new Error(`the alert says: ${text}`);
@@ -727,7 +743,7 @@ async function showVarHints(view: Bun.WebView): Promise<void> {
   await sendOps(view, { type: "run", cellIds: ["c3", "c4"] });
   await expectModeLine(view, "nb", "iris/hints.nb.py", "● 4 fresh", "uv · py3.12", "idle");
   await expectValue(view, HINTS, hints(""));
-  await view.navigate(view.url);
+  await navigate(view, view.url);
   await connected(view);
   await expectValue(view, HINTS, hints(""));
 
@@ -1263,7 +1279,7 @@ async function showText(view: Bun.WebView): Promise<void> {
   const shown = ["100%\nred", "loaded 150 rows", "'a value'", ["line 2001\n", lines.length], ["wwwwwwwwww", 300_000], ["epoch 1100", epochs.length]];
   for (const reload of [false, true]) {
     if (reload) {
-      await view.navigate(view.url);
+      await navigate(view, view.url);
       await connected(view);
     }
     await expectValue(view, texts, shown, 10_000);
@@ -1688,7 +1704,7 @@ async function useColumnActions(view: Bun.WebView): Promise<void> {
   await expectCode(view, cellOf("c1"), [edited]);
   for (const reload of [false, true]) {
     if (reload) {
-      await view.navigate(view.url);
+      await navigate(view, view.url);
       await connected(view);
       await view.evaluate(KEEP_SENT);
       await expectCode(view, cellOf("c1"), [edited]);
@@ -2254,7 +2270,7 @@ async function showPrimitives(view: Bun.WebView): Promise<void> {
   // A mode line hides what doesn't fit, so a long notebook could squeeze it to nothing.
   await expectStyle(view, ".shell > footer.mode-line", { "flex-shrink": "0" });
 
-  await view.navigate(new URL("/test/gallery.html", view.url).href);
+  await navigate(view, new URL("/test/gallery.html", view.url).href);
   await waitFor(view, `document.querySelector(".minibuffer") !== null`, ".minibuffer");
   await view.evaluate("document.fonts.ready.then(() => true)");
   await expectTexts(view, `${COMBOBOX}:focus`, [""]);
@@ -3332,7 +3348,7 @@ async function toggleTheme(view: Bun.WebView): Promise<void> {
   await expectValue(view, "window.repeats", 3);
   await expectTheme(view, other);
   await expectFocus(view, editorOf("c2"));
-  await view.navigate(view.url);
+  await navigate(view, view.url);
   await connected(view);
   await expectTheme(view, other);
   await preferTheme(view, other);
@@ -3343,7 +3359,7 @@ async function toggleTheme(view: Bun.WebView): Promise<void> {
   await press(view, "Enter");
   await expectTheme(view, system);
   await expectFocus(view, editorOf("c2"));
-  await view.navigate(view.url);
+  await navigate(view, view.url);
   await connected(view);
   await preferTheme(view, other);
   await expectTheme(view, system);
@@ -3459,7 +3475,7 @@ async function showFilesTab(view: Bun.WebView): Promise<void> {
   await expectModeLineAtBottom(view);
   await resize(view, 1280, 800);
 
-  await view.navigate(view.url);
+  await navigate(view, view.url);
   await connected(view);
   await expectTexts(view, SIDEBAR, []);
   await scrollAndClick(view, cellOf("c2"));
@@ -3479,7 +3495,7 @@ async function showPackagesTab(view: Bun.WebView): Promise<void> {
   await expectTexts(view, PATHS, ["data/iris.csv", "iris.nb.py", "pyproject.toml"]);
   await expectTexts(view, ".sidebar-files > [aria-current]", []);
 
-  await view.navigate(iris);
+  await navigate(view, iris);
   await connected(view);
   await pressChord(view, "b");
   await view.click(PACKAGES_TAB);

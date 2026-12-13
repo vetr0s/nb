@@ -19,7 +19,7 @@ import { varsCommand } from "./vars.ts";
 const usage = `usage:
   nb                         open the web UI for the current folder's notebook
   nb new [name]              scratch project + notebook
-  nb run <file> [--cell N|name]   headless run; prints text outputs
+  nb run <file> [--cell N|name] [--json]   headless run; prints text outputs, or a JSON object per cell
   nb status <file> [--json]  each code cell's freshness, status and output; runs nothing
   nb out <file> <cell> [--to <path>]   a cell's latest outputs, or one of them as .png|.svg|.csv|.html; runs nothing
   nb attach <file>           REPL on the live kernel; entries land in Scratch
@@ -53,6 +53,10 @@ async function main(args: string[]): Promise<number> {
     console.log(usage);
     return 0;
   }
+  if (values.json === true && !["run", "status", "vars"].includes(command ?? "")) {
+    const name = command === undefined ? "nb" : `nb ${command}`;
+    throw new Error(`"${name}" has no --json form. Run it without --json. Only nb run, nb status and nb vars have one.`);
+  }
   switch (command) {
     case undefined:
       return openCommand();
@@ -62,8 +66,8 @@ async function main(args: string[]): Promise<number> {
       if (rest.length > 0) throw new Error('"nb new" takes one name. Run nb new [name].');
       return newCommand(target);
     case "run":
-      if (target === undefined || rest.length > 0) throw new Error('"nb run" takes one notebook. Run nb run <file> [--cell N|name].');
-      return runCommand(target, values.cell);
+      if (target === undefined || rest.length > 0) throw new Error('"nb run" takes one notebook. Run nb run <file> [--cell N|name] [--json].');
+      return runCommand(target, values.cell, values.json === true);
     case "status":
       if (target === undefined || rest.length > 0) throw new Error('"nb status" takes one notebook. Run nb status <file> [--json].');
       return statusCommand(target, values.json === true);

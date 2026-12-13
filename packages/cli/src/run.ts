@@ -1,8 +1,12 @@
-// `nb run <file> [--cell N|name]`: run a notebook's code cells in its live kernel and
+// `nb run <file> [--cell N|name] [--json]`: run a notebook's code cells in its live kernel and
 // print their text outputs. This is one more client of the notebook's session, so
 // the runs are recorded, and open browser tabs show them. If a run could not be fully
 // recorded, or the file its cell is pinned to was not written, a notice on stderr names
 // the cell. The exit code and the cells after it don't change.
+//
+// With --json, stdout gets one line per cell as its run ends instead, with the cell's
+// outputs in the protocol's form. An image or table too long for a message is the path of
+// its blob, which an agent can read, and HTML and a frame's shape are left out.
 //
 // Cells are requested one at a time. A cell that fails then stops the run, and if
 // this process is killed, the server runs no more than the cell it was asked for.
@@ -19,6 +23,7 @@ import { constants } from "node:os";
 import { dirname, join, relative, resolve } from "node:path";
 import { buffer } from "node:stream/consumers";
 import { PROTOCOL_VERSION, errorText, type BlobHash, type CellId, type CellView, type ClientOp, type Freshness, type KernelBroadcast, type Output, type RunOp, type RunStatus, type ScratchOp, type ServerBroadcast, type SnapshotBroadcast } from "@nb/protocol";
+import { blobDir } from "@nb/server/blobs";
 import { askServer, type ServerInfo } from "@nb/server/state";
 import { startServer } from "./server.ts";
 
@@ -45,20 +50,49 @@ export interface CodeCell {
   readonly source: string;
 }
 
+/** What `--json` prints of a cell's run. */
+interface CellRun {
+  readonly number: number;
+  readonly name: string | null;
+  readonly status: RunStatus;
+  readonly freshness: Freshness;
+  readonly outputs: readonly JsonOutput[];
+}
+
+/** An output as `--json` prints it: data has a `path` where it has a blob, and an error's traceback is one text. */
+type JsonOutput =
+  | Extract<Output, { kind: "stream" }>
+  | { readonly kind: "display" | "result"; readonly data: readonly ({ readonly mime: string; readonly text: string } | { readonly mime: string; readonly path: string })[] }
+  | (Omit<Extract<Output, { kind: "error" }>, "traceback"> & { readonly traceback: string });
+
+/** The images and tables that `--json` keeps of a value, besides its text/plain. */
+const FILE_TYPES = new Set(["image/png", "image/svg+xml", "text/csv"]);
+
 /** The server refused to run code, or dropped it from the queue. */
 export class Rejected extends Error {}
 
 /** Which of stdout and stderr were last left without a newline. Both count, as they can share a terminal. */
 const openLines = new Set<NodeJS.WriteStream>();
 
-/** Run the notebook, or only its `cell`-th code cell. Resolves to the exit code. */
-export async function runCommand(file: string, cell: string | undefined): Promise<number> {
+/** Run the notebook, or only its `cell`-th code cell. With `json`, print each cell's run as a line of JSON. Resolves to the exit code. */
+export async function runCommand(file: string, cell: string | undefined, json: boolean): Promise<number> {
   const { session, snapshot, kernel } = await openNotebook(file);
   try {
     if (kernel.state === "dead") session.send({ type: "restart" }); // its variables are gone anyway
+    const freshness = new Map<CellId, Freshness>(); // as the server last sent it. A cell it never named is fresh
+    session.keep = (message) => {
+      if (message.type === "freshness") for (const { cellId, state } of message.cells) freshness.set(cellId, state);
+      return true;
+    };
     const signals = endSignals();
-    for (const { id, number } of chooseCells(snapshot.cells, cell)) {
-      const status = await runCode(session, { type: "run", cellIds: [id] }, `Cell ${number}: `, signals, (output) => print(output, session));
+    for (const { id, number, name } of chooseCells(snapshot.cells, cell)) {
+      const outputs: Output[] = [];
+      const show = json ? async (output: Output) => void outputs.push(output) : (output: Output) => print(output, session);
+      const status = await runCode(session, { type: "run", cellIds: [id] }, `Cell ${number}: `, signals, show);
+      if (json) {
+        const run: CellRun = { number, name, status, freshness: freshness.get(id) ?? "fresh", outputs: await Promise.all(outputs.map((o) => jsonOutput(o, session))) };
+        await write(process.stdout, `${JSON.stringify(run)}\n`);
+      }
       if (status === "ok") continue;
       console.error(ownLine(`Cell ${number} ${status === "error" ? "failed. Fix it, then run it again" : "was interrupted"}. No cell after it was run.`));
       return 1;
@@ -223,6 +257,18 @@ export async function print(output: Output, session: Connection): Promise<void> 
   }
 }
 
+async function jsonOutput(output: Output, session: Connection): Promise<JsonOutput> {
+  if (output.kind === "stream") return output;
+  if (output.kind === "error") return { ...output, traceback: errorText(output) };
+  const data = [];
+  for (const d of output.data) {
+    if (d.mime === "text/plain") data.push({ mime: d.mime, text: d.text ?? (await session.blob(d.blob)).toString() });
+    // Only data too long for a message has a file. Shorter data stays text.
+    else if (FILE_TYPES.has(d.mime)) data.push(d.text === undefined ? { mime: d.mime, path: session.blobPath(d.blob) } : { mime: d.mime, text: d.text });
+  }
+  return { kind: output.kind, data };
+}
+
 // Waits until the text is written, as `process.exit` drops what isn't. Not with `Bun.write`: on a full
 // pipe it repeats text, or blocks the event loop until the server drops this client for its silence.
 export function write(stream: NodeJS.WriteStream, text: string): Promise<void> {
@@ -284,6 +330,11 @@ class Connection {
     const body = await buffer(res);
     if (res.statusCode !== 200) throw new Error(`An output could not be read (${body.toString()}). Run the cell again.`);
     return body;
+  }
+
+  /** The file that holds output data too long for a message. */
+  blobPath(hash: BlobHash): string {
+    return join(blobDir(this.project), hash);
   }
 
   close(): void {

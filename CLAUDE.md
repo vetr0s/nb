@@ -188,6 +188,10 @@ One line per decision that the code and its comments can't show, with its reason
   but stdout and stderr stay apart. Other commands refuse `--json`, so text can't pass.
   `nb help` has one topic, `agents`, and alone is an error. The guide's examples run on iris as written, its plot cell
   named by the guide's edit step. A plot's `nb out` prints nothing, so the guide points to `Figure` and `--to fig.png`.
+  `nb export --to typst` writes beside the notebook, as `typst compile` writes beside its input, and prints the path.
+  Its images and tables go in `<name>_files/`, as nbconvert's do, so no file of the user's is replaced. It refuses that
+  folder if a name nb doesn't write is in it, dotfiles aside, as no record says which files nb wrote.
+  `--to pdf` keeps the `.typ` and its files, as the item compiles what `--to typst` writes. Without typst it writes nothing.
 - **Editing:** an editor shows the server's text only while none of its own edits are on their way, as a late echo would
   undo typing. Tab moves between cells, so nobody gets stuck. Completion and help come from the live kernel, as only it
   knows a frame's columns. Completion opens after a `.` outside comments and strings, or on Ctrl-Space, as Enter takes a
@@ -211,11 +215,12 @@ One line per decision that the code and its comments can't show, with its reason
 - **Outputs:** a table is drawn from the CSV, as HTML runs only in the sandboxed iframe. Images are `data:` URLs, as an
   SVG's object URL in a tab of its own would run as the app. HTML may run scripts and load from the network, but not
   open tabs or download, as the item asked for no more. Only `#` links work. It follows the theme. A frame's CSV has its
-  first 1,000 rows and 100 columns, as all of it took seconds to make (#55). Copy, save and `nb out --to` get only
-  those, and `nb out` says so. Its shape is a mime of its own, as a field needs an output_data column. Only a .csv pin
-  writes all of it, as `nb export` has no CSV. Printed text keeps only SGR colours with a token: red, green, yellow, blue
-  and magenta, bright ones as those. Bold, backgrounds and other colours show plain, as DESIGN.md has no token for them.
-  Blank data is skipped, and an image that won't load shows the next type. A figure has none, so it stays with its tools.
+  first 1,000 rows and 100 columns, as all of it took seconds to make (#55). Copy, save, `nb out --to` and a typst export
+  get only those, and `nb out` and a caption in the export say so. Its shape is a mime of its own, as a field needs an
+  output_data column. Only a .csv pin writes all of it, as only the kernel has the frame. Printed text keeps only SGR
+  colours with a token: red, green, yellow, blue and magenta, bright ones as those. Bold, backgrounds and other colours
+  show plain, as DESIGN.md has no token for them. Blank data is skipped, and an image that won't load shows the next
+  type. A figure has none, so it stays with its tools.
 - **Columns:** a column's menu inserts code below its cell and runs nothing. Only a frame whose index counts its rows
   gets menus. `Sort · Filter…` is out, as no wireframe shows its input. The minibuffer lists a focused column's actions.
 - **Pins:** the kernel writes the file, as only it has the figure. Pinning runs nothing, as a run can take hours.

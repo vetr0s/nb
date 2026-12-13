@@ -188,7 +188,7 @@ nb attach <file>           REPL on the live kernel; entries land in Scratch
 nb vars <file> [--json]    the live kernel's globals, their types and shapes
 nb restart <file> | nb interrupt <file>   fresh kernel, or stop the running cell
 nb add <pkg...>            install into the project env
-nb export <file> --to html|py|md [--hide-code]
+nb export <file> --to html|py|md|typst|pdf [--hide-code]
 nb check <file>            clean-room reproducibility check
 nb history <file>          list or restore saved versions of the file
 nb ls | nb gc | nb server start|stop|status

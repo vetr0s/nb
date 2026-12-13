@@ -188,6 +188,7 @@ One line per decision that the code and its comments can't show, with its reason
   but stdout and stderr stay apart. Other commands refuse `--json`, so text can't pass.
   `nb help` has one topic, `agents`, and alone is an error. The guide's examples run on iris as written, its plot cell
   named by the guide's edit step. A plot's `nb out` prints nothing, so the guide points to `Figure` and `--to fig.png`.
+  The agent audit ran its iris tests with pandas and changed only the guide, as its item asks, so CI still skips them.
   `nb export --to typst` writes beside the notebook, as `typst compile` writes beside its input, and prints the path.
   Its images and tables go in `<name>_files/`, as nbconvert's do, so no file of the user's is replaced. It refuses that
   folder if a name nb doesn't write is in it, dotfiles aside, as no record says which files nb wrote.

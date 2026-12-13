@@ -5,7 +5,7 @@ import { Database } from "bun:sqlite";
 import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
-import { PROTOCOL_VERSION, type ServerBroadcast } from "@nb/protocol";
+import { FRAME_SHAPE, PROTOCOL_VERSION, type ServerBroadcast } from "@nb/protocol";
 import { readServerInfo, writeServerInfo } from "@nb/server/state";
 import { FakeClient } from "../../server/test/fixtures/fake-client.ts";
 
@@ -666,6 +666,124 @@ test("the error when the server stops is on its own line if the cell left one op
   expect(await result).toEqual({ code: 1, out: "", err: expect.stringMatching(/^warn\nnb: The nb server stopped.*\n$/) });
 });
 
+// ── --json ───────────────────────────────────────────────────────────────────
+
+/** The objects that `nb run --json` printed, one per line. */
+function parsed(out: string): unknown[] {
+  expect(out).toEndWith("\n");
+  return out.slice(0, -1).split("\n").map((line) => JSON.parse(line) as unknown);
+}
+
+/** Where the kernel stores these bytes. */
+const blobOf = (dir: string, bytes: string | Uint8Array): string => join(dir, ".nb", "blobs", new Bun.CryptoHasher("sha256").update(bytes).digest("hex"));
+
+const SVG = '<svg xmlns="http://www.w3.org/2000/svg"><text>é</text></svg>';
+const PNG = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, ...Array.from({ length: 256 }, (_, i) => i)]);
+const CSV = `a\n${`${"y".repeat(300)}\n`.repeat(1000)}`; // the first 1000 rows, over 256 KiB, so it arrives as a blob
+
+test("--json prints an object per cell run, with text outputs as text and an image or table as its blob's path", async () => {
+  const path = notebook(
+    " [md]\n# # Title",
+    " name=load\nimport sys\nfor i in range(3): print(i, end='', flush=True)\nprint('out')\nprint('err', end='', file=sys.stderr, flush=True)\nprint('!', file=sys.stderr)\nprint('again')\n'value'",
+    " skip\nprint('skipped')",
+    `class Png:\n    def _repr_png_(self): return bytes(${JSON.stringify([...PNG])})\n    def __repr__(self): return 'png'\nPng()`,
+    `class Svg:\n    def _repr_svg_(self): return ${JSON.stringify(SVG)}\n    def _repr_html_(self): return '<b>html</b>'\n    def __repr__(self): return 'svg'\nSvg()`,
+    // The kernel tells a pandas frame by its type's name and module, and cuts it with iloc.
+    "class DataFrame:\n    __module__ = 'pandas'\n    def __init__(self, rows): self.shape = (rows, 1)\n    iloc = property(lambda self: self)\n" +
+      "    def __getitem__(self, key): return DataFrame(min(self.shape[0], key[0].stop))\n" +
+      "    def to_csv(self): return 'a\\n' + ('y' * 300 + '\\n') * self.shape[0]\n    def __repr__(self): return 'frame'\nDataFrame(200_000)",
+    "'x' * 300_000", // its text/plain is a blob too
+  );
+  const { code, out, err } = await nbRun(path, "--json");
+  expect({ code, err }).toEqual({ code: 0, err: "" });
+  const [load, png, svg, frame, long, ...rest] = parsed(out);
+  const ok = { name: null, status: "ok", freshness: "fresh" };
+  expect(load).toEqual({
+    number: 1,
+    name: "load",
+    status: "ok",
+    freshness: "fresh",
+    outputs: [
+      { kind: "stream", name: "stdout", text: "012out\n" },
+      { kind: "stream", name: "stderr", text: "err!\n" },
+      { kind: "stream", name: "stdout", text: "again\n" },
+      { kind: "result", data: [{ mime: "text/plain", text: "'value'" }] },
+    ],
+  });
+  expect(png).toEqual({ number: 3, ...ok, outputs: [{ kind: "result", data: [{ mime: "image/png", path: blobOf(project, PNG) }, { mime: "text/plain", text: "png" }] }] });
+  expect(svg).toEqual({ number: 4, ...ok, outputs: [{ kind: "result", data: [{ mime: "image/svg+xml", text: SVG }, { mime: "text/plain", text: "svg" }] }] });
+  // The shape shows that the CSV was cut.
+  const frameData = [{ mime: "text/csv", path: blobOf(project, CSV) }, { mime: FRAME_SHAPE, text: "200000×1" }, { mime: "text/plain", text: "frame" }];
+  expect(frame).toEqual({ number: 5, ...ok, outputs: [{ kind: "result", data: frameData }] });
+  const value = { number: 6, ...ok, outputs: [{ kind: "result", data: [{ mime: "text/plain", text: `'${"x".repeat(300_000)}'` }] }] };
+  expect(JSON.stringify(long) === JSON.stringify(value)).toBe(true); // not toEqual: a failure would print it all
+  expect(rest).toEqual([]);
+  expect(readFileSync(blobOf(project, PNG))).toEqual(Buffer.from(PNG));
+  expect(readFileSync(blobOf(project, CSV), "utf8") === CSV).toBe(true);
+}, 20_000);
+
+test("--json gives a failing cell's traceback and advice, runs no cell after it, and exits 1", async () => {
+  const path = notebook("print('first')", "1 / 0", "print('never')");
+  const { code, out, err } = await nbRun(path, "--json");
+  expect({ code, err }).toEqual({ code: 1, err: "nb: Cell 2 failed. Fix it, then run it again. No cell after it was run.\n" });
+  expect(parsed(out)).toEqual([
+    { number: 1, name: null, status: "ok", freshness: "fresh", outputs: [{ kind: "stream", name: "stdout", text: "first\n" }] },
+    {
+      number: 2,
+      name: null,
+      status: "error",
+      freshness: "fresh",
+      outputs: [{ kind: "error", ename: "ZeroDivisionError", evalue: "division by zero", traceback: expect.stringMatching(/^Traceback \(most recent call last\):\n[^]*\nZeroDivisionError: division by zero\n$/) }],
+    },
+  ]);
+
+  notebook("import nb_no_such_module");
+  const missing = await nbRun(path, "--json");
+  expect(missing.code).toBe(1);
+  expect(parsed(missing.out)).toMatchObject([
+    { status: "error", outputs: [{ kind: "error", ename: "ModuleNotFoundError", install: { package: "nb_no_such_module", message: expect.stringContaining('"nb add nb_no_such_module"') } }] },
+  ]);
+});
+
+test("--json gives a cell's freshness as its run ends", async () => {
+  writeFileSync(join(project, "data.txt"), "a");
+  const rewrite = `import subprocess, sys\nsubprocess.run([sys.executable, '-c', "open('data.txt', 'w').write('b')"], check=True)`;
+  const path = notebook(`print(open('data.txt').read())\n${rewrite}`, "print('below')");
+  const { code, out } = await nbRun(path, "--json");
+  expect(code).toBe(0);
+  // Another program changed what the first cell read during its run.
+  expect(parsed(out)).toMatchObject([{ number: 1, freshness: "stale" }, { number: 2, freshness: "fresh" }]);
+});
+
+test("ctrl-c during a --json run prints the cell as interrupted and exits 1", async () => {
+  const path = notebook(`print('before', flush=True)\n${STARTED}\nwhile True: pass`, "print('never')");
+  const { child, result } = start(["run", path, "--json"]);
+  await until(() => existsSync(join(project, "started")));
+  child.kill("SIGINT");
+  const { code, out, err } = await result;
+  expect({ code, err }).toEqual({ code: 1, err: "nb: Cell 1 was interrupted. No cell after it was run.\n" });
+  expect(parsed(out)).toMatchObject([{ number: 1, status: "interrupted", outputs: [{ kind: "stream", text: "before\n" }, { kind: "error", ename: "KeyboardInterrupt" }] }]);
+});
+
+test("--json is refused by a command without a JSON form, before it does anything", async () => {
+  const path = notebook("open('ran', 'w').close()");
+  for (const args of [[], ["ls"], ["check", path], ["export", path, "--to", "py"], ["out", path, "1"], ["history", path], ["attach", path]]) {
+    const name = ["nb", ...args.slice(0, 1)].join(" ");
+    const err = `nb: "${name}" has no --json form. Run it without --json. Only nb run, nb status and nb vars have one.\n`;
+    expect({ args, ...(await start([...args, "--json"]).result) }).toEqual({ args, code: 1, out: "", err }); // root has no notebook to open
+  }
+  expect(existsSync(join(project, "ran")) || existsSync(join(project, ".nb"))).toBe(false);
+  expect((await start(["--help"]).result).out).toContain("nb run <file> [--cell N|name] [--json]");
+});
+
+test("an unknown command with --json is reported as unknown, not as lacking a JSON form", async () => {
+  const { code, out, err } = await start(["bogus", "--json"]).result;
+  expect({ code, out }).toEqual({ code: 1, out: "" });
+  expect(err).toStartWith('nb: unknown command "bogus". Run "nb --help" for the list.\n');
+  expect(err).toContain("nb run <file> [--cell N|name] [--json]"); // the usage text
+  expect(err).not.toContain("--json form");
+});
+
 // The acceptance check. It runs where pandas and matplotlib are installed (set NB_TEST_PYTHON to such a python).
 test.skipIf(!hasDeps)("the iris example runs", async () => {
   const iris = join(root, "iris");
@@ -677,4 +795,39 @@ test.skipIf(!hasDeps)("the iris example runs", async () => {
   expect(result.out).toMatch(/species.*\nsetosa .*\nversicolor .*\nvirginica .*\n$/);
   expect(readdirSync(join(iris, ".nb", "blobs")).length).toBeGreaterThan(0); // the figure
   expect(readFileSync(join(iris, "figures", "petal.svg"), "utf8")).toContain("<svg");
+}, 120_000);
+
+test.skipIf(!hasDeps)("the iris example runs with --json, an object per code cell, and a broken cell gives its traceback and exit 1", async () => {
+  const iris = join(root, "iris-json");
+  cpSync(join(REPO, "examples", "iris"), iris, { recursive: true, filter: (path) => !/\/\.(venv|nb)$/.test(path) });
+  useTestPython(iris);
+  const path = join(iris, "iris.nb.py");
+  const { code, out } = await nbRun(path, "--json");
+  expect(code).toBe(0);
+  const cells = parsed(out);
+  const ok = { name: null, status: "ok", freshness: "fresh" };
+  expect(cells).toMatchObject([{ number: 1, ...ok }, { number: 2, ...ok }, { number: 3, ...ok }]);
+  expect(cells[1]).toMatchObject({
+    outputs: [
+      {
+        kind: "result",
+        data: [{ mime: "text/csv", text: expect.stringMatching(/^species,sepal_length,/) }, { mime: FRAME_SHAPE, text: "3×4" }, { mime: "text/plain", text: expect.stringContaining("setosa") }],
+      },
+    ],
+  });
+  // matplotlib can print about its font cache before the figure
+  const [figure] = (cells[2] as { outputs: { kind: string; data?: { mime: string; path: string }[] }[] }).outputs.filter((o) => o.kind === "display");
+  expect(figure?.data).toEqual([{ mime: "image/png", path: expect.any(String) }]);
+  const png = figure?.data?.[0]?.path ?? "";
+  expect(png).toStartWith(`${join(iris, ".nb", "blobs")}/`);
+  expect([...readFileSync(png).subarray(0, 4)]).toEqual([0x89, 0x50, 0x4e, 0x47]);
+
+  writeFileSync(path, readFileSync(path, "utf8").replace('groupby("species")', 'groupby("specie")'));
+  const broken = await nbRun(path, "--json");
+  expect(broken.code).toBe(1);
+  expect(broken.err).toContain("nb: Cell 2 failed.");
+  expect(parsed(broken.out)).toMatchObject([
+    { number: 1, status: "ok" },
+    { number: 2, status: "error", outputs: [{ kind: "error", ename: "KeyError", traceback: expect.stringMatching(/^Traceback \(most recent call last\):\n[^]*KeyError: 'specie'\n$/) }] },
+  ]);
 }, 120_000);

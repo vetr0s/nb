@@ -538,6 +538,24 @@ class CompleteAndInspect(KernelTest):
             self.send({"type": "complete", "req_id": req_id, "code": code, "cursor": len(code)})
             self.assertEqual(self.recv()["matches"], [expected])
 
+    @unittest.skipUnless(importlib.util.find_spec("pandas"), "pandas is not installed")
+    def test_complete_offers_a_frames_columns(self):
+        self.allow_cold_import()
+        self.execute(
+            "import pandas as pd\n"
+            "df = pd.DataFrame({c: [1] for c in ['petal_length', 'petal_width', 'sepal', 'two words', 'class', 3]})\n"
+            "class Sub(pd.DataFrame): pass\n"
+            "sub = Sub({'petal': [1]})"
+        )
+        self.send({"type": "complete", "req_id": "f1", "code": "df.pe", "cursor": 5})
+        self.assertEqual(self.recv()["matches"], ["petal_length", "petal_width"])
+        self.send({"type": "complete", "req_id": "f2", "code": "df.", "cursor": 3})
+        matches = self.recv()["matches"]
+        self.assertTrue({"sepal", "groupby"} <= set(matches), matches)
+        self.assertFalse({"two words", "class", "3"} & set(matches), matches)
+        self.send({"type": "complete", "req_id": "f3", "code": "sub.pe", "cursor": 6})
+        self.assertEqual(self.recv()["matches"], [])
+
     def test_private_names_only_when_asked(self):
         self.execute("class C:\n    _hidden = 1\n    shown = 2\nc = C()")
         self.send({"type": "complete", "req_id": "c8", "code": "c.", "cursor": 2})
@@ -626,6 +644,46 @@ class CompleteAndInspect(KernelTest):
             self.assertEqual(self.recv()["text"], expected)
         self.shutdown()
         self.assertEqual(self.proc.stdout.read(), b"")  # no repr ran
+
+    def test_inspect_shows_string_annotations_as_written(self):
+        self.execute("from __future__ import annotations\ndef f(x: Later, y: int = 1) -> Later:\n    'Doc.'")
+        self.send({"type": "inspect", "req_id": "a1", "code": "f", "cursor": 1})
+        self.assertEqual(self.recv()["text"], "f(x: Later, y: int = 1) -> Later\n\nDoc.")
+
+    def test_inspect_runs_no_annotations_repr(self):
+        self.execute(
+            "class Loud:\n    def __repr__(self):\n        print('RAN repr')\n        return 'Loud()'\n"
+            "class LoudStr(str):\n    __hash__ = str.__hash__\n    def __eq__(self, other):\n        print('RAN eq')\n        return False\n"
+            "class Odd: pass\nOdd.__module__ = LoudStr('m')\n"
+            "def h(x: Loud(), y: int, w: list[int] = 1, z: Odd = 2) -> Loud(): pass"
+        )
+        self.send({"type": "inspect", "req_id": "a2", "code": "h", "cursor": 1})
+        lazy = sys.version_info >= (3, 14)
+        expected = "h(x: Loud(), y: int, w: list[int] = 1, z: Odd = 2) -> Loud()" if lazy else "h(x, y: int, w=1, z=2)"
+        self.assertEqual(self.recv()["text"], expected)
+        self.shutdown()
+        self.assertEqual(self.proc.stdout.read(), b"")  # no repr ran
+
+    @unittest.skipUnless(sys.version_info >= (3, 14), "only Python 3.14+ evaluates annotations lazily")
+    def test_inspect_evaluates_no_lazy_annotation(self):
+        self.execute("def f(x: print('RAN') = 1):\n    'Doc.'\ndef g(x: Missing):\n    'Doc.'")
+        for code, expected in [("f", "f(x: print('RAN') = 1)\n\nDoc."), ("g", "g(x: Missing)\n\nDoc.")]:
+            self.send({"type": "inspect", "req_id": "a3", "code": code, "cursor": 1})
+            self.assertEqual(self.recv()["text"], expected)
+        self.shutdown()
+        self.assertEqual(self.proc.stdout.read(), b"")  # no annotation ran
+
+    @unittest.skipUnless(importlib.util.find_spec("numpy"), "numpy is not installed")
+    def test_inspect_describes_a_numpy_function_by_what_it_wraps(self):
+        self.allow_cold_import()
+        self.execute("import numpy as np")
+        self.send({"type": "inspect", "req_id": "a4", "code": "np.sum", "cursor": 6})
+        text = self.recv()["text"]
+        self.assertTrue(text.startswith("sum(a, axis=None"), text)
+        self.assertTrue(text.split("\n\n")[1].startswith("Sum of array elements over a given axis."), text)
+        self.send({"type": "inspect", "req_id": "a5", "code": "np.linspace", "cursor": 11})
+        text = self.recv()["text"]
+        self.assertTrue(text.startswith("linspace(start, stop, num=50"), text)
 
     def test_inspect_never_runs_code(self):
         self.execute("class P:\n    @property\n    def boom(self):\n        print('ran')\n        return 1\np = P()")
@@ -1630,6 +1688,27 @@ class FileReads(KernelTest):
         msgs = self.execute("import pandas\nimport pandas\npandas.read_csv.__name__, pandas.read_csv.__wrapped__.__name__")
         self.assertEqual(msgs[0]["data"][-1]["text"], "('read_csv', 'read_csv')")
 
+    def test_help_describes_a_tracked_function_by_what_it_wraps(self):
+        self.fake_pandas()
+        self.execute(
+            "import functools, pandas\n"
+            "df = pandas.DataFrame()\n"
+            "save = df.to_parquet\n"
+            "def area(w, h): pass\n"
+            "@functools.wraps(area)\n"
+            "def mine(*args, **kwargs): pass", "e2")
+        for code, expected in [
+            ("pandas.read_csv", "read_csv(filepath_or_buffer, **kw)"),
+            ("df.to_parquet", "DataFrame.to_parquet(self, path, **kw)"),
+            ("save", "DataFrame.to_parquet(path, **kw)"),
+            ("open", "open(file, mode='r', buffering=-1"),
+            ("os.replace", "replace(src, dst, *"),
+            ("mine", "area(*args, **kwargs)"),  # a user's own __wrapped__ isn't followed
+        ]:
+            self.send({"type": "inspect", "req_id": "w1", "code": code, "cursor": len(code)})
+            text = self.recv()["text"]
+            self.assertTrue(text.startswith(expected), text)
+
     def test_reads_during_an_import_and_inside_python_are_left_out(self):
         (self.dir / "loader.py").write_text("open('a.txt').close()\n")
         reads = self.reads(
@@ -1769,6 +1848,65 @@ class ProjectImports(KernelTest):
         self.assertIn("print(", self.recv()["text"])
         self.shutdown()
         self.assertEqual([p.name for p in self.cwd.glob("*.ran")], [])
+
+    def done(self, code):
+        msgs = self.execute(code)
+        self.assertEqual(msgs[-1]["status"], "ok", msgs)
+        return msgs
+
+    def test_a_cells_project_imports_are_listed_in_done(self):
+        self.start()
+        helper = [str(self.cwd / "helper.py")]
+        done = self.done("import json, helper\nfrom helper import answer")[-1]
+        self.assertEqual(done.get("imports"), helper)
+        self.assertEqual(done["reads"], [])
+        self.assertNotIn("old_imports", done)
+        self.assertEqual(self.done("import helper")[-1].get("imports"), helper)
+        self.assertNotIn("imports", self.done("import os")[-1])
+
+    def test_a_module_changed_since_its_import_is_listed_as_old(self):
+        self.start()
+        self.done("import helper")
+        (self.cwd / "helper.py").write_text("answer = 4242\n")
+        msgs = self.done("import helper\nhelper.answer")
+        self.assertEqual(msgs[0].get("data"), [{"mime": "text/plain", "text": "42"}], msgs[0])
+        self.assertEqual(msgs[-1].get("old_imports"), [str(self.cwd / "helper.py")])
+        self.assertNotIn("old_imports", self.done("x = 1")[-1])
+
+    def test_a_module_loaded_before_a_cell_names_it_is_old_from_its_load(self):
+        (self.cwd / "wrap.py").write_text("import helper\n")
+        (self.cwd / "other.py").write_text("answer = 1\n")
+        self.start()
+        self.done("import wrap\nimport importlib\nimportlib.import_module('other')")
+        for name in ("helper", "other"):
+            with self.subTest(name=name):
+                (self.cwd / f"{name}.py").write_text("answer = 4242\n")
+                msgs = self.done(f"import {name}\n{name}.answer")
+                self.assertNotEqual(msgs[0].get("data"), [{"mime": "text/plain", "text": "4242"}], msgs[0])
+                self.assertEqual(msgs[-1].get("old_imports"), [str(self.cwd / f"{name}.py")])
+
+    def test_a_deleted_module_is_old(self):
+        self.start()
+        self.done("import helper")
+        (self.cwd / "helper.py").unlink()
+        done = self.done("import helper\nhelper.answer")[-1]
+        self.assertEqual(done.get("imports"), [str(self.cwd / "helper.py")])
+        self.assertEqual(done.get("old_imports"), [str(self.cwd / "helper.py")])
+
+    def test_an_import_inside_a_modules_function_is_not_the_cells(self):
+        (self.cwd / "helper.py").write_text("def g():\n    import other\n")
+        (self.cwd / "other.py").write_text("")
+        self.start()
+        self.assertEqual(self.done("import helper\nhelper.g()")[-1].get("imports"), [str(self.cwd / "helper.py")])
+
+    def test_a_reloaded_module_is_not_old(self):
+        self.start()
+        self.done("import helper")
+        (self.cwd / "helper.py").write_text("answer = 4242\n")
+        self.assertNotIn("old_imports", self.done("import importlib, helper\nimportlib.reload(helper)")[-1])
+        msgs = self.done("import helper\nhelper.answer")
+        self.assertEqual(msgs[0].get("data"), [{"mime": "text/plain", "text": "4242"}], msgs[0])
+        self.assertNotIn("old_imports", msgs[-1])
 
 
 class Interrupt(KernelTest):

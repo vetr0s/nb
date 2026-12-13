@@ -14,9 +14,11 @@ import {
   Scrollback,
   type CellId,
   type CellView,
+  type CompleteBroadcast,
   type FileHistoryBroadcast,
   type HistoryBroadcast,
   type InsertOp,
+  type InspectBroadcast,
   type InstallBroadcast,
   type KernelBroadcast,
   type Output,
@@ -90,6 +92,10 @@ export interface Store {
   readonly history: Signal<HistoryBroadcast | null>;
   /** The answer to the latest `fileHistory` op, until another is sent. */
   readonly fileHistory: Signal<FileHistoryBroadcast | null>;
+  /** The latest answer to a `complete` op. Its `reqId` says which editor's request it answers. */
+  readonly completion: Signal<CompleteBroadcast | null>;
+  /** The latest answer to an `inspect` op, by `reqId` too. */
+  readonly help: Signal<InspectBroadcast | null>;
   /** Why the page has no notebook, or none any more. */
   readonly closed: Signal<string | null>;
   /** That of the last snapshot. Edits send it. */
@@ -119,6 +125,8 @@ export function createStore(): Store {
     rejected: signal(null),
     history: signal(null),
     fileHistory: signal(null),
+    completion: signal(null),
+    help: signal(null),
     closed: signal(null),
     version: signal(0),
     env: signal(null),
@@ -254,6 +262,12 @@ export function applyBroadcast(store: Store, message: ServerBroadcast): void {
       return;
     case "fileHistory":
       store.fileHistory.value = message;
+      return;
+    case "complete":
+      store.completion.value = message;
+      return;
+    case "inspect":
+      store.help.value = message;
       return;
     case "joined": // the page shows each message as it comes, so it needs no end to the replay
     case "globals": // the answer to an op that only the CLI sends

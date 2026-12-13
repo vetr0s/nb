@@ -42,6 +42,11 @@ Every request gets an answer: `execute` always ends with `done`, `complete`,
 wrong), and a line that is not a valid request (including one without a string
 `exec_id` or `req_id`) gets an `error` with `exec_id: null`. Completion,
 inspection and the list of globals never run user code.
+Completion after a `.` on an exact pandas DataFrame also offers each column
+label that is an exact str, an identifier and not a keyword. Help shows an
+annotation only if it is an exact str, shown as written, a class whose
+metaclass is exactly `type`, or None, as any other's repr is user code. On
+Python 3.14+ annotations are read as text, so none is evaluated.
 
 Imports: Python puts the folder of this file first on sys.path. Before the
 first request the kernel replaces it with the starting directory, which is the
@@ -63,6 +68,12 @@ The files it opens for writing through `open`, moves onto with `os.rename` or
 `open`, go out as `writes` by the same rules, if there are any, so a cell's
 own write doesn't make it stale. The kernel's own blobs and pins are not.
 pandas is wrapped when a cell imports it; the kernel never imports it.
+The files of the modules that a cell's own `import` statements name, and of
+the submodules a `from` import names, go out as `imports` by the same rules,
+whether this run loaded them or an earlier one did. Each time a .py loads, by
+any import or a reload, its inode, size and mtime are taken just before and
+kept for the kernel's life. A file that differs at the run's end, or is gone,
+is also in `old_imports`: the cell ran code that the file no longer has.
 
 Variables: after each run (before `done`) a `vars` message lists the globals
 that are new or whose type, identity or summary changed, for the inline hints.
@@ -103,7 +114,7 @@ import contextlib
 import fcntl
 import functools
 import hashlib
-import importlib
+import importlib.machinery
 import inspect
 import io
 import itertools
@@ -367,6 +378,10 @@ PANDAS_NATIVE_WRITERS = ("to_parquet", "to_hdf")
 PANDAS_PATH_KWARGS = ("filepath_or_buffer", "path_or_buf", "path_or_buffer", "path", "io")
 
 
+# The kernel's own wrappers, so help shows what each wraps. A user's function can copy any mark set on one.
+WRAPPERS = set()
+
+
 class ReadTracker:
     """Records the files a running cell reads and writes, for `done.reads` and `done.writes`."""
 
@@ -374,6 +389,8 @@ class ReadTracker:
         self.kernel = kernel
         self.paths = {}  # an ordered set
         self.writes = {}
+        self.imports = {}
+        self.looks = {}  # module file -> its `look` just before its last load, for the kernel's life
         self.importing = threading.local()  # `depth`: `import` statements in progress in this thread
         prefixes = {sys.prefix, sys.base_prefix, sys.exec_prefix, sys.base_exec_prefix}
         # Both forms: Homebrew's prefix is a symlink, and its library files open by their real path.
@@ -398,6 +415,7 @@ class ReadTracker:
         builtins.open = io.open = tracked_open
         # pathlib and shutil.move call these too.
         os.rename, os.replace = self.wrap_move(os.rename), self.wrap_move(os.replace)
+        WRAPPERS.update((tracked_open, os.rename, os.replace))
 
         real_import = builtins.__import__
 
@@ -410,9 +428,24 @@ class ReadTracker:
                 self.importing.depth = depth
             if level == 0 and name.partition(".")[0] == "pandas":
                 self.wrap_pandas()
+            if level == 0 and depth == 0 and globals is self.kernel.ns:  # a cell's own statement
+                self.record_import(name, fromlist)
             return module
 
         builtins.__import__ = tracked_import
+        # Every load of a .py runs this: an `import` at any depth, `importlib.import_module`, a reload.
+        real_exec_module = importlib.machinery.SourceFileLoader.exec_module
+
+        @functools.wraps(real_exec_module)
+        def tracked_exec_module(loader, module):
+            path = os.path.abspath(loader.path)
+            before = look(path)
+            real_exec_module(loader, module)
+            if not path.startswith(self.ignored):
+                self.looks[path] = before
+
+        importlib.machinery.SourceFileLoader.exec_module = tracked_exec_module
+        WRAPPERS.add(tracked_exec_module)
 
     def wrap_move(self, move):
         @functools.wraps(move)
@@ -441,7 +474,7 @@ class ReadTracker:
 
     def wrap_pandas_function(self, owner, name, func, args_before, paths):
         """Make `owner.name` record its path argument, which follows `args_before` others, in `paths`."""
-        if not callable(func) or getattr(func, "_nb_tracked", False):
+        if not callable(func) or func in WRAPPERS:
             return
 
         @functools.wraps(func)
@@ -453,7 +486,7 @@ class ReadTracker:
                 self.record(source, paths, expand=True)
             return result
 
-        tracked._nb_tracked = True
+        WRAPPERS.add(tracked)
         setattr(owner, name, tracked)
 
     def record(self, file, paths=None, expand=False):
@@ -474,12 +507,40 @@ class ReadTracker:
         except Exception:
             pass
 
+    def record_import(self, name, fromlist):
+        """Remember the files of `name` and of each `fromlist` entry that is a submodule, and how each looked if no load
+        of it was seen. Only sys.modules and module dicts are read, so no user code runs."""
+        try:
+            for module in (name, *(f"{name}.{entry}" for entry in fromlist or () if isinstance(entry, str))):
+                path = vars(sys.modules[module]).get("__file__") if module in sys.modules else None
+                if isinstance(path, str) and os.path.abspath(path) in self.looks:  # kept even once the file is gone
+                    self.imports[os.path.abspath(path)] = None
+                elif isinstance(path, str):
+                    self.record(path, self.imports)
+            for path in self.imports:
+                self.looks.setdefault(path, look(path))
+        except Exception:
+            pass  # tracking must never break an import
+
     def take(self):
-        """The paths read and written since the last call. A written file renamed since, as a pin's temporary file is, is left out."""
+        """The paths read, written and imported since the last call, and those imported whose file changed or went since
+        the kernel first imported it. A written file renamed since, as a pin's temporary file is, is left out."""
         reads, writes = list(self.paths), [p for p in self.writes if os.path.exists(p)]
+        imports = list(self.imports)
+        old = [p for p in imports if look(p) != self.looks.get(p)]
         self.paths.clear()
         self.writes.clear()
-        return reads, writes
+        self.imports.clear()
+        return reads, writes, imports, old
+
+
+def look(path):
+    """How a file is now, as a change to it changes this. None if it is gone."""
+    try:
+        stat = os.stat(path)
+        return stat.st_ino, stat.st_size, stat.st_mtime_ns
+    except OSError:
+        return None
 
 
 class PinError(Exception):
@@ -654,10 +715,14 @@ class Kernel:
             self.interruptible = False
             flush_streams()
             self.exec_id = None
-            reads, writes = self.reads.take()
+            reads, writes, imports, old_imports = self.reads.take()
             done = {"type": "done", "exec_id": exec_id, "status": status, "reads": reads}
             if writes:
                 done["writes"] = writes
+            if imports:
+                done["imports"] = imports
+            if old_imports:
+                done["old_imports"] = old_imports
             if pin_error is not None and status == "ok":
                 done["pin_error"] = pin_error
             self.chan.send(done)
@@ -867,7 +932,8 @@ class Kernel:
             if not token:
                 raise ValueError("nothing to complete")
             prefix, dot, partial = token.rpartition(".")
-            names = attr_names(self.lookup(prefix)) if dot else self.global_names()
+            obj = self.lookup(prefix) if dot else None
+            names = [*attr_names(obj), *column_names(obj)] if dot else self.global_names()
             hide_private = not partial.startswith("_")
             names = [n for n in names if isinstance(n, str)]  # user code can put any key in a namespace
             matches = sorted({n for n in names if n.startswith(partial) and not (hide_private and n.startswith("_"))})
@@ -948,6 +1014,8 @@ def token_end(code, cursor):
 TYPE_MRO = type.__dict__["__mro__"]
 TYPE_DICT = type.__dict__["__dict__"]
 TYPE_QUALNAME = type.__dict__["__qualname__"]
+TYPE_NAME = type.__dict__["__name__"]
+TYPE_MODULE = type.__dict__["__module__"]
 FUNCTIONS = (types.FunctionType, types.BuiltinFunctionType, types.MethodType)
 
 
@@ -970,6 +1038,13 @@ def attr_names(obj):
     return names
 
 
+def column_names(obj):
+    """The column labels of an exact pandas DataFrame that can follow a `.`, else none."""
+    if type(obj) is not library_class("pandas", "DataFrame"):
+        return []
+    return [label for label in obj.columns if type(label) is str and label.isidentifier() and not keyword.iskeyword(label)]
+
+
 def describe(obj):
     """Signature and docstring for the inspect reply, read without running user
     code. A plain instance is described by its class."""
@@ -984,32 +1059,80 @@ def describe(obj):
         attrs = object.__getattribute__(obj, "__dict__")
         title = attrs.get("__name__", "module")
         doc = attrs.get("__doc__")
+    elif (wrapped := numpy_wrapped(obj)) is not None:
+        return describe(wrapped)
     else:
         return describe(type(obj))
     doc = inspect.cleandoc(doc) if isinstance(doc, str) else ""
     return f"{title}\n\n{doc}" if doc else title
 
 
+def numpy_wrapped(obj):
+    """The plain function that numpy's dispatcher wraps, as for `np.sum`, else None."""
+    klass = type(obj)
+    module = TYPE_MODULE.__get__(klass)
+    if TYPE_NAME.__get__(klass) != "_ArrayFunctionDispatcher" or type(module) is not str or module.split(".")[0] != "numpy":
+        return None
+    wrapped = object.__getattribute__(obj, "__dict__").get("__wrapped__")
+    return wrapped if type(wrapped) is types.FunctionType else None
+
+
+annotationlib = sys.modules.get("annotationlib")  # on 3.14+, where inspect imported it
+
+
 def signature(func, drop_self=False):
     """`(a, b)` for a function, or "" when it can't be read statically."""
     if is_a(func, types.MethodType):
         func, drop_self = func.__func__, True
+    if type(func) is types.FunctionType and func in WRAPPERS:  # a function's hash and == are its id: no user code
+        func = func.__wrapped__
     if not is_a(func, (types.FunctionType, types.BuiltinFunctionType)):
         return ""
     try:
-        sig = inspect.signature(func, follow_wrapped=False)
-    except (TypeError, ValueError):
+        if annotationlib:
+            func = sealed(func) if is_a(func, types.FunctionType) else func
+            sig = inspect.signature(func, follow_wrapped=False, annotation_format=annotationlib.Format.STRING)
+        else:
+            sig = inspect.signature(func, follow_wrapped=False)
+        parameters = [p.replace(default=p.default if p.default is p.empty or has_plain_repr(p.default) else AsWritten("..."),
+                                annotation=shown_annotation(p.annotation))
+                      for p in sig.parameters.values()]
+        return str(sig.replace(parameters=parameters[1:] if drop_self else parameters,
+                               return_annotation=shown_annotation(sig.return_annotation)))
+    except Exception:
         return ""
-    parameters = [p if p.default is p.empty or has_plain_repr(p.default) else p.replace(default=HiddenDefault())
-                  for p in sig.parameters.values()]
-    return str(sig.replace(parameters=parameters[1:] if drop_self else parameters))
 
 
-class HiddenDefault:
-    """Stands in a signature for a default whose repr could run user code."""
+def sealed(func):
+    """A copy of a function for inspect whose `__annotate__` reaches no globals, builtins or closure, as Python's STRING
+    format calls the real one with the real globals first (gh-138764), which runs the annotations."""
+    shadow = types.FunctionType(func.__code__, {}, func.__name__, func.__defaults__, func.__closure__)
+    shadow.__kwdefaults__ = func.__kwdefaults__
+    vars(shadow).update(vars(func))  # a __signature__ still counts
+    annotate = func.__annotate__
+    if type(annotate) is types.FunctionType:
+        cells = tuple(types.CellType() for _ in annotate.__code__.co_freevars) or None
+        shadow.__annotate__ = types.FunctionType(annotate.__code__, {"__builtins__": {}}, closure=cells)
+    return shadow
+
+
+def shown_annotation(annotation):
+    """A string as written, None or a class of metaclass `type` whose `__module__` is a str as is, and else nothing, as
+    its repr, or the `==` and `+` that inspect applies to the module, is user code."""
+    if type(annotation) is str:
+        return AsWritten(annotation)
+    plain_class = type(annotation) is type and type(TYPE_MODULE.__get__(annotation)) is str
+    return annotation if annotation is None or plain_class else inspect.Parameter.empty
+
+
+class AsWritten:
+    """Stands in a signature for a value by its text: `...` for a default whose repr could run user code."""
+
+    def __init__(self, text):
+        self.text = text
 
     def __repr__(self):
-        return "..."
+        return self.text
 
 
 def has_plain_repr(value):

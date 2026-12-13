@@ -564,6 +564,11 @@ test("a message that isn't an operation closes that connection and changes nothi
     '{"type":"restore"}',
     '{"type":"restore","id":"1"}',
     '{"type":"restore","id":1.5}',
+    '{"type":"complete","reqId":1,"code":"x"}',
+    '{"type":"complete","reqId":"1","code":"x","cursor":1}',
+    '{"type":"complete","reqId":1.5,"code":"x","cursor":1}',
+    '{"type":"inspect","reqId":1,"code":1,"cursor":0}',
+    '{"type":"inspect","reqId":1,"code":"x","cursor":0.5}',
   ];
   for (const message of bad) {
     const client = new WsClient("demo.nb.py");

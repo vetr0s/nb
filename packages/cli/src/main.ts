@@ -6,11 +6,14 @@ import { attachCommand } from "./attach.ts";
 import { checkCommand } from "./check.ts";
 import { exportCommand } from "./export.ts";
 import { gcCommand } from "./gc.ts";
+import { AGENT_GUIDE } from "./guide.ts";
 import { historyCommand } from "./history.ts";
+import { interruptCommand } from "./interrupt.ts";
 import { lsCommand } from "./ls.ts";
 import { newCommand } from "./new.ts";
 import { openCommand } from "./open.ts";
 import { outCommand } from "./out.ts";
+import { restartCommand } from "./restart.ts";
 import { ownLine, runCommand } from "./run.ts";
 import { serverCommand } from "./server.ts";
 import { statusCommand } from "./status.ts";
@@ -24,6 +27,8 @@ const usage = `usage:
   nb out <file> <cell> [--to <path>]   a cell's latest outputs, or one of them as .png|.svg|.csv|.html; runs nothing
   nb attach <file>           REPL on the live kernel; entries land in Scratch
   nb vars <file> [--json]    the live kernel's globals and their types; runs nothing
+  nb restart <file>          a fresh kernel: edited modules load again, variables are lost
+  nb interrupt <file>        stop the running cell, whoever started it
   nb add <pkg...>            install into the project env
   nb export <file> --to html|md [--hide-code]   report with outputs, to stdout
   nb export <file> --to py [--no-markdown]      plain script, to stdout
@@ -31,10 +36,11 @@ const usage = `usage:
   nb history <file> [--restore N]   saved versions of the notebook, or restore one
   nb ls                      known projects, the one opened last first
   nb gc                      delete old outputs of this project, and forget deleted projects
-  nb server start|stop|status`;
+  nb server start|stop|status
+  nb help agents             a guide for agents: read, edit, run and inspect a notebook from a shell`;
 
 // The switch in main must handle exactly these, which tsc checks.
-const COMMANDS = ["server", "new", "run", "status", "out", "attach", "vars", "add", "export", "check", "history", "ls", "gc"] as const;
+const COMMANDS = ["server", "new", "run", "status", "out", "attach", "vars", "restart", "interrupt", "add", "export", "check", "history", "ls", "gc", "help"] as const;
 
 /** Run the command line. Resolves to the exit code. */
 async function main(args: string[]): Promise<number> {
@@ -85,6 +91,12 @@ async function main(args: string[]): Promise<number> {
     case "vars":
       if (target === undefined || rest.length > 0) throw new Error('"nb vars" takes one notebook. Run nb vars <file> [--json].');
       return varsCommand(target, values.json === true);
+    case "restart":
+      if (target === undefined || rest.length > 0) throw new Error('"nb restart" takes one notebook. Run nb restart <file>.');
+      return restartCommand(target);
+    case "interrupt":
+      if (target === undefined || rest.length > 0) throw new Error('"nb interrupt" takes one notebook. Run nb interrupt <file>.');
+      return interruptCommand(target);
     case "add":
       if (target === undefined) throw new Error('"nb add" needs at least one package. Run nb add <pkg...>.');
       return addCommand([target, ...rest]);
@@ -103,6 +115,10 @@ async function main(args: string[]): Promise<number> {
     case "gc":
       if (target !== undefined) throw new Error('"nb gc" takes no arguments. Run nb gc in the project\'s folder.');
       return gcCommand();
+    case "help":
+      if (target !== "agents" || rest.length > 0) throw new Error('"nb help" has one topic. Run nb help agents, or nb --help for the commands.');
+      console.log(AGENT_GUIDE);
+      return 0;
   }
 }
 

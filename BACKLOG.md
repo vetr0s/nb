@@ -993,7 +993,7 @@ finds that is not a bug goes to `IDEAS.md`.
   cell's stored SVG with `--to FIG.SVG`. It exits 0 with empty stderr, and FIG.SVG
   matches the stored blob byte for byte. `--to fig.JPG` still exits 1 with the usage
   message.
-- [ ] `json-check-unknown-command` **nb <typo> --json reports a missing --json form
+- [x] `json-check-unknown-command` **nb <typo> --json reports a missing --json form
   instead of an unknown command.** In packages/cli/src/main.ts the `--json` guard runs
   before the `switch` that rejects unknown commands. The guard only checks whether the
   command is in ["run", "status", "vars"]. So `nb stauts --json`, a typo an agent makes

@@ -2,7 +2,7 @@
 // session's WebSocket, tagged by `type`. Clients send operations; the server
 // applies them (last edit wins), then broadcasts the result to every client,
 // the sender included. Clients render broadcasts and never assume an op worked.
-// A `history`, `fileHistory` or `globals` op changes nothing, so only its sender gets the answer.
+// A `history`, `fileHistory`, `globals`, `complete` or `inspect` op changes nothing, so only its sender gets the answer.
 // A client connects to one notebook: `/ws?project=<absolute folder>&path=<notebook,
 // relative to the project>`. A message that isn't an operation closes the connection.
 // `&headless=1` is for a client that runs the cells itself, as `nb run` does: cells
@@ -17,9 +17,9 @@ import type { DoneMessage, ErrorMessage, GlobalInfo, OutputData, RunStatus, VarI
 /**
  * nb's version. Raise it when a client message or an `/api` answer changes in a way that the other side of an
  * older nb would misread or wait for. A server that predates it sends none. 1: `joined`. 2: `&fresh=1`.
- * 3: `fileHistory` and `restore`. 4: `globals`.
+ * 3: `fileHistory` and `restore`. 4: `globals`. 5: `complete` and `inspect`.
  */
-export const PROTOCOL_VERSION = 4;
+export const PROTOCOL_VERSION = 5;
 
 /** Server-assigned id of a cell. Lives in memory only, never in the file. */
 export type CellId = string;
@@ -210,6 +210,28 @@ export interface GlobalsOp {
   readonly type: "globals";
 }
 
+/**
+ * Ask the live kernel for the names that complete the one at `cursor`, an offset into `code` in UTF-16 code units.
+ * Runs no cell. Only the sender gets the `complete`, with its `reqId`, and it is empty at once unless the kernel is idle.
+ */
+export interface CompleteOp {
+  readonly type: "complete";
+  readonly reqId: number;
+  readonly code: string;
+  readonly cursor: number;
+}
+
+/**
+ * Ask the live kernel for help on the name at `cursor`, in UTF-16 code units too. Runs no cell. Only the sender gets
+ * the `inspect`, with its `reqId`, and it is empty at once unless the kernel is idle.
+ */
+export interface InspectOp {
+  readonly type: "inspect";
+  readonly reqId: number;
+  readonly code: string;
+  readonly cursor: number;
+}
+
 export type ClientOp =
   | EditOp
   | InsertOp
@@ -226,7 +248,9 @@ export type ClientOp =
   | HistoryOp
   | FileHistoryOp
   | RestoreOp
-  | GlobalsOp;
+  | GlobalsOp
+  | CompleteOp
+  | InspectOp;
 
 // ── server → clients ─────────────────────────────────────────────────────────
 
@@ -452,6 +476,25 @@ export interface GlobalsBroadcast {
   readonly globals: readonly GlobalInfo[];
 }
 
+/**
+ * The answer to a `CompleteOp`, sent to its sender only. `matches` replace the op's `code` from `start` to `end`, in
+ * UTF-16 code units. Empty, at the op's `cursor` kept inside its code, when the kernel can't answer.
+ */
+export interface CompleteBroadcast {
+  readonly type: "complete";
+  readonly reqId: number;
+  readonly matches: readonly string[];
+  readonly start: number;
+  readonly end: number;
+}
+
+/** The answer to an `InspectOp`, sent to its sender only: a signature, a blank line, then a docstring. Null when unknown. */
+export interface InspectBroadcast {
+  readonly type: "inspect";
+  readonly reqId: number;
+  readonly text: string | null;
+}
+
 /** Ends what a joining client is sent at once (see `SnapshotBroadcast`): what comes later is news. */
 export interface JoinedBroadcast {
   readonly type: "joined";
@@ -517,4 +560,6 @@ export type ServerBroadcast =
   | HistoryBroadcast
   | FileHistoryBroadcast
   | GlobalsBroadcast
+  | CompleteBroadcast
+  | InspectBroadcast
   | RejectedBroadcast;

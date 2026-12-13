@@ -121,6 +121,40 @@ body {
   font-size: var(--size-small);
 }
 
+/* Completion and help, drawn as Menu is. CodeMirror's base theme styles them too, so each rule names a class more. */
+.cell-code .cm-editor .cm-tooltip:is(.cm-tooltip-autocomplete, .help) {
+  padding: var(--space-4);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-float);
+  background: var(--bg);
+  box-shadow: var(--shadow-float);
+  color: var(--fg);
+  font: var(--size-code) / var(--line-height) var(--font-code);
+}
+
+.cell-code .cm-editor .cm-tooltip.cm-tooltip-autocomplete > ul {
+  font: inherit;
+}
+
+.cell-code .cm-editor .cm-tooltip.cm-tooltip-autocomplete > ul > li {
+  padding: var(--space-4) var(--space-8);
+  border-radius: var(--radius-control);
+  line-height: inherit;
+}
+
+.cell-code .cm-editor .cm-tooltip-autocomplete > ul > li[aria-selected] {
+  background: var(--bg-accent);
+  color: var(--fg);
+}
+
+.cell-code .cm-editor .cm-tooltip.help {
+  max-width: var(--help-width);
+  max-height: var(--help-height);
+  overflow-y: auto;
+  padding: var(--space-8) var(--space-12);
+  white-space: pre-wrap;
+}
+
 .cell-prose {
   min-height: 1lh; /* to click, if it renders as nothing */
   outline-offset: var(--space-4);

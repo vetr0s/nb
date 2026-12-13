@@ -84,8 +84,10 @@
 // the cell's hash and of every hash that the links lead back to, oldest first. A blank cell gets
 // none, as all blank cells share a hash.
 //
-// Globals: a `globals` op asks the kernel, which answers once the running cell ends, and only the sender gets the
-// answer. It is empty while no kernel runs, and when the kernel restarts, dies or stops before it answers.
+// Globals, completion and help: a `globals` op asks the kernel, which answers once the running cell ends, and only the
+// sender gets the answer. A `complete` or `inspect` op asks it only while it is idle, and else gets an empty answer at
+// once, as a list that opened when a long run ended would be stale. Each answer is empty while no kernel runs, and
+// when the kernel restarts, dies or stops before it answers.
 //
 // File history: SQLite keeps the text of each save. A client saves on each keystroke, so a save less
 // than a minute after the first one of a row replaces that row's text. A save that replaces a text nb
@@ -135,8 +137,11 @@ import type {
   CellId,
   CellView,
   ClientOp,
+  CompleteBroadcast,
   DoneMessage,
   Freshness,
+  GlobalsBroadcast,
+  InspectBroadcast,
   InstallBroadcast,
   KernelMessage,
   KernelRequest,
@@ -275,6 +280,9 @@ interface StartedRun extends QueuedRun {
   finished?: RunFinishedBroadcast;
 }
 
+/** What the kernel's answer to an op becomes, and what that op gets when the kernel can't answer. */
+type Answer = GlobalsBroadcast | CompleteBroadcast | InspectBroadcast;
+
 const DELETED_FIRST = "The cell was not run, because it was deleted first. Add it back if you need it.";
 const FAILED_FIRST = "The cells after the one that failed were not run. Fix it, then run them again.";
 const STOP_SERVER = 'Run "nb server stop", then open the notebook again. This stops all kernels, so their variables are lost.';
@@ -397,9 +405,9 @@ export class Session {
   private readonly unlinked = new Set<Edit>();
   /** The files each cell's last finished run read. */
   private readonly readsOf = new Map<CellId, readonly string[]>();
-  /** Who asked for the globals of each `globals` request that the kernel hasn't answered, by req_id. */
-  private readonly askedGlobals = new Map<string, SessionClient>();
-  private globalsRequests = 0;
+  /** Who sent each request that the kernel hasn't answered, by req_id, and the answer they get if none comes. */
+  private readonly asked = new Map<string, { readonly from: SessionClient; readonly empty: Answer }>();
+  private requests = 0;
   private readonly inputs = new InputWatcher((path) => this.inputChanged(path));
 
   constructor(options: SessionOptions) {
@@ -915,16 +923,29 @@ export class Session {
         return;
       }
       case "globals": {
-        if (this.restarting || this.kernelState === "stopped" || this.kernelState === "dead") {
-          from.send({ type: "globals", globals: [] });
-          return;
-        }
-        const reqId = `globals-${++this.globalsRequests}`;
-        this.askedGlobals.set(reqId, from);
-        this.kernel.send({ type: "globals", req_id: reqId }); // the kernel reads it once the running cell ends
+        const empty: Answer = { type: "globals", globals: [] };
+        if (this.restarting || this.kernelState === "stopped" || this.kernelState === "dead") from.send(empty);
+        else this.kernel.send({ type: "globals", req_id: this.ask(from, empty) }); // the kernel reads it once the running cell ends
+        return;
+      }
+      case "complete":
+      case "inspect": {
+        const at = Math.min(Math.max(op.cursor, 0), op.code.length);
+        const empty: Answer = op.type === "complete"
+          ? { type: "complete", reqId: op.reqId, matches: [], start: at, end: at }
+          : { type: "inspect", reqId: op.reqId, text: null };
+        if (this.restarting || this.kernelState !== "idle") from.send(empty);
+        else this.kernel.send({ type: op.type, req_id: this.ask(from, empty), code: op.code, cursor: op.cursor });
         return;
       }
     }
+  }
+
+  /** A new req_id for a kernel request whose answer goes to `from`, who gets `empty` if the kernel is gone first. */
+  private ask(from: SessionClient, empty: Answer): string {
+    const reqId = `ask-${++this.requests}`;
+    this.asked.set(reqId, { from, empty });
+    return reqId;
   }
 
   /** What `read` gets from the file history, or undefined once `from` is told why it could not be read. */
@@ -1084,6 +1105,8 @@ export class Session {
       case "restart":
       case "install":
       case "globals":
+      case "complete":
+      case "inspect":
         return null;
     }
   }
@@ -1197,9 +1220,11 @@ export class Session {
   }
 
   private onKernelMessage(message: KernelMessage): void {
-    if (message.type === "globals_reply") {
-      this.askedGlobals.get(message.req_id)?.send({ type: "globals", globals: message.globals });
-      this.askedGlobals.delete(message.req_id);
+    if (message.type === "globals_reply" || message.type === "complete_reply" || message.type === "inspect_reply") {
+      const { type, req_id, ...reply } = message;
+      const asked = this.asked.get(req_id);
+      this.asked.delete(req_id);
+      if (asked !== undefined) asked.from.send({ ...asked.empty, ...reply });
       return;
     }
     const run = this.active;
@@ -1410,8 +1435,8 @@ export class Session {
   /** Forget the variables of a kernel that is gone, answer what it was asked for them, and mark the outputs it made `order`. */
   private kernelGone(): void {
     for (const run of this.runOf.values()) delete run.vars;
-    for (const from of this.askedGlobals.values()) from.send({ type: "globals", globals: [] });
-    this.askedGlobals.clear();
+    for (const { from, empty } of this.asked.values()) from.send(empty);
+    this.asked.clear();
     this.kernelLostAt = this.clock;
     this.updateFreshness();
   }

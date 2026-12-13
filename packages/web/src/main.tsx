@@ -1,7 +1,7 @@
 import { effect } from "@preact/signals";
 import { render } from "preact";
 import { App } from "./app.tsx";
-import { connect, readData, readProject, send } from "./connection.ts";
+import { changePackage, connect, readData, readProject, send } from "./connection.ts";
 import { longRunNotices } from "./notify.ts";
 import { createStore } from "./store.ts";
 import { pageTheme } from "./theme.ts";
@@ -34,6 +34,7 @@ render(
     project={page.searchParams.get("project") ?? ""}
     theme={theme}
     list={() => readProject(page)}
+    change={(change, requirement) => changePackage(page, change, requirement)}
   />,
   document.getElementById("app")!,
 );

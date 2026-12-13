@@ -1,9 +1,9 @@
-// `connect`, `send`, `readData` and `readProject` against a stand-in for the nb server: the socket the page opens,
-// what it sends, what it says when the socket closes, and the output data and listing it fetches.
+// `connect`, `send`, `readData`, `readProject` and `changePackage` against a stand-in for the nb server: the socket the
+// page opens, what it sends, what it says when the socket closes, the output data and listing it fetches, and package changes.
 import { afterEach, expect, test } from "bun:test";
 import type { Server, ServerWebSocket } from "bun";
 import { PROTOCOL_VERSION, type ClientOp, type ProjectListing, type ServerBroadcast } from "@nb/protocol";
-import { connect, readData, readProject, send as sendOp } from "../src/connection.ts";
+import { changePackage, connect, readData, readProject, send as sendOp } from "../src/connection.ts";
 import { createStore, type Store } from "../src/store.ts";
 
 const NO_SERVER = "Could not connect to the nb server. Start it if it isn't running, then open the link it prints, which carries the token this page needs.";
@@ -175,7 +175,7 @@ test("readData gives an output's data its type, and says why it can't", async ()
 
 test("readProject lists the page's project, and says why it can't", async () => {
   const requests: string[] = [];
-  const listing: ProjectListing = { files: ["a.nb.py", "data/x.csv"], more: false, dependencies: ["pandas"] };
+  const listing: ProjectListing = { files: ["a.nb.py", "data/x.csv"], more: false, dependencies: [{ requirement: "pandas", version: null }] };
   let fail = false;
   const server = Bun.serve({
     hostname: "127.0.0.1",
@@ -195,4 +195,29 @@ test("readProject lists the page's project, and says why it can't", async () => 
   await expect(readProject(page)).rejects.toThrow(/^nope$/);
   await server.stop(true);
   await expect(readProject(page)).rejects.toThrow(LOST);
+});
+
+test("changePackage sends the change, and says why it failed", async () => {
+  const requests: string[] = [];
+  let fail = false;
+  const server = Bun.serve({
+    hostname: "127.0.0.1",
+    port: 0,
+    fetch(req) {
+      const { pathname, search } = new URL(req.url);
+      requests.push(`${req.method} ${pathname}${search}`);
+      return fail ? new Response("nope", { status: 500 }) : new Response();
+    },
+  });
+  servers.push(server);
+  const page = new URL(`http://127.0.0.1:${server.port}/?project=/my%20p&path=a.nb.py`);
+  const url = "/api/dependencies?project=%2Fmy+p&package=pandas%3E%3D2";
+
+  expect(await changePackage(page, "add", "pandas>=2")).toBeUndefined();
+  expect(await changePackage(page, "remove", "pandas>=2")).toBeUndefined();
+  expect(requests).toEqual([`POST ${url}`, `DELETE ${url}`]);
+  fail = true;
+  await expect(changePackage(page, "add", "pandas>=2")).rejects.toThrow(/^nope$/);
+  await server.stop(true);
+  await expect(changePackage(page, "remove", "pandas>=2")).rejects.toThrow(LOST);
 });

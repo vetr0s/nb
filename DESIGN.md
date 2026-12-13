@@ -88,7 +88,7 @@ between the two, and `Restore vN code`.
 |---|---|
 | `Button` | Variants: solid (primary action, one per view), outline, quiet (text only, `--fg-dim`) |
 | `IconButton` | Always has an `aria-label` |
-| `Chip` | Freshness and pin status. Colored text on its subtle background, prefixed with ◆ or ● |
+| `Chip` | Freshness, pin and package status. Colored text on its subtle background, prefixed with ◆ or ● |
 | `Menu` | Popover list. The footer line explains side effects ("inserts a code cell") |
 | `Minibuffer` | Bottom input with completions above. Shows what it's acting on and shortcuts |
 | `ModeLine` | Monospace segments. Left: identity and state. Right: environment |
@@ -128,6 +128,7 @@ between the two, and `Restore vN code`.
 | running | spinner in the mode line + `running` chip | accent |
 | error | error block, with an inline fix when one is known | err |
 | pin synced / stale | `● synced` / `◆ stale` | ok / warn |
+| package missing | `◆ missing` | warn |
 
 ## Keys
 

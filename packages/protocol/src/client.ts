@@ -17,9 +17,9 @@ import type { DoneMessage, ErrorMessage, GlobalInfo, OutputData, RunStatus, VarI
 /**
  * nb's version. Raise it when a client message or an `/api` answer changes in a way that the other side of an
  * older nb would misread or wait for. A server that predates it sends none. 1: `joined`. 2: `&fresh=1`.
- * 3: `fileHistory` and `restore`. 4: `globals`. 5: `complete` and `inspect`.
+ * 3: `fileHistory` and `restore`. 4: `globals`. 5: `complete` and `inspect`. 6: ProjectListing versions, and /api/dependencies.
  */
-export const PROTOCOL_VERSION = 5;
+export const PROTOCOL_VERSION = 6;
 
 /** Server-assigned id of a cell. Lives in memory only, never in the file. */
 export type CellId = string;
@@ -532,11 +532,19 @@ export interface ServerHealth {
  * Names that start with `.`, and `__pycache__`, are left out and never entered. A symbolic link is listed, never
  * followed. At most `FILE_LIMIT` are listed, and `more` says that some were left out. `dependencies` is
  * `[project] dependencies` from the folder's `pyproject.toml`, as written and in order, or empty without it.
+ * Each has the version of the `<name>-<version>.dist-info` folder in `.venv/lib/pythonX.Y/site-packages` whose
+ * name, normalized as PEP 503 says, is the requirement's, or null when none is.
  */
 export interface ProjectListing {
   readonly files: readonly string[];
   readonly more: boolean;
-  readonly dependencies: readonly string[];
+  readonly dependencies: readonly ProjectDependency[];
+}
+
+export interface ProjectDependency {
+  /** The entry as written, such as `pandas>=2`. */
+  readonly requirement: string;
+  readonly version: string | null;
 }
 
 export type ServerBroadcast =

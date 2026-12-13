@@ -17,6 +17,18 @@ function setup(): { store: Store; sent: ClientOp[]; complete: (doc: string, expl
   return { store, sent, complete };
 }
 
+/** The labels CodeMirror lists once the text of an open `result` is `doc`, or null where it asks the source again. Its own
+ * filter keeps each label that starts with the typed text in any case. */
+function shown(result: CompletionResult, doc: string): string[] | null {
+  const state = EditorState.create({ doc, extensions: pythonLanguage });
+  const { from, validFor } = result;
+  const to = doc.length;
+  const typed = doc.slice(from);
+  const valid = validFor instanceof RegExp ? validFor.test(typed) : (validFor?.(typed, from, to, state) ?? false);
+  const open = valid ? result : (result.update?.(result, from, to, new CompletionContext(state, to, false)) ?? null);
+  return open && open.options.map(({ label }) => label).filter((label) => label.slice(0, typed.length).toLowerCase() === typed.toLowerCase());
+}
+
 /** Whether the promise has settled once pending callbacks ran. */
 async function settled(promise: Promise<unknown>): Promise<boolean> {
   let done = false;
@@ -69,9 +81,26 @@ test("the answer to its own request becomes the options", async () => {
   const answer = (await result)!;
   expect(answer).toMatchObject({ from: 3, to: 5 });
   expect(answer.options.map(({ label }) => label)).toEqual(["petal_length", "petal_width"]);
-  const validFor = answer.validFor as RegExp;
-  expect(validFor.test("pet")).toBe(true);
-  expect(validFor.test("pe.")).toBe(false);
+  expect(shown(answer, "df.pet")).toEqual(["petal_length", "petal_width"]);
+  expect(shown(answer, "df.pe.")).toBeNull();
+});
+
+test("an open list narrows as the kernel would answer", async () => {
+  const { store, sent, complete } = setup();
+  const first = complete("df.");
+  applyBroadcast(store, { type: "complete", reqId: (sent[0] as CompleteOp).reqId, matches: ["T", "abs", "to_csv"], start: 3, end: 3 });
+  const answer = (await first)!;
+  expect(shown(answer, "df.t")).toEqual(["to_csv"]);
+  expect(shown(answer, "df.to_")).toEqual(["to_csv"]);
+
+  // The kernel left private names out of that answer, so a leading `_` asks again.
+  expect(shown(answer, "df._")).toBeNull();
+  const again = complete("df._");
+  expect(sent.slice(1)).toEqual([{ type: "complete", reqId: expect.any(Number), code: "df._", cursor: 4 }]);
+  applyBroadcast(store, { type: "complete", reqId: (sent[1] as CompleteOp).reqId, matches: ["_data", "_mgr"], start: 3, end: 4 });
+  const privates = (await again)!;
+  expect(shown(privates, "df._")).toEqual(["_data", "_mgr"]);
+  expect(shown(privates, "df._d")).toEqual(["_data"]);
 });
 
 test("no matches show no list", async () => {

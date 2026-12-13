@@ -782,14 +782,19 @@ async function completeFromKernel(view: Bun.WebView): Promise<void> {
   const first = 'df.groupby("species").mean()\n# uses df.';
   await expectCode(view, cellOf("c3"), [`${first}\n`]);
 
-  // The list for `df.` narrows by prefix as a person types on, without asking again.
+  // The list for `df.` narrows by its case-sensitive prefix as a person types on, without asking again.
+  const options = `[...document.querySelectorAll(${JSON.stringify(`${COMPLETIONS} [role=option]`)})].map(({ textContent }) => textContent)`;
+  const asks = `window.sent.filter(({ type }) => type === "complete").map(({ reqId, ...op }) => [typeof reqId, op])`;
   await view.type("df.");
-  await expectValue(view, `document.querySelectorAll(${JSON.stringify(`${COMPLETIONS} [role=option]`)}).length > 2`, true);
+  await expectValue(view, `${options}.includes("T")`, true);
+  await view.type("t");
+  await expectValue(view, `${options}.includes("to_csv") && ${options}.every((label) => label.startsWith("t"))`, true);
+  await press(view, "Backspace");
+  await expectValue(view, `${options}.includes("T")`, true);
   await view.type("pe");
   await expectTexts(view, `${COMPLETIONS} [role=option]`, ["petal_length", "petal_width"]);
-  await expectValue(view, `window.sent.filter(({ type }) => type === "complete").map(({ reqId, ...op }) => [typeof reqId, op])`, [
-    ["number", { type: "complete", code: `${first}\ndf.`, cursor: first.length + 4 }],
-  ]);
+  const asked = ["number", { type: "complete", code: `${first}\ndf.`, cursor: first.length + 4 }];
+  await expectValue(view, asks, [asked]);
   await expectStyle(view, COMPLETIONS, POPOVER);
   await expectStyle(view, `${COMPLETIONS} [aria-selected]`, { ...IN_CODE, "background-color": "var(--bg-accent)" });
   await expectValue(view, `document.querySelector(${JSON.stringify(`${COMPLETIONS} .cm-completionIcon`)})`, null);
@@ -799,7 +804,22 @@ async function completeFromKernel(view: Bun.WebView): Promise<void> {
   await expectValue(view, `document.querySelector(${JSON.stringify(COMPLETIONS)})`, null);
   await expectCode(view, cellOf("c3"), [`${first}\ndf.petal_length`]);
 
-  const toGroupby = (): Promise<void> => press(view, "Home", "ArrowRight", "ArrowRight", "ArrowRight", "ArrowRight", "ArrowRight");
+  // The kernel's answer for `df.` leaves private names out, so a leading `_` asks again.
+  const second = `${first}\ndf.petal_length\ndf.`;
+  await press(view, "Enter");
+  await view.type("df.");
+  await expectValue(view, `${options}.includes("T")`, true);
+  await view.type("_");
+  await expectValue(view, `${options}.length > 2 && ${options}.every((label) => label.startsWith("_"))`, true);
+  await expectValue(view, asks, [
+    asked,
+    ["number", { type: "complete", code: second, cursor: second.length }],
+    ["number", { type: "complete", code: `${second}_`, cursor: second.length + 1 }],
+  ]);
+  await press(view, "Escape", "Backspace", "Backspace", "Backspace", "Backspace", "Backspace");
+  await expectCode(view, cellOf("c3"), [`${first}\ndf.petal_length`]);
+
+  const toGroupby =(): Promise<void> => press(view, "Home", "ArrowRight", "ArrowRight", "ArrowRight", "ArrowRight", "ArrowRight");
   const helpStarts = `document.querySelector(${JSON.stringify(HELP)})?.textContent.startsWith("DataFrame.groupby(self, by=None")`;
   await press(view, "ArrowUp", "ArrowUp");
   await toGroupby();

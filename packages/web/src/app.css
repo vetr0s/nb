@@ -291,6 +291,27 @@ body {
   color: var(--err);
 }
 
+/* Printed ANSI colours, as Modus maps them. Black, white and cyan stay --fg, as DESIGN.md says. */
+.ansi-red {
+  color: var(--err);
+}
+
+.ansi-green {
+  color: var(--ok);
+}
+
+.ansi-yellow {
+  color: var(--warn);
+}
+
+.ansi-blue {
+  color: var(--accent);
+}
+
+.ansi-magenta {
+  color: var(--keyword);
+}
+
 .output-image {
   display: block;
   box-sizing: border-box;

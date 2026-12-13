@@ -4,10 +4,10 @@
 import { useSignalEffect } from "@preact/signals";
 import type { ComponentChildren, VNode } from "preact";
 import { useEffect, useLayoutEffect, useRef, useState } from "preact/hooks";
-import { asTerminal, chomp, csvCut, errorText, joinStreams, type CellId, type ClientOp, type InstallOffer, type Output, type OutputData } from "@nb/protocol";
+import { chomp, csvCut, errorText, type CellId, type ClientOp, type InstallOffer, type Output, type OutputData, type Span, type Terminal } from "@nb/protocol";
 import { ColumnHead, ColumnMenu, useColumns, type TableCell } from "./columns.tsx";
 import { PinButton, PinChip, type PinProps } from "./pin.tsx";
-import type { Run, Store } from "./store.ts";
+import { LINES, type Run, type RunOutput, type Store } from "./store.ts";
 import { cellText, markdownOf, tableOf, type Table } from "./table.ts";
 import { Button } from "./ui/button.tsx";
 
@@ -37,8 +37,7 @@ export function Outputs({ cellId, store, send, read, compare }: OutputsProps) {
 }
 
 interface OutputListProps {
-  /** As `shownOutputs` gives them. */
-  readonly outputs: readonly Output[];
+  readonly outputs: readonly ShownOutput[];
   readonly store: Store;
   readonly send: (op: ClientOp) => void;
   readonly read: Read;
@@ -61,8 +60,8 @@ export function OutputList({ outputs, store, send, read, cell }: OutputListProps
   const lastImage = outputs.findLastIndex(isImage); // the only one that a pin writes
   return outputs.map((output, i) => (
     <div key={i} class="output">
-      {output.kind === "stream" ? (
-        <Printed text={output.text} />
+      {output.kind === "printed" ? (
+        <Printed lines={output.lines} earlier={output.earlier} />
       ) : output.kind === "error" ? (
         <Failure error={output} store={store} send={send} />
       ) : (
@@ -78,15 +77,35 @@ export function OutputList({ outputs, store, send, read, cell }: OutputListProps
   ));
 }
 
+/** Printed text as the page shows it: its last lines, without empty ones at the end, and how many come before them. */
+interface PrintedLines {
+  readonly kind: "printed";
+  readonly lines: readonly (readonly Span[])[];
+  readonly earlier: number;
+}
+
+/** An output as the page shows it. */
+export type ShownOutput = Exclude<RunOutput, { readonly kind: "printed" }> | PrintedLines;
+
 /** A run's outputs, without those that show nothing. */
-export function shownOutputs(outputs: readonly Output[]): Output[] {
-  return joinStreams(outputs)
-    .map((output) => (output.kind === "stream" ? { ...output, text: chomp(asTerminal(output.text)) } : output))
+export function shownOutputs(outputs: readonly RunOutput[]): ShownOutput[] {
+  return outputs
+    .map((output) => (output.kind === "printed" ? lastLines(output.terminal) : output))
     .filter((output) => {
       if (output.kind === "error") return true;
-      const shown = output.kind === "stream" ? output : shownData(output.data);
+      if (output.kind === "printed") return output.earlier > 0 || output.lines.some((line) => line.some((span) => span.text.trim() !== ""));
+      const shown = shownData(output.data);
       return shown !== undefined && shown.text?.trim() !== "";
     });
+}
+
+/** The last lines that a terminal shows, without empty ones at the end. */
+function lastLines({ lines, line, dropped }: Terminal): PrintedLines {
+  const all = [...lines, line];
+  let end = all.length;
+  while (end > 0 && all[end - 1]!.length === 0) end--;
+  const start = Math.max(0, end - LINES);
+  return { kind: "printed", lines: all.slice(start, end), earlier: dropped + start };
 }
 
 /** The types that an output can show as, best first. */
@@ -100,7 +119,7 @@ export function shownData(data: readonly OutputData[]): OutputData | undefined {
   return TYPES.flatMap((mime) => data.find((d) => d.mime === mime) ?? []).find((d) => d.mime !== "text/csv" || !NO_COLUMNS.test(d.text ?? ""));
 }
 
-function isImage(output: Output): boolean {
+function isImage(output: ShownOutput): boolean {
   return "data" in output && (shownData(output.data)?.mime.startsWith("image/") ?? false);
 }
 
@@ -111,14 +130,7 @@ function pinFormats({ kind, data }: Extract<Output, { readonly data: unknown }>)
   return Object.entries({ svg: "image/svg+xml", png: "image/png" }).flatMap(([format, mime]) => (data.some((d) => d.mime === mime) ? format : []));
 }
 
-/** The last 1,000 lines of a text, and how many come before them. */
-export function lastLines(text: string): { text: string; earlier: number } {
-  const lines = text.split("\n");
-  return { text: lines.slice(-1000).join("\n"), earlier: Math.max(0, lines.length - 1000) };
-}
-
-function Printed({ text }: { readonly text: string }) {
-  const { text: shown, earlier } = lastLines(text);
+function Printed({ lines, earlier }: Omit<PrintedLines, "kind">) {
   return (
     <>
       {earlier > 0 && (
@@ -126,9 +138,33 @@ function Printed({ text }: { readonly text: string }) {
           … {count(earlier)} earlier {earlier === 1 ? "line" : "lines"} · nb export shows them all
         </p>
       )}
-      <pre class="output-text">{shown}</pre>
+      <pre class="output-text">{colored(lines)}</pre>
     </>
   );
+}
+
+/** The classes of the ANSI colours that DESIGN.md has a token for, by number. A bright colour shows as its base one. */
+const ANSI_CLASSES = ["", "ansi-red", "ansi-green", "ansi-yellow", "ansi-blue", "ansi-magenta", "", ""];
+
+/** Lines as text, with an element for each span in a colour the page shows. Plain text stays one string, as a node per line is slow to draw. */
+function colored(lines: PrintedLines["lines"]): ComponentChildren[] {
+  const children: ComponentChildren[] = [];
+  let plain = "";
+  for (const [i, line] of lines.entries()) {
+    if (i > 0) plain += "\n";
+    for (const { text, color } of line) {
+      const name = ANSI_CLASSES[(color ?? 0) % 8];
+      if (name === "") {
+        plain += text;
+        continue;
+      }
+      if (plain !== "") children.push(plain);
+      children.push(<span class={name}>{text}</span>);
+      plain = "";
+    }
+  }
+  if (plain !== "") children.push(plain);
+  return children;
 }
 
 function count(number: number): string {

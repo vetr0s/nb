@@ -5,7 +5,7 @@ import { Database } from "bun:sqlite";
 import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
-import type { CellView, Output } from "@nb/protocol";
+import { PROTOCOL_VERSION, type CellView, type Output } from "@nb/protocol";
 import { writeServerInfo } from "@nb/server/state";
 import { pairCells, sameOutputs } from "../src/check.ts";
 import { OTHER_VERSION } from "../src/run.ts";
@@ -262,7 +262,8 @@ test("an older server is refused, as it would run the cells in the live kernel",
   const server = Bun.serve({
     hostname: "127.0.0.1",
     port: 0,
-    fetch: (req, srv) => (srv.upgrade(req) ? undefined : Response.json({ ok: true, pid: process.pid })),
+    // Its health answer passes, so only its snapshot's protocol can refuse it.
+    fetch: (req, srv) => (srv.upgrade(req) ? undefined : Response.json({ ok: true, pid: process.pid, version: PROTOCOL_VERSION })),
     websocket: {
       open(ws) {
         const cells = [{ id: "c1", kind: "code", source: "x = 1\n", attrs: [] }];

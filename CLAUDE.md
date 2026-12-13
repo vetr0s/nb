@@ -114,7 +114,9 @@ One line per decision that the code and its comments can't show, with its reason
   title is Jupytext's, and nb's flags after it still count. `# %% hide [md]` is an error, as Jupytext would drop `hide`.
   Bare `{...}` metadata isn't read, as Jupytext writes `key=value`. Clients show the title only in the pin dialog.
 - **Protocol:** snake_case for kernel messages, camelCase for clients. Positions are anchored to cell ids, and offsets
-  are UTF-16 code units. Only the CLI checks `PROTOCOL_VERSION`. Every request and asked-for run gets an answer (#15).
+  are UTF-16 code units. Every request and asked-for run gets an answer (#15). `PROTOCOL_VERSION` is nb's version, as nb
+  has no release number and only a protocol change leaves a reply unsent. Only the CLI checks it, from `/api/health`
+  first. Every command but `nb server stop` refuses a server that reports another version or none.
 - **Re-runs:** changed cells re-run after an outside save only while a client that isn't `headless` is connected, else
   nobody can stop them and `nb run` would run them twice. A client's runs outlive it, so a reload kills no long run.
   A `run` op stops at its first cell that fails, as `nb run` does, so Run all is one op. No wireframe gives it keys.

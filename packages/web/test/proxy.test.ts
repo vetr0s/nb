@@ -1,7 +1,7 @@
 // The dev proxy of vite.config.ts, between Vite and a real nb server (#110).
 import { afterAll, beforeAll, expect, test } from "bun:test";
 import { join } from "node:path";
-import type { ServerBroadcast } from "@nb/protocol";
+import { PROTOCOL_VERSION, type ServerBroadcast } from "@nb/protocol";
 import { SessionRegistry } from "@nb/server/registry";
 import { createServer as createNbServer } from "@nb/server/server";
 import { createServer as createVite, type ViteDevServer } from "vite";
@@ -63,7 +63,7 @@ test("through Vite, /ws and /api keep the page's Origin", async () => {
 
   // Vite answers any path it doesn't proxy with index.html and a 200, so check the body.
   const health = await fetch(`${page}/api/health`, { headers: { cookie: COOKIE } });
-  expect(await health.json()).toEqual({ ok: true, pid: process.pid });
+  expect(await health.json()).toEqual({ ok: true, pid: process.pid, version: PROTOCOL_VERSION });
 
   const install = await fetch(`${page}/api/packages?project=/nonexistent`, {
     method: "POST",

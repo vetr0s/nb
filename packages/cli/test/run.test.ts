@@ -363,7 +363,7 @@ test.each<[what: string, paused: ServerBroadcast[], resumed: ServerBroadcast[], 
   const server = Bun.serve({
     hostname: "127.0.0.1",
     port: 0,
-    fetch: (req, srv) => (srv.upgrade(req) ? undefined : Response.json({ ok: true, pid: process.pid })),
+    fetch: (req, srv) => (srv.upgrade(req) ? undefined : Response.json({ ok: true, pid: process.pid, version: PROTOCOL_VERSION })),
     websocket: {
       open(ws) {
         send(ws, { type: "snapshot", protocol: PROTOCOL_VERSION, path: "demo.nb.py", cells: [{ id: "c1", kind: "code", source: "", attrs: [] }], version: 0 });

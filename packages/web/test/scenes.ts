@@ -2202,39 +2202,89 @@ async function showHtml(view: Bun.WebView): Promise<void> {
   await Bun.sleep(300); // until Chrome draws the frames, as it doesn't while they are out of view
 }
 
-// Links 40px apart, and scripts that show the output and the frame in it are still there. Only the last link stays in its page.
-const LINKS_HTML = `<style>a { display: block; height: 40px; } svg, iframe { display: block; border: 0; }</style>
+// Rows 40px apart that try to leave, and scripts that show the output and the frame in it are still there. Only the last stays.
+// The frame without scripts holds a frame, so its `length` is 1 only while its own page is in.
+const LINKS_HTML = `<style>a, p, button { display: block; height: 40px; margin: 0; } svg, iframe { display: block; border: 0; }</style>
 <a href="elsewhere.html">A relative link</a>
 <a href="https://example.com/">A link to another site</a>
 <a href="https://example.com/" target="_blank">A link that opens a tab</a>
 <svg width="300" height="40"><a xlink:href="https://example.com/"><rect width="300" height="40" fill="transparent"/><text y="25" fill="currentColor">An SVG link</text></a></svg>
-<iframe height="80" srcdoc="<style>body { margin: 0; } a { display: block; height: 40px; }</style>
+<form action="elsewhere.html"><button>A form that sends</button></form>
+<p onclick="location.href = '#x'">A script that sets the address</p>
+<p id="shadow"></p>
+<script>shadow.attachShadow({ mode: "closed" }).innerHTML = "<a href='https://example.com/' style='display: block; height: 40px'>A link in a closed shadow root</a>"</script>
+<iframe id="scriptless" height="40" sandbox srcdoc="<style>body { margin: 0; } a { display: block; height: 40px; }</style>
+<a href='https://example.com/'>A link in a frame without scripts</a><iframe hidden></iframe>"></iframe>
+<iframe height="80" srcdoc="<base href='https://example.com/'><style>body { margin: 0; } a { display: block; height: 40px; }</style>
 <a href='https://example.com/'>A link in a frame, as folium's maps have</a>
 <a href='#end'>A link to the end of the frame</a><p id='end' style='margin-top: 200px'>The end</p>
 <script>setInterval(() => top.postMessage(['tick', 'frame', scrollY], '*'), 100)</script>"></iframe>
-<script>setInterval(() => parent.postMessage(["tick", "page"], "*"), 100)</script>`;
+<script>setInterval(() => parent.postMessage(["tick", "page", scriptless.contentWindow.length], "*"), 100)</script>`;
 
-/** Clicks each link of an HTML output, and throws if the output or the frame in it goes, or a link within a page fails. */
+/** Clicks each row of an HTML output, and throws if the output or a frame in it goes, or a link within a page fails. */
 async function clickHtmlLinks(view: Bun.WebView): Promise<void> {
   await view.cdp("Page.addScriptToEvaluateOnNewDocument", { source: KEEP_TOLD });
   await Bun.write(join(projectOf(view), "links.html"), LINKS_HTML);
   await runCells(view, "links.nb.py", `class Links:\n    def _repr_html_(self):\n        with open("links.html") as file:\n            return file.read()\n\nLinks()`);
   const frame = `document.querySelector("iframe.output-html")`;
   const ticks = (from: string): string => `window.told.filter(([what, where]) => what === "tick" && where === "${from}").length`;
-  await expectValue(view, `${frame}?.clientHeight`, 240, 10_000);
+  await expectValue(view, `${frame}?.clientHeight`, 400, 10_000);
   await expectValue(view, `${ticks("frame")} > 0`, true, 10_000);
   await Bun.sleep(300); // a click lands on what Chrome drew last, so before this it can miss the frame
   const { left, top } = await view.evaluate<{ left: number; top: number }>(`${frame}.getBoundingClientRect().toJSON()`);
-  for (const link of [0, 1, 2, 3, 4, 5]) {
-    await view.click(left + 10, top + 20 + 40 * link);
+  for (const row of [0, 1, 2, 3, 4, 5, 6, 7, 8, 9]) {
+    await view.click(left + 10, top + 20 + 40 * row);
     await Bun.sleep(500); // a page that replaced the output would be in by now
     for (const from of ["page", "frame"]) await expectValue(view, `${ticks(from)} > ${await view.evaluate<number>(ticks(from))}`, true);
-    await expectValue(view, `${frame}.clientHeight`, 240, 0);
+    await expectValue(view, `window.told.findLast(([, where]) => where === "page")[2]`, 1);
+    await expectValue(view, `${frame}.clientHeight`, 400, 0);
   }
   await expectValue(view, `window.told.findLast(([, where]) => where === "frame")[2] > 0`, true);
 }
 
-const ADD_ROW = `rows.append(Object.assign(document.createElement("div"), { style: "height: 20px" }))`;
+/** Pages that leave by themselves, each at another point of its loading, and one that rewrites itself, by what each tells on its start. */
+function leavingPages(slowImage: string): Record<string, string> {
+  const boot = (name: string): string => `<script>parent.postMessage(["boot", "${name}"], "*")</script>`;
+  return {
+    parse: `${boot("parse")}<p>parse</p><script>location.href = "elsewhere.html"</script>`,
+    jump: `${boot("jump")}<p>jump</p><script>location.href = "#top"</script>`,
+    loading: `${boot("loading")}<p>loading</p><script>setTimeout(() => location.href = "elsewhere.html", 100)</script><img src="${slowImage}">`,
+    loaded: `${boot("loaded")}<script>addEventListener("load", () => setTimeout(() => location.href = "elsewhere.html", 0))</script>`,
+    later: `${boot("later")}<p>later</p><script>setTimeout(() => location.href = "elsewhere.html", 300)</script>`,
+    rewrite: `${boot("rewrite")}<p>rewrite</p><script>setTimeout(() => {
+  document.open();
+  document.write("<p>rewritten</p><script>parent.postMessage(['boot', 'rewritten'], '*')</" + "script>");
+  document.close();
+}, 300)</script>`,
+    nested: `${boot("nested")}<iframe srcdoc="<script>top.postMessage(['boot', 'frame'], '*'); addEventListener('load', () => setTimeout(() => location.href = 'elsewhere.html', 0))</script>"></iframe>`,
+  };
+}
+
+/** Shows pages that leave by themselves, and throws unless each starts again just once, and the page that rewrites itself never does. */
+async function leaveHtml(view: Bun.WebView): Promise<void> {
+  await view.cdp("Page.addScriptToEvaluateOnNewDocument", { source: KEEP_TOLD });
+  // Answers after the pages have left, so `loading` leaves before its load event.
+  const slow = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch: () => Bun.sleep(3000).then(() => new Response()) });
+  try {
+    const pages = leavingPages(`http://127.0.0.1:${slow.port}/slow`);
+    for (const [name, html] of Object.entries(pages)) await Bun.write(join(projectOf(view), `${name}.html`), html);
+    const page = `class Page:\n    def __init__(self, name):\n        self.name = name\n\n    def _repr_html_(self):\n        with open(f"{self.name}.html") as file:\n            return file.read()`;
+    await runCells(view, "leaving.nb.py", page, ...Object.keys(pages).map((name) => `Page("${name}")`));
+    const boots = `Object.groupBy(window.told.filter(([what]) => what === "boot"), ([, name]) => name)`;
+    const counts = `Object.fromEntries(Object.entries(${boots}).map(([name, told]) => [name, told.length]))`;
+    const started = { parse: 2, jump: 2, loading: 2, loaded: 2, later: 2, rewrite: 1, rewritten: 1, nested: 1, frame: 2 };
+    await expectValue(view, counts, started, 5_000);
+    await Bun.sleep(1000); // a page that went on leaving would have started again by now
+    await expectValue(view, counts, started, 0);
+    await expectTexts(view, ".output-advice", Array(5).fill("This output keeps loading another page in its place. Run its cell again to show it."));
+    await expectValue(view, `document.querySelectorAll("iframe.output-html").length`, 2, 0);
+  } finally {
+    void slow.stop(true);
+  }
+  await view.evaluate(SCROLL_TO_START);
+}
+
+const ADD_ROW =`rows.append(Object.assign(document.createElement("div"), { style: "height: 20px" }))`;
 // Timers that run as d3's do: in one loop, which sleeps in a timeout until the next is due and steps in frames.
 const D3_TIMERS = `const timers = new Set();
 let alarm, stepping = false;
@@ -4018,6 +4068,7 @@ export const SCENES: readonly Scene[] = [
   { name: "column-commands", steps: showColumnCommands },
   { name: "outputs-html", steps: showHtml },
   { name: "outputs-html-links", steps: clickHtmlLinks },
+  { name: "outputs-html-leaving", steps: leaveHtml },
   { name: "outputs-html-sizing", steps: sizeHtml },
   { name: "outputs-error", steps: showErrors },
   { name: "install-offer", steps: showInstalls },

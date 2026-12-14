@@ -50,18 +50,24 @@ class Terminal {
     UNFINISHED.lastIndex = escape;
     this.rest = escape >= 0 && UNFINISHED.test(text) ? text.slice(escape) : "";
     if (this.rest !== "") text = text.slice(0, escape);
-    text.split("\n").forEach((part, i) => {
-      if (i > 0) this.endLine();
-      let at = 0;
-      // Not `matchAll`, as an iterator for each line took half of the time of `asTerminal`.
-      for (let match: RegExpExecArray | null; (match = CONTROL.exec(part)) !== null; ) {
-        this.add(part.slice(at, match.index));
-        at = CONTROL.lastIndex;
-        if (match[0] === "\r") this.returned = true;
-        else if (match[1] !== undefined) this.setColor(match[1]);
-      }
-      this.add(part.slice(at));
-    });
+    let at = 0;
+    // One scan of the whole piece, as no control holds a `\n`, and a scan of each line took half of `asTerminal`'s time.
+    for (let match: RegExpExecArray | null; (match = CONTROL.exec(text)) !== null; ) {
+      this.addLines(text.slice(at, match.index));
+      at = CONTROL.lastIndex;
+      if (match[0] === "\r") this.returned = true;
+      else if (match[1] !== undefined) this.setColor(match[1]);
+    }
+    this.addLines(text.slice(at));
+  }
+
+  private addLines(text: string): void {
+    let at = 0;
+    for (let end: number; (end = text.indexOf("\n", at)) >= 0; at = end + 1) {
+      this.add(text.slice(at, end));
+      this.endLine();
+    }
+    this.add(text.slice(at));
   }
 
   private add(text: string): void {

@@ -301,10 +301,10 @@ function pageStart(): string {
 <style>body { margin: 0; font: ${size}/${lineHeight} ${font}; outline: none }</style>
 <script>{
   // Taken now, as the output's own scripts can give these names to something else.
-  const app = parent, later = setTimeout, nextFrame = requestAnimationFrame, styleOf = getComputedStyle;
+  const app = parent, later = setTimeout, nextFrame = requestAnimationFrame, styleOf = getComputedStyle, now = performance.now.bind(performance);
   const [frameWidth, frameHeight, eventOf] = ["innerWidth", "innerHeight", "event"].map((name) => Object.getOwnPropertyDescriptor(window, name).get);
   const page = document.documentElement;
-  let told = -1, last = {}, resizing = false, shrank = false, widened = false, sized = frameHeight(), due;
+  let told = -1, last = {}, resizing = false, shrank = false, widened = false, sized = frameHeight(), due, ignored = -Infinity;
   // Content can be as tall as a part of its frame, or taller by a margin, so following what the frame's own resizes do
   // to it, both would shrink or grow without end. Scripts' growth is still told, as a feed's row can come with a resize.
   const shrinking = () => shrank && !widened && eventOf()?.type === "resize";
@@ -328,7 +328,8 @@ function pageStart(): string {
     // Seen first here, a resize of the frame alone can only have changed the layout.
     const fitted = cause === "fit" || (cause === "shrink" && height < last.height) || (cause === undefined && frame !== last.frame && width === last.width);
     const since = cause === "end" ? told : last.height;
-    if (!fitted && height !== since && height !== told) app.postMessage(told = height, "*");
+    if (fitted && height !== told) ignored = now();
+    else if (!fitted && height !== since && height !== told) app.postMessage(told = height, "*");
     last = { height, frame, width };
   };
   // A timer or frame that a handler of such a resize asks for runs for it too, as a chart's debounced redraw does. Not
@@ -382,9 +383,11 @@ function pageStart(): string {
     nextFrame(() => (resizing = shrank = false));
     tell(resizing ? "fit" : "change");
   });
-  // A transition steps before a resize in the same frame, so its last step can be taken for the resize's doing.
-  // Its end comes before the next frame's callbacks.
-  for (const event of ["transitionend", "animationend"]) addEventListener(event, () => resizing && tell("end"), true);
+  // A transition steps before a resize in the same frame, so any step can be taken for the resize's doing. Its last
+  // whole pixel can come frames before its end, so the end tells it if the frame ignored a height since it started.
+  for (const event of ["transitionend", "animationend"]) {
+    addEventListener(event, ({ timeStamp, elapsedTime }) => ignored >= timeStamp - elapsedTime * 1000 && tell("end"), true);
+  }
   // Out of view, Chrome observes no sizes, and knows the right one only after this.
   addEventListener("load", () => later(tell));
   for (const event of ["focusin", "focusout"]) {

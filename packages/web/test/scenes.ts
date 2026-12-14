@@ -2327,8 +2327,8 @@ timer(function (now) { ${ADD_ROW}; this.at = now + 300; return rows.children.len
 addEventListener("resize", () => { const end = performance.now() + 100; timer((now) => ((rows.style.opacity = String(Math.min(1, 0.5 + (now - end + 100) / 200))), now < end)); });</script>`, 200],
   // It grows to 300px when told to, which the history view hides it for.
   grows: [`<div id="box" style="height: 100px"></div><script>addEventListener("message", () => (box.style.height = "300px"))</script>`, 100],
-  // They collapse after they load: in a transition, and in steps.
-  transition: [`<div id="box" style="height: 400px; transition: height 300ms"></div>
+  // They collapse after they load: in a transition whose last whole pixel comes about 90 ms before its end, and in steps.
+  transition: [`<div id="box" style="height: 400px; transition: height 300ms cubic-bezier(0, 1, 0, 1)"></div>
 <script>addEventListener("load", () => setTimeout(() => (box.style.height = "100px"), 100));</script>`, 100],
   steps: [`<div id="box" style="height: 400px"></div>
 <script>addEventListener("load", () => { const step = setInterval(() => { box.style.height = box.offsetHeight - 50 + "px"; if (box.offsetHeight <= 100) clearInterval(step); }, 30); });</script>`, 100],

@@ -693,20 +693,45 @@ body {
   list-style: none;
 }
 
+/* --depth is the row's depth below the top, set on each row. */
 .sidebar-files > li {
   display: flex;
-  justify-content: space-between;
   align-items: center;
   gap: var(--space-8);
-  padding: var(--space-4) var(--space-8);
+  padding: var(--space-4) var(--space-8) var(--space-4) calc(var(--space-4) + var(--depth) * var(--space-16));
+  border-radius: var(--radius-chip);
+}
+
+.sidebar-files > li::before {
+  content: "";
+  flex: none;
+  width: var(--space-12);
+  text-align: center;
+}
+
+.sidebar-files > [aria-expanded]::before {
+  content: "›" / "";
+}
+
+.sidebar-files > [aria-expanded="true"]::before {
+  rotate: 90deg;
+}
+
+.sidebar-files > li > :first-child {
+  flex: 1;
+  min-width: 0;
 }
 
 .sidebar-files > li > .chip {
   flex: none;
 }
 
+.sidebar-files > li:focus-visible {
+  outline: 1.5px solid var(--accent);
+  outline-offset: -1.5px;
+}
+
 .sidebar-files > [aria-current="true"] {
-  border-radius: var(--radius-chip);
   background: var(--bg);
   font-weight: 500;
 }

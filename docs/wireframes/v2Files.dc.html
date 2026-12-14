@@ -1,0 +1,69 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Files tree</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<!--
+↓ ↑: focus the next or the previous shown row. Nothing past the last or the first row.
+→: open a closed folder and keep focus on it. On an open folder, focus its first row. On a file, nothing.
+←: close an open folder and keep focus on it. Else focus the folder that holds the row. At the top level, nothing.
+↵ or a click: open a closed folder, close an open one. Load a .nb.py that isn't open in this tab. Other files: nothing.
+Tab: the tree is one stop after Packages, on the last focused row, else the open notebook's row, else the first row.
+-->
+<helmet>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&amp;family=JetBrains+Mono:wght@400;500&amp;display=swap">
+<style>
+body{margin:0}
+</style>
+</helmet>
+<div style="min-height: 880px; background: #ffffff; color: #000000; font-family: Inter, system-ui, sans-serif; font-size: 14px; display: flex; flex-direction: column">
+<div style="flex-grow: 1; display: flex; flex-wrap: wrap">
+
+<nav aria-label="Files" style="flex: 1 1 260px; max-width: 300px; background: #f2f2f2; border-right: 1px solid #9f9f9f; padding: 16px; box-sizing: border-box; display: flex; flex-direction: column; gap: 6px">
+<div style="display: flex; gap: 4px; font-size: 13px; margin-bottom: 10px">
+<button aria-pressed="true" style="flex-grow: 1; height: 30px; border: 1px solid #000000; background: #ffffff; font: inherit; font-weight: 500; border-radius: 4px">Files</button>
+<button aria-pressed="false" style="flex-grow: 1; height: 30px; border: 1px solid #9f9f9f; background: transparent; font: inherit; border-radius: 4px">Packages</button>
+</div>
+<div role="treeitem" aria-level="1" aria-current="true" style="display: flex; align-items: center; gap: 8px; padding: 5px 6px 5px 4px; font-weight: 500; background: #ffffff; border-radius: 3px"><span style="flex: none; width: 12px"></span><span style="flex-grow: 1">analysis.nb.py</span></div>
+<div role="treeitem" aria-level="1" aria-expanded="false" style="display: flex; align-items: center; gap: 8px; padding: 5px 6px 5px 4px"><span style="flex: none; width: 12px; text-align: center">›</span><span style="flex-grow: 1">data/</span></div>
+<div role="treeitem" aria-level="1" aria-expanded="true" style="display: flex; align-items: center; gap: 8px; padding: 5px 6px 5px 4px"><span style="flex: none; width: 12px; text-align: center; rotate: 90deg">›</span><span style="flex-grow: 1">figures/</span></div>
+<div role="treeitem" aria-level="2" style="display: flex; align-items: center; gap: 8px; padding: 5px 6px 5px 20px"><span style="flex: none; width: 12px"></span><span style="flex-grow: 1">petal.svg</span><span style="font-size: 12px; color: #006800; background: #e0f6e0; border-radius: 3px; padding: 0 8px">● pinned</span></div>
+<div role="treeitem" aria-level="1" style="display: flex; align-items: center; gap: 8px; padding: 5px 6px 5px 4px"><span style="flex: none; width: 12px"></span><span style="flex-grow: 1">frames.py</span></div>
+<div role="treeitem" aria-level="1" style="display: flex; align-items: center; gap: 8px; padding: 5px 6px 5px 4px; outline: 1.5px solid #0031a9; outline-offset: -1.5px; border-radius: 3px"><span style="flex: none; width: 12px"></span><span style="flex-grow: 1">iris.nb.py</span></div>
+<div role="treeitem" aria-level="1" aria-expanded="false" style="display: flex; align-items: center; gap: 8px; padding: 5px 6px 5px 4px"><span style="flex: none; width: 12px; text-align: center">›</span><span style="flex-grow: 1">notes/</span></div>
+<div role="treeitem" aria-level="1" style="display: flex; align-items: center; gap: 8px; padding: 5px 6px 5px 4px"><span style="flex: none; width: 12px"></span><span style="flex-grow: 1">pictures.py</span></div>
+<div role="treeitem" aria-level="1" style="display: flex; align-items: center; gap: 8px; padding: 5px 6px 5px 4px"><span style="flex: none; width: 12px"></span><span style="flex-grow: 1">plots.py</span></div>
+<div role="treeitem" aria-level="1" style="display: flex; align-items: center; gap: 8px; padding: 5px 6px 5px 4px"><span style="flex: none; width: 12px"></span><span style="flex-grow: 1">pyproject.toml</span></div>
+<div role="treeitem" aria-level="1" aria-expanded="false" style="display: flex; align-items: center; gap: 8px; padding: 5px 6px 5px 4px"><span style="flex: none; width: 12px; text-align: center">›</span><span style="flex-grow: 1">tables/</span><span style="font-size: 12px; color: #6f5500; background: #f8f0d0; border-radius: 3px; padding: 0 8px">◆ stale</span></div>
+<div style="font-size: 11px; font-weight: 600; letter-spacing: 0.06em; color: #595959; padding: 18px 6px 6px">PINS · 2</div>
+<div style="font-family: 'JetBrains Mono', monospace; font-size: 12px; line-height: 1.7; padding: 0 6px; color: #000000">figures/petal.svg ← cell 1<br>tables/summary.csv ← cell 2</div>
+<div style="font-size: 12px; color: #000000; padding: 8px 6px 0; line-height: 1.5">A stale pin's file doesn't hold what its cell makes now. Run the cell to update it.</div>
+</nav>
+
+<main style="flex: 999 1 560px; min-width: 0; padding: 48px 24px">
+<div style="max-width: 760px; margin: 0 auto; display: flex; flex-direction: column; gap: 10px; position: relative">
+<div style="background: #f2f2f2; border-radius: 4px; padding: 12px 14px; font-family: 'JetBrains Mono', monospace; font-size: 13.5px; white-space: pre; overflow-x: auto">fig = df.plot.scatter(x="petal_length", y="petal_width", logy=True)</div>
+<div style="height: 280px; max-width: 520px; border: 1px solid #9f9f9f; position: relative"><svg aria-hidden="true" width="100%" height="100%" preserveAspectRatio="none" viewBox="0 0 100 100" style="position: absolute; inset: 0"><line x1="0" y1="0" x2="100" y2="100" stroke="#9f9f9f" stroke-width="0.3"></line><line x1="100" y1="0" x2="0" y2="100" stroke="#9f9f9f" stroke-width="0.3"></line></svg></div>
+<div style="display: flex; gap: 16px; justify-content: flex-end; font-size: 12px; color: #595959"><span>copy</span><span>png</span><span>svg</span><span style="color: #000000; font-weight: 500; text-decoration: underline">pin…</span></div>
+</div>
+</main>
+</div>
+
+<div style="height: 28px; padding: 0 12px; background: #c8c8c8; display: flex; align-items: center; gap: 18px; font-family: 'JetBrains Mono', monospace; font-size: 12.5px; white-space: nowrap; overflow: hidden">
+<span style="font-weight: 500">nb</span><span>iris/analysis.nb.py</span><span>⌖ 2 pins · 1 stale</span><span style="flex-grow: 1"></span><span>uv · py3.12</span><span>idle</span><span>☀ operandi</span>
+</div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1280,"height":880}}'>
+class Component extends DCLogic {
+renderVals() {
+return {};
+}
+}
+</script>
+</body>
+</html>

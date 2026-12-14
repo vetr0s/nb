@@ -150,6 +150,14 @@ test("a kernel message shows until one without it arrives", () => {
   expect(notices(store)).toEqual([]);
 });
 
+test("the page's own notice shows after the server's", () => {
+  const store = storeWith(kernel("idle", RESTARTED));
+  store.notice.value = "Copied only the first 1,000 of 5,000 rows. A .csv pin writes all of it.";
+  expect(notices(store)).toEqual([RESTARTED, store.notice.value]);
+  store.notice.value = null;
+  expect(notices(store)).toEqual([RESTARTED]);
+});
+
 /** What the server sends when c1's run can't be recorded, up to the run's end. */
 const failed = [kernel("busy"), started("c1", 1), kernel("busy", FULL), finished("c1", 1, FULL)];
 /** How the next run in a queue starts after that. */

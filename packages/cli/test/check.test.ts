@@ -295,6 +295,30 @@ test("a command that can't be run says why", async () => {
   }
 });
 
+test("a frame that differs only past the rows its CSV holds fails the check, as all of it is compared", async () => {
+  // A frame whose CSV and text are the same whatever its last row holds, and pandas' hashing as the kernel finds it.
+  const frames = `import sys, types
+class DataFrame:
+    __module__ = "pandas"
+    columns = ("a",)
+    def __init__(self, rows, last): self.shape, self.last = (rows, 1), last
+    iloc = property(lambda self: self)
+    def __getitem__(self, key): return DataFrame(min(self.shape[0], key[0].stop), self.last)
+    def to_csv(self, na_rep=""): return "a\\n" + "0\\n" * self.shape[0]
+    def __repr__(self): return "frame"
+class Hashes(bytes):
+    def to_numpy(self): return self
+sys.modules["pandas.util"] = types.SimpleNamespace(hash_pandas_object=lambda obj: Hashes(repr(getattr(obj, "last", obj)).encode()))`;
+  const path = notebook(frames, "n = globals().get('n', 0) + 1", "DataFrame(5000, n)", "DataFrame(5000, 'same')");
+  await nb("run", path);
+  await nb("run", path); // n is now 2 in the live kernel, and 1 in the fresh one
+  const { code, out } = await nb("check", path);
+  expect({ code, out }).toEqual({
+    code: 1,
+    out: "Cell 1: same output\nCell 2: same output\nCell 3: different output\nCell 4: same output\n3 of 4 code cells match the live session.\n",
+  });
+}, 15_000);
+
 test("a notebook without code cells has nothing that differs", async () => {
   const path = notebook(" [md]\n# # Title");
   expect(await nb("check", path)).toEqual({ code: 0, out: "0 of 0 code cells match the live session.\n", err: "" });

@@ -5,7 +5,7 @@
 // still running has no last output yet, so --to refuses it, and without --to a notice follows its outputs so far.
 import { writeFile } from "node:fs/promises";
 import { extname } from "node:path";
-import { CSV_COLUMNS, CSV_ROWS, csvCut, FRAME_SHAPE, type Output, type OutputData } from "@nb/protocol";
+import { csvPart, type Output, type OutputData } from "@nb/protocol";
 import { chooseCells, latestRuns, openNotebook, ownLine, print, write } from "./run.ts";
 
 /** The types --to writes, by the extension that names them. */
@@ -40,11 +40,10 @@ export async function outCommand(file: string, cell: string, to: string | undefi
     await writeFile(to, bytes).catch((err: Error) => {
       throw new Error(`${to} could not be written (${err.message}). Check the path, then try again.`);
     });
-    const cut = csvCut(shown);
-    if (mime === "text/csv" && (cut.rows || cut.columns)) {
-      const shape = shown.find((d) => d.mime === FRAME_SHAPE)?.text;
+    const part = mime === "text/csv" ? csvPart(shown) : undefined;
+    if (part !== undefined) {
       const advice = `To write all of it, add pin=<path>.csv to the cell's # %% line, then run the cell.`;
-      await write(process.stderr, `${ownLine(`${to} holds at most the first ${CSV_ROWS} rows and ${CSV_COLUMNS} columns of a ${shape} frame. ${advice}`)}\n`);
+      await write(process.stderr, `${ownLine(`${to} holds only the first ${part}. ${advice}`)}\n`);
     }
     return 0;
   } finally {

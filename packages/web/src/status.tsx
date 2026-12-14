@@ -235,6 +235,6 @@ export function notices(store: Store): string[] {
   const ofCells = [...cells].map(([text, numbers]) =>
     numbers.length === 0 ? text : `${numbers.length > 1 ? "cells" : "cell"} ${numbers.join(", ")} · ${text}`,
   );
-  const others = [message, store.saveError.value, store.rejected.value?.message].flatMap((text) => text ?? []);
+  const others = [message, store.saveError.value, store.rejected.value?.message, store.notice.value].flatMap((text) => text ?? []);
   return [...new Set(others.filter((text) => !cells.has(text))), ...ofCells];
 }

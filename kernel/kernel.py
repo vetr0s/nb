@@ -93,7 +93,10 @@ Rich output: a cell's value is sent as every representation it offers
 (`_repr_html_`, `_repr_svg_`, `_repr_png_`, CSV of a pandas DataFrame's first
 rows and columns with the frame's shape, and always text/plain), and matplotlib
 figures still open at the end of a run are sent as PNG `display` messages and
-closed. matplotlib uses the Agg backend.
+closed. matplotlib uses the Agg backend. A frame's CSV keeps only the rows that
+fit in CSV_BYTES, and writes a missing value as NaN. If it holds only part of
+the frame, it says how many rows it kept, and a hash of all of the frame follows,
+made by pandas' own hashing, which a frame that pandas has imported can reach.
 Binary data, and text over TEXT_INLINE_LIMIT bytes, is written to the blob
 directory (`$NB_BLOB_DIR`, default `.nb/blobs` under the starting directory)
 as `<sha256>`, and the message carries the hash.
@@ -140,8 +143,9 @@ RUN_PREFIX = "<run-"
 # This file, as its frames name it, so tracebacks can leave them out.
 KERNEL_FILE = inspect.currentframe().f_code.co_filename
 TEXT_INLINE_LIMIT = 256 * 1024
-# A frame's CSV has at most its first rows and columns, and FRAME_SHAPE tells the page whether it has more.
-CSV_ROWS, CSV_COLUMNS, FRAME_SHAPE = 1000, 100, "application/vnd.nb.shape"  # as in packages/protocol
+# A frame's CSV has at most its first rows and columns, and FRAME_SHAPE tells the page whether it has more. As in packages/protocol.
+CSV_ROWS, CSV_COLUMNS, CSV_BYTES = 1000, 100, 256 * 1024
+FRAME_SHAPE, CSV_KEPT, FRAME_HASH = "application/vnd.nb.shape", "application/vnd.nb.csv-rows", "application/vnd.nb.frame-hash"
 SUMMARY_LIMIT = 60
 STREAM_DELAY = 0.05  # seconds a write may wait for others to join its message
 STREAM_LIMIT = 64 * 1024  # characters that are sent without waiting
@@ -778,9 +782,7 @@ class Kernel:
             data.append(("image/png", png))
         if is_dataframe(value):
             try:
-                csv = value.iloc[:CSV_ROWS, :CSV_COLUMNS].to_csv()
-                if isinstance(csv, str):
-                    data += [("text/csv", csv), (FRAME_SHAPE, shape_text(value.shape))]
+                data += frame_data(value)
             except Exception:
                 pass
         data.append(("text/plain", safe_repr(value)))
@@ -1251,6 +1253,59 @@ def is_dataframe(value):
     klass = type(value)
     module = getattr(klass, "__module__", None)
     return klass.__name__ == "DataFrame" and isinstance(module, str) and module.split(".")[0] == "pandas"
+
+
+def frame_data(frame):
+    """A frame's CSV and shape. If the CSV holds only part of the frame, then the rows it kept and a hash of all of it."""
+    csv, kept = frame_csv(frame)
+    if not isinstance(csv, str):
+        return []
+    rows, columns = frame.shape
+    data = [("text/csv", csv), (FRAME_SHAPE, shape_text(frame.shape))]
+    if kept < min(rows, CSV_ROWS):
+        data.append((CSV_KEPT, str(kept)))
+    if kept < rows or columns > CSV_COLUMNS:
+        try:
+            data.append((FRAME_HASH, frame_hash(frame)))
+        except Exception:  # a frame that only passes for pandas', or a value whose str fails: nb check compares the CSV
+            pass
+    return data
+
+
+def frame_csv(frame):
+    """The CSV of a frame's first rows and columns, but only of the rows that fit in CSV_BYTES, and how many those are.
+    It writes one row, then as many as their average size says fit, so a frame whose rows are all long is never all written.
+    shortcut: short rows before long ones can be left out though they fit; search between the two if that shows."""
+    head = frame.iloc[:CSV_ROWS, :CSV_COLUMNS]
+    total = head.shape[0]
+    rows, kept, csv, growing = min(total, 1), 0, None, True
+    while True:
+        text = head.iloc[:rows, :].to_csv(na_rep="NaN")
+        size = len(as_bytes(text))
+        guess = rows * CSV_BYTES // max(size, 1)
+        if size <= CSV_BYTES:
+            kept, csv = rows, text
+            if not growing or rows == total or guess <= rows:
+                break
+            rows = min(guess, total)
+        else:
+            growing = False  # so a row that didn't fit is never written again
+            rows = max(kept, min(guess, rows - 1))
+            if rows == kept:
+                break
+    return (head.iloc[:0, :].to_csv(na_rep="NaN") if csv is None else csv), kept
+
+
+def frame_hash(frame):
+    """A hash of all of a frame's values, index and column names, as pandas hashes them, else of all of its CSV."""
+    hashed = sys.modules["pandas.util"].hash_pandas_object
+    digest = hashlib.sha256()
+    try:
+        digest.update(hashed(frame).to_numpy())
+        digest.update(hashed(frame.columns).to_numpy())
+    except Exception:  # values that pandas can't hash, as lists
+        digest = hashlib.sha256(as_bytes(frame.to_csv()))
+    return digest.hexdigest()
 
 
 def safe_repr(value):

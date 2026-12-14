@@ -243,21 +243,30 @@ test.skipIf(!hasDeps)("--to writes the last output of its type, as a pin takes t
 }, 20_000);
 
 test.skipIf(!hasDeps)("--to of a frame's CSV says when nb stored only part of the frame, and how to write all of it", async () => {
-  const path = notebook("import pandas as pd\npd.DataFrame({'a': range(3)})", "pd.DataFrame({'a': range(1001)})", "pd.DataFrame([range(101)])");
-  await runCells(path, "1", "2", "3");
-  const notice = (csv: string, shape: string): string =>
-    `nb: ${csv} holds at most the first 1000 rows and 100 columns of a ${shape} frame. To write all of it, add pin=<path>.csv to the cell's # %% line, then run the cell.\n`;
+  const path = notebook(
+    "import pandas as pd\npd.DataFrame({'a': range(3)})",
+    "pd.DataFrame({'a': range(1001)})",
+    "pd.DataFrame([range(101)])",
+    "pd.DataFrame({'s': ['y' * 3000] * 500})",
+  );
+  await runCells(path, "1", "2", "3", "4");
+  const notice = (csv: string, part: string): string =>
+    `nb: ${csv} holds only the first ${part}. To write all of it, add pin=<path>.csv to the cell's # %% line, then run the cell.\n`;
 
   const small = join(project, "small.csv");
   expect(await nb("out", path, "1", "--to", small)).toEqual({ code: 0, out: "", err: "" });
   expect(readFileSync(small, "utf8")).toBe(",a\n0,0\n1,1\n2,2\n");
   const long = join(project, "long.csv");
-  expect(await nb("out", path, "2", "--to", long)).toEqual({ code: 0, out: "", err: notice(long, "1001×1") });
+  expect(await nb("out", path, "2", "--to", long)).toEqual({ code: 0, out: "", err: notice(long, "1,000 of 1,001 rows") });
   expect(readFileSync(long, "utf8").split("\n")).toHaveLength(1 + 1000 + 1); // the header, the rows, and "" after the last
   expect(await nb("out", path, "2", "--to", join(project, "long.html"))).toEqual({ code: 0, out: "", err: "" }); // pandas' own HTML, not cut by nb
   const wide = join(project, "wide.csv");
-  expect(await nb("out", path, "3", "--to", wide)).toEqual({ code: 0, out: "", err: notice(wide, "1×101") });
+  expect(await nb("out", path, "3", "--to", wide)).toEqual({ code: 0, out: "", err: notice(wide, "100 of 101 columns") });
   expect(readFileSync(wide, "utf8").split("\n")[0]!.split(",")).toHaveLength(1 + 100); // the index, then the columns
+  // 87 rows of 3,000 characters fit in 256 KiB.
+  const heavy = join(project, "heavy.csv");
+  expect(await nb("out", path, "4", "--to", heavy)).toEqual({ code: 0, out: "", err: notice(heavy, "87 of 500 rows") });
+  expect(readFileSync(heavy, "utf8").split("\n")).toHaveLength(1 + 87 + 1);
 }, 60_000);
 
 // It runs where pandas and matplotlib are installed (set NB_TEST_PYTHON to such a python). The kernel stores a

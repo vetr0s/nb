@@ -75,14 +75,16 @@ test("applies each message in order", async () => {
   expect(store.closed.value).toBeNull();
 });
 
-test("send sends an operation and forgets the last refusal", async () => {
+test("send sends an operation and forgets the last refusal and the page's own notice", async () => {
   const op: ClientOp = { type: "edit", cellId: "c1", source: "x = 1\n", version: 0 };
   const { page, messages } = fakeServer((ws) => send(ws, { type: "rejected", op, message: "Cell c1 no longer exists." }));
   const store = createStore();
   const ws = connect(store, page);
   while (store.rejected.value === null) await Bun.sleep(5);
+  store.notice.value = "Copied only the first 1,000 of 5,000 rows. A .csv pin writes all of it.";
   sendOp(store, ws, op);
   expect(store.rejected.value).toBeNull();
+  expect(store.notice.value).toBeNull();
   while (messages.length === 0) await Bun.sleep(5);
   expect(messages.map((message) => JSON.parse(message))).toEqual([op]);
 });

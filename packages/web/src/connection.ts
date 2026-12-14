@@ -26,9 +26,10 @@ export function connect(store: Store, page: URL, heard: (message: ServerBroadcas
   return ws;
 }
 
-/** Send an operation. The server's refusal of an earlier one is old news then, and so is the last history for a new one. */
+/** Send an operation. The server's refusal of an earlier one is old news then, as is the page's own notice, and the last history for a new one. */
 export function send(store: Store, ws: WebSocket, op: ClientOp): void {
   store.rejected.value = null;
+  store.notice.value = null;
   if (op.type === "history") store.history.value = null;
   if (op.type === "fileHistory") store.fileHistory.value = null;
   ws.send(JSON.stringify(op));

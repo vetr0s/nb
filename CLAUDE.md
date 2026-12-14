@@ -166,7 +166,9 @@ One line per decision that the code and its comments can't show, with its reason
 - **CLI:** one server per user, `bun run dev` included. It ignores `.env` and `bunfig.toml`, as all projects share it.
   `nb --help` lists only commands that exist. A project is the nearest folder up with `pyproject.toml` or `.nb/nb.db`.
   `nb run` uses the live kernel, as a fresh one is `nb check`'s job. `nb check` fails if a cell has no finished live
-  run, else exit 0 could mean nothing was compared. `nb gc` cleans only the project it runs in. `nb new` opens no
+  run, else exit 0 could mean nothing was compared. It compares all of a cut frame by a hash from pandas'
+  `hash_pandas_object`, made on each run, as a run's frame is gone once it ends. A frame pandas can't hash, as one of
+  lists, is hashed by all of its CSV, which is slow. `nb gc` cleans only the project it runs in. `nb new` opens no
   browser. `nb` opens the folder's notebook that changed last, and a folder without one is an error. `--cell` takes a
   number, else a code cell's `name=`, so `--cell 2` keeps its meaning. A name on two cells is an error, not a guess.
   Under `bun run dev`, `nb` opens Vite's page, as the built one may be old. It opens the server's own if Vite's port
@@ -224,12 +226,15 @@ One line per decision that the code and its comments can't show, with its reason
   a gap of one step. Timers those ask for in turn aren't tracked, as a feed's loop can start there, and nor are
   promises. So a chart a margin taller than its frame grows to the max-height.
   A hidden frame tells nothing, as it measures 0, and tells what changed once shown. A frame's CSV has its first 1,000
-  rows and 100 columns, as all of it took seconds to make (#55). Copy, save, `nb out --to` and a typst export get only
-  those, and `nb out` and a caption in the export say so. Its shape is a mime of its own, as a field needs an
-  output_data column. Only a .csv pin writes all of it, as only the kernel has the frame. Printed text keeps only SGR
-  colours with a token: red, green, yellow, blue and magenta, bright ones as those. Bold, backgrounds and other colours
-  show plain, as DESIGN.md has no token for them. Blank data is skipped, and an image that won't load shows the next
-  type. A figure has none, so it stays with its tools.
+  rows and 100 columns, and of those the rows within 256 KiB, as all of it took seconds to make (#55). So a first row
+  over 256 KiB leaves the header alone, which shows with its tools. Copy, save, `nb out --to` and a typst export get
+  only those, and a toast, `nb out` and a caption in the export say so. The toast stays until the page sends an op, as
+  a refusal does. Its shape, and the rows it kept if bytes cut it, are mimes of their own, as a field needs an
+  output_data column. Only a .csv pin writes all of it, as only the kernel has the frame. A missing value is NaN, as
+  pandas shows most, so NaT, `<NA>` and None show as NaN too. A .csv pin leaves it blank, as pandas does. Printed text
+  keeps only SGR colours with a token: red, green, yellow, blue and magenta, bright ones as those. Bold, backgrounds and
+  other colours show plain, as DESIGN.md has no token for them. Blank data is skipped, and an image that won't load
+  shows the next type. A figure has none, so it stays with its tools.
 - **Columns:** a column's menu inserts code below its cell and runs nothing. Only a frame whose index counts its rows
   gets menus. `Sort · Filter…` is out, as no wireframe shows its input. The minibuffer lists a focused column's actions.
 - **Pins:** the kernel writes the file, as only it has the figure. Pinning runs nothing, as a run can take hours.

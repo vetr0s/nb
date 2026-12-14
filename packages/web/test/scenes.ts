@@ -1666,8 +1666,9 @@ async function showImages(view: Bun.WebView): Promise<void> {
 const FRAMES = `class DataFrame:
     __module__ = "pandas"
 
-    def __init__(self, csv):
-        self.csv = csv
+    # A \`whole\` frame's every part is all of it, as the CSV of a run from before the kernel kept only 256 KiB of rows.
+    def __init__(self, csv, whole=False):
+        self.csv, self.whole = csv, whole
 
     @property
     def shape(self):
@@ -1675,7 +1676,7 @@ const FRAMES = `class DataFrame:
 
     @property
     def iloc(self):
-        return Rows(self.csv)
+        return Rows(self)
 
     def __repr__(self):
         return "a frame as text"
@@ -1683,16 +1684,18 @@ const FRAMES = `class DataFrame:
     def _repr_html_(self):
         return '<p id="injected">a frame as HTML</p>'
 
-    def to_csv(self):
+    def to_csv(self, na_rep=""):
         return self.csv
 
 
 class Rows:
-    def __init__(self, csv):
-        self.lines = csv.splitlines()
+    def __init__(self, frame):
+        self.frame, self.lines = frame, frame.csv.splitlines()
 
     # Fields are split at each comma, as no frame here quotes one.
     def __getitem__(self, at):
+        if self.frame.whole:
+            return self.frame
         rows, columns = at
         cells = [line.split(",") for line in self.lines[:1] + self.lines[1:][rows]]
         return DataFrame("".join(",".join(line[:1] + line[1:][columns]) + "\\n" for line in cells))
@@ -1739,9 +1742,10 @@ async function showTables(view: Bun.WebView): Promise<void> {
     // Over 256 KiB without columns, and wider than the kernel sends.
     `DataFrame('""\\n' + "".join(f"{i:0300}\\n" for i in range(60_000)))`,
     `DataFrame("".join(f",gene_{i}" for i in range(150)) + "\\n" + "".join(f"{r}" + f",{r}" * 150 + "\\n" for r in range(5)))`,
-    // Longer than the kernel sends, and with no whole row in 256 KiB.
+    // Longer than the kernel sends, and with no whole row in 256 KiB, as the kernel sends it and as an older one did.
     `DataFrame(",n\\n" + "".join(f"{i},{i}\\n" for i in range(5000)))`,
     `DataFrame(",a\\n0," + "x" * 300_000 + "\\n")`,
+    `DataFrame(",a\\n0," + "x" * 300_000 + "\\n", whole=True)`,
   );
   const table = (cell: number): string => `${nth(cell * 2)} table`;
   const shownRows = (cell: number): string =>
@@ -1766,13 +1770,18 @@ async function showTables(view: Bun.WebView): Promise<void> {
   await expectValue(view, `[...document.querySelectorAll("${table(10)} > thead th")].map((name) => name.textContent).at(-1)`, "gene_99 ▾");
   await expectValue(view, `${shownRows(11)}.length`, 11);
   await expectTexts(view, `${table(11)} > tbody > tr:last-child > .output-more`, [more]);
+  // Its header and tools stay though no row fits.
+  for (const cell of [12, 13]) {
+    await expectTexts(view, `${table(cell)} > thead th`, ["a"]); // one column with no numbers has no menu
+    await expectValue(view, shownRows(cell), [[more]]);
+  }
   await expectTexts(view, "#injected", []);
   await expectTexts(view, ".output-text", []);
-  const frames = ["a report as HTML", ...Array.from({ length: 3 }, () => "a frame as HTML")];
+  const frames = ["a report as HTML", ...Array.from({ length: 2 }, () => "a frame as HTML")];
   await expectValue(view, `[...document.querySelectorAll("iframe.output-html")].map((frame) => frame.srcdoc.match(/a \\w+ as HTML/)?.[0])`, frames);
 
   const labels = ["compare", "copy csv", "copy md", "save", "pin…"];
-  const toolbars = Array.from({ length: 8 }, () => labels);
+  const toolbars = Array.from({ length: 10 }, () => labels);
   await expectToolbars(view, ...toolbars);
   const button = (label: number): string => `.output-toolbar .button:nth-child(${label})`;
   await view.click(button(2));
@@ -1783,6 +1792,20 @@ async function showTables(view: Bun.WebView): Promise<void> {
   await expectKept(view, ["clipboard", "text/plain", iris], ["clipboard", "text/plain", md], ["table.csv", "text/csv", iris]);
   await expectValue(view, "[0, 2].map((i) => window.kept[i][2].length)", [iris.length, iris.length]);
   await expectValue(view, `window.kept[1][2].split("\\n").length`, 152);
+  await expectTexts(view, ".toast", []); // all of it went out
+
+  // A copy or save of a cut frame says what it left out.
+  const cut = "only the first 1,000 of 5,000 rows. A .csv pin writes all of it.";
+  await scrollAndClick(view, `${nth(22)} ${button(2)}`);
+  await expectTexts(view, ".toast", [`Copied ${cut}`]);
+  await scrollAndClick(view, `${nth(22)} ${button(4)}`);
+  await expectTexts(view, ".toast", [`Saved ${cut}`]);
+  await expectValue(view, `window.kept.at(-1)[2].split("\\n").length`, 1 + 1000 + 1);
+  await scrollAndClick(view, `${nth(6)} ${button(3)}`);
+  await expectTexts(view, ".toast", ["Copied only the first 260 of 300 rows. A .csv pin writes all of it."]); // the rows within 256 KiB
+  await scrollAndClick(view, `${nth(4)} ${button(2)}`);
+  await expectTexts(view, ".toast", []);
+  await expectTexts(view, `${nth(4)} ${button(2)}`, ["copy csv"], 4_000); // its 2 s can start after `copied` was seen
   await expectToolbars(view, ...toolbars); // once they stopped saying `copied`
 
   await scrollAndClick(view, pinButton(4));
@@ -1805,6 +1828,28 @@ async function showTables(view: Bun.WebView): Promise<void> {
   await expectStyle(view, `${nth(10)} .output-table:focus`, { outline: "1.5px solid var(--accent)", "outline-offset": "1.5px" });
   await resize(view, 1280);
   await view.evaluate(SCROLL_TO_START);
+}
+
+/** Copies a frame longer than the kernel sends, and leaves its `more rows` line and what the copy left out in view. */
+async function showCutTable(view: Bun.WebView): Promise<void> {
+  await view.cdp("Page.addScriptToEvaluateOnNewDocument", { source: KEEP_FILES });
+  await Bun.write(join(projectOf(view), "frames.py"), FRAMES);
+  // Every third score is missing, as the kernel writes one.
+  const frame = `DataFrame(",gene,score\\n" + "".join(f"{i},g{i},{'NaN' if i % 3 == 1 else i / 7}\\n" for i in range(5000)))`;
+  await runCells(view, "cut.nb.py", `from frames import DataFrame\n\n${frame}`);
+  const more = `${nth(2)} table > tbody > tr:last-child > .output-more`;
+  await expectTexts(view, more, ["… more rows · a .csv pin writes them all"]);
+  await expectValue(view, `[...document.querySelectorAll("${nth(2)} tbody > tr:nth-child(-n + 3) > td")].map((value) => value.textContent)`, [
+    "g0",
+    "0.0",
+    "g1",
+    "NaN",
+    "g2",
+    "0.285714",
+  ]);
+  await view.click(`${nth(2)} .output-toolbar .button:nth-child(2)`);
+  await expectTexts(view, ".toast", ["Copied only the first 1,000 of 5,000 rows. A .csv pin writes all of it."]);
+  await expectValue(view, `${box(more)}.bottom <= ${box(".mode-line")}.top`, true);
 }
 
 const IRIS_NAMES = ["sepal_length", "sepal_width", "petal_length", "petal_width", "species"];
@@ -4014,6 +4059,7 @@ export const SCENES: readonly Scene[] = [
   { name: "outputs-text", steps: showText },
   { name: "outputs-images", steps: showImages },
   { name: "outputs-table", steps: showTables },
+  { name: "outputs-table-cut", steps: showCutTable },
   { name: "column-actions", steps: useColumnActions },
   { name: "column-commands", steps: showColumnCommands },
   { name: "outputs-html", steps: showHtml },

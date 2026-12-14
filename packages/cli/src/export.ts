@@ -22,7 +22,7 @@
 import { mkdir, readdir, readFile, writeFile } from "node:fs/promises";
 import { basename, dirname, join, resolve } from "node:path";
 import { exportPy, parse } from "@nb/format";
-import { asTerminal, chomp, CSV_COLUMNS, CSV_ROWS, csvCut, errorText, FRAME_SHAPE, joinStreams, type BlobHash, type CellId, type CellView, type Output, type OutputData } from "@nb/protocol";
+import { asTerminal, chomp, csvPart, errorText, joinStreams, type BlobHash, type CellId, type CellView, type Output, type OutputData } from "@nb/protocol";
 import { cantOpen, latestRuns, openNotebook, ownLine, write } from "./run.ts";
 import { typstProse, typstString } from "./typst.ts";
 
@@ -250,11 +250,8 @@ function typstSetup(title: string): string {
 
 /** What a frame's CSV leaves out, as `The first 1,000 of 2,000 rows.`, or undefined if it holds all of it. */
 function cutNote(data: readonly OutputData[]): string | undefined {
-  const cut = csvCut(data);
-  const [rows = 0, columns = 0] = data.find((d) => d.mime === FRAME_SHAPE)?.text?.split("×").map(Number) ?? [];
-  const count = (n: number): string => n.toLocaleString("en");
-  const parts = [cut.rows ? `${count(CSV_ROWS)} of ${count(rows)} rows` : "", cut.columns ? `${count(CSV_COLUMNS)} of ${count(columns)} columns` : ""].filter((part) => part !== "");
-  return parts.length === 0 ? undefined : `The first ${parts.join(" and ")}.`;
+  const part = csvPart(data);
+  return part === undefined ? undefined : `The first ${part}.`;
 }
 
 function dataUrl(mime: string, bytes: Uint8Array): string {

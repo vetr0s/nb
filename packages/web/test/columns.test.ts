@@ -56,4 +56,7 @@ test("a histogram is only of a column that shows numbers, some of which may be m
   ];
   expect(rows[0]!.map((_, at) => numeric(rows, at))).toEqual([true, false, true, false, true, false, false, false, false, false]);
   expect(numeric([], 0)).toBe(false);
+  // The kernel writes a missing value as NaN.
+  expect(numeric([["NaN"], ["1.5"]], 0)).toBe(true);
+  expect(numeric([["NaN"], ["NaN"]], 0)).toBe(false);
 });

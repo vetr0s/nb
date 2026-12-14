@@ -259,6 +259,12 @@ One line per decision that the code and its comments can't show, with its reason
 - **File history:** a version is a minute of saves, and an outside edit ends one. A text nb didn't write is kept once a
   save or restore replaces it. A restore is a client's edit, so it runs nothing.
 - **Theme:** a ⌘⇧T choice goes in `localStorage`, as it is per browser, and beats the system's. A held shortcut runs once.
+  The 7:1 test checks the text pairs DESIGN.md lists, not all pairs, as Modus' own `--fg-dim` is under 7:1 on all but
+  `--bg`. `--ok` and Operandi's `--warn` are Modus' faint ones, as no Modus background takes the plain ones to 7:1 on a
+  chip. Only failing pairs changed, so Vivendi's chip backgrounds still aren't Modus'. Operandi strings keep `--accent`'s
+  blue, as Modus' blue-warmer is 6.3:1 on `--bg-dim`. Both fonts take ⌘ ⇧ ↵ ⌫ from one DejaVu Sans subset, so a key
+  looks the same in both. Not DejaVu Sans Mono's, as its ↵ is 0.42 em tall to a capital's 0.73. The code font's blocks
+  are DejaVu Sans Mono's. ← and → stay the system's, as the item named only ⌘ ⇧ ↵ and ↑ ↓ are the fonts' own.
 - **Sidebar:** Packages lists [project] dependencies, as a fresh clone installs those. Files is v2Files' tree of up to 1000
   paths, each folder closed on load. v2Pins' `data/iris.csv` row is a folder there, as its `tables/` is. A closed folder shows
   its pins' chip. Only a `.nb.py` opens, in this tab, as saving a module would add cell markers. ⌘B moves focus in and

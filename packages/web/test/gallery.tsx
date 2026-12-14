@@ -56,6 +56,14 @@ function Gallery() {
           <IconButton label="Next version">›</IconButton>
         </div>
         <div class="gallery-row">
+          <Button variant="solid" disabled>
+            Unpin
+          </Button>
+          <Button variant="outline" disabled>
+            Installing pandas…
+          </Button>
+        </div>
+        <div class="gallery-row">
           <Chip status="stale">stale</Chip>
           <Chip status="order">order</Chip>
           <Chip status="synced">synced</Chip>

@@ -5,6 +5,15 @@
  * @fontsource-variable/jetbrains-mono 5.3.1 (their wght*.css). The families
  * are renamed to the ones the tokens use, so an installed copy can't take
  * their place. unicode-range keeps the browser to the subsets a page needs.
+ *
+ * Neither font's subsets have the key glyphs ⌘ ⇧ ↵ ⌫ or the block elements of
+ * a progress bar, so the last three faces add them from DejaVu 2.35, as
+ * matplotlib ships it in mpl-data/fonts/ttf with its LICENSE_DEJAVU. Each file is
+ * `pyftsubset <font>.ttf --unicodes=<its face's unicode-range> --layout-features=
+ * --no-hinting --flavor=woff2`. Both families take the keys from DejaVu Sans,
+ * whose caps are as tall as theirs, as DejaVu Sans Mono's keys are too small at
+ * size 12. The code font takes the blocks from DejaVu Sans Mono, sized to its
+ * advance, so a bar keeps to its grid. The overrides give each face its family's line metrics.
  */
 @font-face {
   font-family: Inter;
@@ -193,4 +202,45 @@
   src: url("./jetbrains-mono/jetbrains-mono-latin-wght-normal.woff2") format("woff2");
   unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329,
     U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+}
+
+/* JetBrains Mono's ascent and descent are 1.02 and 0.3 em. */
+@font-face {
+  font-family: "JetBrains Mono";
+  font-style: normal;
+  font-display: swap;
+  font-weight: 100 800;
+  src: url("./dejavu/dejavu-sans-keys.woff2") format("woff2");
+  unicode-range: U+21B5, U+21E7, U+2318, U+232B;
+  ascent-override: 102%;
+  descent-override: 30%;
+  line-gap-override: 0%;
+}
+
+/* Inter's ascent and descent are 1984 and 494 of 2048 units. */
+@font-face {
+  font-family: Inter;
+  font-style: normal;
+  font-display: swap;
+  font-weight: 100 900;
+  src: url("./dejavu/dejavu-sans-keys.woff2") format("woff2");
+  unicode-range: U+21B5, U+21E7, U+2318, U+232B;
+  ascent-override: 96.88%;
+  descent-override: 24.12%;
+  line-gap-override: 0%;
+}
+
+/* size-adjust makes an advance of 1233/2048 em JetBrains Mono's 0.6 em. It scales the overrides too, so they are
+   JetBrains Mono's divided by 0.9966. */
+@font-face {
+  font-family: "JetBrains Mono";
+  font-style: normal;
+  font-display: swap;
+  font-weight: 100 800;
+  src: url("./dejavu/dejavu-sans-mono-blocks.woff2") format("woff2");
+  unicode-range: U+2580-259F;
+  size-adjust: 99.66%;
+  ascent-override: 102.35%;
+  descent-override: 30.1%;
+  line-gap-override: 0%;
 }

@@ -44,9 +44,10 @@
   --bg-mode-line: #c8c8c8;
   --fg-mode-line: #000000;
   --accent: #0031a9;
+  --string: #0031a9;
   --keyword: #721045;
-  --warn: #6f5500;
-  --ok: #006800;
+  --warn: #624416;
+  --ok: #2a5045;
   --err: #a60000;
   --bg-accent: #ccdfff;
   --bg-warn: #f8f0d0;
@@ -64,9 +65,10 @@
   --bg-mode-line: #505050;
   --fg-mode-line: #ffffff;
   --accent: #2fafff;
+  --string: #79a8ff;
   --keyword: #feacd0;
   --warn: #d0bc00;
-  --ok: #44bc44;
+  --ok: #88ca9f;
   --err: #ff5f59;
   --bg-accent: #242679;
   --bg-warn: #2f2a00;

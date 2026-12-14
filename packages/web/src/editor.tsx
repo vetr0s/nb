@@ -27,7 +27,7 @@ const python = pythonLanguage.configure({
 
 const colors = HighlightStyle.define([
   { tag: [tags.keyword, tags.bool], color: "var(--keyword)" },
-  { tag: [tags.string, tags.escape], color: "var(--accent)" },
+  { tag: [tags.string, tags.escape], color: "var(--string)" },
 ]);
 
 const EXTENSIONS: Extension = [

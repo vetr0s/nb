@@ -34,10 +34,11 @@ primitives listed below. The approved layout is in `docs/wireframes/` (v2).
 | `--border` | #9f9f9f | #646464 | dividers, figure frames |
 | `--bg-mode-line` | #c8c8c8 | #505050 | mode line |
 | `--fg-mode-line` | #000000 | #ffffff | mode line text |
-| `--accent` | #0031a9 | #2fafff | focus, links, strings |
+| `--accent` | #0031a9 | #2fafff | focus, links |
+| `--string` | #0031a9 | #79a8ff | strings in code |
 | `--keyword` | #721045 | #feacd0 | keywords; the "order" marker |
-| `--warn` | #6f5500 | #d0bc00 | "stale" marker |
-| `--ok` | #006800 | #44bc44 | pin synced, success |
+| `--warn` | #624416 | #d0bc00 | "stale" marker |
+| `--ok` | #2a5045 | #88ca9f | pin synced, success |
 | `--err` | #a60000 | #ff5f59 | errors |
 | `--bg-accent` | #ccdfff | #242679 | selection, active menu item |
 | `--bg-warn` | #f8f0d0 | #2f2a00 | stale chip |
@@ -47,10 +48,29 @@ primitives listed below. The approved layout is in `docs/wireframes/` (v2).
 Check the subtle backgrounds (`--bg-*`) against the official palette.
 Syntax highlighting should follow Modus's own mapping for Python.
 
+### Text on backgrounds
+
+Text goes only on these backgrounds, and `contrast.test.ts` checks each pair at 7:1
+in both themes. Add a pair here before drawing it.
+
+| Background | Text on it |
+|---|---|
+| `--bg` | `--fg`, `--fg-dim`, `--accent`, `--keyword`, `--warn`, `--ok`, `--err` |
+| `--bg-dim` | `--fg`, `--keyword`, `--string` |
+| `--bg-mode-line` | `--fg-mode-line` |
+| `--bg-accent` | `--fg` |
+| `--bg-warn` | `--warn` |
+| `--bg-keyword` | `--keyword` |
+| `--bg-ok` | `--ok` |
+| `--fg` | `--bg` |
+
 ## Type
 
 - UI and prose: `Inter, system-ui, sans-serif`. Code and mode line: `JetBrains
   Mono, ui-monospace, monospace`. Self-host the fonts. No runtime font CDN.
+- Their subsets lack the key glyphs ⌘ ⇧ ↵ ⌫ and the block elements ▀–▟. Both
+  families draw the keys from DejaVu Sans, and the code font draws the blocks from
+  DejaVu Sans Mono, sized to its grid.
 - Sizes: 12 (chips, toolbars, mode line), 13.5 (code), 15 (prose),
   18 (h3), 22 (h2), 30 (h1). Line height 1.6 for prose and code.
 
@@ -86,7 +106,7 @@ between the two, and `Restore vN code`.
 
 | Primitive | Notes |
 |---|---|
-| `Button` | Variants: solid (primary action, one per view), outline, quiet (text only, `--fg-dim`) |
+| `Button` | Variants: solid (primary action, one per view), outline, quiet (text only, `--fg-dim`). Disabled, a solid or outline one has `--fg-dim` text in a `--border` outline and no background. A quiet one is never disabled, as it would look the same |
 | `IconButton` | Always has an `aria-label` |
 | `Chip` | Freshness and pin status. Colored text on its subtle background, prefixed with ◆ or ● |
 | `Menu` | Popover list. The footer line explains side effects ("inserts a code cell") |

@@ -103,7 +103,9 @@ between the two, and `Restore vN code`.
 - Prose cell: renders in place and becomes editable on click, or on Enter when
   it has focus. The source keeps the prose font and gets the focus outline, 4px
   out. It renders again on Esc, or when focus leaves.
-- Output: below the code, no box (figures get a 1px `--border` frame).
+- Output: below the code, no box (figures get a 1px `--border` frame). A figure
+  or table narrower than the column is centered in it. Text stays at the left,
+  and an HTML frame spans the column.
   Printed ANSI colours take Modus's: red `--err`, green `--ok`, yellow `--warn`, blue `--accent` and
   magenta `--keyword`. Others stay `--fg`, as black or white would vanish in one theme. The
   toolbar row below a figure or a table is always visible, in quiet buttons: copy ·

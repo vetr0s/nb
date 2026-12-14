@@ -1050,7 +1050,7 @@ finds that is not a bug goes to `IDEAS.md`.
   that the `installed` broadcast's message tells the user to restart the kernel and does
   not contain "Run the cells that need this now". The same test with a package that
   needs no restart, such as one offered for `yaml`, still gets the current message.
-- [ ] `scatter-number-columns` **Column menus offer scatter plots that pandas cannot
+- [x] `scatter-number-columns` **Column menus offer scatter plots that pandas cannot
   draw.** `actionsOf` (packages/web/src/columns.tsx:118) offers `Plot … against…` on
   every column. `ColumnMenu` (columns.tsx:222) then lists every other column as a
   target. The histogram uses the kernel's FRAME_COLUMNS kinds (`numbers`), but scatter
@@ -1079,6 +1079,21 @@ finds that is not a bug goes to `IDEAS.md`.
   `pinsOf` for a stale pin spelled `./tables/s.csv` and another spelled
   `tables//x/../s2.csv`. Both `tables/s.csv` and `tables/s2.csv` map to `stale`, and so
   does `tables`.
+- [ ] `scatter-float16-x` **A scatter plot with a float16 column as x always fails.**
+  `column_kinds` (kernel/kernel.py:1255) marks every dtype of kind `f` as `number`,
+  float16 included. `scatterTargets` and `actionsOf`
+  (packages/web/src/columns.tsx:109-126) then offer `Plot … against…` on a float16
+  column, and the cell the menu writes fails. With pandas 3.1.2, `h.plot.scatter(x="a",
+  y="b")` on a float16 `a` raises `NotImplementedError: float16 indexes are not
+  supported`. A float16 y and a float16 histogram both work. A frame downcast to float16
+  to save memory therefore gets a menu action that never works. The menus should offer a
+  float16 column only where pandas can plot it: keep its histogram and its place as a y
+  target, and keep it off the x side. The kernel can give it a kind of its own, or the
+  written code can cast the column. Either way the protocol, kernel and web change
+  together. deps: none. Accept: In packages/web/test/columns.test.ts, the real-pandas
+  test's frame has a float16 column, and every histogram and scatter the menus offer on
+  it runs without an error. A unit test shows the float16 column offers no `Plot …
+  against…` of its own unless the written code casts it.
 
 ## Phase 0: Scaffold
 
@@ -1494,7 +1509,7 @@ leaving the keyboard, and edit prose as rendered text.
   maps a click on rendered text to a caret. deps: none. Accept: a scene clicks a heading,
   types, and the heading stays drawn at h1 size with `#` shown only on that line; a click
   anywhere in a paragraph puts the caret under the pointer.
-- [ ] `center-outputs` (owner) **Center outputs.** Images, plots and HTML frames narrower than
+- [x] `center-outputs` (owner) **Center outputs.** Images, plots and HTML frames narrower than
   the column are centered in it. Text stays left. A table narrower than the column is
   centered too. Change DESIGN.md first. deps: none. Accept: the outputs scenes show a
   centered plot and table in both themes.

@@ -505,6 +505,14 @@ function box(selector: string): string {
   return `document.querySelector(${JSON.stringify(selector)}).getBoundingClientRect()`;
 }
 
+/** A JS expression for how far, in whole px, the middle of each element that matches `selector` is right of its output's. */
+function offCenter(selector: string): string {
+  return `[...document.querySelectorAll(${JSON.stringify(selector)})].map((element) => {
+    const { left, right } = element.getBoundingClientRect(), output = element.closest(".output").getBoundingClientRect();
+    return Math.round((left + right - output.left - output.right) / 2);
+  })`;
+}
+
 /** A JS expression for the array of what `property` gives for each cell. */
 function eachCell(property: string): string {
   return `[...document.querySelectorAll(".cell")].map((cell) => ${property})`;
@@ -1543,6 +1551,12 @@ async function showText(view: Bun.WebView): Promise<void> {
   await expectStyle(view, ".output-text", { ...type, color: "var(--fg)", "white-space": "pre-wrap" });
   for (const [word, token] of ANSI_WORDS.slice(0, 5)) await expectStyle(view, `.ansi-${word}`, { color: `var(${token})` });
   await expectStyle(view, ".output-more", { color: "var(--fg-dim)" });
+  // Text stays at the column's left, however short it is.
+  await expectValue(view, `(() => {
+    const text = document.createRange();
+    text.selectNodeContents(document.querySelector("${nth(5)} .output-text"));
+    return [text.toString(), Math.round(text.getBoundingClientRect().left - ${box(".cell")}.left)];
+  })()`, ["loaded 150 rows", 0]);
   await resize(view, 420);
   await expectNoSidewaysScroll(view, ".document");
   await resize(view, 1280);
@@ -1611,6 +1625,7 @@ async function showImages(view: Bun.WebView): Promise<void> {
   await expectValue(view, images(`image.src.split(",")[0]`), [png, svg, png, svg, png]);
   await expectValue(view, images("image.alt"), ["<Picture 480x320>", "<Picture 480x120>", "<Picture 2000x100>", "<Picture 300x100>", "<Picture 300x60>"]);
   await expectValue(view, images("Math.round(image.getBoundingClientRect().width)"), [482, 482, 760, 302, 302]); // with its frame
+  await expectValue(view, offCenter("img.output-image"), [0, 0, 0, 0, 0]);
   await expectStyle(view, ".output-image", { border: "1px solid var(--border)" });
   await expectTexts(view, ".output > pre.output-text", ["<Picture 300x50>", "<Picture 300x70>"]);
 
@@ -1854,6 +1869,9 @@ async function showTables(view: Bun.WebView): Promise<void> {
   await expectStyle(view, "th", { ...type, "font-weight": "500", "border-bottom": "1px solid var(--border)" });
   await expectStyle(view, "td", type);
   await expectStyle(view, "td.output-more", { color: "var(--fg-dim)" });
+  // A table narrower than the column is centered in it. A wider one starts at its left and scrolls.
+  await expectValue(view, offCenter(`${table(1)}, ${table(2)}`), [0, 0]);
+  await expectValue(view, `Math.round(${box(table(10))}.left - ${box(".cell")}.left)`, 0);
   await resize(view, 420);
   await expectNoSidewaysScroll(view, ".document");
   const wide = `document.querySelector("${nth(10)} .output-table")`;
@@ -1906,12 +1924,13 @@ async function useColumnActions(view: Bun.WebView): Promise<void> {
   const petal = columnButton(3);
   const rest = cells.slice(1);
 
-  // Each column after the index has a menu, but not in a cell that ends in a call, which the code would run again.
-  const menus = IRIS_NAMES.map((name) => `${name} ▾`);
+  // Each column of numbers after the index has a menu, but not in a cell that ends in a call, which the code would run again.
+  const menus = IRIS_NAMES.slice(0, 4).map((name) => `${name} ▾`);
   await expectTexts(view, '.outputs[data-cell="c1"] th > .button[aria-haspopup=menu][aria-expanded=false]', menus);
-  await expectTexts(view, '.outputs[data-cell="c2"] th', ["species", ...menus.slice(0, 4)]);
-  await expectTexts(view, '.outputs[data-cell="c2"] th .button', menus.slice(0, 4));
-  for (const cell of ["c3", "c4"]) await expectTexts(view, `.outputs[data-cell="${cell}"] th`, ["", ...menus]);
+  await expectTexts(view, '.outputs[data-cell="c1"] th', [...menus, "species"]);
+  await expectTexts(view, '.outputs[data-cell="c2"] th', ["species", ...menus]);
+  await expectTexts(view, '.outputs[data-cell="c2"] th .button', menus);
+  for (const cell of ["c3", "c4"]) await expectTexts(view, `.outputs[data-cell="${cell}"] th`, ["", ...menus, "species"]);
   await expectTexts(view, '.outputs[data-cell="c4"] tbody > tr > td:first-child', ["145", "146", "147", "148", "149"]);
   await expectTexts(view, '.outputs[data-cell="c5"] th', ["", ...IRIS_NAMES]);
   await expectTexts(view, '.outputs[data-cell="c5"] th .button', []);
@@ -1919,8 +1938,8 @@ async function useColumnActions(view: Bun.WebView): Promise<void> {
     color: "var(--fg)", "background-color": "transparent", "font-family": "var(--font-code)", "font-size": "var(--size-code)", "font-weight": "500",
   });
   await expectStyle(view, `${petal} > span[aria-hidden=true]`, { visibility: "hidden" });
-  // The table box has room for a focus outline, and the table stays in line with the cell.
-  await expectValue(view, `Math.abs(${box('.outputs[data-cell="c1"] table')}.left - ${box(cellOf("c1"))}.left) <= 0.5`, true);
+  // The table box has room for a focus outline, and the table is centered under the cell.
+  await expectValue(view, offCenter('.outputs[data-cell="c1"] table'), [0]);
   await expectStyle(view, '.outputs[data-cell="c1"] .output-table', { padding: "var(--space-4)" });
 
   await view.click(petal);
@@ -1943,11 +1962,11 @@ async function useColumnActions(view: Bun.WebView): Promise<void> {
   await expectTexts(view, COLUMN_MENU, []);
   await expectFocus(view, petal);
 
-  // By keyboard alone. The second menu lists the other columns.
+  // By keyboard alone. The second menu lists the other columns of numbers.
   await press(view, "Enter");
   await expectTexts(view, `${MENU_ITEMS}:focus`, ["Plot histogram"]);
   await press(view, "ArrowDown", "Enter");
-  await expectTexts(view, `${COLUMN_MENU} > [role=menu][aria-label="Plot petal_length against"] > [role=menuitem]`, ["sepal_length", "sepal_width", "petal_width", "species"]);
+  await expectTexts(view, `${COLUMN_MENU} > [role=menu][aria-label="Plot petal_length against"] > [role=menuitem]`, ["sepal_length", "sepal_width", "petal_width"]);
   await expectTexts(view, `${MENU_ITEMS}:focus`, ["sepal_length"]);
   await expectTexts(view, `${COLUMN_MENU} > .menu-footer`, ["Each action inserts a code cell below"]);
   await press(view, "ArrowDown", "ArrowDown", "Enter");
@@ -1971,23 +1990,24 @@ async function useColumnActions(view: Bun.WebView): Promise<void> {
   await expectTexts(view, COLUMN_MENU, []);
   await expectValue(view, `document.querySelector(${JSON.stringify(cellOf("c2"))}).contains(document.activeElement)`, true);
   await view.click(petal);
-  await view.click(columnButton(5));
-  await expectTexts(view, '.outputs[data-cell="c1"] th > .button[aria-expanded=true]', ["species ▾"]);
-  await expectTexts(view, MENU_ITEMS, ["Plot against column…"]); // a column of text has no histogram
-  await expectTexts(view, `${MENU_ITEMS}:focus`, ["Plot against column…"]);
+  await view.click(columnButton(4));
+  await expectTexts(view, '.outputs[data-cell="c1"] th > .button[aria-expanded=true]', ["petal_width ▾"]);
+  await expectTexts(view, `${MENU_ITEMS}:focus`, ["Plot histogram"]);
   await press(view, "Escape");
   const sent = await view.evaluate<number>("window.sent.length");
 
   // In a narrow window, Tab scrolls the table to a column, and its menu stays in the column.
   await resize(view, 420);
+  // Wider than the column, it stays in line with the cell.
+  await expectValue(view, `Math.abs(${box('.outputs[data-cell="c1"] table')}.left - ${box(cellOf("c1"))}.left) <= 0.5`, true);
   await view.evaluate(`document.querySelector(${JSON.stringify(editorOf("c1"))}).focus()`);
-  for (let n = 1; n <= 5; n++) {
+  for (let n = 1; n <= 4; n++) {
     await press(view, "Tab");
     await expectFocus(view, columnButton(n));
   }
   await expectValue(view, `document.querySelector('.outputs[data-cell="c1"] .output-table').scrollLeft > 0`, true);
   await press(view, "Enter");
-  await expectTexts(view, MENU_ITEMS, ["Plot against column…"]);
+  await expectTexts(view, MENU_ITEMS, ["Plot histogram", "Plot against column…"]);
   await expectNoSidewaysScroll(view, ".document");
   await expectValue(view, `${box(COLUMN_MENU)}.right <= ${box('.outputs[data-cell="c1"] .output')}.right + 0.5`, true);
   await press(view, "Escape");
@@ -2009,19 +2029,19 @@ async function useColumnActions(view: Bun.WebView): Promise<void> {
   await pressChord(view, "k");
   await view.type("against");
   await press(view, "Enter");
-  await expectTexts(view, `${COLUMN_MENU} > [role=menu][aria-label="Plot petal_length against"] > [role=menuitem]`, ["sepal_length", "sepal_width", "petal_width", "species"]);
+  await expectTexts(view, `${COLUMN_MENU} > [role=menu][aria-label="Plot petal_length against"] > [role=menuitem]`, ["sepal_length", "sepal_width", "petal_width"]);
   await expectTexts(view, `${MENU_ITEMS}:focus`, ["sepal_length"]);
   await press(view, "Enter");
   const against = 'df.plot.scatter(x="petal_length", y="sepal_length");';
   await expectValue(view, "window.sent.at(-1)", { type: "insert", after: "c1", kind: "code", source: against });
   await expectCode(view, ".document > .cell-code", [cells[0], against, HISTOGRAM, SCATTER, HISTOGRAM, ...rest]);
   await expectFocus(view, petal);
-  await focus(columnButton(5));
+  await focus(columnButton(1));
   await pressChord(view, "k");
-  await expectTexts(view, ".minibuffer-acting-on", ["ACTING ON · cell 1 · column species"]);
-  await expectValue(view, options, ["Plot species against…inserts code", "Run cell", "Run cell and go to next⇧↵"]);
+  await expectTexts(view, ".minibuffer-acting-on", ["ACTING ON · cell 1 · column sepal_length"]);
+  await expectValue(view, options, ["Plot histogram of sepal_lengthinserts code", "Plot sepal_length against…inserts code", "Run cell"]);
   await press(view, "Escape");
-  await expectFocus(view, columnButton(5));
+  await expectFocus(view, columnButton(1));
   await focus(editorOf("c1"));
   await pressChord(view, "k");
   await expectTexts(view, ".minibuffer-acting-on", ["ACTING ON · cell 1"]);
@@ -2057,12 +2077,11 @@ async function useColumnActions(view: Bun.WebView): Promise<void> {
   await expectTexts(view, `${MENU_ITEMS}:focus`, ["sepal_length"]);
   await press(view, "ArrowDown", "ArrowDown", "Enter");
   await expectValue(view, "window.sent.at(-1)", { type: "insert", after: "c3", kind: "code", source: 'longest.plot.scatter(x="petal_length", y="petal_width");' });
-  await scrollAndClick(view, columnButton(6, "c4"));
-  await expectTexts(view, MENU_ITEMS, ["Plot against column…"]);
-  await press(view, "Enter");
-  await expectTexts(view, `${MENU_ITEMS}:focus`, ["sepal_length"]);
-  await press(view, "Enter");
-  await expectValue(view, "window.sent.at(-1)", { type: "insert", after: "c4", kind: "code", source: 'last.plot.scatter(x="species", y="sepal_length");' });
+  await scrollAndClick(view, columnButton(5, "c4"));
+  await press(view, "ArrowDown", "Enter");
+  await expectTexts(view, `${COLUMN_MENU} > [role=menu][aria-label="Plot petal_width against"] > [role=menuitem]`, ["sepal_length", "sepal_width", "petal_length"]);
+  await press(view, "ArrowUp", "Enter");
+  await expectValue(view, "window.sent.at(-1)", { type: "insert", after: "c4", kind: "code", source: 'last.plot.scatter(x="petal_width", y="petal_length");' });
   await expectValue(view, `window.sent.filter(({ type }) => type !== "insert")`, []);
 
   // A command finds its column again when it runs, as a run that ends while the minibuffer is open draws a new table.
@@ -2084,7 +2103,7 @@ async function useColumnActions(view: Bun.WebView): Promise<void> {
   await view.type("against");
   await redrawn();
   await press(view, "Enter");
-  await expectTexts(view, `${COLUMN_MENU} > [role=menu][aria-label="Plot petal_length against"] > [role=menuitem]`, ["sepal_length", "sepal_width", "petal_width", "species"]);
+  await expectTexts(view, `${COLUMN_MENU} > [role=menu][aria-label="Plot petal_length against"] > [role=menuitem]`, ["sepal_length", "sepal_width", "petal_width"]);
   await expectValue(view, `Math.abs(${box(COLUMN_MENU)}.top - ${box(petal)}.bottom) <= 0.5`, true);
   await press(view, "Escape");
   await expectFocus(view, petal);

@@ -1065,7 +1065,7 @@ finds that is not a bug goes to `IDEAS.md`.
   `Plot … against…` only on its number columns and lists only number columns as targets.
   The real-pandas test runs every scatter the menus offer on such a frame without an
   error.
-- [ ] `sidebar-pin-path-spelling` **The sidebar loses a pin's chip when its path starts
+- [x] `sidebar-pin-path-spelling` **The sidebar loses a pin's chip when its path starts
   with ./ or holds .. or //.** In packages/web/src/sidebar.tsx, `pinsOf` (line 38)
   passes each cell's raw `pin=` value to `pinnedPaths`. That map is keyed by the
   listing's clean paths. The pin dialog's "Path in project" field takes free text, and

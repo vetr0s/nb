@@ -342,15 +342,15 @@ function pageStart(name: string): string {
 <style>body { margin: 0; font: ${size}/${lineHeight} ${font}; outline: none }</style>
 <script>{
   // Taken now, as the output's own scripts can give these names to something else.
-  const app = parent, later = setTimeout, nextFrame = requestAnimationFrame, styleOf = getComputedStyle;
+  const app = parent, later = setTimeout, nextFrame = requestAnimationFrame, styleOf = getComputedStyle, now = performance.now.bind(performance);
   const [frameWidth, frameHeight, eventOf] = ["innerWidth", "innerHeight", "event"].map((name) => Object.getOwnPropertyDescriptor(window, name).get);
   const page = document.documentElement;
-  let told = -1, last = {}, resizing = false, shrank = false, widened = false, sized = frameHeight(), due;
+  let told = -1, last = {}, shrank = false, widened = false, sized = frameHeight(), fitAt = -Infinity, due;
   // Content can be as tall as a part of its frame, or taller by a margin, so following what the frame's own resizes do
   // to it, both would shrink or grow without end. Scripts' growth is still told, as a feed's row can come with a resize.
   const shrinking = () => shrank && !widened && eventOf()?.type === "resize";
   // \`cause\` is "fit" for what the frame's own resize does to the layout, "shrink" for what scripts do for one that shrank
-  // the frame, "change" for what they do on their own, "end" for a transition's end, else unknown.
+  // the frame, "change" for what they do on their own, "end" for a transition's end after a fit hid a step, else unknown.
   const tell = (cause) => {
     if (document.readyState === "loading") return; // too early to tell
     if (page.offsetWidth === 0) return; // hidden, as under the history view, though \`innerWidth\` isn't 0
@@ -369,6 +369,7 @@ function pageStart(name: string): string {
     // Seen first here, a resize of the frame alone can only have changed the layout.
     const fitted = cause === "fit" || (cause === "shrink" && height < last.height) || (cause === undefined && frame !== last.frame && width === last.width);
     const since = cause === "end" ? told : last.height;
+    if (fitted && height !== last.height) fitAt = now();
     if (!fitted && height !== since && height !== told) app.postMessage(told = height, "*");
     last = { height, frame, width };
   };
@@ -417,15 +418,17 @@ function pageStart(name: string): string {
   addEventListener("resize", () => {
     const frame = frameHeight();
     widened = frameWidth() !== last.width;
-    resizing = !widened && frame !== sized;
+    const resizing = !widened && frame !== sized;
     shrank = resizing && frame < sized;
     sized = frame;
-    nextFrame(() => (resizing = shrank = false));
+    nextFrame(() => (shrank = false));
     tell(resizing ? "fit" : "change");
   });
-  // A transition steps before a resize in the same frame, so its last step can be taken for the resize's doing.
-  // Its end comes before the next frame's callbacks.
-  for (const event of ["transitionend", "animationend"]) addEventListener(event, () => resizing && tell("end"), true);
+  // A transition's step can land in the layout of the frame's resize, which takes it for a fit, so its end is told against
+  // what was told if a fit came during it. Else it is told at once, as the resize's layout may follow in the same frame.
+  for (const event of ["transitionend", "animationend"]) {
+    addEventListener(event, ({ timeStamp, elapsedTime }) => tell(fitAt >= timeStamp - elapsedTime * 1000 ? "end" : "change"), true);
+  }
   // Out of view, Chrome observes no sizes, and knows the right one only after this.
   addEventListener("load", () => later(tell));
   for (const event of ["focusin", "focusout"]) {

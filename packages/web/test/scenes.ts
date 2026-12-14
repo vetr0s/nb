@@ -2653,9 +2653,9 @@ addEventListener("resize", () => { const end = performance.now() + 100; timer((n
 <script>addEventListener("load", () => { const step = setInterval(() => { box.style.height = box.offsetHeight - 50 + "px"; if (box.offsetHeight <= 100) clearInterval(step); }, 30); });</script>`, 100],
 } as const;
 type Sizing = keyof typeof SIZING_HTML;
-// In view, the race of `twice` with its frame's resize goes either way, so it runs often.
+// In view, the races of `twice` and `transition` with their frames' resizes go either way, so they run more than once.
 const FEEDS: readonly Sizing[] = ["redrawn", "drawn", "shared", "grows"];
-const IN_VIEW: readonly Sizing[] = ["debounced", "nextFrame", ...Array.from({ length: 8 }, (): Sizing => "twice"), "padded", "rows", "transition", "steps", ...FEEDS];
+const IN_VIEW: readonly Sizing[] = ["debounced", "nextFrame", ...Array.from({ length: 8 }, (): Sizing => "twice"), "padded", "rows", "transition", "transition", "steps", ...FEEDS];
 const OUT_OF_VIEW: readonly Sizing[] = ["debounced", "nextFrame", "nextFrame", "nextFrame", "nextFrame", "twice", "padded", "rows", "transition", "steps", ...FEEDS];
 // It counts how often it is measured, as a frame's script reads its size each time.
 const MEASURED = `<p>Measured</p><script>{
@@ -2690,8 +2690,8 @@ async function sizeHtml(view: Bun.WebView): Promise<void> {
   await Bun.sleep(1_000);
   await expectValue(view, `${heights}.slice(0, ${below})`, IN_VIEW.map((name) => SIZING_HTML[name][1]), 0); // and they stay so
   await expectValue(view, outOfView, true);
-  // The last was in view even while the frames above it were at their tallest: 75 + 30 + 8 × 300 + 2 × 300px taller in all.
-  await expectValue(view, `${frame(below - 1)}.getBoundingClientRect().top + 3105 < innerHeight`, true);
+  // The last was in view even while the frames above it were at their tallest: 75 + 30 + 8 × 300 + 3 × 300px taller in all.
+  await expectValue(view, `${frame(below - 1)}.getBoundingClientRect().top + 3405 < innerHeight`, true);
 
   await resize(view, 1280);
   for (const [i, name] of OUT_OF_VIEW.entries()) {

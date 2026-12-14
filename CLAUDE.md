@@ -229,7 +229,8 @@ One line per decision that the code and its comments can't show, with its reason
   debounced redraw for the width can come after the frame shrank. So a debounced chart that fits its frame's height,
   below text that a wider frame shortens, keeps a gap of one step. Timers those ask for in turn aren't tracked, as a
   feed's loop can start there, and nor are promises. So a chart a margin taller than its frame grows to the max-height.
-  A hidden frame tells nothing, as it measures 0, and tells what changed once shown. A frame's CSV has its first 1,000
+  A transition's end tells its height again if a resize of the frame changed the page during it, as a step can land in
+  the resize's layout. So a page a margin taller than its frame grows by the margin once then. A hidden frame tells nothing, as it measures 0, and tells what changed once shown. A frame's CSV has its first 1,000
   rows and 100 columns, as all of it took seconds to make (#55). Copy, save, `nb out --to` and a typst export get only
   those, and `nb out` and a caption in the export say so. Its shape and its columns' kinds are mimes of their own, as
   a field needs an output_data column. Only a .csv pin writes all of it, as only the kernel has the frame. Printed

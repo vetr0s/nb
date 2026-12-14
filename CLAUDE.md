@@ -235,7 +235,9 @@ One line per decision that the code and its comments can't show, with its reason
   a field needs an output_data column. Only a .csv pin writes all of it, as only the kernel has the frame. Printed
   text keeps only SGR colours with a token: red, green, yellow, blue and magenta, bright ones as those. Bold,
   backgrounds and other colours show plain, as DESIGN.md has no token for them. Blank data is skipped, and an image
-  that won't load shows the next type. A figure has none, so it stays with its tools.
+  that won't load shows the next type. A figure has none, so it stays with its tools. A figure or table narrower than
+  the column is centered, unlike v2Notebook, as the owner asked. An HTML frame spans the column, as centering its page
+  would center its text too.
 - **Columns:** a column's menu inserts code below its cell and runs nothing. The code names the variable the cell ends
   in, so a cell that ends in another expression, as iris' `groupby`, gets none, as running it again could take hours.
   The kernel marks the index's columns and those of ints or floats, which alone get a histogram, so older outputs get no

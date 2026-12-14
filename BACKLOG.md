@@ -1079,7 +1079,7 @@ finds that is not a bug goes to `IDEAS.md`.
   `pinsOf` for a stale pin spelled `./tables/s.csv` and another spelled
   `tables//x/../s2.csv`. Both `tables/s.csv` and `tables/s2.csv` map to `stale`, and so
   does `tables`.
-- [ ] `scatter-float16-x` **A scatter plot with a float16 column as x always fails.**
+- [x] `scatter-float16-x` **A scatter plot with a float16 column as x always fails.**
   `column_kinds` (kernel/kernel.py:1255) marks every dtype of kind `f` as `number`,
   float16 included. `scatterTargets` and `actionsOf`
   (packages/web/src/columns.tsx:109-126) then offer `Plot … against…` on a float16

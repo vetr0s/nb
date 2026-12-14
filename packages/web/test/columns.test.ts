@@ -146,8 +146,11 @@ test.skipIf(!hasDeps)("iris: every plot that the column menus offer runs in pand
       ['pairs = df.assign(big=df.petal_length > 4).groupby(["species", "big"]).mean()\npairs', { offset: 2, header: IRIS_NAMES.slice(0, 4), numbers: [true, true, true, true] }],
       ['longest = df.sort_values("petal_length", ascending=False)\nlongest', iris],
       ["last = df.tail()\nlast", iris],
-      // Columns named by numbers, the second of strings of digits.
-      ["numbered = pd.DataFrame({0: df.petal_length, 1: df.species.str.len().astype(str)})\nnumbered", { offset: 0, header: ["0", "1"], numbers: [true, false] }],
+      // Columns named by numbers, so taken by their place, the third of strings of digits.
+      [
+        "numbered = pd.DataFrame({0: df.petal_length, 1: df.sepal_length, 2: df.species.str.len().astype(str)})\nnumbered",
+        { offset: 0, header: ["0", "1", "2"], numbers: [true, true, false] },
+      ],
       // Numbers, one with a missing value, among a bool, strings and a column of strings and ints.
       [
         'kinds = pd.DataFrame({"x": df.petal_length, "flag": df.petal_length > 4, "n": df.index, "s": df.species, "mixed": df.species.where(df.index % 2 == 0, df.index), "na": pd.array([None, *range(149)], dtype="Int64")})\nkinds',

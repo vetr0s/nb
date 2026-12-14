@@ -20,7 +20,7 @@ primitives listed below. The approved layout is in `docs/wireframes/` (v2).
 
 ## Theme
 
-- Follows `prefers-color-scheme` by default. The ⌘⇧T toggle switches theme and
+- Follows `prefers-color-scheme` by default. The ⌘⇧L toggle switches theme and
   remembers the choice (per browser).
 - Tokens are CSS custom properties on `:root[data-theme="operandi"]` and
   `:root[data-theme="vivendi"]`.
@@ -140,7 +140,7 @@ with focus, code or markdown, and is listed in the minibuffer only where it work
 |---|---|
 | `⌘K` | Open the minibuffer |
 | `⌘B` | Show or hide the sidebar, and move focus into it and back |
-| `⌘⇧T` | Switch theme |
+| `⌘⇧L` | Switch theme |
 | `⇧↵` | Run a code cell and go to the next cell. On markdown, go to the next cell. The last cell adds a code cell |
 | `⌘↵` | Insert a code cell below |
 | `⌘⇧↵` | Insert a code cell above |
@@ -148,7 +148,7 @@ with focus, code or markdown, and is listed in the minibuffer only where it work
 | `⌘⇧⌫` | Delete a cell |
 | `⌘⇧↑` | Move a cell up |
 | `⌘⇧↓` | Move a cell down |
-| `⌘⇧P` | Pin a code cell's output to a file |
+| `⌘⇧E` | Pin a code cell's output to a file |
 | `⌘⇧H` | Compare a code cell's output versions |
 | `⌘I` | Show help for the name at the caret in a code cell |
 | `Ctrl Space` | Complete the name at the caret in a code cell. A `.` opens completion too |

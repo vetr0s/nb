@@ -1,4 +1,4 @@
-// Which theme the page shows, and what ⌘⇧T does to it. The `theme-toggle` scene checks the keys and a reload.
+// Which theme the page shows, and what ⌘⇧L does to it. The `theme-toggle` scene checks the keys and a reload.
 import { expect, test } from "bun:test";
 import { pageTheme, themeCommand } from "../src/theme.ts";
 
@@ -31,15 +31,15 @@ test("without a choice, the theme is the system's and follows it", () => {
   expect(pageTheme(fakeStorage(), fakeSystem(true)).value).toBe("vivendi");
 });
 
-test("the command switches to the other theme by ⌘⇧T", () => {
+test("the command switches to the other theme by ⌘⇧L", () => {
   const storage = fakeStorage();
   const theme = pageTheme(storage, fakeSystem(false));
   const toDark = themeCommand(theme, storage);
-  expect([toDark.label, toDark.keys]).toEqual(["Theme: switch to Modus Vivendi", "⌘⇧T"]);
+  expect([toDark.label, toDark.keys]).toEqual(["Theme: switch to Modus Vivendi", "⌘⇧L"]);
   toDark.run();
   expect(theme.value).toBe("vivendi");
   const toLight = themeCommand(theme, storage);
-  expect([toLight.label, toLight.keys]).toEqual(["Theme: switch to Modus Operandi", "⌘⇧T"]);
+  expect([toLight.label, toLight.keys]).toEqual(["Theme: switch to Modus Operandi", "⌘⇧L"]);
   toLight.run();
   expect(theme.value).toBe("operandi");
 });

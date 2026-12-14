@@ -69,7 +69,7 @@ test("a cell in the middle gets every cell command, in order", () => {
   const { list } = listed(store, "c3", () => pinned++);
   expect(shown(list.slice(8, 10))).toEqual([
     ["Move cell down", "⌘⇧↓", undefined],
-    ["Pin output to file…", "⌘⇧P", undefined],
+    ["Pin output to file…", "⌘⇧E", undefined],
   ]);
   list[9]!.run();
   expect(pinned).toBe(1);
@@ -78,7 +78,7 @@ test("a cell in the middle gets every cell command, in order", () => {
   const both = listed(store, "c3", () => pinned++, compare).list;
   expect(shown(both.slice(8, 13))).toEqual([
     ["Move cell down", "⌘⇧↓", undefined],
-    ["Pin output to file…", "⌘⇧P", undefined],
+    ["Pin output to file…", "⌘⇧E", undefined],
     ["Compare output versions", "⌘⇧H", undefined],
     ["Show help", "⌘I", undefined],
     ["Interrupt kernel", undefined, undefined],
@@ -283,22 +283,37 @@ test("keys read as the minibuffer shows them", () => {
   expect(keysOf(key("i", { ctrlKey: true }), false)).toBe("⌘I");
 });
 
+/** Every key a minibuffer option shows, and ⌘K. */
+function allKeys(): string[] {
+  const store = storeWith();
+  const list = [
+    ...listed(store, "c3", () => {}, () => {}).list,
+    ...listed(store, "c2", () => {}, () => {}).list,
+    sidebarCommand(signal(false)),
+    themeCommand(signal("operandi"), { setItem: () => {} }),
+  ];
+  return ["⌘K", ...list.flatMap(({ keys }) => keys ?? [])];
+}
+
 test("every key the minibuffer shows is in DESIGN.md", async () => {
   const design = await Bun.file(new URL("../../../DESIGN.md", import.meta.url)).text();
   const start = design.indexOf("\n## Keys\n");
   expect(start).toBeGreaterThan(-1);
   const end = design.indexOf("\n## ", start + 1);
   const section = design.slice(start, end === -1 ? undefined : end);
-  const store = storeWith();
-  const shownKeys = [
-    ...listed(store, "c3", () => {}, () => {}).list,
-    ...listed(store, "c2", () => {}, () => {}).list,
-    sidebarCommand(signal(false)),
-    themeCommand(signal("operandi"), { setItem: () => {} }),
-  ].flatMap(({ keys }) => keys ?? []);
-  expect(shownKeys).toContain("⌘⇧P");
+  const shownKeys = allKeys();
+  expect(shownKeys).toContain("⌘⇧E");
   expect(shownKeys).toContain("⌘I");
-  for (const keys of ["⌘K", ...shownKeys]) expect(section).toContain(`\`${keys}\``);
+  for (const keys of shownKeys) expect(section).toContain(`\`${keys}\``);
+});
+
+// Tabs and windows: Chrome, Firefox or Safari acts on these before a page can cancel them.
+const KEPT = ["⌘N", "⌘⇧N", "⌘T", "⌘⇧T", "⌘W", "⌘⇧W", "⌘Q", "⌘⇧Q", "⌘⇧P", "⌘Tab", "⌘⇧Tab", "⌘PageUp", "⌘PageDown"];
+
+test("no key the minibuffer shows is one a browser keeps", () => {
+  const shownKeys = allKeys();
+  expect(shownKeys).toContain("⌘⇧L");
+  expect(shownKeys.filter((keys) => KEPT.includes(keys))).toEqual([]);
 });
 
 test("a character of another script reads as the Latin letter of its key", () => {
@@ -308,8 +323,10 @@ test("a character of another script reads as the Latin letter of its key", () =>
   expect(keysOf(key("л", { code: "KeyK", ctrlKey: true }), false)).toBe("⌘K");
   expect(keysOf(key("κ", { code: "KeyK", metaKey: true }), true)).toBe("⌘K");
   expect(keysOf(key("ל", { code: "KeyK", metaKey: true }), true)).toBe("⌘K");
-  // Arabic (101) types a semicolon, not a letter, on Shift+P.
+  // Arabic (101) types a semicolon, not a letter, on Shift+P, and a damma on Shift+E.
   expect(keysOf(key("؛", { code: "KeyP", ctrlKey: true, shiftKey: true }), false)).toBe("⌘⇧P");
+  expect(keysOf(key("ُ", { code: "KeyE", ctrlKey: true, shiftKey: true }), false)).toBe("⌘⇧E");
+  expect(keysOf(key("У", { code: "KeyE", metaKey: true, shiftKey: true }), true)).toBe("⌘⇧E");
   expect(keysOf(key("х", { code: "BracketLeft", metaKey: true }), true)).toBe("⌘Х");
 });
 

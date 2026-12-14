@@ -6,7 +6,7 @@ export interface MinibufferOption {
   readonly label: string;
   /** Words, such as "inserts code". */
   readonly hint?: string;
-  /** A shortcut, such as ⌘⇧P. */
+  /** A shortcut, such as ⌘⇧E. */
   readonly keys?: string;
   readonly onRun: () => void;
 }

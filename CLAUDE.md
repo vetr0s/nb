@@ -255,12 +255,13 @@ One line per decision that the code and its comments can't show, with its reason
   install stay on their buttons. Restart asks nothing, as only a typed choice reaches it. Delete asks nothing, as file
   history keeps the notebook from the minute before. ⇧↵ runs a code cell from its editor or outputs and goes to the next
   cell, adding a code cell at the end. It outlines no cell and bolds no text: v2Minibuffer bolds `Plot` but not the
-  matched `pet`.
+  matched `pet`. Theme is ⌘⇧L and pin ⌘⇧E, as browsers keep ⌘⇧T for a closed tab and Firefox ⌘⇧P for a private window.
+  Google Docs' align keys show Chrome, Firefox and Safari pass both on. Keys a browser binds but lets a page take stay.
 - **History:** a run keeps its code for a restore, except runs from before migration 2. The right pane is always the
   last version, so the toolbar has `compare` and no `‹ v4/6 ›`. `Pin v3 to file…` is out, as a pin writes the next run.
 - **File history:** a version is a minute of saves, and an outside edit ends one. A text nb didn't write is kept once a
   save or restore replaces it. A restore is a client's edit, so it runs nothing.
-- **Theme:** a ⌘⇧T choice goes in `localStorage`, as it is per browser, and beats the system's. A held shortcut runs once.
+- **Theme:** a ⌘⇧L choice goes in `localStorage`, as it is per browser, and beats the system's. A held shortcut runs once.
 - **Sidebar:** Packages lists [project] dependencies, as a fresh clone installs those. Files is v2Files' tree of up to 1000
   paths, each folder closed on load. v2Pins' `data/iris.csv` row is a folder there, as its `tables/` is. A closed folder shows
   its pins' chip. Only a `.nb.py` opens, in this tab, as saving a module would add cell markers. ⌘B moves focus in and

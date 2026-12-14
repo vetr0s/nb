@@ -98,7 +98,7 @@ export function Status({ store, send, project, theme, sidebar, history, compare 
       if (command === undefined) return;
       event.preventDefault();
       event.stopPropagation();
-      // A held ⌘⇧T would flash the page between themes at the key's repeat rate.
+      // A held ⌘⇧L would flash the page between themes at the key's repeat rate.
       if (!event.repeat) run(command);
     };
     addEventListener("keydown", onKeyDown, true);

@@ -1,4 +1,4 @@
-// The page's theme. It is the system's, and follows it, until ⌘⇧T switches it. This browser then
+// The page's theme. It is the system's, and follows it, until ⌘⇧L switches it. This browser then
 // keeps the choice in its storage, and the choice wins over the system's theme from then on.
 import { signal, type Signal } from "@preact/signals";
 import type { Command } from "./commands.ts";
@@ -26,7 +26,7 @@ export function themeCommand(theme: Signal<Theme>, storage: Pick<Storage, "setIt
   const other: Theme = theme.value === "vivendi" ? "operandi" : "vivendi";
   return {
     label: `Theme: switch to ${NAMES[other]}`,
-    keys: "⌘⇧T",
+    keys: "⌘⇧L",
     run: () => {
       theme.value = other;
       storage.setItem(KEY, other);

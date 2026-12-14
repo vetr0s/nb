@@ -85,7 +85,12 @@ export function Status({ store, send, project, theme, sidebar, history, compare 
         event.stopPropagation();
         if (open) return document.querySelector<HTMLElement>(".minibuffer [role=combobox]")?.focus();
         setCellId(focusedCell());
-        setColumn(focusedColumn());
+        setColumn(
+          focusedColumn((id, why) => {
+            store.notice.value = why;
+            focusCell(id);
+          }),
+        );
         return setOpen(true);
       }
       if (target.closest(".minibuffer") !== null) return;
@@ -216,7 +221,7 @@ function Busy() {
   );
 }
 
-/** The messages for the echo area, each once: the kernel's, a failed save's, a refused operation's, then those about cells. */
+/** The messages for the echo area, each once: the kernel's, a failed save's, a refused operation's, the page's own, then those about cells. */
 export function notices(store: Store): string[] {
   const { state, message } = store.kernel.value ?? {};
   const ofRunning = state === "busy" ? message : undefined;
@@ -235,6 +240,6 @@ export function notices(store: Store): string[] {
   const ofCells = [...cells].map(([text, numbers]) =>
     numbers.length === 0 ? text : `${numbers.length > 1 ? "cells" : "cell"} ${numbers.join(", ")} · ${text}`,
   );
-  const others = [message, store.saveError.value, store.rejected.value?.message].flatMap((text) => text ?? []);
+  const others = [message, store.saveError.value, store.rejected.value?.message, store.notice.value].flatMap((text) => text ?? []);
   return [...new Set(others.filter((text) => !cells.has(text))), ...ofCells];
 }

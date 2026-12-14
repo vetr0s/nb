@@ -47,8 +47,9 @@ const kernelMessages: Samples<KernelMessage> = {
       exec_id: "e1",
       data: [
         { mime: "text/html", text: "<table><tr><td>1</td></tr></table>" },
-        { mime: "text/csv", text: "a\n1\n" },
+        { mime: "text/csv", text: ",a\n0,1\n" },
         { mime: "application/vnd.nb.shape", text: "1×1" },
+        { mime: "application/vnd.nb.columns", text: "index,number" },
       ],
     },
   ],

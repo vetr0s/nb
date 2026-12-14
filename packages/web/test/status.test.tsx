@@ -272,6 +272,9 @@ test("notices come in order, each once", () => {
   const ofCells = [`cell 1 · ${FULL}`, `cell 2 · ${BELOW}`];
   const store = storeWith(...failed, kernel("idle", RESTARTED), conflict("c3"), rejected(GONE), save(UNSAVED));
   expect(notices(store)).toEqual([RESTARTED, UNSAVED, GONE, ...ofCells]);
+  store.notice.value = "Plot histogram of a did nothing.";
+  expect(notices(store)).toEqual([RESTARTED, UNSAVED, GONE, "Plot histogram of a did nothing.", ...ofCells]);
+  store.notice.value = null;
   apply(store, rejected(RESTARTED));
   expect(notices(store)).toEqual([RESTARTED, UNSAVED, ...ofCells]);
   apply(store, rejected(FULL));

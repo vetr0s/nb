@@ -21,7 +21,7 @@ import { isAbsolute, resolve, sep } from "node:path";
 import type { Server, ServerWebSocket } from "bun";
 import { FILE_LIMIT, PROTOCOL_VERSION, type ProjectListing, type ServerHealth } from "@nb/protocol";
 import { BlobStore, blobDir, isBlobHash } from "./blobs/store.ts";
-import { readDependencies } from "./config.ts";
+import { changePyproject, listDependencies, readPyprojectText, withDependency, withoutDependency } from "./dependencies.ts";
 import { listFiles } from "./files.ts";
 import { parseOp } from "./session/ops.ts";
 import { SessionRegistry } from "./session/registry.ts";
@@ -111,6 +111,10 @@ export function createServer({ port, token, allowedOrigins = [], sessions = new 
         srv.timeout(req, 0); // else Bun drops a request without an answer after 10 s
         return addPackages(sessions, url.searchParams, req.signal);
       }
+      if ((req.method === "POST" || req.method === "DELETE") && url.pathname === "/api/dependencies") {
+        srv.timeout(req, 0);
+        return changeDependency(sessions, req.method, url.searchParams);
+      }
       if (req.method === "POST" && url.pathname === "/api/env") {
         srv.timeout(req, 0);
         return prepareEnv(sessions, url.searchParams.get("project") ?? "");
@@ -183,7 +187,7 @@ async function listing(project: string): Promise<Response> {
   if (!isAbsolute(project)) return new Response("Add ?project= with the absolute path of the project folder.", { status: 400 });
   try {
     const { files, more } = await listFiles(project, FILE_LIMIT);
-    return Response.json({ files, more, dependencies: await readDependencies(project) } satisfies ProjectListing);
+    return Response.json({ files, more, dependencies: await listDependencies(project) } satisfies ProjectListing);
   } catch (err) {
     return new Response((err as Error).message, { status: 500 });
   }
@@ -202,6 +206,32 @@ async function addPackages(sessions: SessionRegistry, query: URLSearchParams, ca
   }
   try {
     return new Response(await sessions.install(project, packages, cwd, cancel));
+  } catch (err) {
+    return new Response((err as Error).message, { status: 500 });
+  }
+}
+
+/**
+ * POST /api/dependencies?project=<absolute folder>&package=<requirement>: install it as `nb add` does, then list it in
+ * the project's pyproject.toml. Goes on if the client leaves, so no package stays installed and unlisted.
+ * DELETE takes the entry, as written, off the list, and installs or uninstalls nothing.
+ */
+async function changeDependency(sessions: SessionRegistry, method: "POST" | "DELETE", query: URLSearchParams): Promise<Response> {
+  const project = query.get("project") ?? "";
+  const [requirement, ...more] = query.getAll("package");
+  if (!isAbsolute(project) || requirement === undefined || more.length > 0) {
+    return new Response("Add ?project= with the absolute path of the project folder and &package= with one package.", { status: 400 });
+  }
+  try {
+    if (method === "DELETE") {
+      changePyproject(project, (text, path) => withoutDependency(text, requirement, path));
+    } else {
+      const { text, path } = readPyprojectText(project);
+      withDependency(text, requirement, path); // throws, before anything is installed, if it couldn't be listed
+      await sessions.install(project, [requirement], project, new AbortController().signal);
+      changePyproject(project, (text, path) => withDependency(text, requirement, path));
+    }
+    return new Response();
   } catch (err) {
     return new Response((err as Error).message, { status: 500 });
   }

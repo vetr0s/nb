@@ -1,4 +1,5 @@
-// Installing through the server: the `install` operation of a notebook, and POST /api/packages for `nb add`.
+// Installing through the server: the `install` operation of a notebook, POST /api/packages for `nb add`,
+// and /api/dependencies for the sidebar's Packages tab.
 import { afterEach, beforeEach, expect, test } from "bun:test";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -157,6 +158,109 @@ test("a project folder that is gone is reported as a folder, not as an unreadabl
   for (const answer of answers) expect(await (await answer).text()).toBe(why);
   expect(sessions.open(gone, "demo.nb.py")).rejects.toThrow(new Error(why));
   expect(sessions.unopened(gone, "demo.nb.py")).rejects.toThrow(new Error(why));
+});
+
+const DEMO = '[project]\nname = "demo"\nversion = "1"\ndependencies = ["pandas"]\n';
+const pyproject = (): string => join(project, "pyproject.toml");
+const NO_QUERY = "Add ?project= with the absolute path of the project folder and &package= with one package.";
+
+/** POST or DELETE /api/dependencies for `project` and each of `packages`, with the token. */
+function change(method: "POST" | "DELETE", packages: readonly string[], init: RequestInit = {}, folder = project): Promise<Response> {
+  const query = new URLSearchParams([["project", folder], ...packages.map((name): [string, string] => ["package", name])]);
+  return fetch(new URL(`/api/dependencies?${query}`, server.url), { method, headers: { authorization: "Bearer secret" }, ...init });
+}
+
+async function answer(res: Response | Promise<Response>): Promise<{ status: number; text: string }> {
+  const done = await res;
+  return { status: done.status, text: await done.text() };
+}
+
+test("an add from the tab installs, then lists the package", async () => {
+  writeFileSync(pyproject(), DEMO);
+  const added = change("POST", ["seaborn"]);
+  await installing();
+  await Bun.sleep(100);
+  expect(readFileSync(pyproject(), "utf8")).toBe(DEMO);
+  writeFileSync(go, "");
+  expect(await answer(added)).toEqual({ status: 200, text: "" });
+  expect(readFileSync(pyproject(), "utf8")).toBe(DEMO.replace('["pandas"]', '["pandas", "seaborn"]'));
+  expect(calls().map((call) => call.replace(/^\d+ /, ""))).toEqual([installed("seaborn")]);
+});
+
+test("an add whose install fails lists nothing", async () => {
+  writeFileSync(pyproject(), DEMO);
+  writeFileSync(go, "");
+  const { status, text } = await answer(change("POST", ["pandsa"]));
+  expect(status).toBe(500);
+  expect(text).toStartWith("pandsa could not be installed.");
+  expect(readFileSync(pyproject(), "utf8")).toBe(DEMO);
+});
+
+test("an add that can't be listed installs nothing", async () => {
+  writeFileSync(pyproject(), DEMO);
+  writeFileSync(go, "");
+  const path = pyproject();
+  expect(await answer(change("POST", ["Pandas>=2"]))).toEqual({
+    status: 500,
+    text: `[project] dependencies in ${path} already has "pandas". Remove it first, then add Pandas>=2.`,
+  });
+  expect(await answer(change("POST", ["./local"]))).toEqual({
+    status: 500,
+    text: `"./local" doesn't start with a package name. Type a name such as seaborn, or one with a version such as seaborn>=0.13.`,
+  });
+  rmSync(path);
+  expect(await answer(change("POST", ["seaborn"]))).toEqual({
+    status: 500,
+    text: `${path} has no [project] table, so nb can't list seaborn there. Add a [project] table with the project's name, then add the package again.`,
+  });
+  expect(existsSync(path)).toBe(false);
+  expect(calls()).toEqual([]);
+});
+
+test("an add or a remove needs the token, the app's origin, a project and one package", async () => {
+  writeFileSync(pyproject(), DEMO);
+  writeFileSync(go, "");
+  for (const method of ["POST", "DELETE"] as const) {
+    expect((await change(method, ["pandas"], { headers: { authorization: "Bearer wrong" } })).status).toBe(401);
+    expect((await change(method, ["pandas"], { headers: { authorization: "Bearer secret", origin: "http://evil.example" } })).status).toBe(403);
+    expect(await answer(change(method, []))).toEqual({ status: 400, text: NO_QUERY });
+    expect(await answer(change(method, ["pandas", "numpy"]))).toEqual({ status: 400, text: NO_QUERY });
+    expect(await answer(change(method, ["pandas"], {}, "rel"))).toEqual({ status: 400, text: NO_QUERY });
+  }
+  expect(readFileSync(pyproject(), "utf8")).toBe(DEMO);
+  expect(calls()).toEqual([]);
+});
+
+test("an add goes on when the client leaves", async () => {
+  writeFileSync(pyproject(), DEMO);
+  const leave = new AbortController();
+  const added = change("POST", ["seaborn"], { signal: leave.signal }).catch(() => null);
+  await installing();
+  leave.abort();
+  expect(await added).toBeNull();
+  writeFileSync(go, "");
+  const deadline = performance.now() + 2_000;
+  while (!readFileSync(pyproject(), "utf8").includes("seaborn") && performance.now() < deadline) await Bun.sleep(20);
+  expect(readFileSync(pyproject(), "utf8")).toBe(DEMO.replace('["pandas"]', '["pandas", "seaborn"]'));
+});
+
+test("a remove unlists the package and installs nothing", async () => {
+  writeFileSync(pyproject(), DEMO);
+  expect(await answer(change("DELETE", ["pandas"]))).toEqual({ status: 200, text: "" });
+  expect(readFileSync(pyproject(), "utf8")).toBe(DEMO.replace('["pandas"]', "[]"));
+  expect(calls()).toEqual([]);
+  expect(await answer(change("DELETE", ["pandas"]))).toEqual({
+    status: 500,
+    text: `[project] dependencies in ${pyproject()} has no "pandas". Show the sidebar again to see the list as it is now.`,
+  });
+});
+
+test("two changes at once both land", async () => {
+  writeFileSync(pyproject(), DEMO);
+  writeFileSync(go, "");
+  const answers = await Promise.all([answer(change("POST", ["seaborn"])), answer(change("DELETE", ["pandas"]))]);
+  expect(answers).toEqual([{ status: 200, text: "" }, { status: 200, text: "" }]);
+  expect(readFileSync(pyproject(), "utf8")).toBe(DEMO.replace('["pandas"]', '["seaborn"]'));
 });
 
 test.each(["an operation", "a request"])("closing the registry ends an install that %s asked for", async (asked) => {

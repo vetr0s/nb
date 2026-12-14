@@ -44,10 +44,24 @@ test("files are listed depth first, sorted, without dot names or __pycache__", a
 test("dependencies are pyproject's, as written", async () => {
   write("pyproject.toml", '[project]\nname = "p"\ndependencies = ["pandas>=2", "matplotlib"]\n');
   const listing = await (await list()).json();
-  expect(listing.dependencies).toEqual(["pandas>=2", "matplotlib"]);
+  expect(listing.dependencies).toEqual([
+    { requirement: "pandas>=2", version: null },
+    { requirement: "matplotlib", version: null },
+  ]);
   expect(listing.files).toContain("pyproject.toml");
   write("pyproject.toml", '[project]\nname = "p"\n');
   expect((await (await list()).json()).dependencies).toEqual([]);
+});
+
+test("each dependency has the version that .venv holds", async () => {
+  write("pyproject.toml", '[project]\nname = "p"\ndependencies = ["pandas>=2", "matplotlib"]\n');
+  mkdirSync(join(dir, ".venv/lib/python3.12/site-packages/pandas-2.2.3.dist-info"), { recursive: true });
+  const listing = await (await list()).json();
+  expect(listing.dependencies).toEqual([
+    { requirement: "pandas>=2", version: "2.2.3" },
+    { requirement: "matplotlib", version: null },
+  ]);
+  expect(listing.files).toEqual(["pyproject.toml"]);
 });
 
 test("only the first FILE_LIMIT files are listed, and more says so", async () => {

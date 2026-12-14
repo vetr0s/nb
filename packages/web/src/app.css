@@ -728,12 +728,50 @@ body {
 .sidebar-pins > li,
 .sidebar-packages > li,
 .sidebar-note,
-.sidebar-more {
+.sidebar-more,
+.sidebar-status {
   padding-inline: var(--space-8);
 }
 
+.sidebar-packages > li {
+  display: flex;
+  align-items: center;
+  gap: var(--space-8);
+}
+
+.sidebar-package {
+  flex: 1;
+  min-width: 0;
+}
+
+.sidebar-version,
+.sidebar-packages .chip,
+.sidebar-packages .button {
+  flex: none;
+}
+
+/* Quiet buttons are --fg-dim, which is under 7:1 on --bg-dim. */
+.sidebar-packages .button {
+  color: var(--fg);
+  font-family: var(--font-ui);
+}
+
+.sidebar-add {
+  display: flex;
+  align-items: flex-end;
+  gap: var(--space-8);
+  padding-top: var(--space-12);
+}
+
+.sidebar-add > .field {
+  flex: 1;
+  min-width: 0;
+  color: var(--fg);
+}
+
 .sidebar-note,
-.sidebar-more {
+.sidebar-more,
+.sidebar-status {
   padding-top: var(--space-8);
   font-size: var(--size-small);
 }
@@ -744,6 +782,11 @@ body {
   border-radius: var(--radius-control);
   background: var(--bg);
   color: var(--err);
+  white-space: pre-wrap;
+}
+
+.sidebar-add ~ .sidebar-error {
+  margin-top: var(--space-8);
 }
 
 .echo-area {

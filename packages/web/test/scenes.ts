@@ -4,7 +4,7 @@
 // Shortcuts are pressed as the user's system has them: ⌘ is Meta on macOS and Control elsewhere.
 // `primitives` goes on to open test/gallery.html, which needs no server.
 import { Database } from "bun:sqlite";
-import { rmSync } from "node:fs";
+import { existsSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { ClientOp, InstallBroadcast } from "@nb/protocol";
 import type { Theme } from "../src/theme.ts";
@@ -3927,14 +3927,14 @@ async function showPackagesTab(view: Bun.WebView): Promise<void> {
   await pressChord(view, "b");
   await view.click(PACKAGES_TAB);
   await expectTexts(view, `${TABS}[aria-pressed=true]`, ["Packages"]);
-  await expectTexts(view, ".sidebar-packages > li", ["pandas", "matplotlib"]);
-  await expectTexts(view, ".sidebar-note", ["From [project] dependencies in pyproject.toml."]);
-  await expectStyle(view, ".sidebar-packages > li", { "font-family": "var(--font-code)", "font-size": "var(--size-small)" });
+  await expectTexts(view, PACKAGE_NAMES, ["pandas", "matplotlib"]);
+  await expectTexts(view, ".sidebar-note", [PACKAGES_NOTE]);
+  await expectStyle(view, PACKAGE_ROWS, { "font-family": "var(--font-code)", "font-size": "var(--size-small)" });
   await expectStyle(view, ".sidebar-note", { color: "var(--fg)" });
 
   await showAgain(view);
   await expectTexts(view, `${TABS}[aria-pressed=true]:focus`, ["Packages"]);
-  await expectTexts(view, ".sidebar-packages > li", ["pandas", "matplotlib"]);
+  await expectTexts(view, PACKAGE_NAMES, ["pandas", "matplotlib"]);
 
   const pyproject = join(projectOf(view), "pyproject.toml");
   const example = await Bun.file(pyproject).text();
@@ -3942,6 +3942,7 @@ async function showPackagesTab(view: Bun.WebView): Promise<void> {
   await showAgain(view);
   await expectTexts(view, ".sidebar-note", ["pyproject.toml lists no dependencies. Add the packages this notebook needs to [project] dependencies."]);
   await expectTexts(view, ".sidebar-packages", []);
+  await expectTexts(view, ".sidebar-add > .field", ["Add a package"]);
 
   await Bun.write(pyproject, '[project]\nname = "iris"\ndependencies = "pandas"\n');
   await showAgain(view);
@@ -3955,7 +3956,146 @@ async function showPackagesTab(view: Bun.WebView): Promise<void> {
 
   await Bun.write(pyproject, example);
   await showAgain(view);
-  await expectTexts(view, ".sidebar-packages > li", ["pandas", "matplotlib"]);
+  await expectTexts(view, PACKAGE_NAMES, ["pandas", "matplotlib"]);
+}
+
+const PACKAGE_ROWS = ".sidebar-packages > li";
+const PACKAGE_NAMES = ".sidebar-package";
+const PACKAGE_FIELD = ".sidebar-add input";
+const ADD_PACKAGE = ".sidebar-add .button";
+const PACKAGE_STATUS = ".sidebar-status[role=status]";
+const PACKAGE_ERROR = ".sidebar-error[role=alert]";
+const PACKAGES_NOTE =
+  "From [project] dependencies in pyproject.toml. Add installs a package into .venv and lists it. Remove takes it off the list and leaves it installed.";
+
+/** The `disabled` of each `remove`, then of `Add`. */
+const PACKAGE_BUTTONS_DISABLED = `[...document.querySelectorAll("${PACKAGE_ROWS} .button, ${ADD_PACKAGE}")].map((button) => button.disabled)`;
+
+/**
+ * Adds seaborn in the Packages tab through a stand-in uv that waits for the file `go`, fails three changes, removes
+ * and adds it by mouse and keyboard, and adds it again while the sidebar is hidden. Leaves seaborn listed.
+ */
+async function addPackages(view: Bun.WebView): Promise<void> {
+  await connected(view);
+  const project = projectOf(view);
+  const site = join(project, ".venv", "lib", "python3.12", "site-packages");
+  const bin = join(project, "..", "bin");
+  const log = join(project, "..", "uv.log");
+  const go = join(project, "..", "go");
+  mkdirSync(join(site, "pandas-2.2.3.dist-info"), { recursive: true });
+  mkdirSync(bin);
+  const uv = [
+    "#!/bin/sh",
+    `echo "$*" >> '${log}'`,
+    `while [ ! -e '${go}' ]; do /bin/sleep 0.02; done`,
+    `if [ "$6" = pandsa ]; then echo "pandsa was not found in the package registry" >&2; exit 1; fi`,
+    `/bin/mkdir -p '${site}'/"$6"-0.13.2.dist-info`,
+  ];
+  writeFileSync(join(bin, "uv"), `${uv.join("\n")}\n`, { mode: 0o755 });
+  const path = process.env.PATH;
+  process.env.PATH = `${bin}:${path}`; // the nb server runs in this process
+  try {
+    const pyproject = join(project, "pyproject.toml");
+    const example = await Bun.file(pyproject).text();
+    const listed = example.replace('["pandas", "matplotlib"]', '["pandas", "matplotlib", "seaborn"]');
+    const row = (n: number, part: string): string => `${PACKAGE_ROWS}:nth-child(${n}) ${part}`;
+
+    await pressChord(view, "b");
+    await view.click(PACKAGES_TAB);
+    await expectTexts(view, PACKAGE_NAMES, ["pandas", "matplotlib"]);
+    await expectTexts(view, row(1, ".sidebar-version"), ["2.2.3"]);
+    await expectTexts(view, row(2, ".sidebar-version"), []);
+    await expectTexts(view, row(2, ".chip"), ["◆ missing"]);
+    await expectValue(view, `[...document.querySelectorAll("${PACKAGE_ROWS} .button")].map((button) => button.getAttribute("aria-label"))`, [
+      "Remove pandas", "Remove matplotlib",
+    ]);
+    await expectStyle(view, ".sidebar-version", { color: "var(--fg)" });
+    await expectStyle(view, `${PACKAGE_ROWS} .button`, { color: "var(--fg)", "font-family": "var(--font-ui)" });
+    await expectStyle(view, ".sidebar-packages .chip-stale", { color: "var(--warn)", "background-color": "var(--bg-warn)" });
+    await expectStyle(view, ".sidebar-add .field", { color: "var(--fg)" });
+
+    await expectTexts(view, ".sidebar-add > .field", ["Add a package"]);
+    await expectValue(view, `document.querySelector("${PACKAGE_FIELD}").placeholder`, "seaborn or pandas>=2");
+    await expectTexts(view, ADD_PACKAGE, ["Add"]);
+    await expectValue(view, `[...document.querySelectorAll(".sidebar-note")].at(-1)?.textContent`, PACKAGES_NOTE);
+
+    await view.evaluate(`document.querySelector("${PACKAGES_TAB}").focus()`);
+    for (const next of ['[aria-label="Remove pandas"]', '[aria-label="Remove matplotlib"]', PACKAGE_FIELD, ADD_PACKAGE]) {
+      await press(view, "Tab");
+      await expectFocus(view, next);
+    }
+
+    await fill(view, PACKAGE_FIELD, "  seaborn ");
+    await press(view, "Enter");
+    await expectTexts(view, PACKAGE_STATUS, ["Installing seaborn…"]);
+    await expectValue(view, PACKAGE_BUTTONS_DISABLED, [true, true, true]);
+    if ((await Bun.file(pyproject).text()) !== example) throw new Error("pyproject.toml changed before the install ended");
+    await press(view, "Enter");
+
+    writeFileSync(go, "");
+    await expectTexts(view, PACKAGE_NAMES, ["pandas", "matplotlib", "seaborn"], 10_000);
+    await expectTexts(view, row(3, ".sidebar-version"), ["0.13.2"]);
+    await expectFile(pyproject, (text) => text, listed);
+    await expectValue(view, `document.querySelector("${PACKAGE_FIELD}").value`, "");
+    await expectFocus(view, PACKAGE_FIELD);
+    await expectTexts(view, PACKAGE_STATUS, []);
+    await expectValue(view, PACKAGE_BUTTONS_DISABLED, [false, false, false, false]);
+
+    // A pressed button is disabled while its change runs, which drops its focus: the field gets it.
+    await fill(view, PACKAGE_FIELD, "pandsa");
+    await view.evaluate(`document.querySelector("${ADD_PACKAGE}").focus()`);
+    await press(view, "Space");
+    const failed = `((text) => text.startsWith("pandsa could not be installed. Fix the problem below, then try again.") && text.includes("pandsa was not found in the package registry"))`;
+    await expectValue(view, `${failed}(document.querySelector("${PACKAGE_ERROR}")?.textContent ?? "")`, true, 10_000);
+    await expectStyle(view, PACKAGE_ERROR, { color: "var(--err)", "background-color": "var(--bg)", "white-space": "pre-wrap" });
+    await expectValue(view, `document.querySelector("${PACKAGE_FIELD}").value`, "pandsa");
+    await expectFocus(view, PACKAGE_FIELD);
+    await expectFile(pyproject, (text) => text, listed);
+
+    await fill(view, PACKAGE_FIELD, "Pandas>=2");
+    await press(view, "Enter");
+    await expectTexts(view, PACKAGE_ERROR, [`[project] dependencies in ${pyproject} already has "pandas". Remove it first, then add Pandas>=2.`]);
+    await expectFile(log, (text) => text.trim().split("\n").map((line) => line.split(" ").at(-1)), ["seaborn", "pandsa"]);
+
+    await Bun.write(pyproject, example);
+    await view.evaluate(`document.querySelector('[aria-label="Remove seaborn"]').focus()`);
+    await press(view, "Enter");
+    await expectTexts(view, PACKAGE_ERROR, [`[project] dependencies in ${pyproject} has no "seaborn". Show the sidebar again to see the list as it is now.`]);
+    await expectFocus(view, PACKAGE_FIELD);
+    await Bun.write(pyproject, listed);
+
+    await view.click('[aria-label="Remove seaborn"]');
+    await expectTexts(view, PACKAGE_NAMES, ["pandas", "matplotlib"]);
+    await expectFile(pyproject, (text) => text, example);
+    if (!existsSync(join(site, "seaborn-0.13.2.dist-info"))) throw new Error("removing seaborn uninstalled it");
+    await expectFocus(view, PACKAGE_FIELD);
+    await expectTexts(view, PACKAGE_ERROR, []);
+
+    await fill(view, PACKAGE_FIELD, "seaborn");
+    await view.evaluate(`document.querySelector("${ADD_PACKAGE}").focus()`);
+    await press(view, "Space");
+    await expectTexts(view, PACKAGE_NAMES, ["pandas", "matplotlib", "seaborn"], 10_000);
+    await expectFocus(view, PACKAGE_FIELD);
+    await view.evaluate(`document.querySelector('[aria-label="Remove seaborn"]').focus()`);
+    await press(view, "Enter");
+    await expectTexts(view, PACKAGE_NAMES, ["pandas", "matplotlib"]);
+    await expectFocus(view, PACKAGE_FIELD);
+    await expectFile(pyproject, (text) => text, example);
+
+    rmSync(go);
+    await fill(view, PACKAGE_FIELD, "seaborn");
+    await press(view, "Enter");
+    await waitFor(view, `document.querySelector("${PACKAGE_STATUS}") !== null`, "the install to start");
+    await pressChord(view, "b");
+    await waitFor(view, `document.querySelector("${SIDEBAR}") === null`, "the sidebar to hide");
+    writeFileSync(go, "");
+    await expectFile(pyproject, (text) => text, listed);
+    await pressChord(view, "b");
+    await expectTexts(view, `${TABS}[aria-pressed=true]`, ["Packages"]);
+    await expectTexts(view, PACKAGE_NAMES, ["pandas", "matplotlib", "seaborn"]);
+  } finally {
+    process.env.PATH = path;
+  }
 }
 
 /** Opens a cell's history, then the sidebar, which keeps its place on the left. Leaves both open. */
@@ -4007,6 +4147,7 @@ export const SCENES: readonly Scene[] = [
   { name: "theme-toggle", steps: toggleTheme },
   { name: "sidebar-files", steps: showFilesTab },
   { name: "sidebar-packages", steps: showPackagesTab },
+  { name: "packages-tab", steps: addPackages },
   { name: "unrecorded", steps: showUnrecorded },
   { name: "changed-module", steps: showChangedModule },
   { name: "long-run-notice", steps: notifyLongRun },

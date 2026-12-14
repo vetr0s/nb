@@ -246,8 +246,11 @@ One line per decision that the code and its comments can't show, with its reason
 - **File history:** a version is a minute of saves, and an outside edit ends one. A text nb didn't write is kept once a
   save or restore replaces it. A restore is a client's edit, so it runs nothing.
 - **Theme:** a ⌘⇧T choice goes in `localStorage`, as it is per browser, and beats the system's. A held shortcut runs once.
-- **Sidebar:** Packages lists [project] dependencies, as a fresh clone installs those. Files lists up to 1000 paths, not
-  v2Pins' tree. ⌘B moves focus in and back. A file is stale if any pin of it is, and has no chip if no pin has a state.
+- **Sidebar:** Packages lists [project] dependencies, as a fresh clone installs those. A version is a dist-info folder's
+  name in .venv, so no Python starts. Add installs as nb add does, then writes the entry as text, so the rest of
+  pyproject.toml stays, and refuses an edit that would change more. nb writes it, not uv as the brief says, as venv + pip
+  has no uv. Remove only unlists, as the .venv is the user's. Both stay in the tab, as install stays on its button.
+  Files lists up to 1000 paths, not v2Pins' tree. ⌘B moves focus in and back. A file is stale if any pin of it is, and has no chip if no pin has a state.
 - **Long-run notice:** a run this page asked for notifies if it ends after 30 s or more while the page lacks focus.
   Permission is asked with the first run, as browsers ask only after a key or click. The CLI bell isn't built.
 - **Tests:** one that only Linux can fail says so. None sees `nb attach` keep every message, as only memory shows it.

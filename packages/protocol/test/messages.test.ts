@@ -293,8 +293,8 @@ for (const [group, byType] of Object.entries(groups)) {
   }
 }
 
-test("the protocol version counts complete and inspect", () => {
-  expect(PROTOCOL_VERSION).toBe(5);
+test("the protocol version counts listing versions and /api/dependencies", () => {
+  expect(PROTOCOL_VERSION).toBe(6);
 });
 
 test("kernel messages fit on one NDJSON line", () => {

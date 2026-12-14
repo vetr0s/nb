@@ -7,7 +7,7 @@ import { History } from "./history.tsx";
 import { Outputs, type Read } from "./outputs.tsx";
 import { ProseCell } from "./prose-cell.tsx";
 import { Scratch } from "./scratch.tsx";
-import { Sidebar } from "./sidebar.tsx";
+import { Sidebar, type SidebarProps } from "./sidebar.tsx";
 import { Status } from "./status.tsx";
 import type { Store } from "./store.ts";
 import type { Theme } from "./theme.ts";
@@ -20,6 +20,7 @@ interface AppProps {
   readonly project: string;
   readonly theme: Signal<Theme>;
   readonly list: () => Promise<ProjectListing>;
+  readonly change: SidebarProps["change"];
 }
 
 /** A cell's open history view, and how to leave the notebook as it was once it closes. */
@@ -30,7 +31,7 @@ interface OpenHistory {
   readonly scrollTop: number;
 }
 
-export function App({ store, send, read, project, theme, list }: AppProps) {
+export function App({ store, send, read, project, theme, list, change }: AppProps) {
   const sidebar = useSignal(false); // read only by those it changes, so ⌘B draws no cell again
   const closed = store.closed.value;
   const busy = store.path.value === null && closed === null; // until a snapshot, or why none will come
@@ -59,7 +60,7 @@ export function App({ store, send, read, project, theme, list }: AppProps) {
   return (
     <div class="shell">
       <div class="workspace">
-        <Sidebar open={sidebar} store={store} list={list} />
+        <Sidebar open={sidebar} store={store} list={list} change={change} />
         <main
           ref={column}
           class="document"

@@ -2,7 +2,7 @@
 // rides in the cookie that the first page load set. Every message the server
 // sends goes to the store, in order. A closed socket is never reopened; `closed`
 // says why the page stopped and what to do. Output data too long for a message,
-// and the project's listing, are fetched from the same server.
+// and the project's listing, are fetched from the same server, and package changes go to it.
 import type { ClientOp, OutputData, ProjectListing, ServerBroadcast } from "@nb/protocol";
 import { applyBroadcast, type Store } from "./store.ts";
 
@@ -56,4 +56,13 @@ export async function readProject(page: URL): Promise<ProjectListing> {
   });
   if (!res.ok) throw new Error(await res.text());
   return res.json() as Promise<ProjectListing>;
+}
+
+/** Install and list a package in `page`'s project, or unlist one. Throws the server's reason, or `LOST` if it didn't answer. */
+export async function changePackage(page: URL, change: "add" | "remove", requirement: string): Promise<void> {
+  const query = new URLSearchParams({ project: page.searchParams.get("project") ?? "", package: requirement });
+  const res = await fetch(new URL(`/api/dependencies?${query}`, page), { method: change === "add" ? "POST" : "DELETE" }).catch(() => {
+    throw new Error(LOST);
+  });
+  if (!res.ok) throw new Error(await res.text());
 }

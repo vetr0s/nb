@@ -59,7 +59,7 @@ export function App({ store, send, read, project, theme, list }: AppProps) {
   return (
     <div class="shell">
       <div class="workspace">
-        <Sidebar open={sidebar} store={store} list={list} />
+        <Sidebar open={sidebar} store={store} project={project} list={list} />
         <main
           ref={column}
           class="document"

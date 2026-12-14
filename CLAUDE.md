@@ -242,9 +242,11 @@ One line per decision that the code and its comments can't show, with its reason
   in, so a cell that ends in another expression, as iris' `groupby`, gets none, as running it again could take hours.
   The kernel marks the index's columns and those of ints or floats, which alone get a histogram, so older outputs get no
   menus. Only they get a scatter plot too, as pandas' fails on bools and mixed objects. Strings get none, though pandas
-  plots them, as the item names only numbers. `Sort · Filter…` is out, as no wireframe shows its input. A minibuffer
-  command finds its column as it runs. One that finds none says so until the page sends an op, as a refusal does, and
-  focuses the cell's editor.
+  plots them, as the item names only numbers. `Sort · Filter…` types its filter as Python after the column, as its
+  dialog's command line shows the code before it goes in. Only columns of numbers get it, as the kernel can't tell
+  strings from mixed objects, which fail to sort. ⌘K from an open column menu acts on its column, as from its button.
+  A minibuffer command finds its column as it runs. One that finds none says so until the page sends an op, as a
+  refusal does, and focuses the cell's editor.
 - **Pins:** the kernel writes the file, as only it has the figure. Pinning runs nothing, as a run can take hours.
   Unchecking `Update on every run` unpins. A pin nb can't write, such as `a.txt`, is stale only once its cell is.
 - **Scratch:** entries live in the session's memory, as their variables do. A promoted cell hasn't run. "One key" is

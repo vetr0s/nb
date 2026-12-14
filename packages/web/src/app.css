@@ -445,13 +445,15 @@ body {
   margin-right: auto;
 }
 
-.pin-formats {
+.pin-formats,
+.sort-orders {
   display: flex;
   gap: var(--space-4);
   font-size: var(--size-code);
 }
 
-.pin-formats > .button {
+.pin-formats > .button,
+.sort-orders > .button {
   flex: 1;
 }
 

@@ -3,14 +3,18 @@
 // is a variable gets menus, and the code names it as the run that drew the table did, as running any
 // other expression again could take hours or give other rows. The kernel says which columns of the CSV
 // are the frame's index and which hold numbers, and only those get menus. The menu sits in the table's output, not in the table,
-// whose box scrolls sideways and would cut it off. While a column's button has focus, the minibuffer
-// lists the same actions, so each header cell is kept in a WeakMap with them. Their looks are in app.css.
+// whose box scrolls sideways and would cut it off. `Sort · Filter…` opens a dialog in the menu's box, so that a click
+// in it keeps the box open. Its filter is typed as Python that follows the column, and its command line shows the code.
+// While a column's button or its open menu has focus, the minibuffer lists the same actions, so each header cell is
+// kept in a WeakMap with them. Their looks are in app.css.
 import { pythonLanguage } from "@codemirror/lang-python";
 import { useLayoutEffect, useMemo, useRef, useState } from "preact/hooks";
 import type { CellId, ClientOp } from "@nb/protocol";
 import type { Command } from "./commands.ts";
 import type { Table } from "./table.ts";
 import { Button } from "./ui/button.tsx";
+import { Dialog } from "./ui/dialog.tsx";
+import { Field } from "./ui/field.tsx";
 import { Menu, type MenuItem } from "./ui/menu.tsx";
 
 /** The cell whose latest run shows a table. */
@@ -44,13 +48,30 @@ function columnCode(frame: string, header: readonly string[], at: number): strin
   return isName(header[at]!) ? `"${header[at]}"` : `${frame}.columns[${at}]`;
 }
 
+function seriesCode(frame: string, header: readonly string[], at: number): string {
+  return isName(header[at]!) ? `${frame}["${header[at]}"]` : `${frame}.iloc[:, ${at}]`;
+}
+
 // Each ends in `;`, so the kernel shows the figure and not the Axes' repr, and binds no name.
 export function histogram(frame: string, header: readonly string[], at: number): string {
-  return `${frame}${isName(header[at]!) ? `["${header[at]}"]` : `.iloc[:, ${at}]`}.plot.hist();`;
+  return `${seriesCode(frame, header, at)}.plot.hist();`;
 }
 
 export function scatter(frame: string, header: readonly string[], x: number, y: number): string {
   return `${frame}.plot.scatter(x=${columnCode(frame, header, x)}, y=${columnCode(frame, header, y)});`;
+}
+
+export type SortOrder = "unsorted" | "ascending" | "descending";
+
+const ORDERS: readonly SortOrder[] = ["unsorted", "ascending", "descending"];
+
+/** Keeps the rows where column `at` passes `filter`, Python that follows the column, then sorts them by it. Null if it does neither. */
+export function sortFilter(frame: string, header: readonly string[], at: number, filter: string, order: SortOrder): string | null {
+  const test = filter.trim();
+  if (test === "" && order === "unsorted") return null;
+  const kept = test === "" ? frame : `${frame}[${seriesCode(frame, header, at)}${test.startsWith(".") ? "" : " "}${test}]`;
+  if (order === "unsorted") return kept;
+  return `${kept}.sort_values(${columnCode(frame, header, at)}${order === "descending" ? ", ascending=False" : ""})`;
 }
 
 /** The columns of a table that follow its frame's index. */
@@ -71,11 +92,11 @@ export function frameColumns(table: Table, kinds: string | undefined): FrameColu
   return { offset, header: table.header.slice(offset), numbers: shown.slice(offset).map((kind) => kind === "number") };
 }
 
-/** A column's open menu: the column, its button, and whether it lists the columns to plot that one against. */
+/** A column's open menu: the column, its button, and what it shows: its actions, the columns to plot it against, or the sort and filter dialog. */
 interface OpenMenu {
   readonly at: number;
-  readonly button: Element;
-  readonly against: boolean;
+  readonly button: HTMLElement;
+  readonly view: "actions" | "against" | "dialog";
 }
 
 /** The columns of a frame that a cell's latest run drew, and their open menu. */
@@ -102,7 +123,7 @@ export function useColumns(cell: TableCell | null, table: Table, kinds: string |
 interface Action {
   readonly label: string;
   readonly command: string;
-  readonly run: (button: Element) => void;
+  readonly run: (button: HTMLElement) => void;
 }
 
 /** The columns that a scatter plot of column `at` can take as its y. Only numbers, as pandas' drops bools and fails on mixed objects. */
@@ -110,18 +131,20 @@ export function scatterTargets({ numbers }: FrameColumns, at: number): number[] 
   return numbers[at] === true ? numbers.flatMap((number, y) => (number && y !== at ? [y] : [])) : [];
 }
 
-/** What a column of numbers offers: a histogram, and a scatter plot against another such column, which its menu lists. */
+/** What a column of numbers offers: a histogram, a scatter plot against another such column, which its menu lists, and a sort and filter. */
 export function actionsOf(columns: Columns, at: number): Action[] {
   const { frame, header, numbers, setMenu, insert } = columns;
+  if (numbers[at] !== true) return [];
   const name = header[at]!;
   const plot = (): void => {
     insert(histogram(frame, header, at));
     setMenu(null);
   };
-  const against = (button: Element): void => setMenu({ at, button, against: true });
+  const against = (button: HTMLElement): void => setMenu({ at, button, view: "against" });
   return [
-    ...(numbers[at] === true ? [{ label: "Plot histogram", command: `Plot histogram of ${name}`, run: plot }] : []),
+    { label: "Plot histogram", command: `Plot histogram of ${name}`, run: plot },
     ...(scatterTargets(columns, at).length > 0 ? [{ label: "Plot against column…", command: `Plot ${name} against…`, run: against }] : []),
+    { label: "Sort · Filter…", command: `Sort · filter ${name}…`, run: (button) => setMenu({ at, button, view: "dialog" }) },
   ];
 }
 
@@ -135,10 +158,12 @@ export interface FocusedColumn {
 const heads = new WeakMap<Element, { readonly name: string; readonly actions: readonly Action[] }>();
 
 /**
- * The column whose button has focus, if one does. A command finds its column again when it runs, as a run of the cell
- * may have drawn another table. If that table has no such command, it gives `gone` the cell and what to tell the user.
+ * The column whose button or open menu has focus, if one does. A command finds its column again when it runs, as a run
+ * of the cell may have drawn another table. If that table has no such command, it gives `gone` the cell and what to tell the user.
  */
 export function focusedColumn(gone: (cellId: CellId, why: string) => void): FocusedColumn | undefined {
+  const output = document.activeElement?.closest(".column-menu")?.parentElement;
+  output?.querySelector<HTMLElement>("th > .button[aria-expanded=true]")?.focus(); // so the minibuffer gives focus back to it
   const head = document.activeElement?.closest("th");
   const column = head == null ? undefined : heads.get(head);
   const cell = head?.closest(".outputs")?.getAttribute("data-cell");
@@ -178,7 +203,7 @@ export function ColumnHead({ columns, at }: ColumnHeadProps) {
         aria-expanded={menu?.at === at}
         onClick={({ currentTarget }) => {
           currentTarget.focus(); // Safari doesn't when it is clicked, and the menu gives focus back to what had it
-          setMenu(menu?.at === at ? null : { at, button: currentTarget, against: false });
+          setMenu(menu?.at === at ? null : { at, button: currentTarget, view: "actions" });
         }}
       >
         {name}
@@ -193,10 +218,13 @@ interface ColumnMenuProps {
   readonly menu: OpenMenu;
 }
 
-/** A column's actions, under its button. `Plot against column…` swaps them for the other columns. A click or focus elsewhere closes it. */
+/**
+ * A column's actions, under its button. `Plot against column…` swaps them for the other columns, and `Sort · Filter…`
+ * for its dialog. A click or focus elsewhere closes it.
+ */
 export function ColumnMenu({ columns, menu }: ColumnMenuProps) {
   const { frame, header, setMenu, insert } = columns;
-  const { at, button, against } = menu;
+  const { at, button, view } = menu;
   const place = useRef<HTMLDivElement>(null);
   const close = (): void => setMenu(null);
   // Each time it is drawn, as the second menu is wider. It stays in its output, which can be narrower than the table.
@@ -224,19 +252,73 @@ export function ColumnMenu({ columns, menu }: ColumnMenuProps) {
     insert(scatter(frame, header, at, y));
     close();
   };
-  const items: MenuItem[] = against
-    ? scatterTargets(columns, at).map((y) => ({ label: header[y]!, onSelect: plot(y) }))
-    : actionsOf(columns, at).map(({ label, run }) => ({ label, onSelect: () => run(button) }));
+  const items: MenuItem[] =
+    view === "against"
+      ? scatterTargets(columns, at).map((y) => ({ label: header[y]!, onSelect: plot(y) }))
+      : actionsOf(columns, at).map(({ label, run }) => ({ label, onSelect: () => run(button) }));
   return (
     <div ref={place} class="column-menu">
-      {/* A new menu, so it focuses its first item */}
-      <Menu
-        key={String(against)}
-        label={against ? `Plot ${header[at]} against` : "Column actions"}
-        items={items}
-        footer="Each action inserts a code cell below"
-        onClose={close}
-      />
+      {view === "dialog" ? (
+        <SortFilterDialog columns={columns} at={at} button={button} onClose={close} />
+      ) : (
+        // A new menu, so it focuses its first item
+        <Menu
+          key={view}
+          label={view === "against" ? `Plot ${header[at]} against` : "Column actions"}
+          items={items}
+          footer="Each action inserts a code cell below"
+          onClose={close}
+        />
+      )}
     </div>
+  );
+}
+
+interface SortFilterDialogProps {
+  readonly columns: Columns;
+  readonly at: number;
+  readonly button: HTMLElement;
+  readonly onClose: () => void;
+}
+
+function SortFilterDialog({ columns, at, button, onClose }: SortFilterDialogProps) {
+  const { frame, header, insert } = columns;
+  const [filter, setFilter] = useState("");
+  const [order, setOrder] = useState<SortOrder>("unsorted");
+  const name = header[at]!;
+  const code = sortFilter(frame, header, at, filter, order);
+
+  function act(): void {
+    if (code === null) return;
+    insert(code);
+    onClose();
+  }
+
+  return (
+    <Dialog
+      title={`Sort · filter ${name}`}
+      command={code === null ? "inserts nothing until a filter or a sort is set" : `inserts: ${code}`}
+      under={{ current: button }}
+      onClose={onClose}
+      actions={
+        <>
+          <Button variant="outline" onClick={onClose}>
+            Cancel
+          </Button>
+          <Button variant="solid" disabled={code === null} onClick={act}>
+            Insert
+          </Button>
+        </>
+      }
+    >
+      <Field label={`Keep rows where ${name}`} value={filter} placeholder="> 1.5" onInput={setFilter} onEnter={act} />
+      <div class="sort-orders" role="group" aria-label="Sort">
+        {ORDERS.map((each) => (
+          <Button variant="outline" aria-pressed={each === order} onClick={() => setOrder(each)}>
+            {each}
+          </Button>
+        ))}
+      </div>
+    </Dialog>
   );
 }

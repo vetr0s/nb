@@ -1726,6 +1726,13 @@ class DataFrame:
     def groupby(self, by):
         return Groups(self, by)
 
+    # A column's name gives the column, and a mask from its \`>\` gives the rows that it keeps.
+    def __getitem__(self, key):
+        header, *rows = self.cells()
+        if isinstance(key, str):
+            return Column(float(row[header.index(key)]) for row in rows)
+        return frame_of([header, *(row for row, kept in zip(rows, key) if kept)])
+
     @property
     def shape(self):
         return (self.csv.count("\\n") - 1, self.csv.partition("\\n")[0].count(","))
@@ -1742,6 +1749,11 @@ class DataFrame:
 
     def to_csv(self):
         return self.csv
+
+
+class Column(list):
+    def __gt__(self, number):
+        return [value > number for value in self]
 
 
 class Rows:
@@ -1887,6 +1899,7 @@ async function showTables(view: Bun.WebView): Promise<void> {
 const IRIS_NAMES = ["sepal_length", "sepal_width", "petal_length", "petal_width", "species"];
 const COLUMN_MENU = ".output > .column-menu > .menu";
 const MENU_ITEMS = `${COLUMN_MENU} > [role=menu] > [role=menuitem]`;
+const COLUMN_ITEMS = ["Plot histogram", "Plot against column…", "Sort · Filter…"];
 const HISTOGRAM = 'df["petal_length"].plot.hist();';
 const SCATTER = 'df.plot.scatter(x="petal_length", y="petal_width");';
 
@@ -1945,7 +1958,7 @@ async function useColumnActions(view: Bun.WebView): Promise<void> {
   await view.click(petal);
   await expectTexts(view, `${petal}[aria-expanded=true]:focus`, []); // focus is on the first item
   await expectTexts(view, `${petal}[aria-expanded=true]`, ["petal_length ▾"]);
-  await expectTexts(view, MENU_ITEMS, ["Plot histogram", "Plot against column…"]);
+  await expectTexts(view, MENU_ITEMS, COLUMN_ITEMS);
   await expectTexts(view, `${COLUMN_MENU} > [role=menu][aria-label="Column actions"] + .menu-footer`, ["Each action inserts a code cell below"]);
   await expectTexts(view, `${MENU_ITEMS}:focus`, ["Plot histogram"]);
   await expectStyle(view, petal, { "background-color": "var(--bg-accent)" });
@@ -2007,7 +2020,7 @@ async function useColumnActions(view: Bun.WebView): Promise<void> {
   }
   await expectValue(view, `document.querySelector('.outputs[data-cell="c1"] .output-table').scrollLeft > 0`, true);
   await press(view, "Enter");
-  await expectTexts(view, MENU_ITEMS, ["Plot histogram", "Plot against column…"]);
+  await expectTexts(view, MENU_ITEMS, COLUMN_ITEMS);
   await expectNoSidewaysScroll(view, ".document");
   await expectValue(view, `${box(COLUMN_MENU)}.right <= ${box('.outputs[data-cell="c1"] .output')}.right + 0.5`, true);
   await press(view, "Escape");
@@ -2021,7 +2034,7 @@ async function useColumnActions(view: Bun.WebView): Promise<void> {
   await focus(petal);
   await pressChord(view, "k");
   await expectTexts(view, ".minibuffer-acting-on", ["ACTING ON · cell 1 · column petal_length"]);
-  await expectValue(view, options, ["Plot histogram of petal_lengthinserts code", "Plot petal_length against…inserts code", "Run cell"]);
+  await expectValue(view, options, ["Plot histogram of petal_lengthinserts code", "Plot petal_length against…inserts code", "Sort · filter petal_length…inserts code"]);
   await press(view, "Enter");
   await expectValue(view, "window.sent.at(-1)", { type: "insert", after: "c1", kind: "code", source: HISTOGRAM });
   await expectTexts(view, ".minibuffer", []);
@@ -2039,7 +2052,7 @@ async function useColumnActions(view: Bun.WebView): Promise<void> {
   await focus(columnButton(1));
   await pressChord(view, "k");
   await expectTexts(view, ".minibuffer-acting-on", ["ACTING ON · cell 1 · column sepal_length"]);
-  await expectValue(view, options, ["Plot histogram of sepal_lengthinserts code", "Plot sepal_length against…inserts code", "Run cell"]);
+  await expectValue(view, options, ["Plot histogram of sepal_lengthinserts code", "Plot sepal_length against…inserts code", "Sort · filter sepal_length…inserts code"]);
   await press(view, "Escape");
   await expectFocus(view, columnButton(1));
   await focus(editorOf("c1"));
@@ -2069,7 +2082,7 @@ async function useColumnActions(view: Bun.WebView): Promise<void> {
 
   // The code of the frames that groupby, sort_values and tail gave names their variables.
   await scrollAndClick(view, columnButton(4, "c2"));
-  await expectTexts(view, MENU_ITEMS, ["Plot histogram", "Plot against column…"]);
+  await expectTexts(view, MENU_ITEMS, COLUMN_ITEMS);
   await press(view, "Enter");
   await expectValue(view, "window.sent.at(-1)", { type: "insert", after: "c2", kind: "code", source: 'means["petal_length"].plot.hist();' });
   await scrollAndClick(view, columnButton(4, "c3"));
@@ -2150,10 +2163,150 @@ async function showColumnCommands(view: Bun.WebView): Promise<void> {
   await pressChord(view, "k");
   await expectTexts(view, ".minibuffer-acting-on", ["ACTING ON · cell 1 · column petal_length"]);
   await expectTexts(view, OPTION_LABELS, [
-    "Plot histogram of petal_length", "Plot petal_length against…", "Run cell", "Run cell and go to next", "Run all cells",
+    "Plot histogram of petal_length", "Plot petal_length against…", "Sort · filter petal_length…", "Run cell", "Run cell and go to next", "Run all cells",
     "Insert code cell below", "Insert code cell above", "Switch cell to markdown", "Delete cell", "Move cell down", "Pin output to file…", "Compare output versions", "Show help", "Restore from file history…", "Interrupt kernel", "Restart kernel",
     "Show sidebar", SWITCH_FROM[await shownTheme(view)],
   ]);
+}
+
+/** Sorts and filters iris from petal_length's menu and the minibuffer, and runs the code. Leaves the dialog open with both set. */
+async function sortAndFilter(view: Bun.WebView): Promise<void> {
+  await view.cdp("Page.addScriptToEvaluateOnNewDocument", { source: KEEP_SOCKET });
+  const cells = COLUMN_CELLS;
+  await openColumns(view, ...cells);
+  await view.evaluate(KEEP_SENT);
+  const file = join(projectOf(view), "columns.nb.py");
+  const petal = columnButton(3);
+  const field = `${DIALOG} > .field > input`;
+  const sorts = `${DIALOG} > [role=group][aria-label=Sort] > .button`;
+  const command = `${DIALOG} > .dialog-command`;
+  const insert = `${DIALOG} > .dialog-actions > .button-solid`;
+  const underPetal = `Math.abs(${box(DIALOG)}.top - ${box(petal)}.bottom) <= 0.5`;
+  const open = async (): Promise<void> => {
+    await view.click(petal);
+    await expectTexts(view, `${MENU_ITEMS}:focus`, ["Plot histogram"]);
+    await press(view, "ArrowUp", "Enter");
+    await expectFocus(view, field);
+  };
+  const clear = async (): Promise<void> => {
+    await view.evaluate(`((input) => (input.focus(), input.select()))(document.querySelector(${JSON.stringify(field)}))`);
+    await press(view, "Backspace");
+  };
+
+  // A column of numbers after the index has the item, as it has the other actions.
+  await view.click(petal);
+  await expectTexts(view, MENU_ITEMS, COLUMN_ITEMS);
+  await expectTexts(view, `${COLUMN_MENU} > .menu-footer`, ["Each action inserts a code cell below"]);
+  await expectTexts(view, '.outputs[data-cell="c1"] th:nth-child(5)', ["species"]);
+  await expectTexts(view, '.outputs[data-cell="c1"] th:nth-child(5) > .button', []);
+
+  // It opens a dialog under the column's button, with nothing set.
+  await press(view, "ArrowUp", "Enter");
+  await expectTexts(view, COLUMN_MENU, []);
+  await expectTexts(view, `${DIALOG} > h2`, ["Sort · filter petal_length"]);
+  await expectValue(view, underPetal, true);
+  await expectFocus(view, field);
+  await expectTexts(view, `${DIALOG} > .field`, ["Keep rows where petal_length"]);
+  await expectValue(view, `document.querySelector(${JSON.stringify(field)}).placeholder`, "> 1.5");
+  await expectTexts(view, sorts, ["unsorted", "ascending", "descending"]);
+  await expectTexts(view, `${sorts}[aria-pressed=true]`, ["unsorted"]);
+  await expectTexts(view, command, ["inserts nothing until a filter or a sort is set"]);
+  await expectTexts(view, `${DIALOG} > .dialog-actions > .button-outline`, ["Cancel"]);
+  await expectTexts(view, `${insert}:disabled`, ["Insert"]);
+  await expectStyle(view, DIALOG, { width: "var(--dialog-width)" });
+
+  // The command line shows the code as the filter and the order change.
+  const code = 'df[df["petal_length"] > 6].sort_values("petal_length", ascending=False)';
+  await fill(view, field, "> 6");
+  await expectTexts(view, command, ['inserts: df[df["petal_length"] > 6]']);
+  await expectTexts(view, `${insert}:enabled`, ["Insert"]);
+  await view.click(`${sorts}:nth-child(3)`);
+  await expectTexts(view, `${sorts}[aria-pressed=true]`, ["descending"]);
+  await expectStyle(view, `${sorts}[aria-pressed=true]`, { "background-color": "var(--bg-accent)" });
+  await expectTexts(view, command, [`inserts: ${code}`]);
+  await clear();
+  await view.click(`${sorts}:nth-child(2)`);
+  await expectTexts(view, command, ['inserts: df.sort_values("petal_length")']);
+
+  // Insert adds a cell below the table's and runs nothing.
+  await fill(view, field, "> 6");
+  await view.click(`${sorts}:nth-child(3)`);
+  await view.click(insert);
+  await expectValue(view, "window.sent", [{ type: "insert", after: "c1", kind: "code", source: code }]);
+  await expectCode(view, ".document > .cell-code", [cells[0], code, ...cells.slice(1)]);
+  await expectInFile(file, `\n${cells[0]}\n\n# %%\n${code}\n`);
+  await expectValue(view, KERNEL_STATE, "idle");
+  await expectTexts(view, DIALOG, []);
+  await expectFocus(view, petal);
+  const inserted = await view.evaluate<string>(`document.querySelectorAll(".document > .cell-code")[1].dataset.cell`);
+
+  // Enter in the field inserts too, but not while there is nothing to insert.
+  await open();
+  await view.click(`${sorts}:nth-child(2)`);
+  await view.click(field);
+  await press(view, "Enter");
+  await expectValue(view, "window.sent.at(-1)", { type: "insert", after: "c1", kind: "code", source: 'df.sort_values("petal_length")' });
+  await expectTexts(view, DIALOG, []);
+  await expectFocus(view, petal);
+  await open();
+  const sent = await view.evaluate<number>("window.sent.length");
+  await press(view, "Enter");
+  await expectTexts(view, `${DIALOG} > h2`, ["Sort · filter petal_length"]);
+
+  // Esc and Cancel close it and send nothing.
+  await fill(view, field, "> 6");
+  await press(view, "Escape");
+  await expectTexts(view, DIALOG, []);
+  await expectFocus(view, petal);
+  await open();
+  await fill(view, field, "> 6");
+  await view.click(`${DIALOG} > .dialog-actions > .button-outline`);
+  await expectTexts(view, DIALOG, []);
+  await expectFocus(view, petal);
+  await expectValue(view, "window.sent.length", sent);
+  await expectValue(view, `window.sent.filter(({ type }) => type !== "insert")`, []);
+
+  // The inserted code keeps the longest petals, longest first.
+  await sendOps(view, { type: "run", cellIds: [inserted] });
+  const rows = `.outputs[data-cell="${inserted}"] tbody > tr`;
+  await expectTexts(view, `${rows} > td:first-child`, ["118", "117", "122", "105", "131", "107", "109", "130", "135"], 10_000);
+  await expectTexts(view, `${rows} > td:nth-child(4)`, ["6.9", "6.7", "6.7", "6.6", "6.4", "6.3", "6.1", "6.1", "6.1"]);
+
+  // The minibuffer offers it on the column's button, and in the column's open menu, which it closes.
+  const labels = ["Plot histogram of petal_length", "Plot petal_length against…", "Sort · filter petal_length…"];
+  const firstLabels = `[...document.querySelectorAll(${JSON.stringify(OPTION_LABELS)})].slice(0, 3).map((label) => label.textContent)`;
+  const hints = ".minibuffer [role=option]:nth-child(-n+3) > .minibuffer-option-hint";
+  await view.evaluate(SCROLL_TO_START);
+  await view.evaluate(`document.querySelector(${JSON.stringify(petal)}).focus()`);
+  await pressChord(view, "k");
+  await expectValue(view, firstLabels, labels);
+  await expectTexts(view, hints, ["inserts code", "inserts code", "inserts code"]);
+  await view.type("sort");
+  await press(view, "Enter");
+  await expectTexts(view, `${DIALOG} > h2`, ["Sort · filter petal_length"]);
+  await expectValue(view, underPetal, true);
+  await expectFocus(view, field);
+  await press(view, "Escape");
+  await expectFocus(view, petal);
+  await view.click(petal);
+  await expectTexts(view, `${MENU_ITEMS}:focus`, ["Plot histogram"]);
+  await pressChord(view, "k");
+  await expectTexts(view, ".minibuffer-acting-on", ["ACTING ON · cell 1 · column petal_length"]);
+  await expectValue(view, firstLabels, labels);
+  await expectTexts(view, COLUMN_MENU, []);
+  await press(view, "Escape");
+  await expectFocus(view, petal);
+  await view.click(petal);
+  await expectTexts(view, `${MENU_ITEMS}:focus`, ["Plot histogram"]);
+  await pressChord(view, "k");
+  await view.type("sort");
+  await press(view, "Enter");
+  await expectTexts(view, `${DIALOG} > h2`, ["Sort · filter petal_length"]);
+  await expectValue(view, underPetal, true);
+
+  await fill(view, field, "> 6");
+  await view.click(`${sorts}:nth-child(3)`);
+  await expectTexts(view, command, [`inserts: ${code}`]);
 }
 
 // Keeps the lists that the scripts of HTML outputs send to the page, and when the last height came.
@@ -4442,6 +4595,7 @@ export const SCENES: readonly Scene[] = [
   { name: "column-actions", steps: useColumnActions },
   { name: "column-commands", steps: showColumnCommands },
   { name: "column-frames", steps: showFrameColumns },
+  { name: "column-sort-filter", steps: sortAndFilter },
   { name: "outputs-html", steps: showHtml },
   { name: "outputs-html-links", steps: clickHtmlLinks },
   { name: "outputs-html-leaving", steps: leaveHtml },

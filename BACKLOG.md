@@ -1494,7 +1494,7 @@ leaving the keyboard, and edit prose as rendered text.
   maps a click on rendered text to a caret. deps: none. Accept: a scene clicks a heading,
   types, and the heading stays drawn at h1 size with `#` shown only on that line; a click
   anywhere in a paragraph puts the caret under the pointer.
-- [ ] `center-outputs` (owner) **Center outputs.** Images, plots and HTML frames narrower than
+- [x] `center-outputs` (owner) **Center outputs.** Images, plots and HTML frames narrower than
   the column are centered in it. Text stays left. A table narrower than the column is
   centered too. Change DESIGN.md first. deps: none. Accept: the outputs scenes show a
   centered plot and table in both themes.

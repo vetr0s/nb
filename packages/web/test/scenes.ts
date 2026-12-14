@@ -2089,6 +2089,28 @@ async function useColumnActions(view: Bun.WebView): Promise<void> {
   await press(view, "Escape");
   await expectFocus(view, petal);
 
+  // One that finds no column, as a run started meanwhile, says so and gives focus to the cell. It works again once the run ends.
+  await pressChord(view, "k");
+  await sendOps(view, { type: "edit", cellId: "c1", source: `import time\n\ntime.sleep(30)\n${flowers}`, version: 0 }, { type: "run", cellIds: ["c1"] });
+  await expectTexts(view, petal, [], 10_000); // a run empties the outputs as it starts
+  await expectTexts(view, ".minibuffer-acting-on", ["ACTING ON · cell 1 · column petal_length"]);
+  const before = await view.evaluate<number>("window.sent.length");
+  await press(view, "Enter");
+  const gone = "Plot histogram of petal_length did nothing, as its table changed while the minibuffer was open. Wait for the cell's run to end, then pick the column again.";
+  await expectTexts(view, ".toast", [gone]);
+  await expectFocus(view, editorOf("c1"));
+  await expectValue(view, "window.sent.length", before);
+  await sendOps(view, { type: "interrupt" });
+  await expectValue(view, KERNEL_STATE, "idle", 10_000);
+  await sendOps(view, { type: "edit", cellId: "c1", source: flowers, version: 0 }, { type: "run", cellIds: ["c1"] });
+  await expectTexts(view, petal, ["petal_length ▾"], 10_000);
+  await expectTexts(view, ".toast", [gone]);
+  await focus(petal);
+  await pressChord(view, "k");
+  await press(view, "Enter");
+  await expectValue(view, "window.sent.at(-1)", { type: "insert", after: "c1", kind: "code", source: 'flowers["petal_length"].plot.hist();' });
+  await expectTexts(view, ".toast", []); // the page sent an op
+
   await view.evaluate(SCROLL_TO_START);
   await view.click(petal);
   await expectTexts(view, `${MENU_ITEMS}:focus`, ["Plot histogram"]);

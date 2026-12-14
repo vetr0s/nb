@@ -72,6 +72,8 @@ test("the columns after a frame's index get menus, and a histogram only if the k
   expect(frameColumns(tableOf(",a\n145,1\n146,2\n", false), "index,number")).toEqual({ offset: 1, header: ["a"], numbers: [true] });
   // An index of two levels, whose first counts the rows, and a column of strings of digits.
   expect(frameColumns(tableOf(",k,a\n0,x,1\n1,y,2\n", false), "index,index,other")).toEqual({ offset: 1, header: ["a"], numbers: [false] });
+  // As after a groupby of two keys, whose index shows both levels.
+  expect(frameColumns(tableOf("species,big,a\nsetosa,False,1\n", false), "index,index,number")).toEqual({ offset: 2, header: ["a"], numbers: [true] });
 });
 
 test("a table that the kernel didn't describe, or whose columns don't line up with what it said, gets no menus", () => {
@@ -108,6 +110,7 @@ test.skipIf(!hasDeps)("iris: the code of each column's menu runs in pandas after
     const iris = { offset: 1, header: IRIS_NAMES, numbers: [true, true, true, true, false] };
     const cells = [
       ['means = df.groupby("species").mean()\nmeans', { offset: 1, header: IRIS_NAMES.slice(0, 4), numbers: [true, true, true, true] }],
+      ['pairs = df.assign(big=df.petal_length > 4).groupby(["species", "big"]).mean()\npairs', { offset: 2, header: IRIS_NAMES.slice(0, 4), numbers: [true, true, true, true] }],
       ['longest = df.sort_values("petal_length", ascending=False)\nlongest', iris],
       ["last = df.tail()\nlast", iris],
       // Columns named by numbers, the second of strings of digits.

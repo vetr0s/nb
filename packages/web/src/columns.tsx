@@ -128,8 +128,11 @@ export interface FocusedColumn {
 /** The column of each header cell that has a button. */
 const heads = new WeakMap<Element, { readonly name: string; readonly actions: readonly Action[] }>();
 
-/** The column whose button has focus, if one does. A command finds its column again when it runs, as a run of the cell may have drawn another table. */
-export function focusedColumn(): FocusedColumn | undefined {
+/**
+ * The column whose button has focus, if one does. A command finds its column again when it runs, as a run of the cell
+ * may have drawn another table. If that table has no such command, it gives `gone` the cell and what to tell the user.
+ */
+export function focusedColumn(gone: (cellId: CellId, why: string) => void): FocusedColumn | undefined {
   const head = document.activeElement?.closest("th");
   const column = head == null ? undefined : heads.get(head);
   const cell = head?.closest(".outputs")?.getAttribute("data-cell");
@@ -142,6 +145,7 @@ export function focusedColumn(): FocusedColumn | undefined {
       button.focus(); // the minibuffer gave focus back to the button it opened on, which may be gone
       return action.run(button);
     }
+    gone(cell, `${command} did nothing, as its table changed while the minibuffer was open. Wait for the cell's run to end, then pick the column again.`);
   };
   return { name: column.name, commands: column.actions.map(({ command }) => ({ label: command, hint: "inserts code", run: run(command) })) };
 }

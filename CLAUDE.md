@@ -161,7 +161,10 @@ One line per decision that the code and its comments can't show, with its reason
   input or 500 ms with no new press comes, else a reveal moves text under the pointer or under a double click. Only
   top-level code blocks and tables are drawn, as a list's or quote's prefix splits their lines. A table is marked's HTML
   until the caret enters it. Raw HTML shows as text and only web and mail links open, in a drawn table too, as a script
-  in the app's page could run code. Headings have no margin, unlike v2Notebook's title, as a blank line is the gap.
+  in the app's page could run code. At rest it looks as marked's HTML did, as the owner asked: a list line is a CSS list
+  item, a paragraph's lines join, and a blank line shrinks to the gap between its blocks. A caret line shows as typed.
+  Images, reference links, autolinks, setext headings, escapes and entities show as typed, and long code lines wrap, as
+  the owner named only lists, tasks, strikethrough and spacing.
 - **Mode line:** `env` is read from `.venv/pyvenv.cfg`. Unlike v2Notebook, `idle` shows no time and `following editor` no
   program, as no message has them. `terms` waits for its own item.
 - **Outputs:** a table is drawn from the CSV, as HTML runs only in the sandboxed iframe. Images are `data:` URLs, as an

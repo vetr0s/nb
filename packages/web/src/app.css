@@ -129,7 +129,33 @@ body {
   padding: 0;
 }
 
-/* The live preview's parts, which live-markdown.ts draws. */
+/* The live preview's parts, which live-markdown.ts draws. A cell without focus looks as marked's HTML did. CodeMirror
+   measures each line, so a gap is padding or a height, never a margin. */
+.cell-prose .cm-line.md-blank {
+  height: 0;
+  overflow: hidden;
+}
+
+.cell-prose .cm-line.md-gap-above {
+  padding-top: var(--space-8);
+}
+
+.cell-prose .cm-line.md-gap-above-wide {
+  padding-top: var(--space-20);
+}
+
+.cell-prose .cm-line.md-gap-below {
+  padding-bottom: var(--space-8);
+}
+
+.cell-prose .cm-line.md-gap-below-wide {
+  padding-bottom: var(--space-20);
+}
+
+.cell-prose .cm-line.md-hr {
+  border-top: 1px solid var(--border);
+}
+
 .cell-prose .cm-line:is(.md-h1, .md-h2, .md-h3, .md-h4, .md-h5, .md-h6) {
   font-weight: 600;
   line-height: normal;
@@ -152,12 +178,65 @@ body {
   padding-left: var(--space-28);
 }
 
+/* A list line is a list item, so the browser draws its marker and a long line wraps under its text. */
+.cell-prose .cm-line.md-list {
+  margin-left: calc(var(--space-28) * var(--depth));
+}
+
+.cell-prose .cm-line:is(.md-disc, .md-circle, .md-square, .md-decimal) {
+  display: list-item;
+}
+
+.md-disc {
+  list-style-type: disc;
+}
+
+.md-circle {
+  list-style-type: circle;
+}
+
+.md-square {
+  list-style-type: square;
+}
+
+.md-decimal {
+  list-style-type: decimal;
+}
+
+/* A task's box, where a bullet would be. Not the browser's, which is gray, as nobody can tick it here. */
+.md-box {
+  display: inline-block;
+  box-sizing: border-box;
+  width: var(--space-12);
+  height: var(--space-12);
+  margin: 0 var(--space-4) 0 calc(-1 * var(--space-20));
+  border: 1px solid var(--fg);
+  border-radius: var(--radius-chip);
+  vertical-align: -1px;
+}
+
+.md-box.md-checked {
+  background: var(--fg);
+}
+
+.md-box.md-checked::before {
+  content: "";
+  display: block;
+  height: 100%;
+  background: var(--bg);
+  clip-path: polygon(12% 52%, 24% 40%, 42% 58%, 76% 18%, 88% 28%, 43% 80%);
+}
+
 .md-em {
   font-style: italic;
 }
 
 .md-strong {
   font-weight: 700;
+}
+
+.md-del {
+  text-decoration: line-through;
 }
 
 .md-link {
@@ -190,13 +269,15 @@ body {
   padding: 0 14px;
 }
 
-/* A code block's first and last lines. */
-.cell-prose .cm-line.md-code:is(:first-child, :not(.md-code) + *) {
+/* A drawn fence line is only this padding. */
+.cell-prose .cm-line.md-code-first {
+  padding-top: var(--space-12);
   border-top-left-radius: var(--radius-control);
   border-top-right-radius: var(--radius-control);
 }
 
-.cell-prose .cm-line.md-code:is(:last-child, :has(+ :not(.md-code))) {
+.cell-prose .cm-line.md-code-last {
+  padding-bottom: var(--space-12);
   border-bottom-left-radius: var(--radius-control);
   border-bottom-right-radius: var(--radius-control);
 }

@@ -839,6 +839,7 @@ A second paragraph, with <b onclick="document.title='run'">raw HTML</b> and [a s
 \`\`\`python
 df.groupby("species").mean()  # ${"as wide as it gets, ".repeat(6)}
 \`\`\``;
+const SAMPLE_NOTEBOOK = `# %% [md]\n\n${markdownCell(SAMPLE)}\n# %%\nx = 1\n`;
 
 /** Drags the mouse from the start of the first element that matches `selector` along its first line. */
 async function drag(view: Bun.WebView, selector: string): Promise<void> {
@@ -889,7 +890,7 @@ async function showProse(view: Bun.WebView): Promise<void> {
   await connected(view);
   const title = await view.evaluate<string>("document.title");
   // The first cell is empty, and still has a line to click.
-  await openNotebook(view, "prose.nb.py", `# %% [md]\n\n${markdownCell(SAMPLE)}\n# %%\nx = 1\n`);
+  await openNotebook(view, "prose.nb.py", SAMPLE_NOTEBOOK);
   await expectTexts(view, ".md-h1", ["Iris quick look at df"]);
   await expectValue(view, `${box(".cell-prose")}.height`, 24);
   await expectTexts(view, ".cell-prose .prose", []);
@@ -924,11 +925,29 @@ async function showProse(view: Bun.WebView): Promise<void> {
   await expectValue(view, `document.querySelector(".cm-focused")`, null);
   await expectTexts(view, ".md-h1", ["Iris quick look at df"]);
 
-  // Bullets are drawn, numbers and task boxes are as typed, and a quote is indented.
-  await expectValue(view, `${linesOf(2)}.filter((line) => line.includes("•"))`, [
-    "• Iris setosa", "• Iris versicolor", "  • found in the north", "• [x] load the data", "• [ ] plot it",
+  // A paragraph's lines join, as in HTML, and struck text is struck.
+  await expectValue(view, `${linesOf(2)}[1]`, "Load the sample data and plot petal sizes. Some emphasis, emphasized code, plain code, strong and struck text, and a link.");
+  await expectTexts(view, ".md-del", ["struck"]);
+  await expectStyle(view, ".md-del", { "text-decoration-line": "line-through" });
+
+  // Blank lines are the gaps between blocks, 20px around a heading or the rule. The rule is a line, and fences are padding.
+  const heights = (selector: string): string => `[...document.querySelectorAll(".document > .cell:nth-child(2) ${selector}")].map((line) => line.getBoundingClientRect().height)`;
+  await expectValue(view, heights(".md-blank:not(.md-code)"), [8, 20, 8, 8, 20, 8, 20, 1, 20]);
+  await expectStyle(view, ".md-h1 + .cm-line", { "padding-top": "var(--space-8)" });
+  await expectStyle(view, ".md-hr", { "border-top": "1px solid var(--border)" });
+
+  // Bullets and numbers are the browser's list markers, nested as in HTML. A task's box is where its bullet would be.
+  await expectTexts(view, ".md-disc", ["Iris setosa", "Iris versicolor"]);
+  await expectTexts(view, ".md-circle", ["found in the north"]);
+  await expectTexts(view, ".md-decimal", ["first", "second"]);
+  await expectStyle(view, ".md-disc", { display: "list-item", "list-style-type": "disc" });
+  await expectStyle(view, ".md-circle", { display: "list-item", "list-style-type": "circle" });
+  await expectStyle(view, ".md-decimal", { display: "list-item", "list-style-type": "decimal", "counter-set": "list-item 10" });
+  await expectValue(view, `[".md-disc", ".md-circle", ".md-decimal"].map((line) => document.querySelector(line).getBoundingClientRect().left)`, [288, 316, 288]);
+  await expectValue(view, `[...document.querySelectorAll(".md-box")].map((box) => [box.classList.contains("md-checked"), box.closest(".cm-line").textContent])`, [
+    [true, " load the data"], [false, " plot it"],
   ]);
-  await expectValue(view, `${linesOf(2)}.includes("10. first")`, true);
+  await expectStyle(view, ".md-box", { width: "var(--space-12)", height: "var(--space-12)", "border-top": "1px solid var(--fg)" });
   await expectTexts(view, ".md-quote", ["Petals are measured at their widest."]);
   await expectStyle(view, ".md-quote", { "padding-left": "var(--space-28)" });
 
@@ -936,10 +955,12 @@ async function showProse(view: Bun.WebView): Promise<void> {
   await view.evaluate(SCROLL_TO_END);
   const code = `df.groupby("species").mean()  # ${"as wide as it gets, ".repeat(6)}`;
   await expectTexts(view, ".md-code", ["", code, ""]);
-  await expectStyle(view, ".md-code", {
+  await expectValue(view, heights(".md-code.md-blank"), [12, 12]);
+  await expectStyle(view, ".md-code-first", {
     "font-family": "var(--font-code)", "font-size": "var(--size-code)", "background-color": "var(--bg-dim)", "border-top-left-radius": "var(--radius-control)",
+    "padding-top": "var(--space-12)",
   });
-  await expectStyle(view, ".md-code:last-child", { "border-bottom-left-radius": "var(--radius-control)" });
+  await expectStyle(view, ".md-code-last", { "border-bottom-left-radius": "var(--radius-control)", "padding-bottom": "var(--space-12)" });
   await expectValue(view, `${box(".md-code:nth-last-child(2)")}.height > ${box(".md-code")}.height`, true);
   await expectNoSidewaysScroll(view, ".document");
 
@@ -959,13 +980,51 @@ async function showProse(view: Bun.WebView): Promise<void> {
   await expectTexts(view, ".cell-prose :is(script, b)", []);
   await expectValue(view, "document.title", title);
   await view.evaluate(SCROLL_TO_START);
-  for (const typed of ["<b onclick=", "~~struck~~", "---"]) await expectValue(view, `${linesOf(2)}.some((line) => line.includes(${JSON.stringify(typed)}))`, true);
+  for (const typed of ["<b onclick=", "<script>"]) await expectValue(view, `${linesOf(2)}.some((line) => line.includes(${JSON.stringify(typed)}))`, true);
 
   // A drag selects the text it went over, though the line shows its syntax once the button is up.
   await drag(view, ".cell-prose:nth-child(2) .cm-line:nth-child(2)");
   await expectValue(view, `getSelection().toString().startsWith("Load")`, true);
   await expectStyle(view, ".cell-prose .cm-line", { color: "var(--fg)", "background-color": "var(--bg-accent)" }, "::selection");
   await view.evaluate(`(getSelection().removeAllRanges(), document.activeElement.blur())`);
+}
+
+/** Clicks the middle of `word` in `element`, an expression, and waits until the click's line shows `typed`. */
+async function caretIn(view: Bun.WebView, element: string, word: string, typed: string): Promise<void> {
+  await openNotebook(view, "prose.nb.py", SAMPLE_NOTEBOOK);
+  await clickAt(view, ...(await view.evaluate<[number, number]>(middleOf(textBox(element, word)))));
+  await expectValue(view, `${linesOf(2)}.includes(${JSON.stringify(typed)})`, true);
+}
+
+/** Mid-edit, the caret on the heading: only its line shows its syntax, and it keeps its size. */
+async function headingCaret(view: Bun.WebView): Promise<void> {
+  await caretIn(view, `document.querySelector(".md-h1")`, "look", "# Iris *quick* look at `df`");
+  await expectStyle(view, ".md-h1", { "font-size": "var(--size-h1)" });
+  await expectValue(view, `${linesOf(2)}.filter((line) => /^#|\\*|~~|\\]\\(/.test(line))`, ["# Iris *quick* look at `df`"]);
+}
+
+/** Mid-edit, the caret in a list item: its line is as typed, and the other items keep their markers. */
+async function listCaret(view: Bun.WebView): Promise<void> {
+  // A long item wraps under its own text, as in HTML.
+  await openNotebook(view, "list.nb.py", markdownCell(`- ${"word ".repeat(60)}end`));
+  await expectValue(view, `(() => {
+    const range = document.createRange();
+    range.selectNodeContents(document.querySelector(".md-disc"));
+    const rects = [...range.getClientRects()].filter((rect) => rect.width > 0);
+    return [new Set(rects.map((rect) => rect.top)).size > 1, [...new Set(rects.map((rect) => Math.round(rect.left)))]];
+  })()`, [true, [288]]);
+  await caretIn(view, `document.querySelectorAll(".md-disc")[1]`, "versicolor", "- *Iris versicolor*");
+  await expectTexts(view, ".md-disc", ["Iris setosa"]);
+  await expectTexts(view, ".md-circle", ["found in the north"]);
+  await expectValue(view, `${linesOf(2)}.filter((line) => line.includes("-"))`, ["- *Iris versicolor*"]);
+}
+
+/** Mid-edit, the caret in the table: every line of it is as typed, and the blocks around it are drawn. */
+async function tableCaret(view: Bun.WebView): Promise<void> {
+  await caretIn(view, `document.querySelector(".md-table tbody tr")`, "setosa", "| setosa | 1.462 | 0.246 | 50 |");
+  await expectValue(view, `document.querySelector(".md-table")`, null);
+  await expectValue(view, `${linesOf(2)}.filter((line) => line.startsWith("|"))`, SAMPLE.split("\n").filter((line) => line.startsWith("|")));
+  await expectTexts(view, ".md-quote", ["Petals are measured at their widest."]);
 }
 
 const PROSE = "# Title\n\nOne [link](https://example.com).\n\n## Sub";
@@ -998,8 +1057,15 @@ async function editProse(view: Bun.WebView): Promise<void> {
   });
   await expectValue(view, `[${box(paragraph)}.left, ${box(paragraph)}.width]`, [260, 760]);
 
+  // An arrow key stops on a blank line, though it is an 8px gap, and the line is a whole line while it has the caret.
+  const gap = `${box(`${focused} .cm-line:nth-child(2)`)}.height`;
+  await expectValue(view, gap, 8);
+  await press(view, "ArrowDown");
+  await expectValue(view, gap, 24);
+
   // Only the lines that the caret or the selection touches show their syntax.
-  await press(view, "ArrowDown", "ArrowDown");
+  await press(view, "ArrowDown");
+  await expectValue(view, gap, 8);
   await expectValue(view, linesOf(1), ["Titles", "", "One [link](https://example.com).", "", "Sub"]);
   await view.press("ArrowUp", { modifiers: ["Shift"] });
   await view.press("ArrowUp", { modifiers: ["Shift"] });
@@ -1007,8 +1073,9 @@ async function editProse(view: Bun.WebView): Promise<void> {
   await press(view, "ArrowRight");
   await expectValue(view, linesOf(1), ["Titles", "", "One [link](https://example.com).", "", "Sub"]);
 
-  // A right press keeps no lines, as the context menu can take its release, so the arrow keys still show syntax.
-  const [x, y] = await view.evaluate<[number, number]>(middleOf(box(".cell-prose .cm-line:nth-child(3)")));
+  // A right press keeps no lines, as the context menu can take its release, so the arrow keys still show syntax. It is at
+  // the caret: Chrome moves the caret to a right press, and CodeMirror takes that only after the next key moved it.
+  const [x, y] = await view.evaluate<[number, number]>(`(({ left, top, height }) => [left + 1, top + height / 2])(${box(".cell-prose .cm-line:nth-child(3)")})`);
   await view.cdp("Input.dispatchMouseEvent", { type: "mousePressed", x, y, button: "right", buttons: 2, clickCount: 1 });
   await press(view, "ArrowUp", "ArrowUp");
   await expectValue(view, linesOf(1), ["# Titles", "", "One link.", "", "Sub"]);
@@ -1025,10 +1092,11 @@ async function editProse(view: Bun.WebView): Promise<void> {
   await expectValue(view, `document.activeElement === window.editor && window.editor.matches(".cell-prose:nth-child(1) .cm-content")`, true);
   await expectValue(view, linesOf(1), ["Titles", "", "One link.", "Two.", "", "Sub"]);
 
-  // Tab goes from editor to editor, and every line of a cell without focus is drawn. A link is no Tab stop, in a table too.
+  // Tab goes from editor to editor, and every line of a cell without focus is drawn. A paragraph's lines join, as in HTML.
+  // A link is no Tab stop, in a table too.
   await press(view, "Tab");
   await expectFocusIn(view, ".cell-prose", 1);
-  await expectValue(view, linesOf(1), ["Titles", "", "One link.", "Two.", "", "Sub"]);
+  await expectValue(view, linesOf(1), ["Titles", "", "One link. Two.", "", "Sub"]);
   await expectTexts(view, ".cell-prose:nth-child(2) .md-table a", ["b"]);
   await view.press("Tab", { modifiers: ["Shift"] });
   await expectFocusIn(view, ".cell-prose", 0);
@@ -3586,6 +3654,9 @@ export const SCENES: readonly Scene[] = [
   { name: "markdown", steps: showProse },
   { name: "markdown-editing", steps: editProse },
   { name: "markdown-clicks", steps: clickProse },
+  { name: "markdown-heading-caret", steps: headingCaret },
+  { name: "markdown-list-caret", steps: listCaret },
+  { name: "markdown-table-caret", steps: tableCaret },
   { name: "edit-notices", steps: showEditNotices },
   { name: "tab-through", steps: tabThrough },
   { name: "mode-line", steps: showModeLine },

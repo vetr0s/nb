@@ -101,9 +101,13 @@ between the two, and `Restore vN code`.
   Status chips sit above it on the right. A fresh cell shows nothing.
 - Prose cell: drawn as rendered text while it is edited, as in Obsidian's live
   preview. Markdown syntax shows only on the lines with the caret, while the cell
-  has focus. Headings take the h1 to h3 sizes. Code blocks are `--bg-dim` blocks
-  in the code font with 14px side padding. A table shows as source while the
-  caret is in it. Focus gives the cell the focus outline, 4px out.
+  has focus. Without the caret it looks as rendered markdown: blocks are 8px
+  apart and 20px around headings and rules, and blank lines take no more room.
+  Headings take the h1 to h3 sizes. Lists indent 28px a level, with the
+  browser's markers, and a task's box sits where its bullet would be. Code
+  blocks are `--bg-dim` blocks in the code font with 12px by 14px padding. A
+  table shows as source while the caret is in it. Focus gives the cell the focus
+  outline, 4px out.
 - Output: below the code, no box (figures get a 1px `--border` frame). The
   toolbar row below a figure or a table is always visible, in quiet buttons: copy ·
   format(s) · pin… on the right, and `compare` plus the pin chip on the left. Text and HTML have none. HTML is as tall as its content, up to 80% of the

@@ -8,6 +8,8 @@ import { PROTOCOL_VERSION, type CellView, type ProjectListing } from "@nb/protoc
 import { Files, pinnedPaths, pinsOf, sidebarCommand, treeMove, treeRows, type TreeRow, type TreeState } from "../src/sidebar.tsx";
 import { applyBroadcast, createStore, type Store } from "../src/store.ts";
 
+const PROJECT = "/u/iris";
+
 /** A cell with `pin` on its marker. Null is a bare `pin`, which makeAttr refuses and a file can still have. */
 function cell(id: string, kind: CellView["kind"], pin?: string | null): CellView {
   if (pin === undefined) return { id, kind, source: "", attrs: [] };
@@ -31,32 +33,32 @@ test("pins are the pinned code cells, numbered among code cells", () => {
   const store = createStore();
   const cells = [cell("c1", "code", "figures/a.svg"), cell("c2", "md", "m.svg"), cell("c3", "code"), cell("c4", "code", "b.csv"), cell("c5", "code", null)];
   applyBroadcast(store, { type: "snapshot", protocol: PROTOCOL_VERSION, path: "a.nb.py", version: 0, cells });
-  expect(pinsOf(store)).toStrictEqual([
+  expect(pinsOf(store, PROJECT)).toStrictEqual([
     { path: "figures/a.svg", cell: 1, state: undefined },
     { path: "b.csv", cell: 3, state: undefined },
   ]);
   applyBroadcast(store, { type: "pins", cells: [{ cellId: "c1", state: "synced" }, { cellId: "c4", state: "stale" }] });
-  expect(pinsOf(store)).toStrictEqual([
+  expect(pinsOf(store, PROJECT)).toStrictEqual([
     { path: "figures/a.svg", cell: 1, state: "synced" },
     { path: "b.csv", cell: 3, state: "stale" },
   ]);
   applyBroadcast(store, { type: "cellAttrs", cellId: "c1", attrs: [] });
-  expect(pinsOf(store)).toStrictEqual([{ path: "b.csv", cell: 3, state: "stale" }]);
+  expect(pinsOf(store, PROJECT)).toStrictEqual([{ path: "b.csv", cell: 3, state: "stale" }]);
 });
 
 test("a file that two cells pin is stale if either pin is, else synced if either is", () => {
   const store = createStore();
   const cells = [cell("c1", "code", "a.svg"), cell("c2", "code", "a.svg"), cell("c3", "code", "b.csv")];
   applyBroadcast(store, { type: "snapshot", protocol: PROTOCOL_VERSION, path: "a.nb.py", version: 0, cells });
-  expect(pinnedPaths(pinsOf(store))).toEqual(new Map());
+  expect(pinnedPaths(pinsOf(store, PROJECT))).toEqual(new Map());
   applyBroadcast(store, { type: "pins", cells: [{ cellId: "c1", state: "stale" }, { cellId: "c2", state: "synced" }, { cellId: "c3", state: "synced" }] });
-  expect(pinnedPaths(pinsOf(store))).toEqual(new Map([["a.svg", "stale"], ["b.csv", "synced"]]));
+  expect(pinnedPaths(pinsOf(store, PROJECT))).toEqual(new Map([["a.svg", "stale"], ["b.csv", "synced"]]));
   applyBroadcast(store, { type: "pins", cells: [{ cellId: "c1", state: "synced" }, { cellId: "c2", state: "stale" }, { cellId: "c3", state: "synced" }] });
-  expect(pinnedPaths(pinsOf(store))).toEqual(new Map([["a.svg", "stale"], ["b.csv", "synced"]]));
+  expect(pinnedPaths(pinsOf(store, PROJECT))).toEqual(new Map([["a.svg", "stale"], ["b.csv", "synced"]]));
   applyBroadcast(store, { type: "pins", cells: [{ cellId: "c2", state: "synced" }] });
-  expect(pinnedPaths(pinsOf(store))).toEqual(new Map([["a.svg", "synced"]]));
+  expect(pinnedPaths(pinsOf(store, PROJECT))).toEqual(new Map([["a.svg", "synced"]]));
   applyBroadcast(store, { type: "pins", cells: [{ cellId: "c1", state: "stale" }] });
-  expect(pinnedPaths(pinsOf(store))).toEqual(new Map([["a.svg", "stale"]]));
+  expect(pinnedPaths(pinsOf(store, PROJECT))).toEqual(new Map([["a.svg", "stale"]]));
 });
 
 test("a folder takes the state of the pins below it", () => {
@@ -68,7 +70,7 @@ test("a folder takes the state of the pins below it", () => {
     type: "pins",
     cells: [{ cellId: "c1", state: "synced" }, { cellId: "c2", state: "stale" }, { cellId: "c3", state: "synced" }, { cellId: "c5", state: "synced" }],
   });
-  expect(Object.fromEntries(pinnedPaths(pinsOf(store)))).toStrictEqual({
+  expect(Object.fromEntries(pinnedPaths(pinsOf(store, PROJECT)))).toStrictEqual({
     "figures/a.svg": "synced",
     "figures/b.png": "stale",
     "tables/s.csv": "synced",
@@ -82,12 +84,20 @@ test("a folder takes the state of the pins below it", () => {
 
 test("a pin's path is spelled as the listing spells it, as the server reads it so", () => {
   const store = createStore();
-  const paths = ["./tables/s.csv", "tables//x/../s2.csv", "a/../../b.svg", ".//./c.png", "../../d.svg", "/p//e.svg"];
+  const paths = ["./tables/s.csv", "tables//x/../s2.csv", "/u/iris//tables/s3.csv", "../iris/tables/s4.csv", "a/../../b.svg", ".//./c.png", "../../../d.svg", "/u/p//e.svg"];
   const cells = paths.map((path, i) => cell(`c${i + 1}`, "code", path));
   applyBroadcast(store, { type: "snapshot", protocol: PROTOCOL_VERSION, path: "a.nb.py", version: 0, cells });
-  applyBroadcast(store, { type: "pins", cells: [{ cellId: "c1", state: "stale" }, { cellId: "c2", state: "stale" }] });
-  expect(pinsOf(store).map(({ path }) => path)).toStrictEqual(["tables/s.csv", "tables/s2.csv", "../b.svg", "c.png", "../../d.svg", "/p//e.svg"]);
-  expect(Object.fromEntries(pinnedPaths(pinsOf(store)))).toStrictEqual({ "tables/s.csv": "stale", "tables/s2.csv": "stale", tables: "stale" });
+  const stale = ["c1", "c2", "c3", "c4"].map((cellId) => ({ cellId, state: "stale" as const }));
+  applyBroadcast(store, { type: "pins", cells: stale });
+  const keys = ["tables/s.csv", "tables/s2.csv", "tables/s3.csv", "tables/s4.csv", "../b.svg", "c.png", "../../d.svg", "../p/e.svg"];
+  expect(pinsOf(store, PROJECT).map(({ path }) => path)).toStrictEqual(keys);
+  expect(Object.fromEntries(pinnedPaths(pinsOf(store, PROJECT)))).toStrictEqual({
+    "tables/s.csv": "stale",
+    "tables/s2.csv": "stale",
+    "tables/s3.csv": "stale",
+    "tables/s4.csv": "stale",
+    tables: "stale",
+  });
 });
 
 const FILES = ["a.nb.py", "data/iris.csv", "notes/2026/june.md", "notes/todo.md", "plots.py"];
@@ -160,7 +170,7 @@ interface Row {
 
 /** The rows of the one tree that Files draws for this listing, store and tree. */
 function rowsOf(listing: ProjectListing, store: Store, tree: TreeState): Row[] {
-  const trees = elementsOf(Files({ listing, store, tree, onTree: () => {} })).filter(({ type, props }) => type === "ul" && props.class === "sidebar-files");
+  const trees = elementsOf(Files({ listing, store, project: PROJECT, tree, onTree: () => {} })).filter(({ type, props }) => type === "ul" && props.class === "sidebar-files");
   expect(trees.map(({ props }) => [props.role, props["aria-label"]])).toEqual([["tree", "Files"]]);
   return elementsOf(trees.map(({ props }) => props.children))
     .filter(({ type }) => type === "li")
@@ -180,7 +190,7 @@ test("a row shows its chip, and a closed folder shows its files' chip", () => {
 
   expect(rowsOf(listing, store, NO_TREE).map(({ name }) => name)).toEqual(["a.nb.py", "data/"]);
   expect(data()).toMatchObject({ name: "data/", role: "treeitem", level: 1, expanded: false, chips: [] });
-  expect(textOf(Files({ listing, store, tree: NO_TREE, onTree: () => {} }))).toContain("data/iris.csv ← cell 2");
+  expect(textOf(Files({ listing, store, project: PROJECT, tree: NO_TREE, onTree: () => {} }))).toContain("data/iris.csv ← cell 2");
   applyBroadcast(store, { type: "pins", cells: [{ cellId: "c2", state: "synced" }] });
   expect(data()?.chips).toEqual(["chip chip-synced: ● pinned"]);
   applyBroadcast(store, { type: "pins", cells: [{ cellId: "c2", state: "stale" }] });

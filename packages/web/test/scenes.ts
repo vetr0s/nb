@@ -4017,7 +4017,7 @@ async function showAgain(view: Bun.WebView): Promise<void> {
 
 /**
  * Shows Files beside a notebook with four pins, one stale and one never run, checking ⌘B, the layout and the listing on the way.
- * The stale one is spelled `./tables/…`, and the tree and the pins list spell it as the listing does.
+ * Two are spelled `./figures/…` and `../iris/tables/…`, and the tree and the pins list spell them as the listing does.
  */
 async function showFilesTab(view: Bun.WebView): Promise<void> {
   await connected(view);
@@ -4029,8 +4029,8 @@ async function showFilesTab(view: Bun.WebView): Promise<void> {
   for (const [path, text] of files) await Bun.write(join(project, path), text);
   const cells = [
     `# %% pin="figures/petal.svg"\nfrom plots import plot\n\nplot()\n`,
-    `# %% pin="figures/sepal-hist.png"\nplot()\n`,
-    `# %% pin="./tables/summary.csv"\n${csv(MEANS)}`,
+    `# %% pin="./figures/sepal-hist.png"\nplot()\n`,
+    `# %% pin="../iris/tables/summary.csv"\n${csv(MEANS)}`,
     `# %% pin="data/iris.csv"\nimport pandas as pd\n\npd.read_csv("data/iris.csv")\n`,
   ];
   await openNotebook(view, "analysis.nb.py", cells.join("\n"));

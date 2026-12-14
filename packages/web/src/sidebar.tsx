@@ -20,6 +20,8 @@ type Tab = "files" | "packages";
 export interface SidebarProps {
   readonly open: Signal<boolean>;
   readonly store: Store;
+  /** The project's folder, as the page's URL has it. */
+  readonly project: string;
   readonly list: () => Promise<ProjectListing>;
 }
 
@@ -36,27 +38,34 @@ export function sidebarCommand(open: Signal<boolean>): Command {
 
 /**
  * The code cells whose `pin` has a value, in order, numbered among code cells from 1, each path spelled as
- * the listing spells it. See `PinsBroadcast` for a pin with no state.
+ * the listing of the folder `project` spells it. See `PinsBroadcast` for a pin with no state.
  */
-export function pinsOf(store: Store): { path: string; cell: number; state: PinState | undefined }[] {
+export function pinsOf(store: Store, project: string): { path: string; cell: number; state: PinState | undefined }[] {
   return store.cells.value
     .filter(({ kind }) => kind === "code")
     .flatMap((cell, i) => {
       const path = getAttr(cell, "pin")?.value ?? null;
-      return path === null ? [] : [{ path: cleanPath(path), cell: i + 1, state: store.pins.value.get(cell.id) }];
+      return path === null ? [] : [{ path: pinKey(project, path), cell: i + 1, state: store.pins.value.get(cell.id) }];
     });
 }
 
-/** `path` without `.` or empty names, each `..` dropping the name before it, as the server's `pinKey` reads it. */
-function cleanPath(path: string): string {
-  // The page doesn't know the project's path, so it can't make an absolute one relative.
-  if (path.startsWith("/")) return path;
+/** The server's `pinKey`: `path` resolved in the absolute folder `project`, then made relative to it. */
+function pinKey(project: string, path: string): string {
+  const names = resolved(path.startsWith("/") ? path : `${project}/${path}`);
+  const root = resolved(project);
+  let same = 0;
+  while (same < root.length && names[same] === root[same]) same++;
+  return [...root.slice(same).map(() => ".."), ...names.slice(same)].join("/");
+}
+
+/** The names of the absolute `path`, each `..` dropping the name before it, as `resolve` reads them. */
+function resolved(path: string): string[] {
   const names: string[] = [];
   for (const name of path.split("/")) {
-    if (name === ".." && names.length > 0 && names.at(-1) !== "..") names.pop();
+    if (name === "..") names.pop();
     else if (name !== "" && name !== ".") names.push(name);
   }
-  return names.join("/");
+  return names;
 }
 
 /**
@@ -141,10 +150,10 @@ export function treeMove(rows: readonly TreeRow[], at: number, key: string): Tre
 }
 
 /** Nothing while hidden, so ⌘B draws no cell again. The tab and the tree outlive a hide, until the page reloads. */
-export function Sidebar({ open, store, list }: SidebarProps) {
+export function Sidebar({ open, store, project, list }: SidebarProps) {
   const [tab, setTab] = useState<Tab>("files");
   const [tree, setTree] = useState<TreeState>({ expanded: new Set(), active: null });
-  return open.value ? <Panel tab={tab} onTab={setTab} tree={tree} onTree={setTree} store={store} list={list} /> : null;
+  return open.value ? <Panel tab={tab} onTab={setTab} tree={tree} onTree={setTree} store={store} project={project} list={list} /> : null;
 }
 
 interface PanelProps extends Omit<SidebarProps, "open"> {
@@ -155,7 +164,7 @@ interface PanelProps extends Omit<SidebarProps, "open"> {
 }
 
 /** Asks for the listing when it is shown, and shows only the tab buttons until the answer. */
-function Panel({ tab, onTab, tree, onTree, store, list }: PanelProps) {
+function Panel({ tab, onTab, tree, onTree, store, project, list }: PanelProps) {
   const aside = useRef<HTMLElement>(null);
   const pressed = useRef<HTMLButtonElement>(null);
   const [reply, setReply] = useState<ProjectListing | Error | null>(null);
@@ -187,7 +196,7 @@ function Panel({ tab, onTab, tree, onTree, store, list }: PanelProps) {
           {reply.message}
         </p>
       ) : reply === null ? null : tab === "files" ? (
-        <Files listing={reply} store={store} tree={tree} onTree={onTree} />
+        <Files listing={reply} store={store} project={project} tree={tree} onTree={onTree} />
       ) : (
         <Packages dependencies={reply.dependencies} />
       )}
@@ -198,13 +207,14 @@ function Panel({ tab, onTab, tree, onTree, store, list }: PanelProps) {
 interface FilesProps {
   readonly listing: ProjectListing;
   readonly store: Store;
+  readonly project: string;
   readonly tree: TreeState;
   readonly onTree: (change: (tree: TreeState) => TreeState) => void;
 }
 
 /** Free of hooks, as its test calls it as a function. */
-export function Files({ listing, store, tree, onTree }: FilesProps) {
-  const pins = pinsOf(store);
+export function Files({ listing, store, project, tree, onTree }: FilesProps) {
+  const pins = pinsOf(store, project);
   const pinned = pinnedPaths(pins);
   const rows = treeRows(listing.files, tree.expanded);
   const current = store.path.value;

@@ -1050,6 +1050,21 @@ finds that is not a bug goes to `IDEAS.md`.
   that the `installed` broadcast's message tells the user to restart the kernel and does
   not contain "Run the cells that need this now". The same test with a package that
   needs no restart, such as one offered for `yaml`, still gets the current message.
+- [ ] `scatter-number-columns` **Column menus offer scatter plots that pandas cannot
+  draw.** `actionsOf` (packages/web/src/columns.tsx:118) offers `Plot … against…` on
+  every column. `ColumnMenu` (columns.tsx:222) then lists every other column as a
+  target. The histogram uses the kernel's FRAME_COLUMNS kinds (`numbers`), but scatter
+  ignores them. The kernel marks a bool column `other` (kernel.py:1255). pandas' scatter
+  drops bool and object columns before it plots, so `h.plot.scatter(x="sepal_length",
+  y="flag")` on a bool `flag` raises `KeyError: 'flag'`. Object columns of mixed values
+  raise `could not convert string to float`. A frame with a bool column is ordinary, so
+  the menu writes a cell that always fails. Offer `Plot … against…` only on columns
+  whose kind is `number`, and list only `number` columns as its targets. Hide the action
+  when fewer than two number columns remain. deps: none. Accept: In
+  packages/web/test/columns.test.ts, a frame with number, bool and string columns offers
+  `Plot … against…` only on its number columns and lists only number columns as targets.
+  The real-pandas test runs every scatter the menus offer on such a frame without an
+  error.
 
 ## Phase 0: Scaffold
 
@@ -1421,7 +1436,7 @@ Ideas promoted from IDEAS.md. Each item's notes in the Inbox have the details.
   shadow roots and nested sandboxed frames still replace an output. Decide `_blank`
   links and downloads. deps: none. Accept: each note's page added to the links scene
   keeps its output, and the decision is logged.
-- [ ] `column-code` **Column menus on real frames.** Offer menus on a frame whose index
+- [x] `column-code` **Column menus on real frames.** Offer menus on a frame whose index
   doesn't count rows, use positions for numeric names, offer a histogram only for numeric
   dtypes, don't recompute a slow expression or overwrite `_`, and look up the column when
   a minibuffer command runs. deps: none. Accept: the inserted code runs in real pandas on
@@ -1517,13 +1532,6 @@ leaving the keyboard, and edit prose as rendered text.
 Review notes. The loop handles a note with the item it is tagged with. It sorts the
 `[standalone]` ones into Bugs and `IDEAS.md`. Keep this section last.
 
-- [column-code] packages/web/src/columns.tsx:115 The inserted code computes the cell's last expression again, e.g. `fig = run_experiment()["x"].plot.hist()` or `df.sample(10)[...]`. Running it repeats a slow or side-effecting call. It can also plot different data than the table shows. CLAUDE.md already treats "a run can take hours" as a constraint for pins. → Decide whether the code should name a variable the cell bound, or whether the kernel should keep the last value under a name. Log the choice either way.
-- [column-code] packages/web/src/columns.tsx:135 `numeric` looks only at the values on screen. Some columns hold strings of digits, such as `pd.DataFrame({"a": ["1", "2"]})`. Others are cut tables whose later rows hold text. Both still offer `Plot histogram`, and its code fails with `no numeric data to plot`. → Have the kernel send each column's dtype with the CSV, or accept the gap and log it.
-- [column-code] packages/web/src/columns.tsx:138 A column whose name is all digits repeats the frame's code once per column. On `pd.DataFrame(np.arange(6).reshape(3, 2))` the scatter cell builds the frame three times: `pd.DataFrame(...).plot.scatter(x=pd.DataFrame(...).columns[1], y=pd.DataFrame(...).columns[0])`. With `read_csv("big.csv")` that reads the file three times. → Use `.iloc[:, n]` for the histogram and a position (`x=1`) for the scatter, which pandas accepts.
-- [column-code] packages/web/src/status.tsx:449 The minibuffer collects a column's commands when ⌘K opens it. Their closures keep that frame code and that button. A run that finishes while the minibuffer is open remounts the table. Picking `Plot … against…` then opens a menu on a detached button, and the histogram uses the old run's frame. → Look up the focused column again when the command runs, or close the minibuffer when the cell's run changes.
-- [column-code] packages/web/src/table.ts:14 — Any frame whose index doesn't count rows from 0 gets no menus. That covers filters, `sort_values`, `tail` and `groupby(...).mean()`. columns.test.ts uses `df[df.petal_length > 1]` and `df.groupby("species").mean()` as examples, and neither would show menus. An empty first header cell already marks an unnamed index. → Offer menus on columns 1..n when `header[0] === ""` and `header[1]` is non-empty.
-- [column-code] packages/web/test/scenes.ts:1234 The scene's frame is the fake `frames.DataFrame`, so no test ever runs the inserted code in pandas. → Add one check, such as a kernel or export test, that runs `histogram`/`scatter` output against the iris frame with real pandas.
-- [column-code] packages/web/src/columns.tsx:60 The inserted `_ = ...` silently replaces a user's own `_`. I ran this sequence in a real kernel: `from gettext import gettext as _`, then the histogram cell, then `_`. The last cell printed `<Axes: ylabel='Frequency'>`. Nothing tells the user, because `send_vars` hides `_` and no hint shows. → Decide whether that matters. If it does, bind a name that no user would have, or drop the binding and stop the kernel from showing a last expression that is an Axes.
 - [table-cap-edges] packages/web/src/outputs.tsx:185 A missing value shows as an empty table cell, so `NaN`, `None` and an empty string look the same. → Have the kernel's CSV mark missing values, or decide that blank is right and log it.
 - [table-cap-edges] kernel/kernel.py:677 The rows are capped but bytes per cell are not. A frame of 1001 rows × 100 columns of long strings still makes a CSV of hundreds of MB on every display, and the web reads only 256 KiB of it → Also cap the CSV's size in the kernel, for example by stopping at TEXT_INLINE_LIMIT-sized chunks or truncating long values.
 - [table-cap-edges] packages/cli/src/check.ts:86 `nb check` compares `text/csv`, which now holds only the first 1,001 rows. A rerun that changes row 5,000 now passes. Before this change the whole CSV, or its blob hash, was compared. → Decide whether `nb check` should compare a hash of the full frame, and record the decision in CLAUDE.md.
@@ -1546,5 +1554,5 @@ Review notes. The loop handles a note with the item it is tagged with. It sorts 
 - [table-cap-edges] packages/cli/src/run.ts:267 `--json` gives a frame's `text/csv` and drops `FRAME_SHAPE`. On a real 2000-row frame, the CSV in the JSON line had 1000 data rows and nothing said it was cut. Only pandas' own text/plain line `[2000 rows x 2 columns]` hints at it. → When the stored shape shows the CSV was cut, add a field such as `"cut": {"rows": true}` or the shape itself, as the fix planned for `nb out --to` does.
 - [contrast] packages/web/src/fonts/fonts.css:193 The JetBrains Mono subsets lack block elements (U+2580–259F), so a tqdm bar's `█` and partial blocks are drawn in a fallback font, as the `outputs-text` shots show → subset the block elements into the code font, or pick one matching fallback, and check it with `expectFont`.
 - [table-cap-edges] packages/cli/src/export.ts:210 A typst report draws a frame's capped CSV with no note, so a 5,000-row frame shows 1,000 rows and nothing says it was cut. → Add a line under a cut table, as the web's `… more rows` line does.
-- [standalone] packages/protocol/test/output.test.ts:18 A fixed 1 s limit depends on machine load during a 6-minute parallel suite → measure against a baseline taken in the same run, such as a `split`/`join` of the same text, instead of a fixed number of milliseconds.
-- [standalone] packages/protocol/test/output.test.ts:14 The test fails if 10 MB through `asTerminal` takes over 1 s. That depends on how busy the machine is during the parallel suite, and this change only bought more headroom. → Time the run against a baseline taken in the same test, such as a `split`/`join` of the same text, instead of a fixed number of milliseconds.
+- [table-cap-edges] kernel/kernel.py:1253 `number` now includes float columns that hold `inf`. `pd.Series([1.0, np.inf]).plot.hist()` raises `autodetected range of [1.0, inf] is not finite`. Main used to leave out such columns when the inf was in the rows shown. → Either accept this and log it, or have the kernel mark a float column with non-finite values as `other`.
+- [standalone] CLAUDE.md:217 `CLAUDE.md` is about 250 lines, well over its own limit of about 170, and main's new Outputs text makes that entry 13 lines longer → cut the Outputs and Freshness entries down to their decisions.

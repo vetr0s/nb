@@ -61,19 +61,19 @@ test("a column whose name could be a number's, a date's or another label's that 
 
 test("the columns after a frame's index get menus, and a histogram only if the kernel says they hold numbers", () => {
   // As iris, whose index counts its rows and so isn't shown.
-  expect(frameColumns(tableOf(",a,b,s\n0,1,2,x\n1,3,4,y\n", false), "index,number,number,other")).toEqual({
+  expect(frameColumns(tableOf(",a,b,s,h\n0,1,2,x,5\n1,3,4,y,6\n", false), "index,number,number,other,float16")).toEqual({
     offset: 0,
-    header: ["a", "b", "s"],
-    numbers: [true, true, false],
+    header: ["a", "b", "s", "h"],
+    kinds: ["number", "number", "other", "float16"],
   });
   // As after groupby, sort_values and tail.
-  expect(frameColumns(tableOf("species,a\nsetosa,1\n", false), "index,number")).toEqual({ offset: 1, header: ["a"], numbers: [true] });
-  expect(frameColumns(tableOf(",a,s\n7,1,x\n3,2,y\n", false), "index,number,other")).toEqual({ offset: 1, header: ["a", "s"], numbers: [true, false] });
-  expect(frameColumns(tableOf(",a\n145,1\n146,2\n", false), "index,number")).toEqual({ offset: 1, header: ["a"], numbers: [true] });
+  expect(frameColumns(tableOf("species,a\nsetosa,1\n", false), "index,number")).toEqual({ offset: 1, header: ["a"], kinds: ["number"] });
+  expect(frameColumns(tableOf(",a,s\n7,1,x\n3,2,y\n", false), "index,number,other")).toEqual({ offset: 1, header: ["a", "s"], kinds: ["number", "other"] });
+  expect(frameColumns(tableOf(",a\n145,1\n146,2\n", false), "index,number")).toEqual({ offset: 1, header: ["a"], kinds: ["number"] });
   // An index of two levels, whose first counts the rows, and a column of strings of digits.
-  expect(frameColumns(tableOf(",k,a\n0,x,1\n1,y,2\n", false), "index,index,other")).toEqual({ offset: 1, header: ["a"], numbers: [false] });
+  expect(frameColumns(tableOf(",k,a\n0,x,1\n1,y,2\n", false), "index,index,other")).toEqual({ offset: 1, header: ["a"], kinds: ["other"] });
   // As after a groupby of two keys, whose index shows both levels.
-  expect(frameColumns(tableOf("species,big,a\nsetosa,False,1\n", false), "index,index,number")).toEqual({ offset: 2, header: ["a"], numbers: [true] });
+  expect(frameColumns(tableOf("species,big,a\nsetosa,False,1\n", false), "index,index,number")).toEqual({ offset: 2, header: ["a"], kinds: ["number"] });
 });
 
 test("a table that the kernel didn't describe, or whose columns don't line up with what it said, gets no menus", () => {
@@ -116,6 +116,25 @@ test("only a column of numbers offers a scatter plot, against only the other col
   expect(alone.header.map((_, at) => scatterTargets(alone, at))).toEqual([[], [], []]);
 });
 
+test("a column of float16 offers a histogram and is a scatter plot's y, but never its x, as pandas can't index by float16 and the code doesn't cast it", () => {
+  const labels = (found: FrameColumns): string[][] => found.header.map((_, at) => actionsOf(menusOf("h", found), at).map(({ label }) => label));
+  const found = frameColumns(tableOf(",x,half,s,n\n0,1.5,2.5,a,1\n1,2.5,3.5,b,2\n", false), "index,number,float16,other,number")!;
+  expect(labels(found)).toEqual([["Plot histogram", "Plot against column…"], ["Plot histogram"], [], ["Plot histogram", "Plot against column…"]]);
+  expect(found.header.map((_, at) => scatterTargets(found, at))).toEqual([[1, 3], [], [], [0, 1]]);
+  expect(offeredPlots("h", found)).toEqual([
+    'h["x"].plot.hist();', 'h.plot.scatter(x="x", y="half");', 'h.plot.scatter(x="x", y="n");',
+    'h["half"].plot.hist();',
+    'h["n"].plot.hist();', 'h.plot.scatter(x="n", y="x");', 'h.plot.scatter(x="n", y="half");',
+  ]);
+  // Beside one column of numbers, which it can't be plotted against as x, it is still that one's y.
+  const pair = frameColumns(tableOf(",half,x\n0,1.5,2\n", false), "index,float16,number")!;
+  expect(labels(pair)).toEqual([["Plot histogram"], ["Plot histogram", "Plot against column…"]]);
+  expect(pair.header.map((_, at) => scatterTargets(pair, at))).toEqual([[], [0]]);
+  // Two of float16 offer no scatter plot at all.
+  const halves = frameColumns(tableOf(",a,b\n0,1.5,2.5\n", false), "index,float16,float16")!;
+  expect(labels(halves)).toEqual([["Plot histogram"], ["Plot histogram"]]);
+});
+
 let runs = 0;
 
 /** Runs code in a kernel, and resolves to the messages of that run, up to its done. */
@@ -135,26 +154,27 @@ function run(kernel: KernelProcess, code: string): Promise<KernelMessage[]> {
 }
 
 // It runs where pandas and matplotlib are installed (set NB_TEST_PYTHON to such a python).
-test.skipIf(!hasDeps)("iris: every plot that the column menus offer runs in pandas after groupby, sort_values and tail, and beside bools, strings and mixed objects, and shows only a figure", async () => {
+test.skipIf(!hasDeps)("iris: every plot that the column menus offer runs in pandas after groupby, sort_values and tail, and beside bools, strings, mixed objects and float16, and shows only a figure", async () => {
   const cwd = mkdtempSync(join(tmpdir(), "nb-columns-"));
   const kernel = new KernelProcess({ python: python!, cwd, env: { NB_BLOB_DIR: join(cwd, "blobs") } });
   try {
     expect((await run(kernel, `import pandas as pd\ndf = pd.read_csv(${JSON.stringify(IRIS)})`)).at(-1)).toMatchObject({ status: "ok" });
-    const iris = { offset: 1, header: IRIS_NAMES, numbers: [true, true, true, true, false] };
+    const numbers = ["number", "number", "number", "number"];
+    const iris = { offset: 1, header: IRIS_NAMES, kinds: [...numbers, "other"] };
     const cells = [
-      ['means = df.groupby("species").mean()\nmeans', { offset: 1, header: IRIS_NAMES.slice(0, 4), numbers: [true, true, true, true] }],
-      ['pairs = df.assign(big=df.petal_length > 4).groupby(["species", "big"]).mean()\npairs', { offset: 2, header: IRIS_NAMES.slice(0, 4), numbers: [true, true, true, true] }],
+      ['means = df.groupby("species").mean()\nmeans', { offset: 1, header: IRIS_NAMES.slice(0, 4), kinds: numbers }],
+      ['pairs = df.assign(big=df.petal_length > 4).groupby(["species", "big"]).mean()\npairs', { offset: 2, header: IRIS_NAMES.slice(0, 4), kinds: numbers }],
       ['longest = df.sort_values("petal_length", ascending=False)\nlongest', iris],
       ["last = df.tail()\nlast", iris],
       // Columns named by numbers, so taken by their place, the third of strings of digits.
       [
         "numbered = pd.DataFrame({0: df.petal_length, 1: df.sepal_length, 2: df.species.str.len().astype(str)})\nnumbered",
-        { offset: 0, header: ["0", "1", "2"], numbers: [true, true, false] },
+        { offset: 0, header: ["0", "1", "2"], kinds: ["number", "number", "other"] },
       ],
-      // Numbers, one with a missing value, among a bool, strings and a column of strings and ints.
+      // Numbers, one with a missing value and one of float16, among a bool, strings and a column of strings and ints.
       [
-        'kinds = pd.DataFrame({"x": df.petal_length, "flag": df.petal_length > 4, "n": df.index, "s": df.species, "mixed": df.species.where(df.index % 2 == 0, df.index), "na": pd.array([None, *range(149)], dtype="Int64")})\nkinds',
-        { offset: 0, header: ["x", "flag", "n", "s", "mixed", "na"], numbers: [true, false, true, false, false, true] },
+        'kinds = pd.DataFrame({"x": df.petal_length, "flag": df.petal_length > 4, "n": df.index, "s": df.species, "mixed": df.species.where(df.index % 2 == 0, df.index), "na": pd.array([None, *range(149)], dtype="Int64"), "half": df.petal_width.astype("float16")})\nkinds',
+        { offset: 0, header: ["x", "flag", "n", "s", "mixed", "na", "half"], kinds: ["number", "other", "number", "other", "other", "number", "float16"] },
       ],
     ] as const;
     for (const [cell, expected] of cells) {

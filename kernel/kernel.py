@@ -1251,9 +1251,15 @@ def shape_text(shape):
 
 
 def column_kinds(frame):
-    """What each column of a frame's CSV is: `index` for each level of its index, then `number` or `other` by dtype."""
-    kinds = ["number" if dtype.kind in ("i", "u", "f") else "other" for dtype in frame.dtypes]
+    """What each column of a frame's CSV is: `index` for each level of its index, then `number`, `float16` or `other` by dtype."""
+    kinds = [column_kind(dtype) for dtype in frame.dtypes]
     return ",".join(["index"] * frame.index.nlevels + kinds)
+
+
+def column_kind(dtype):
+    if str(dtype) == "float16":  # a scatter plot can't take one as its x, as pandas has no float16 index
+        return "float16"
+    return "number" if dtype.kind in ("i", "u", "f") else "other"
 
 
 def clip(text):

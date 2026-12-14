@@ -28,7 +28,8 @@ export const FRAME_SHAPE = "application/vnd.nb.shape";
 /**
  * Then, unless the frame's columns have more than one level, FRAME_COLUMNS says what each column of its CSV is, in
  * order and joined by commas: `index` for each level of its index, then `number` for a column of ints or floats, as a
- * histogram needs, and `other` for the rest.
+ * histogram needs, `float16` for one of numpy's float16, which pandas can't take as a scatter plot's x, and `other` for
+ * the rest.
  */
 export const FRAME_COLUMNS = "application/vnd.nb.columns";
 

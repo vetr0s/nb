@@ -1,8 +1,10 @@
 // The sidebar that ⌘B shows on the left of the document, and hides again. It is hidden on every page
-// load. Files lists the project's files, marks the open notebook, and shows this notebook's pins.
-// Packages lists `[project] dependencies` from pyproject.toml. The page can't read the disk, so both
-// come from one listing that the server sends each time the sidebar is shown. Chips and the pins list
-// follow the store, but the file list doesn't follow the disk. Its looks are in app.css.
+// load. Files shows the project's files as a tree, marks the open notebook, and shows this notebook's
+// pins. Packages lists `[project] dependencies` from pyproject.toml. The page can't read the disk, so
+// both come from one listing that the server sends each time the sidebar is shown. Chips and the pins
+// list follow the store, but the file list doesn't follow the disk. Its looks are in app.css.
+// The tree is built from the listing's paths. Folders start closed on each load. The keys are VS Code's.
+// Only a `.nb.py` opens, in this tab.
 import type { Signal } from "@preact/signals";
 import { useEffect, useRef, useState } from "preact/hooks";
 import { getAttr } from "@nb/format";
@@ -42,26 +44,103 @@ export function pinsOf(store: Store): { path: string; cell: number; state: PinSt
     });
 }
 
-/** Each pinned path whose pins have a state: stale if any of them is, else synced. The others are left out. */
+/**
+ * Each pinned path whose pins have a state, and each folder above one: stale if any pin of it or below it
+ * is, else synced. The others are left out.
+ */
 export function pinnedPaths(pins: readonly { path: string; state: PinState | undefined }[]): Map<string, PinState> {
   const paths = new Map<string, PinState>();
-  for (const { path, state } of pins) if (state !== undefined && paths.get(path) !== "stale") paths.set(path, state);
+  for (const { path, state } of pins) {
+    if (state === undefined) continue;
+    const names = path.split("/");
+    for (let i = 1; i <= names.length; i++) {
+      const above = names.slice(0, i).join("/");
+      if (paths.get(above) !== "stale") paths.set(above, state);
+    }
+  }
   return paths;
 }
 
-/** Nothing while hidden, so ⌘B draws no cell again. The tab outlives a hide, until the page reloads. */
+/** A row of the Files tree. `path` has no trailing `/`, `depth` counts from 0, and `expanded` is undefined for a file. */
+export interface TreeRow {
+  readonly path: string;
+  readonly name: string;
+  readonly depth: number;
+  readonly expanded: boolean | undefined;
+}
+
+/** The open folders' paths, and the path of the last row that had focus. */
+export interface TreeState {
+  readonly expanded: ReadonlySet<string>;
+  readonly active: string | null;
+}
+
+/**
+ * The rows of the tree of `files`: before each file, a row for each of its folders that the file before
+ * didn't have. A row is kept only while every folder above it is in `expanded`. It relies on the listing
+ * keeping a folder's files together, which its depth-first walk does.
+ */
+export function treeRows(files: readonly string[], expanded: ReadonlySet<string>): TreeRow[] {
+  const rows: TreeRow[] = [];
+  let folders: readonly string[] = [];
+  for (const file of files) {
+    const names = file.split("/");
+    const depth = names.length - 1;
+    let same = 0;
+    while (same < depth && names[same] === folders[same]) same++;
+    let open = 0;
+    while (open < depth && expanded.has(names.slice(0, open + 1).join("/"))) open++;
+    for (let i = same; i < depth && i <= open; i++) {
+      const path = names.slice(0, i + 1).join("/");
+      rows.push({ path, name: names[i] ?? "", depth: i, expanded: expanded.has(path) });
+    }
+    if (open === depth) rows.push({ path: file, name: names[depth] ?? "", depth, expanded: undefined });
+    folders = names.slice(0, depth);
+  }
+  return rows;
+}
+
+export type TreeMove = { readonly focus: number } | { readonly toggle: string } | { readonly open: string };
+
+/** What `key` does on row `at`, as in VS Code's explorer, or null for nothing. */
+export function treeMove(rows: readonly TreeRow[], at: number, key: string): TreeMove | null {
+  const row = rows[at];
+  if (row === undefined) return null;
+  switch (key) {
+    case "ArrowDown":
+      return at + 1 < rows.length ? { focus: at + 1 } : null;
+    case "ArrowUp":
+      return at > 0 ? { focus: at - 1 } : null;
+    case "ArrowRight":
+      // An open folder always holds a row, as the listing has only files.
+      return row.expanded === undefined ? null : row.expanded ? { focus: at + 1 } : { toggle: row.path };
+    case "ArrowLeft": {
+      if (row.expanded === true) return { toggle: row.path };
+      const parent = rows.findLastIndex(({ depth }, i) => i < at && depth === row.depth - 1);
+      return parent === -1 ? null : { focus: parent };
+    }
+    case "Enter":
+      return row.expanded !== undefined ? { toggle: row.path } : row.path.endsWith(".nb.py") ? { open: row.path } : null;
+  }
+  return null;
+}
+
+/** Nothing while hidden, so ⌘B draws no cell again. The tab and the tree outlive a hide, until the page reloads. */
 export function Sidebar({ open, store, list }: SidebarProps) {
   const [tab, setTab] = useState<Tab>("files");
-  return open.value ? <Panel tab={tab} onTab={setTab} store={store} list={list} /> : null;
+  const [tree, setTree] = useState<TreeState>({ expanded: new Set(), active: null });
+  return open.value ? <Panel tab={tab} onTab={setTab} tree={tree} onTree={setTree} store={store} list={list} /> : null;
 }
 
 interface PanelProps extends Omit<SidebarProps, "open"> {
   readonly tab: Tab;
   readonly onTab: (tab: Tab) => void;
+  readonly tree: TreeState;
+  readonly onTree: (change: (tree: TreeState) => TreeState) => void;
 }
 
 /** Asks for the listing when it is shown, and shows only the tab buttons until the answer. */
-function Panel({ tab, onTab, store, list }: PanelProps) {
+function Panel({ tab, onTab, tree, onTree, store, list }: PanelProps) {
   const aside = useRef<HTMLElement>(null);
   const pressed = useRef<HTMLButtonElement>(null);
   const [reply, setReply] = useState<ProjectListing | Error | null>(null);
@@ -93,7 +172,7 @@ function Panel({ tab, onTab, store, list }: PanelProps) {
           {reply.message}
         </p>
       ) : reply === null ? null : tab === "files" ? (
-        <Files listing={reply} store={store} />
+        <Files listing={reply} store={store} tree={tree} onTree={onTree} />
       ) : (
         <Packages dependencies={reply.dependencies} />
       )}
@@ -101,17 +180,63 @@ function Panel({ tab, onTab, store, list }: PanelProps) {
   );
 }
 
-export function Files({ listing, store }: { readonly listing: ProjectListing; readonly store: Store }) {
+interface FilesProps {
+  readonly listing: ProjectListing;
+  readonly store: Store;
+  readonly tree: TreeState;
+  readonly onTree: (change: (tree: TreeState) => TreeState) => void;
+}
+
+/** Free of hooks, as its test calls it as a function. */
+export function Files({ listing, store, tree, onTree }: FilesProps) {
   const pins = pinsOf(store);
   const pinned = pinnedPaths(pins);
+  const rows = treeRows(listing.files, tree.expanded);
+  const current = store.path.value;
+  const stop = [tree.active, current].find((path) => rows.some((row) => row.path === path)) ?? rows[0]?.path;
+  /** Does what `move` says from the tree `list`, and says whether it did anything. */
+  const act = (move: TreeMove | null, list: Element): boolean => {
+    if (move === null) return false;
+    if ("focus" in move) (list.children[move.focus] as HTMLElement | undefined)?.focus();
+    else if ("open" in move) {
+      if (move.open !== current) openNotebook(move.open);
+    } else {
+      const folder = move.toggle;
+      onTree(({ expanded, active }) => {
+        const next = new Set(expanded);
+        if (!next.delete(folder)) next.add(folder);
+        return { expanded: next, active };
+      });
+    }
+    return true;
+  };
   return (
     <>
-      <ul class="sidebar-files">
-        {listing.files.map((path) => {
-          const state = pinned.get(path);
+      <ul
+        class="sidebar-files"
+        role="tree"
+        aria-label="Files"
+        onKeyDown={(event) => {
+          if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
+          const list = event.currentTarget;
+          if (act(treeMove(rows, [...list.children].indexOf(event.target as Element), event.key), list)) event.preventDefault();
+        }}
+      >
+        {rows.map((row, at) => {
+          const state = row.expanded === true ? undefined : pinned.get(row.path);
           return (
-            <li aria-current={path === store.path.value ? "true" : undefined}>
-              <span>{path}</span>
+            <li
+              key={row.path}
+              role="treeitem"
+              aria-level={row.depth + 1}
+              aria-expanded={row.expanded}
+              aria-current={row.path === current ? "true" : undefined}
+              tabIndex={row.path === stop ? 0 : -1}
+              style={{ "--depth": row.depth }}
+              onFocus={() => onTree((tree) => (tree.active === row.path ? tree : { ...tree, active: row.path }))}
+              onClick={(event) => act(treeMove(rows, at, "Enter"), event.currentTarget.parentElement as Element)}
+            >
+              <span>{row.expanded === undefined ? row.name : `${row.name}/`}</span>
               {state === undefined ? null : <Chip status={state}>{state === "stale" ? "stale" : "pinned"}</Chip>}
             </li>
           );
@@ -135,6 +260,13 @@ export function Files({ listing, store }: { readonly listing: ProjectListing; re
       )}
     </>
   );
+}
+
+/** Loads the notebook at `path` in this tab. The token is in the cookie, so the rest of the URL stays. */
+function openNotebook(path: string): void {
+  const url = new URL(location.href);
+  url.searchParams.set("path", path);
+  location.assign(url);
 }
 
 function Packages({ dependencies }: { readonly dependencies: readonly string[] }) {

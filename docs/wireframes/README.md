@@ -13,6 +13,7 @@ run them or copy their structure into the app.
 | v2History.dc.html | Output history and compare |
 | v2Editor.dc.html | Follow mode with an external editor |
 | v2Pins.dc.html | Pin dialog, and pins in the Files tab |
+| v2Files.dc.html | The Files tab as a tree, with pin chips and keyboard focus |
 
 Key notes from the canvas:
 - Freshness replaces run counts: fresh = no marker, ◆ stale, ◆ order.

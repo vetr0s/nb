@@ -251,7 +251,7 @@ function typstSetup(title: string): string {
 /** What a frame's CSV leaves out, as `The first 1,000 of 2,000 rows.`, or undefined if it holds all of it. */
 function cutNote(data: readonly OutputData[]): string | undefined {
   const part = csvPart(data);
-  return part === undefined ? undefined : `The first ${part}.`;
+  return part === undefined ? undefined : `${part.charAt(0).toUpperCase()}${part.slice(1)}.`;
 }
 
 function dataUrl(mime: string, bytes: Uint8Array): string {

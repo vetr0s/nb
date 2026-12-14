@@ -1803,6 +1803,8 @@ async function showTables(view: Bun.WebView): Promise<void> {
   await expectValue(view, `window.kept.at(-1)[2].split("\\n").length`, 1 + 1000 + 1);
   await scrollAndClick(view, `${nth(6)} ${button(3)}`);
   await expectTexts(view, ".toast", ["Copied only the first 260 of 300 rows. A .csv pin writes all of it."]); // the rows within 256 KiB
+  await scrollAndClick(view, `${nth(24)} ${button(2)}`);
+  await expectTexts(view, ".toast", ["Copied only the header, not its 1 row. A .csv pin writes all of it."]); // no row fits
   await scrollAndClick(view, `${nth(4)} ${button(2)}`);
   await expectTexts(view, ".toast", []);
   await expectTexts(view, `${nth(4)} ${button(2)}`, ["copy csv"], 4_000); // its 2 s can start after `copied` was seen

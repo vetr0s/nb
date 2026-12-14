@@ -95,8 +95,9 @@ rows and columns with the frame's shape, and always text/plain), and matplotlib
 figures still open at the end of a run are sent as PNG `display` messages and
 closed. matplotlib uses the Agg backend. A frame's CSV keeps only the rows that
 fit in CSV_BYTES, and writes a missing value as NaN. If it holds only part of
-the frame, it says how many rows it kept, and a hash of all of the frame follows,
-made by pandas' own hashing, which a frame that pandas has imported can reach.
+the frame, it says how many rows it kept, and a hash of all of the frame follows
+if that is quick to make (HASH_CELLS). Numbers are hashed by pandas' own hashing,
+which a frame that pandas has imported can reach, and other values by their text.
 Binary data, and text over TEXT_INLINE_LIMIT bytes, is written to the blob
 directory (`$NB_BLOB_DIR`, default `.nb/blobs` under the starting directory)
 as `<sha256>`, and the message carries the hash.
@@ -126,6 +127,7 @@ import keyword
 import linecache
 import os
 import queue
+import re
 import select
 import signal
 import sys
@@ -146,6 +148,12 @@ TEXT_INLINE_LIMIT = 256 * 1024
 # A frame's CSV has at most its first rows and columns, and FRAME_SHAPE tells the page whether it has more. As in packages/protocol.
 CSV_ROWS, CSV_COLUMNS, CSV_BYTES = 1000, 100, 256 * 1024
 FRAME_SHAPE, CSV_KEPT, FRAME_HASH = "application/vnd.nb.shape", "application/vnd.nb.csv-rows", "application/vnd.nb.frame-hash"
+# A cut frame is hashed only if that is quick, under 0.1 s at each cap here: a value that isn't a number takes a
+# str(), up to 50 times a number's time, and a column 1,000 times. HASH_CHARS caps those values' text.
+HASH_CELLS, HASH_COLUMNS, HASH_TEXTS, HASH_CHARS = 1_000_000, 1_000, 100_000, 16_000_000
+NUMBERS = "biufcmM"  # the dtype kinds that pandas hashes as numbers
+# A memory address, as `nb check` leaves it out. Without its `\b`, which makes a search of HASH_CHARS 40 times slower.
+ADDRESS = re.compile(r"at 0x[0-9a-f]+")
 SUMMARY_LIMIT = 60
 STREAM_DELAY = 0.05  # seconds a write may wait for others to join its message
 STREAM_LIMIT = 64 * 1024  # characters that are sent without waiting
@@ -1266,45 +1274,58 @@ def frame_data(frame):
         data.append((CSV_KEPT, str(kept)))
     if kept < rows or columns > CSV_COLUMNS:
         try:
-            data.append((FRAME_HASH, frame_hash(frame)))
+            digest = frame_hash(frame)
         except Exception:  # a frame that only passes for pandas', or a value whose str fails: nb check compares the CSV
-            pass
+            digest = None
+        if digest is not None:
+            data.append((FRAME_HASH, digest))
     return data
 
 
 def frame_csv(frame):
     """The CSV of a frame's first rows and columns, but only of the rows that fit in CSV_BYTES, and how many those are.
-    It writes one row, then as many as their average size says fit, so a frame whose rows are all long is never all written.
-    shortcut: short rows before long ones can be left out though they fit; search between the two if that shows."""
+    It writes one row, then as many more as the rows it last added say fit, so rows that are all long are never all written.
+    shortcut: rows longer or shorter than those before them can be left out though they fit; search if that shows."""
     head = frame.iloc[:CSV_ROWS, :CSV_COLUMNS]
     total = head.shape[0]
-    rows, kept, csv, growing = min(total, 1), 0, None, True
+    rows, kept, used, csv, growing = min(total, 1), 0, 0, None, True
     while True:
         text = head.iloc[:rows, :].to_csv(na_rep="NaN")
         size = len(as_bytes(text))
-        guess = rows * CSV_BYTES // max(size, 1)
         if size <= CSV_BYTES:
-            kept, csv = rows, text
-            if not growing or rows == total or guess <= rows:
+            added, more = rows - kept, (CSV_BYTES - size) * (rows - kept) // max(size - used, 1)
+            kept, used, csv = rows, size, text
+            # One row says little of the next, as a long first value can come before short ones.
+            if not growing or rows == total or (more == 0 and added > 1):
                 break
-            rows = min(guess, total)
+            rows = min(rows + max(more, 1), total)
         else:
             growing = False  # so a row that didn't fit is never written again
-            rows = max(kept, min(guess, rows - 1))
+            rows = max(kept, min(rows * CSV_BYTES // size, rows - 1))
             if rows == kept:
                 break
     return (head.iloc[:0, :].to_csv(na_rep="NaN") if csv is None else csv), kept
 
 
 def frame_hash(frame):
-    """A hash of all of a frame's values, index and column names, as pandas hashes them, else of all of its CSV."""
-    hashed = sys.modules["pandas.util"].hash_pandas_object
-    digest = hashlib.sha256()
-    try:
-        digest.update(hashed(frame).to_numpy())
-        digest.update(hashed(frame.columns).to_numpy())
-    except Exception:  # values that pandas can't hash, as lists
-        digest = hashlib.sha256(as_bytes(frame.to_csv()))
+    """A hash of all of a frame's values, index and column names, or None if it would take long to make (HASH_CELLS).
+    Numbers are hashed as pandas hashes them, and other values as their text without addresses, which `nb check` drops."""
+    rows, columns = frame.shape
+    if rows * columns > HASH_CELLS or columns > HASH_COLUMNS:
+        return None
+    kinds = [dtype.kind in NUMBERS for dtype in frame.dtypes]
+    numbers = [at for at, number in enumerate(kinds) if number]
+    others = [at for at, number in enumerate(kinds) if not number]
+    index = frame.index.dtype.kind in NUMBERS
+    if rows * (len(others) + (not index)) > HASH_TEXTS:
+        return None
+    values = frame.iloc[:, others].to_numpy().ravel()
+    texts = [str(value) for value in itertools.chain(values, [] if index else frame.index, frame.columns)]
+    if sum(map(len, texts)) > HASH_CHARS:
+        return None
+    digest = hashlib.sha256(as_bytes(ADDRESS.sub("at 0x", "\0".join(texts))))
+    if numbers or index:
+        digest.update(sys.modules["pandas.util"].hash_pandas_object(frame.iloc[:, numbers], index=index).to_numpy())
     return digest.hexdigest()
 
 

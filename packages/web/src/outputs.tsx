@@ -452,7 +452,7 @@ function Frame({ table, cut, wide, part, read, store, pin, compare, cell }: Fram
   const markdown = async (): Promise<Blob> => new Blob([markdownOf(tableOf(await (await read()).text(), false))]);
   const columns = useColumns(cell, table);
   const tell = (done: string): void => {
-    store.notice.value = part === undefined ? null : `${done} only the first ${part}. A .csv pin writes all of it.`;
+    store.notice.value = part === undefined ? null : `${done} only ${part}. A .csv pin writes all of it.`;
   };
   return (
     <>

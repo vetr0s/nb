@@ -163,14 +163,14 @@ export function csvCut(data: readonly OutputData[]): { rows: boolean; columns: b
   return { rows: rows > keptRows, columns: columns > keptColumns };
 }
 
-/** What a frame's CSV holds of it, as "1,000 of 2,000 rows and 100 of 101 columns", or undefined if all of it. */
+/** What a frame's CSV holds of it, as "the first 1,000 of 2,000 rows and 100 of 101 columns", or undefined if all of it. */
 export function csvPart(data: readonly OutputData[]): string | undefined {
   const { rows, columns, keptRows, keptColumns } = csvShape(data);
   const count = (n: number): string => n.toLocaleString("en");
-  const parts = [rows > keptRows ? `${count(keptRows)} of ${count(rows)} rows` : "", columns > keptColumns ? `${count(keptColumns)} of ${count(columns)} columns` : ""].filter(
-    (part) => part !== "",
-  );
-  return parts.length === 0 ? undefined : parts.join(" and ");
+  const wide = columns > keptColumns ? `${count(keptColumns)} of ${count(columns)} columns` : "";
+  if (keptRows === 0 && rows > 0) return `the header, not its ${count(rows)} ${rows === 1 ? "row" : "rows"}${wide === "" ? "" : `, and the first ${wide}`}`;
+  const parts = [rows > keptRows ? `${count(keptRows)} of ${count(rows)} rows` : "", wide].filter((part) => part !== "");
+  return parts.length === 0 ? undefined : `the first ${parts.join(" and ")}`;
 }
 
 /** The traceback, or the error's type and message when it has none. */

@@ -151,6 +151,7 @@ describe("reports", () => {
     expect(await tail("5×140")).toBe('\n#emph("The first 100 of 140 columns.")\n');
     expect(await tail("12345×101")).toBe('\n#emph("The first 1,000 of 12,345 rows and 100 of 101 columns.")\n');
     expect(await tail("500×3", "37")).toBe('\n#emph("The first 37 of 500 rows.")\n');
+    expect(await tail("1×1", "0")).toBe('\n#emph("The header, not its 1 row.")\n');
   });
 
   test("typst prose shows markdown as Typst markup, and every other mark as text", async () => {

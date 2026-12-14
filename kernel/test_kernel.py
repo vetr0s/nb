@@ -762,7 +762,7 @@ class Rows:
         self.shape = shape
 
     def __getitem__(self, at):
-        return Frame(*(len(range(n)[part]) for n, part in zip(self.shape, at)))
+        return Frame(*(len(range(n)[part] if isinstance(part, slice) else part) for n, part in zip(self.shape, at)))
 
 Frame, rendered = DataFrame, []
 """
@@ -790,24 +790,37 @@ def long_rows(width):
     return FRAME + LONG_ROWS.format(width=width)
 
 
-# A stand-in for pandas' own hashing, which the kernel finds once a cell imported pandas. A frame's hash is its shape.
+# A stand-in for pandas' hashing, which the kernel finds once a cell imported pandas. A hash is the shape and whether with
+# the index, as `hashed` holds. Columns are numbers unless DataFrame.kind is "O": then each value shows a new address.
 FAKE_HASHING = """
-import sys, types
+import itertools, sys, types
 
-class Hashes:
-    def __init__(self, data):
-        self.data = data
+class Kind:
+    def __init__(self, kind):
+        self.kind = kind
 
+class Hashes(bytes):
     def to_numpy(self):
-        return self.data
+        return self
+
+addresses = itertools.count()
+class Values:
+    def __init__(self, count):
+        self.count = count
+
+    def ravel(self):
+        return [f"<O object at 0x{next(addresses):x}>" for _ in range(self.count)]
 
 hashed = []
-def hash_pandas_object(obj):
-    hashed.append(obj)
-    return Hashes(repr(getattr(obj, "shape", obj)).encode())
+def hash_pandas_object(frame, index):
+    hashed.append((frame.shape, index))
+    return Hashes(repr((frame.shape, index)).encode())
 
 sys.modules["pandas.util"] = types.SimpleNamespace(hash_pandas_object=hash_pandas_object)
+DataFrame.kind, DataFrame.index = "i", types.SimpleNamespace(dtype=Kind("i"))
+DataFrame.dtypes = property(lambda self: [Kind(self.kind)] * self.shape[1])
 DataFrame.columns = property(lambda self: ("a",) * self.shape[1])
+DataFrame.to_numpy = lambda self: Values(self.shape[0] * self.shape[1])
 """
 
 
@@ -973,6 +986,24 @@ class RichOutput(KernelTest):
         ])
         self.assertEqual(self.result("max(rendered)")[0]["text"], "(1, 1)")
 
+    def test_a_long_first_row_keeps_the_short_rows_after_it_that_fit(self):
+        # Its first row alone says no second one fits.
+        for width in (140_000, 200_000):
+            with self.subTest(width=width):
+                data = self.result(FRAME + textwrap.dedent(f"""
+                    class DataFrame(Frame):
+                        __module__ = "pandas.core.frame"
+
+                        def to_csv(self, na_rep=""):
+                            return "a\\n" + "".join(("x" * {width} if i == 0 else "y" * 40) + "\\n" for i in range(self.shape[0]))
+
+                    Frame = DataFrame
+                    DataFrame(1000)
+                """))
+                csv = "a\n" + "x" * width + "\n" + ("y" * 40 + "\n") * 999
+                self.assertLessEqual(len(csv), 256 * 1024)
+                self.assertEqual(data[1:-1], [{"mime": "text/csv", "text": csv}, {"mime": "application/vnd.nb.shape", "text": "1000×1"}])
+
     def test_a_missing_value_is_written_as_nan(self):
         data = self.result(FRAME + textwrap.dedent("""
             class DataFrame(Frame):
@@ -986,7 +1017,7 @@ class RichOutput(KernelTest):
         """))
         self.assertEqual(data[1], {"mime": "text/csv", "text": ",f,s\n0,NaN,\n"})
 
-    def test_a_cut_frame_gives_a_hash_of_all_of_it_as_pandas_hashes_it(self):
+    def test_a_cut_frame_gives_a_hash_of_all_of_its_numbers_as_pandas_hashes_them_and_of_its_column_names(self):
         self.execute(FRAME + FAKE_HASHING)
         for shape, cut in (("2", False), ("1000", False), ("1001", True), ("2, 100", False), ("2, 101", True)):
             with self.subTest(shape=shape):
@@ -995,27 +1026,37 @@ class RichOutput(KernelTest):
                     self.assertNotIn("application/vnd.nb.frame-hash", [d["mime"] for d in data])
                     continue
                 rows, columns = (int(n) for n in f"{shape}, 1".split(",")[:2])
-                digest = hashlib.sha256(repr((rows, columns)).encode() + repr(("a",) * columns).encode()).hexdigest()
+                digest = hashlib.sha256("\0".join(("a",) * columns).encode() + repr(((rows, columns), True)).encode()).hexdigest()
                 self.assertEqual(data[-2], {"mime": "application/vnd.nb.frame-hash", "text": digest})
-                self.assertEqual(self.result("[getattr(obj, 'shape', obj) for obj in hashed]")[0]["text"],
-                                 repr([(rows, columns), ("a",) * columns]))  # all of the frame, not its CSV's part
+                # All of the frame with its index, not its CSV's part.
+                self.assertEqual(self.result("hashed")[0]["text"], repr([((rows, columns), True)]))
         data = self.result(long_rows(300) + FAKE_HASHING + "DataFrame(900)")  # cut by its bytes alone
         self.assertEqual([d["mime"] for d in data][2:-1],
                          ["application/vnd.nb.shape", "application/vnd.nb.csv-rows", "application/vnd.nb.frame-hash"])
 
-    def test_a_frame_that_pandas_cannot_hash_gives_a_hash_of_all_of_its_csv(self):
-        self.execute(FRAME + FAKE_HASHING + textwrap.dedent("""
-            def hash_pandas_object(obj):
-                raise TypeError("unhashable type: 'list'")
+    def test_a_cut_frame_hashes_values_that_are_not_numbers_by_their_text_without_addresses(self):
+        self.execute(FRAME + FAKE_HASHING + "DataFrame.kind = 'O'")
+        first, second = (self.result("DataFrame(1001)")[-2] for _ in range(2))
+        texts = "\0".join(["<O object at 0x>"] * 1001 + ["a"])
+        digest = hashlib.sha256(texts.encode() + repr(((1001, 0), True)).encode()).hexdigest()
+        self.assertEqual(first, {"mime": "application/vnd.nb.frame-hash", "text": digest})
+        self.assertEqual(second, first)  # though each value showed another address
 
-            sys.modules["pandas.util"].hash_pandas_object = hash_pandas_object
-        """))
-        data = self.result("DataFrame(5000)")
-        self.assertEqual(data[-2], {"mime": "application/vnd.nb.frame-hash", "text": hashlib.sha256(frame_csv(5000).encode()).hexdigest()})
-        self.assertEqual(self.result("max(rendered)")[0]["text"], "(5000, 1)")
+    def test_a_frame_that_would_take_long_to_hash_gets_no_hash(self):
+        self.execute(FRAME + FAKE_HASHING)
+        for kind, shape, hashes in (
+            ("i", "1000, 1000", True), ("i", "1001, 1000", False),  # its cells
+            ("i", "2, 1000", True), ("i", "2, 1001", False),  # its columns
+            ("O", "100_000", True), ("O", "100_001", False),  # its values that aren't numbers
+            ("O", "50_000, 2", True), ("O", "50_001, 2", False),
+        ):
+            with self.subTest(kind=kind, shape=shape):
+                data = self.result(f"hashed.clear()\nDataFrame.kind = {kind!r}\nDataFrame({shape})")
+                self.assertEqual("application/vnd.nb.frame-hash" in [d["mime"] for d in data], hashes)
+                self.assertEqual(self.result("len(hashed)")[0]["text"], str(int(hashes)))  # none is begun
 
     def test_a_frame_gets_no_hash_without_pandas(self):
-        data = self.result(FRAME + "DataFrame(5000)")
+        data = self.result(FRAME + FAKE_HASHING + "del sys.modules['pandas.util']\nDataFrame(5000)")
         self.assertNotIn("application/vnd.nb.frame-hash", [d["mime"] for d in data])
 
     def test_other_classes_named_dataframe_get_no_csv(self):
@@ -1062,6 +1103,34 @@ class RichOutput(KernelTest):
         wide = digest("df = pd.DataFrame([range(150)])\ndf")
         self.assertNotEqual(digest("df.rename(columns={149: 'last'})"), wide)
         self.assertIsNone(digest("pd.DataFrame({'a': range(1000)})"))
+
+    @unittest.skipUnless(importlib.util.find_spec("pandas"), "pandas is not installed")
+    def test_real_dataframe_hash_limits(self):
+        self.allow_cold_import()
+
+        def digest(code):
+            return {d["mime"]: d["text"] for d in self.result(code)}.get("application/vnd.nb.frame-hash")
+
+        self.execute("import pandas as pd\nclass O: pass")
+        objects = digest("pd.DataFrame({'o': [O() for _ in range(1001)]})")
+        self.assertIsNotNone(objects)
+        self.assertEqual(digest("pd.DataFrame({'o': [O() for _ in range(1001)]})"), objects)  # though their addresses differ
+        for code, hashes in (
+            ("pd.DataFrame({'a': range(1_000_000)})", True),
+            ("pd.DataFrame({'a': range(1_000_001)})", False),
+            ("pd.DataFrame({'s': ['y'] * 100_000})", True),
+            ("pd.DataFrame({'s': ['y'] * 100_001})", False),
+            ("pd.DataFrame({'a': range(100_000)}, index=[str(i) for i in range(100_000)])", True),
+            ("pd.DataFrame({'a': range(100_001)}, index=[str(i) for i in range(100_001)])", False),
+            ("pd.DataFrame({'s': ['y' * 159] * 100_000})", True),  # 16M characters of text, with the column's name
+            ("pd.DataFrame({'s': ['y' * 160] * 100_000})", False),
+        ):
+            with self.subTest(code=code):
+                self.assertEqual(digest(code) is not None, hashes)
+        self.execute("big = pd.DataFrame({'s': [str(i) for i in range(2_000_000)], 'f': 0.5})")
+        started = time.monotonic()
+        self.assertIsNone(digest("big"))
+        self.assertLess(time.monotonic() - started, 1)  # a hash of all of it took seconds, as its whole CSV had (#55)
 
     def test_no_figures_without_pyplot(self):
         msgs = self.execute("x = 1")

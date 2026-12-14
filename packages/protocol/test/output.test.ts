@@ -106,15 +106,22 @@ test("a frame whose CSV the kernel cut at 256 KiB says how many rows it kept", (
   const shape: OutputData = { mime: FRAME_SHAPE, text: "500×3" };
   expect(csvCut([csv, shape, { mime: CSV_KEPT, text: "37" }])).toEqual({ rows: true, columns: false });
   expect(csvCut([{ mime: "text/csv", text: "a\n" }, { mime: FRAME_SHAPE, text: "1×1" }, { mime: CSV_KEPT, text: "0" }])).toEqual({ rows: true, columns: false });
-  expect(csvPart([csv, shape, { mime: CSV_KEPT, text: "37" }])).toBe("37 of 500 rows");
+  expect(csvPart([csv, shape, { mime: CSV_KEPT, text: "37" }])).toBe("the first 37 of 500 rows");
 });
 
 test("what a frame's CSV holds of it is said in counts", () => {
-  const part = (shape: string): string | undefined => csvPart([{ mime: "text/csv", text: "a\n0\n" }, { mime: FRAME_SHAPE, text: shape }]);
+  const part = (shape: string, kept?: string): string | undefined =>
+    csvPart([{ mime: "text/csv", text: "a\n0\n" }, { mime: FRAME_SHAPE, text: shape }, ...(kept === undefined ? [] : [{ mime: CSV_KEPT, text: kept }])]);
   expect(part("1000×100")).toBeUndefined();
-  expect(part("2000×1")).toBe("1,000 of 2,000 rows");
-  expect(part("5×140")).toBe("100 of 140 columns");
-  expect(part("12345×101")).toBe("1,000 of 12,345 rows and 100 of 101 columns");
+  expect(part("2000×1")).toBe("the first 1,000 of 2,000 rows");
+  expect(part("5×140")).toBe("the first 100 of 140 columns");
+  expect(part("12345×101")).toBe("the first 1,000 of 12,345 rows and 100 of 101 columns");
+  expect(part("5000×3", "1")).toBe("the first 1 of 5,000 rows");
+  // A first row over 256 KiB leaves the header alone.
+  expect(part("1×1", "0")).toBe("the header, not its 1 row");
+  expect(part("5000×3", "0")).toBe("the header, not its 5,000 rows");
+  expect(part("2×140", "0")).toBe("the header, not its 2 rows, and the first 100 of 140 columns");
+  expect(part("0×3")).toBeUndefined();
   expect(csvPart([{ mime: "text/csv", text: "a\n0\n" }])).toBeUndefined();
 });
 

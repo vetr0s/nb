@@ -43,7 +43,7 @@ export async function outCommand(file: string, cell: string, to: string | undefi
     const part = mime === "text/csv" ? csvPart(shown) : undefined;
     if (part !== undefined) {
       const advice = `To write all of it, add pin=<path>.csv to the cell's # %% line, then run the cell.`;
-      await write(process.stderr, `${ownLine(`${to} holds only the first ${part}. ${advice}`)}\n`);
+      await write(process.stderr, `${ownLine(`${to} holds only ${part}. ${advice}`)}\n`);
     }
     return 0;
   } finally {

@@ -22,7 +22,8 @@ export type OutputData =
  * A DataFrame's text/csv holds at most its first CSV_ROWS rows and CSV_COLUMNS columns, and of those rows only the ones
  * within CSV_BYTES. A missing value is NaN. It is followed by FRAME_SHAPE, whose text is the frame's rows and columns,
  * as "5000×150", then by CSV_KEPT if CSV_BYTES left rows out, whose text is how many rows it holds. One that holds
- * only part of its frame is then followed by FRAME_HASH, a hash of all of the frame, which `nb check` compares.
+ * only part of its frame is then followed by FRAME_HASH, a hash of all of the frame, if that is quick to make. `nb check`
+ * compares it.
  * A pin's CSV holds all of a frame.
  */
 export const CSV_ROWS = 1000;

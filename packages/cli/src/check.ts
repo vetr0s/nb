@@ -7,7 +7,8 @@
 // and outputs, but both kernels have one project folder, so a cell that writes a file writes it again.
 //
 // Images, and text over 256 KiB, are compared by their hash, and so is all of a frame whose CSV
-// holds only part of it. Other text is compared without what differs in each kernel: memory
+// holds only part of it, if the kernel could hash it quickly. A larger frame is compared by its
+// CSV, shape and text. Other text is compared without what differs in each kernel: memory
 // addresses (`<Axes object at 0x10a>`), the run numbers in warnings (`<run-3>:1:`), and where
 // stream text is split into messages.
 import { matchCells, type MatchCell } from "@nb/format";

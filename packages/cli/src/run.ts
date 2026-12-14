@@ -8,7 +8,7 @@
 // With --json, stdout gets one line per cell as its run ends instead, with the cell's
 // outputs in the protocol's form and each run of one stream's chunks joined. A PNG, and
 // an SVG or CSV over 256 KiB, is the path of its blob, which an agent can read. A frame's
-// shape follows its CSV, so a cut one shows, and HTML is left out.
+// shape, and the rows its CSV kept, follow its CSV, so a cut one shows, and HTML is left out.
 //
 // Cells are requested one at a time. A cell that fails then stops the run, and if
 // this process is killed, the server runs no more than the cell it was asked for.
@@ -26,7 +26,7 @@ import { realpath } from "node:fs/promises";
 import { constants } from "node:os";
 import { dirname, join, relative, resolve } from "node:path";
 import { buffer } from "node:stream/consumers";
-import { FRAME_SHAPE, PROTOCOL_VERSION, errorText, type BlobHash, type CellId, type CellView, type ClientOp, type Freshness, type KernelBroadcast, type Output, type RunOp, type RunStartedBroadcast, type RunStatus, type ScratchOp, type ServerBroadcast, type SnapshotBroadcast } from "@nb/protocol";
+import { CSV_KEPT, FRAME_SHAPE, PROTOCOL_VERSION, errorText, type BlobHash, type CellId, type CellView, type ClientOp, type Freshness, type KernelBroadcast, type Output, type RunOp, type RunStartedBroadcast, type RunStatus, type ScratchOp, type ServerBroadcast, type SnapshotBroadcast } from "@nb/protocol";
 import { blobDir } from "@nb/server/blobs";
 import { askServer, type ServerInfo } from "@nb/server/state";
 import { startServer } from "./server.ts";
@@ -72,8 +72,8 @@ type JsonOutput =
   | { readonly kind: "display" | "result"; readonly data: readonly ({ readonly mime: string; readonly text: string } | { readonly mime: string; readonly path: string })[] }
   | (Omit<Extract<Output, { kind: "error" }>, "traceback"> & { readonly traceback: string });
 
-/** What `--json` keeps of a value besides its text/plain: images, and a frame's CSV and shape. */
-const KEPT_TYPES = new Set(["image/png", "image/svg+xml", "text/csv", FRAME_SHAPE]);
+/** What `--json` keeps of a value besides its text/plain: images, and a frame's CSV, shape and rows kept. */
+const KEPT_TYPES = new Set(["image/png", "image/svg+xml", "text/csv", FRAME_SHAPE, CSV_KEPT]);
 
 /** The server refused to run code, or dropped it from the queue. */
 export class Rejected extends Error {}

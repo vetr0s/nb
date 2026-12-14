@@ -1,7 +1,8 @@
 // The notebook as the server last described it, in signals the views render
 // from. `applyBroadcast` applies one server message; nothing else writes here
-// except the connection, which sets `closed` and clears `rejected`, `history` and `fileHistory`,
-// commands.ts, which sets `inserting`, and the cells, which clear `focus`. Values are
+// except the connection, which sets `closed` and clears `rejected`, `history`,
+// `fileHistory` and `notice`, commands.ts, which sets `inserting`, the cells, which
+// clear `focus`, and a table's tools, which set `notice`. Values are
 // the objects the server sent, so a view can tell by identity what changed. Printed
 // text is the exception: it goes to a scrollback, in a new object for each piece.
 //
@@ -88,6 +89,8 @@ export interface Store {
   readonly terms: Signal<number>;
   /** The latest op the server refused from this client, until it sends another. */
   readonly rejected: Signal<RejectedBroadcast | null>;
+  /** What the page's latest copy or save of a table left out, until it sends an op, or copies or saves again. */
+  readonly notice: Signal<string | null>;
   /** The answer to the latest `history` op, until another is sent. */
   readonly history: Signal<HistoryBroadcast | null>;
   /** The answer to the latest `fileHistory` op, until another is sent. */
@@ -123,6 +126,7 @@ export function createStore(): Store {
     scratch: signal([]),
     terms: signal(0),
     rejected: signal(null),
+    notice: signal(null),
     history: signal(null),
     fileHistory: signal(null),
     completion: signal(null),

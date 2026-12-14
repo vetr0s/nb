@@ -19,12 +19,18 @@ export type OutputData =
   | { readonly mime: string; readonly blob: BlobHash; readonly text?: never };
 
 /**
- * A DataFrame's text/csv holds at most its first CSV_ROWS rows and CSV_COLUMNS columns, and is followed by FRAME_SHAPE,
- * whose text is the frame's rows and columns, as "5000×150". A pin's CSV holds all of a frame.
+ * A DataFrame's text/csv holds at most its first CSV_ROWS rows and CSV_COLUMNS columns, and of those rows only the ones
+ * within CSV_BYTES. A missing value is NaN. It is followed by FRAME_SHAPE, whose text is the frame's rows and columns,
+ * as "5000×150", then by CSV_KEPT if CSV_BYTES left rows out, whose text is how many rows it holds. One that holds
+ * only part of its frame is then followed by FRAME_HASH, a hash of all of the frame, which `nb check` compares.
+ * A pin's CSV holds all of a frame.
  */
 export const CSV_ROWS = 1000;
 export const CSV_COLUMNS = 100;
+export const CSV_BYTES = 256 * 1024;
 export const FRAME_SHAPE = "application/vnd.nb.shape";
+export const CSV_KEPT = "application/vnd.nb.csv-rows";
+export const FRAME_HASH = "application/vnd.nb.frame-hash";
 
 /** The file that a run writes if it ends as `ok`. The extension says what: the cell's last figure, or else its value. */
 export interface PinRequest {

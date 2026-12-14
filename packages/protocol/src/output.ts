@@ -1,6 +1,6 @@
 // The rules for showing outputs as text. The page, reports and `nb run` share them, so they show the same.
 import type { Output } from "./client.ts";
-import { CSV_COLUMNS, CSV_ROWS, FRAME_SHAPE, type OutputData } from "./kernel.ts";
+import { CSV_COLUMNS, CSV_KEPT, CSV_ROWS, FRAME_SHAPE, type OutputData } from "./kernel.ts";
 
 export function chomp(text: string): string {
   return text.replace(/\n+$/, "");
@@ -156,10 +156,27 @@ function plain(line: readonly Span[]): string {
   return line.length === 1 ? line[0]!.text : line.map((span) => span.text).join("");
 }
 
-/** Whether a frame has rows, or columns, past those of its CSV. Its shape says, as the CSV has a line per column level. */
-export function csvCut(data: readonly OutputData[]): { rows: boolean; columns: boolean } {
+/** A frame's rows and columns, and how many of each its CSV holds. Its shape says, as the CSV has a line per column level. */
+function csvShape(data: readonly OutputData[]): { rows: number; columns: number; keptRows: number; keptColumns: number } {
   const [rows = 0, columns = 0] = data.find((d) => d.mime === FRAME_SHAPE)?.text?.split("×").map(Number) ?? [];
-  return { rows: rows > CSV_ROWS, columns: columns > CSV_COLUMNS };
+  const kept = data.find((d) => d.mime === CSV_KEPT)?.text;
+  return { rows, columns, keptRows: kept === undefined ? Math.min(rows, CSV_ROWS) : Number(kept), keptColumns: Math.min(columns, CSV_COLUMNS) };
+}
+
+/** Whether a frame has rows, or columns, past those of its CSV. */
+export function csvCut(data: readonly OutputData[]): { rows: boolean; columns: boolean } {
+  const { rows, columns, keptRows, keptColumns } = csvShape(data);
+  return { rows: rows > keptRows, columns: columns > keptColumns };
+}
+
+/** What a frame's CSV holds of it, as "1,000 of 2,000 rows and 100 of 101 columns", or undefined if all of it. */
+export function csvPart(data: readonly OutputData[]): string | undefined {
+  const { rows, columns, keptRows, keptColumns } = csvShape(data);
+  const count = (n: number): string => n.toLocaleString("en");
+  const parts = [rows > keptRows ? `${count(keptRows)} of ${count(rows)} rows` : "", columns > keptColumns ? `${count(keptColumns)} of ${count(columns)} columns` : ""].filter(
+    (part) => part !== "",
+  );
+  return parts.length === 0 ? undefined : parts.join(" and ");
 }
 
 /** The traceback, or the error's type and message when it has none. */

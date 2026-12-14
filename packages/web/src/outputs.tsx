@@ -4,7 +4,7 @@
 import { useSignalEffect } from "@preact/signals";
 import type { ComponentChildren, VNode } from "preact";
 import { useEffect, useLayoutEffect, useRef, useState } from "preact/hooks";
-import { chomp, csvCut, errorText, type CellId, type ClientOp, type InstallOffer, type Output, type OutputData, type Scrollback, type Span } from "@nb/protocol";
+import { chomp, CSV_BYTES, csvCut, csvPart, errorText, type CellId, type ClientOp, type InstallOffer, type Output, type OutputData, type Scrollback, type Span } from "@nb/protocol";
 import { ColumnHead, ColumnMenu, useColumns, type TableCell } from "./columns.tsx";
 import { PinButton, PinChip, type PinProps } from "./pin.tsx";
 import { LINES, type Run, type RunOutput, type Store } from "./store.ts";
@@ -68,6 +68,7 @@ export function OutputList({ outputs, store, send, read, cell }: OutputListProps
         <Value
           data={output.data}
           read={read}
+          store={store}
           pin={cell === null || (isImage(output) && i !== lastImage) ? null : { cellId: cell.id, store, send, formats: pinFormats(output) }}
           compare={cell?.compare}
           cell={cell === null ? null : { id: cell.id, source: cell.source, send }}
@@ -175,6 +176,7 @@ function count(number: number): string {
 interface ValueProps {
   readonly data: readonly OutputData[];
   readonly read: Read;
+  readonly store: Store;
   /** Null for an image that a later one keeps from being pinned. */
   readonly pin: PinProps | null;
   /** Opens the history of its cell. */
@@ -184,10 +186,10 @@ interface ValueProps {
 }
 
 /** What shows a value. `pin`, `compare` and `cell` can change after its data is here. */
-type Shown = (pin: PinProps | null, compare: (() => void) | undefined, cell: TableCell | null) => VNode;
+type Shown = (pin: PinProps | null, compare: (() => void) | undefined, cell: TableCell | null, store: Store) => VNode;
 
 /** A value or a figure. It shows once its data is here, and as its next type if its image won't load. */
-function Value({ data, read, pin, compare, cell }: ValueProps) {
+function Value({ data, read, store, pin, compare, cell }: ValueProps) {
   const [shown, setShown] = useState<Shown | null>(null);
   const [broken, setBroken] = useState<readonly OutputData[]>([]);
   useEffect(() => {
@@ -201,11 +203,8 @@ function Value({ data, read, pin, compare, cell }: ValueProps) {
       gone = true;
     };
   }, [data, read, broken]);
-  return shown?.(pin, compare, cell) ?? null;
+  return shown?.(pin, compare, cell, store) ?? null;
 }
-
-/** A CSV longer than a message is drawn from this much of it. */
-const CSV_LIMIT = 256 * 1024;
 
 /** What shows the best of `data`. `broke` is told of an image that the browser can't draw. */
 async function draw(data: readonly OutputData[], read: Read, broke: (image: OutputData) => void): Promise<Shown> {
@@ -216,14 +215,15 @@ async function draw(data: readonly OutputData[], read: Read, broke: (image: Outp
     return () => <pre class="output-text">{text}</pre>;
   }
   if (best.mime === "text/csv") {
-    const csv = await blob.slice(0, CSV_LIMIT).text();
-    const cut = blob.size > CSV_LIMIT;
+    // Only an older kernel's CSV, or one whose header is that long, is longer than the kernel now keeps.
+    const csv = await blob.slice(0, CSV_BYTES).text();
+    const cut = blob.size > CSV_BYTES;
     const table = tableOf(csv, cut);
-    const rowless = cut && table.rows.length === 0; // not even its first row is within the limit
-    if (rowless || NO_COLUMNS.test(csv)) return draw(data.filter((d) => d !== best), read, broke);
+    if (table.header.length === 0 || NO_COLUMNS.test(csv)) return draw(data.filter((d) => d !== best), read, broke);
     const sent = csvCut(data);
-    return (pin, compare, cell) => (
-      <Frame table={table} cut={cut || sent.rows} wide={sent.columns} read={() => read(best)} pin={pin} compare={compare} cell={cell} />
+    const part = csvPart(data);
+    return (pin, compare, cell, store) => (
+      <Frame table={table} cut={cut || sent.rows} wide={sent.columns} part={part} read={() => read(best)} store={store} pin={pin} compare={compare} cell={cell} />
     );
   }
   if (best.mime === "text/html") {
@@ -341,10 +341,10 @@ function pageStart(name: string): string {
 <style>body { margin: 0; font: ${size}/${lineHeight} ${font}; outline: none }</style>
 <script>{
   // Taken now, as the output's own scripts can give these names to something else.
-  const app = parent, later = setTimeout, nextFrame = requestAnimationFrame, styleOf = getComputedStyle;
+  const app = parent, later = setTimeout, nextFrame = requestAnimationFrame, styleOf = getComputedStyle, now = performance.now.bind(performance);
   const [frameWidth, frameHeight, eventOf] = ["innerWidth", "innerHeight", "event"].map((name) => Object.getOwnPropertyDescriptor(window, name).get);
   const page = document.documentElement;
-  let told = -1, last = {}, resizing = false, shrank = false, widened = false, sized = frameHeight(), due;
+  let told = -1, last = {}, resizing = false, shrank = false, widened = false, sized = frameHeight(), due, ignored = -Infinity;
   // Content can be as tall as a part of its frame, or taller by a margin, so following what the frame's own resizes do
   // to it, both would shrink or grow without end. Scripts' growth is still told, as a feed's row can come with a resize.
   const shrinking = () => shrank && !widened && eventOf()?.type === "resize";
@@ -368,7 +368,8 @@ function pageStart(name: string): string {
     // Seen first here, a resize of the frame alone can only have changed the layout.
     const fitted = cause === "fit" || (cause === "shrink" && height < last.height) || (cause === undefined && frame !== last.frame && width === last.width);
     const since = cause === "end" ? told : last.height;
-    if (!fitted && height !== since && height !== told) app.postMessage(told = height, "*");
+    if (fitted && height !== told) ignored = now();
+    else if (!fitted && height !== since && height !== told) app.postMessage(told = height, "*");
     last = { height, frame, width };
   };
   // A timer or frame that a handler of such a resize asks for runs for it too, as a chart's debounced redraw does. Not
@@ -422,9 +423,11 @@ function pageStart(name: string): string {
     nextFrame(() => (resizing = shrank = false));
     tell(resizing ? "fit" : "change");
   });
-  // A transition steps before a resize in the same frame, so its last step can be taken for the resize's doing.
-  // Its end comes before the next frame's callbacks.
-  for (const event of ["transitionend", "animationend"]) addEventListener(event, () => resizing && tell("end"), true);
+  // A transition steps before a resize in the same frame, so any step can be taken for the resize's doing. Its last
+  // whole pixel can come frames before its end, so the end tells it if the frame ignored a height since it started.
+  for (const event of ["transitionend", "animationend"]) {
+    addEventListener(event, ({ timeStamp, elapsedTime }) => ignored >= timeStamp - elapsedTime * 1000 && tell("end"), true);
+  }
   // Out of view, Chrome observes no sizes, and knows the right one only after this.
   addEventListener("load", () => later(tell));
   for (const event of ["focusin", "focusout"]) {
@@ -442,7 +445,7 @@ function dataUrl(blob: Blob): Promise<string> {
   });
 }
 
-interface PictureProps extends Omit<ValueProps, "cell"> {
+interface PictureProps extends Omit<ValueProps, "cell" | "store"> {
   readonly src: string;
   readonly alt: string;
   /** Called if the image won't load. */
@@ -471,20 +474,26 @@ interface FrameProps {
   readonly cut: boolean;
   /** Whether `table` has only the first of its columns. */
   readonly wide: boolean;
-  /** Reads all of it. */
+  /** What of the frame the kernel sent, as "1,000 of 5,000 rows", if not all of it. */
+  readonly part: string | undefined;
+  /** Reads all that the kernel sent. */
   readonly read: () => Promise<Blob>;
+  readonly store: Store;
   readonly pin: PinProps | null;
   readonly compare: (() => void) | undefined;
   readonly cell: TableCell | null;
 }
 
 /** A DataFrame. A long one shows only its first rows. Below a cell, a column's name opens its menu, unless the frame has an index of its own. */
-function Frame({ table, cut, wide, read, pin, compare, cell }: FrameProps) {
+function Frame({ table, cut, wide, part, read, store, pin, compare, cell }: FrameProps) {
   const { header, rows } = table;
   const all = !cut && rows.length <= 60;
   const hidden = [all ? "" : cut ? "more rows" : `${count(rows.length - 10)} more rows`, wide ? "more columns" : ""].filter((part) => part !== "");
   const markdown = async (): Promise<Blob> => new Blob([markdownOf(tableOf(await (await read()).text(), false))]);
   const columns = useColumns(cell, table);
+  const tell = (done: string): void => {
+    store.notice.value = part === undefined ? null : `${done} only the first ${part}. A .csv pin writes all of it.`;
+  };
   return (
     <>
       <div class="output-table">
@@ -514,9 +523,9 @@ function Frame({ table, cut, wide, read, pin, compare, cell }: FrameProps) {
       </div>
       {columns?.menu != null && <ColumnMenu key={columns.menu.at} columns={columns} menu={columns.menu} />}
       <Toolbar pin={pin} compare={compare}>
-        <Tool label="copy csv" done="copied" run={() => copy(read(), "text/plain")} />
-        <Tool label="copy md" done="copied" run={() => copy(markdown(), "text/plain")} />
-        <Tool label="save" run={() => save(read(), "table.csv")} />
+        <Tool label="copy csv" done="copied" run={() => copy(read(), "text/plain").then(() => tell("Copied"))} />
+        <Tool label="copy md" done="copied" run={() => copy(markdown(), "text/plain").then(() => tell("Copied"))} />
+        <Tool label="save" run={() => save(read(), "table.csv").then(() => tell("Saved"))} />
       </Toolbar>
     </>
   );

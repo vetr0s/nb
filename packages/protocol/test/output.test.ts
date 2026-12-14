@@ -1,6 +1,6 @@
 // The rules for showing outputs as text, which the page, reports and `nb run` share.
 import { expect, test } from "bun:test";
-import { asTerminal, chomp, csvCut, errorText, joinStreams, Scrollback, type Output, type OutputData, type Span } from "../src/index.ts";
+import { asTerminal, chomp, CSV_KEPT, csvCut, csvPart, errorText, FRAME_SHAPE, joinStreams, Scrollback, type Output, type OutputData, type Span } from "../src/index.ts";
 
 test("stream text shows as a terminal leaves it", () => {
   expect(asTerminal("progress\r50%\r100%\n")).toBe("100%\n");
@@ -99,6 +99,23 @@ test("a frame's shape, not its CSV's lines, says whether the kernel cut it", () 
   expect(csvCut([twoLevels, shape("1001×2")])).toEqual({ rows: true, columns: false });
   expect(csvCut([twoLevels, shape("5×101")])).toEqual({ rows: false, columns: true });
   expect(csvCut([twoLevels])).toEqual({ rows: false, columns: false }); // a frame from before shapes were sent
+});
+
+test("a frame whose CSV the kernel cut at 256 KiB says how many rows it kept", () => {
+  const csv: OutputData = { mime: "text/csv", text: "a\n0\n" };
+  const shape: OutputData = { mime: FRAME_SHAPE, text: "500×3" };
+  expect(csvCut([csv, shape, { mime: CSV_KEPT, text: "37" }])).toEqual({ rows: true, columns: false });
+  expect(csvCut([{ mime: "text/csv", text: "a\n" }, { mime: FRAME_SHAPE, text: "1×1" }, { mime: CSV_KEPT, text: "0" }])).toEqual({ rows: true, columns: false });
+  expect(csvPart([csv, shape, { mime: CSV_KEPT, text: "37" }])).toBe("37 of 500 rows");
+});
+
+test("what a frame's CSV holds of it is said in counts", () => {
+  const part = (shape: string): string | undefined => csvPart([{ mime: "text/csv", text: "a\n0\n" }, { mime: FRAME_SHAPE, text: shape }]);
+  expect(part("1000×100")).toBeUndefined();
+  expect(part("2000×1")).toBe("1,000 of 2,000 rows");
+  expect(part("5×140")).toBe("100 of 140 columns");
+  expect(part("12345×101")).toBe("1,000 of 12,345 rows and 100 of 101 columns");
+  expect(csvPart([{ mime: "text/csv", text: "a\n0\n" }])).toBeUndefined();
 });
 
 test("chomp takes the newlines off the end only", () => {

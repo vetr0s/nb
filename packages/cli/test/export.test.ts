@@ -6,7 +6,7 @@ import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, 
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { parse } from "@nb/format";
-import { FRAME_SHAPE, PROTOCOL_VERSION, type BlobHash, type CellView, type Output } from "@nb/protocol";
+import { CSV_KEPT, FRAME_SHAPE, PROTOCOL_VERSION, type BlobHash, type CellView, type Output } from "@nb/protocol";
 import { writeServerInfo } from "@nb/server/state";
 import { renderReport, type Report } from "../src/export.ts";
 import { OTHER_VERSION } from "../src/run.ts";
@@ -95,11 +95,26 @@ const PROSE: Report = {
   ),
 };
 
-/** A cell whose output is a frame of the shape `shape`, with only its first row in the CSV. */
-const frameOf = (shape: string): Report => ({
+/** A cell whose output is a frame of the shape `shape`, with only its first row in the CSV, and `kept` rows if 256 KiB cut it. */
+const frameOf = (shape: string, kept?: string): Report => ({
   path: "a.nb.py",
   cells: cellsOf("# %%\ndf\n"),
-  outputs: new Map([["c1", [{ kind: "result", data: [{ mime: "text/csv", text: "n\n0\n" }, { mime: FRAME_SHAPE, text: shape }, { mime: "text/plain", text: "frame" }] }]]]),
+  outputs: new Map([
+    [
+      "c1",
+      [
+        {
+          kind: "result",
+          data: [
+            { mime: "text/csv", text: "n\n0\n" },
+            { mime: FRAME_SHAPE, text: shape },
+            ...(kept === undefined ? [] : [{ mime: CSV_KEPT, text: kept }]),
+            { mime: "text/plain", text: "frame" },
+          ],
+        },
+      ],
+    ],
+  ]),
 });
 
 const typst = Bun.which("typst");
@@ -129,11 +144,13 @@ describe("reports", () => {
   });
 
   test("a typst table of a frame cut to its first rows or columns says so under it", async () => {
-    const tail = async (shape: string): Promise<string> => (await renderReport(frameOf(shape), "typst", true, readBlob)).split('#csv-table("a_files/1.csv")')[1]!;
+    const tail = async (shape: string, kept?: string): Promise<string> =>
+      (await renderReport(frameOf(shape, kept), "typst", true, readBlob)).split('#csv-table("a_files/1.csv")')[1]!;
     expect(await tail("1000×100")).toBe("\n");
     expect(await tail("2000×1")).toBe('\n#emph("The first 1,000 of 2,000 rows.")\n');
     expect(await tail("5×140")).toBe('\n#emph("The first 100 of 140 columns.")\n');
     expect(await tail("12345×101")).toBe('\n#emph("The first 1,000 of 12,345 rows and 100 of 101 columns.")\n');
+    expect(await tail("500×3", "37")).toBe('\n#emph("The first 37 of 500 rows.")\n');
   });
 
   test("typst prose shows markdown as Typst markup, and every other mark as text", async () => {

@@ -6,9 +6,10 @@
 // The server starts a second session for this (`&fresh=1`). The live session keeps its variables
 // and outputs, but both kernels have one project folder, so a cell that writes a file writes it again.
 //
-// Images, and text over 256 KiB, are compared by their hash. Other text is compared without what
-// differs in each kernel: memory addresses (`<Axes object at 0x10a>`), the run numbers in warnings
-// (`<run-3>:1:`), and where stream text is split into messages.
+// Images, and text over 256 KiB, are compared by their hash, and so is all of a frame whose CSV
+// holds only part of it. Other text is compared without what differs in each kernel: memory
+// addresses (`<Axes object at 0x10a>`), the run numbers in warnings (`<run-3>:1:`), and where
+// stream text is split into messages.
 import { matchCells, type MatchCell } from "@nb/format";
 import type { CellId, CellView, Output } from "@nb/protocol";
 import { chooseCells, endSignals, latestRuns, openNotebook, ownLine, print, runCode, write } from "./run.ts";

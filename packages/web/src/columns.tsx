@@ -67,9 +67,9 @@ export function scatter(frame: string, header: readonly string[], x: number, y: 
 /** A number as pandas writes one. Infinity is left out, as a histogram can't have it. */
 const NUMBER = /^[-+]?(\d+\.?\d*|\.\d+)(e[-+]?\d+)?$/i;
 
-/** Whether column `at` shows numbers, some of which may be missing, as a histogram needs. */
+/** Whether column `at` shows numbers, some of which may be missing, as a histogram needs. A run before NaN marked one left it blank. */
 export function numeric(rows: readonly (readonly string[])[], at: number): boolean {
-  const values = rows.map((row) => row[at] ?? "").filter((value) => value !== "");
+  const values = rows.map((row) => row[at] ?? "").filter((value) => value !== "" && value !== "NaN");
   return values.length > 0 && values.every((value) => NUMBER.test(value));
 }
 

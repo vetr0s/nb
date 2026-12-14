@@ -1,5 +1,5 @@
 // What ⌘B does, which pins the sidebar marks, and how the file tree's rows and keys work.
-// The `sidebar-files`, `sidebar-packages` and `file-tree` scenes check the rest.
+// The `sidebar-files`, `sidebar-packages`, `sidebar-settings` and `file-tree` scenes check the rest.
 import { signal } from "@preact/signals";
 import { expect, test } from "bun:test";
 import { isValidElement, type ComponentChildren, type FunctionComponent, type VNode } from "preact";
@@ -165,7 +165,7 @@ test("a row shows its chip, and a closed folder shows its files' chip", () => {
   const store = createStore();
   const cells = [cell("c1", "code"), cell("c2", "code", "data/iris.csv")];
   applyBroadcast(store, { type: "snapshot", protocol: PROTOCOL_VERSION, path: "a.nb.py", version: 0, cells });
-  const listing = { files: ["a.nb.py", "data/iris.csv"], more: false, dependencies: [] };
+  const listing = { files: ["a.nb.py", "data/iris.csv"], more: false, dependencies: [], settings: { "keep-versions": null, "idle-timeout-minutes": null } };
   const data = (): Row | undefined => rowsOf(listing, store, NO_TREE)[1];
 
   expect(rowsOf(listing, store, NO_TREE).map(({ name }) => name)).toEqual(["a.nb.py", "data/"]);
@@ -188,7 +188,7 @@ test("a row shows its chip, and a closed folder shows its files' chip", () => {
 test("Tab reaches the last focused row, else the open notebook's, else the first", () => {
   const store = createStore();
   applyBroadcast(store, { type: "snapshot", protocol: PROTOCOL_VERSION, path: "b.nb.py", version: 0, cells: [] });
-  const listing = { files: ["a.csv", "b.nb.py", "data/iris.csv"], more: false, dependencies: [] };
+  const listing = { files: ["a.csv", "b.nb.py", "data/iris.csv"], more: false, dependencies: [], settings: { "keep-versions": null, "idle-timeout-minutes": null } };
   /** The names of the rows, with each row that Tab reaches in brackets. */
   const stops = (active: string | null): string[] =>
     rowsOf(listing, store, { expanded: new Set(), active }).map(({ name, tabIndex }) => {

@@ -1,6 +1,6 @@
-// Which theme the page shows, and what ⌘⇧T does to it. The `theme-toggle` scene checks the keys and a reload.
+// Which theme the page shows, and what ⌘⇧T and the Settings tab do to it. The `theme-toggle` scene checks the keys and a reload.
 import { expect, test } from "bun:test";
-import { pageTheme, themeCommand } from "../src/theme.ts";
+import { chooseTheme, pageTheme, themeCommand } from "../src/theme.ts";
 
 /** A browser's storage, empty or with what an earlier page left in it. */
 function fakeStorage(): Pick<Storage, "getItem" | "setItem"> {
@@ -61,6 +61,21 @@ test("this browser remembers the choice, over the system's from then on", () => 
   expect(reloaded.value).toBe("vivendi");
   // Switching back to the system's theme is a choice too.
   themeCommand(reloaded, storage).run();
+  expect(pageTheme(storage, fakeSystem(true)).value).toBe("operandi");
+});
+
+test("a choice sets the theme, and this browser keeps it over the system's", () => {
+  const storage = fakeStorage();
+  const system = fakeSystem(false);
+  const theme = pageTheme(storage, system);
+  chooseTheme(theme, storage, "vivendi");
+  expect(theme.value).toBe("vivendi");
+  expect(storage.getItem("nb-theme")).toBe("vivendi");
+  system.prefer(true);
+  system.prefer(false);
+  expect(theme.value).toBe("vivendi");
+  chooseTheme(theme, storage, "operandi");
+  expect(theme.value).toBe("operandi");
   expect(pageTheme(storage, fakeSystem(true)).value).toBe("operandi");
 });
 

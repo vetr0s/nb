@@ -4,23 +4,29 @@
 // both come from one listing that the server sends each time the sidebar is shown. Chips and the pins
 // list follow the store, but the file list doesn't follow the disk. Its looks are in app.css.
 // The tree is built from the listing's paths. Folders start closed on each load. The keys are VS Code's.
-// Only a `.nb.py` opens, in this tab.
+// Only a `.nb.py` opens, in this tab. Settings shows the theme, which the browser keeps, and `[tool.nb]`,
+// which ↵ in a field writes through the server. The listing carries `[tool.nb]` too.
+import { Fragment } from "preact";
 import type { Signal } from "@preact/signals";
 import { useEffect, useRef, useState } from "preact/hooks";
 import { getAttr } from "@nb/format";
-import { FILE_LIMIT, type PinState, type ProjectListing } from "@nb/protocol";
+import { FILE_LIMIT, type PinState, type ProjectListing, type ProjectSetting, type ProjectSettings } from "@nb/protocol";
 import type { Command } from "./commands.ts";
 import type { Store } from "./store.ts";
+import { chooseTheme, type Theme } from "./theme.ts";
 import { Button } from "./ui/button.tsx";
 import { Chip } from "./ui/chip.tsx";
+import { Field } from "./ui/field.tsx";
 import { useFocus } from "./ui/use-focus.ts";
 
-type Tab = "files" | "packages";
+type Tab = "files" | "packages" | "settings";
 
 export interface SidebarProps {
   readonly open: Signal<boolean>;
   readonly store: Store;
   readonly list: () => Promise<ProjectListing>;
+  readonly theme: Signal<Theme>;
+  readonly saveSetting: (key: ProjectSetting, value: string) => Promise<ProjectSettings>;
 }
 
 /** Shows the sidebar if `open` is false, else hides it. */
@@ -126,10 +132,10 @@ export function treeMove(rows: readonly TreeRow[], at: number, key: string): Tre
 }
 
 /** Nothing while hidden, so ⌘B draws no cell again. The tab and the tree outlive a hide, until the page reloads. */
-export function Sidebar({ open, store, list }: SidebarProps) {
+export function Sidebar({ open, ...props }: SidebarProps) {
   const [tab, setTab] = useState<Tab>("files");
   const [tree, setTree] = useState<TreeState>({ expanded: new Set(), active: null });
-  return open.value ? <Panel tab={tab} onTab={setTab} tree={tree} onTree={setTree} store={store} list={list} /> : null;
+  return open.value ? <Panel tab={tab} onTab={setTab} tree={tree} onTree={setTree} {...props} /> : null;
 }
 
 interface PanelProps extends Omit<SidebarProps, "open"> {
@@ -140,7 +146,7 @@ interface PanelProps extends Omit<SidebarProps, "open"> {
 }
 
 /** Asks for the listing when it is shown, and shows only the tab buttons until the answer. */
-function Panel({ tab, onTab, tree, onTree, store, list }: PanelProps) {
+function Panel({ tab, onTab, tree, onTree, store, list, theme, saveSetting }: PanelProps) {
   const aside = useRef<HTMLElement>(null);
   const pressed = useRef<HTMLButtonElement>(null);
   const [reply, setReply] = useState<ProjectListing | Error | null>(null);
@@ -162,10 +168,11 @@ function Panel({ tab, onTab, tree, onTree, store, list }: PanelProps) {
     </Button>
   );
   return (
-    <aside ref={aside} class="sidebar" aria-label="Files and packages">
+    <aside ref={aside} class="sidebar" aria-label="Files, packages and settings">
       <div class="sidebar-tabs">
         {tabButton("files", "Files")}
         {tabButton("packages", "Packages")}
+        {tabButton("settings", "Settings")}
       </div>
       {reply instanceof Error ? (
         <p class="sidebar-error" role="alert">
@@ -173,8 +180,15 @@ function Panel({ tab, onTab, tree, onTree, store, list }: PanelProps) {
         </p>
       ) : reply === null ? null : tab === "files" ? (
         <Files listing={reply} store={store} tree={tree} onTree={onTree} />
-      ) : (
+      ) : tab === "packages" ? (
         <Packages dependencies={reply.dependencies} />
+      ) : (
+        <Settings
+          settings={reply.settings}
+          theme={theme}
+          saveSetting={saveSetting}
+          onSaved={(settings) => setReply((reply) => (reply === null || reply instanceof Error ? reply : { ...reply, settings }))}
+        />
       )}
     </aside>
   );
@@ -283,4 +297,70 @@ function Packages({ dependencies }: { readonly dependencies: readonly string[] }
       <p class="sidebar-note">From [project] dependencies in pyproject.toml.</p>
     </>
   );
+}
+
+/** Each `[tool.nb]` key the tab has a field for, in order, with the note under it. Later keys go here. */
+const SETTING_NOTES: Readonly<Record<ProjectSetting, string>> = {
+  "keep-versions": "Runs of a cell that keep their outputs. Empty: 20.",
+  "idle-timeout-minutes": "Minutes before an idle kernel stops. Empty: never.",
+};
+const THEME_LABELS: Readonly<Record<Theme, string>> = { operandi: "Operandi", vivendi: "Vivendi" };
+
+/** A field's text, as typed or as the server last answered, and why the server refused it, if it did. */
+type SettingFields = Readonly<Record<ProjectSetting, { readonly text: string; readonly error: string | null }>>;
+
+interface SettingsProps {
+  readonly settings: ProjectSettings;
+  readonly theme: Signal<Theme>;
+  readonly saveSetting: (key: ProjectSetting, value: string) => Promise<ProjectSettings>;
+  /** Gets the settings that a save answered, so the next showing of the tab starts from them. */
+  readonly onSaved: (settings: ProjectSettings) => void;
+}
+
+function Settings({ settings, theme, saveSetting, onSaved }: SettingsProps) {
+  const keys = Object.keys(SETTING_NOTES) as ProjectSetting[];
+  const [fields, setFields] = useState(
+    () => Object.fromEntries(keys.map((key) => [key, { text: settingText(settings[key]), error: null }])) as SettingFields,
+  );
+  const change = (key: ProjectSetting, field: Partial<SettingFields[ProjectSetting]>): void =>
+    setFields((fields) => ({ ...fields, [key]: { ...fields[key], ...field } }));
+  const save = (key: ProjectSetting): void => {
+    saveSetting(key, fields[key].text).then(
+      (saved) => {
+        change(key, { text: settingText(saved[key]), error: null });
+        onSaved(saved);
+      },
+      (err: Error) => change(key, { error: err.message }),
+    );
+  };
+  return (
+    <>
+      <h2 class="sidebar-heading">Browser</h2>
+      <div class="sidebar-theme" role="group" aria-label="Theme">
+        {(Object.keys(THEME_LABELS) as Theme[]).map((name) => (
+          <Button variant="outline" aria-pressed={theme.value === name} onClick={() => chooseTheme(theme, localStorage, name)}>
+            {THEME_LABELS[name]}
+          </Button>
+        ))}
+      </div>
+      <p class="sidebar-note">Theme for this browser. A choice here wins over the system's.</p>
+      <h2 class="sidebar-heading">Project</h2>
+      {keys.map((key) => (
+        <Fragment key={key}>
+          <Field label={key} value={fields[key].text} onInput={(text) => change(key, { text })} onEnter={() => save(key)} />
+          {fields[key].error !== null && (
+            <p class="sidebar-error" role="alert">
+              {fields[key].error}
+            </p>
+          )}
+          <p class="sidebar-note">{SETTING_NOTES[key]}</p>
+        </Fragment>
+      ))}
+      <p class="sidebar-note">↵ writes the value to [tool.nb] in pyproject.toml. Open notebooks keep the old value until "nb server stop".</p>
+    </>
+  );
+}
+
+function settingText(value: number | null): string {
+  return value === null ? "" : String(value);
 }

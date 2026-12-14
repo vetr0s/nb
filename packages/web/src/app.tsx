@@ -1,7 +1,7 @@
 import { Fragment } from "preact";
 import { useLayoutEffect, useRef, useState } from "preact/hooks";
 import { useSignal, type Signal } from "@preact/signals";
-import type { CellId, ClientOp, ProjectListing } from "@nb/protocol";
+import type { CellId, ClientOp, ProjectListing, ProjectSetting, ProjectSettings } from "@nb/protocol";
 import { Editor } from "./editor.tsx";
 import { History } from "./history.tsx";
 import { Outputs, type Read } from "./outputs.tsx";
@@ -20,6 +20,7 @@ interface AppProps {
   readonly project: string;
   readonly theme: Signal<Theme>;
   readonly list: () => Promise<ProjectListing>;
+  readonly saveSetting: (key: ProjectSetting, value: string) => Promise<ProjectSettings>;
 }
 
 /** A cell's open history view, and how to leave the notebook as it was once it closes. */
@@ -30,7 +31,7 @@ interface OpenHistory {
   readonly scrollTop: number;
 }
 
-export function App({ store, send, read, project, theme, list }: AppProps) {
+export function App({ store, send, read, project, theme, list, saveSetting }: AppProps) {
   const sidebar = useSignal(false); // read only by those it changes, so ⌘B draws no cell again
   const closed = store.closed.value;
   const busy = store.path.value === null && closed === null; // until a snapshot, or why none will come
@@ -59,7 +60,7 @@ export function App({ store, send, read, project, theme, list }: AppProps) {
   return (
     <div class="shell">
       <div class="workspace">
-        <Sidebar open={sidebar} store={store} list={list} />
+        <Sidebar open={sidebar} store={store} list={list} theme={theme} saveSetting={saveSetting} />
         <main
           ref={column}
           class="document"

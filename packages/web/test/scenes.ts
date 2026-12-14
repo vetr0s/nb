@@ -4010,8 +4010,13 @@ async function toggleTheme(view: Bun.WebView): Promise<void> {
 const SIDEBAR = ".sidebar";
 const TABS = ".sidebar-tabs > .button";
 const FILES_TAB = `${TABS}:first-child`;
-const PACKAGES_TAB = `${TABS}:last-child`;
+const PACKAGES_TAB = `${TABS}:nth-child(2)`;
+const SETTINGS_TAB = `${TABS}:last-child`;
+const SETTING_INPUTS = ".sidebar .field > input";
+const THEME_BUTTONS = ".sidebar-theme > .button";
 const PATHS = ".sidebar-files > li > :first-child";
+/** Each tab's label and `aria-pressed`. */
+const TAB_STATES = `[...document.querySelectorAll("${TABS}")].map((tab) => tab.textContent + " " + tab.getAttribute("aria-pressed"))`;
 const STALE_NOTE = "A stale pin's file doesn't hold what its cell makes now. Run the cell to update it.";
 /** The Files tree's top-level names, with every folder closed, once the sidebar scenes wrote their files. */
 const ROOT = ["analysis.nb.py", "data/", "figures/", "frames.py", "iris.nb.py", "notes/", "pictures.py", "plots.py", "pyproject.toml", "tables/"];
@@ -4025,6 +4030,11 @@ async function rowOf(view: Bun.WebView, name: string): Promise<string> {
 
 async function expectFocusedRow(view: Bun.WebView, name: string): Promise<void> {
   await expectTexts(view, ".sidebar-files > li:focus > :first-child", [name]);
+}
+
+/** Throws unless the file at `path` is exactly `text` within 2 s, as `expectInFile` waits. */
+async function expectFileIs(path: string, text: string): Promise<void> {
+  await expectFile(path, (found) => found, text);
 }
 
 /** Hides the sidebar by ⌘B and shows it again, so it asks for a new listing. */
@@ -4060,12 +4070,12 @@ async function showFilesTab(view: Bun.WebView): Promise<void> {
   await scrollAndClick(view, cellOf("c2"));
   await pressChord(view, "b");
   await expectTexts(view, `${TABS}:focus`, ["Files"]);
-  await expectValue(view, `[...document.querySelectorAll("${TABS}")].map((tab) => tab.textContent + " " + tab.getAttribute("aria-pressed"))`, ["Files true", "Packages false"]);
+  await expectValue(view, TAB_STATES, ["Files true", "Packages false", "Settings false"]);
 
   const children = (selector: string): string => `[...document.querySelector("${selector}").children].map((child) => child.localName + "." + child.className)`;
   await expectValue(view, children(".shell"), ["div.workspace", "footer.mode-line", "div.echo-area"]);
   await expectValue(view, children(".workspace"), ["aside.sidebar", "main.document"]);
-  await expectValue(view, `document.querySelector("${SIDEBAR}").getAttribute("aria-label")`, "Files and packages");
+  await expectValue(view, `document.querySelector("${SIDEBAR}").getAttribute("aria-label")`, "Files, packages and settings");
   await expectValue(view, `(({ left, top, width, bottom }) => [left, top, width, bottom === ${box(".mode-line")}.top])(${box(SIDEBAR)})`, [0, 0, 280, true]);
   await expectValue(view, `(({ left, right }) => [left, right === innerWidth])(${box(".document")})`, [280, true]);
   await expectValue(view, `(({ left, right }) => Math.abs((left + right) / 2 - (280 + innerWidth) / 2) <= 1)(${box(".cell")})`, true);
@@ -4187,6 +4197,120 @@ async function showPackagesTab(view: Bun.WebView): Promise<void> {
   await expectTexts(view, ".sidebar-packages > li", ["pandas", "matplotlib"]);
 }
 
+const THEME_LABELS: Readonly<Record<Theme, string>> = { operandi: "Operandi", vivendi: "Vivendi" };
+const SETTING_NOTES = [
+  "Theme for this browser. A choice here wins over the system's.",
+  "Runs of a cell that keep their outputs. Empty: 20.",
+  "Minutes before an idle kernel stops. Empty: never.",
+  `↵ writes the value to [tool.nb] in pyproject.toml. Open notebooks keep the old value until "nb server stop".`,
+];
+
+/** Changes keep-versions and idle-timeout-minutes from Settings, and the theme from its buttons. Leaves keep-versions at 5. */
+async function changeSettings(view: Bun.WebView): Promise<void> {
+  await connected(view);
+  const theme = await shownTheme(view);
+  const other: Theme = theme === "vivendi" ? "operandi" : "vivendi";
+  const pyproject = join(projectOf(view), "pyproject.toml");
+  const example = await Bun.file(pyproject).text();
+  const [versions, minutes] = [1, 2].map((n) => `.sidebar .field:nth-of-type(${n}) > input`) as [string, string];
+  const values = `[...document.querySelectorAll(${JSON.stringify(SETTING_INPUTS)})].map((input) => input.value)`;
+  const themes = `[...document.querySelectorAll(${JSON.stringify(THEME_BUTTONS)})].map((button) => button.textContent + " " + button.getAttribute("aria-pressed"))`;
+  const pressedTheme = (shown: Theme): string[] => (Object.keys(THEME_LABELS) as Theme[]).map((name) => `${THEME_LABELS[name]} ${name === shown}`);
+  const themeButton = (name: Theme): string => `${THEME_BUTTONS}:nth-child(${name === "operandi" ? 1 : 2})`;
+
+  await pressChord(view, "b");
+  await view.click(SETTINGS_TAB);
+  await expectValue(view, TAB_STATES, ["Files false", "Packages false", "Settings true"]);
+  await expectValue(view, `new Set([...document.querySelectorAll("${TABS}")].map((tab) => tab.getBoundingClientRect().top)).size`, 1);
+  await expectValue(view, `document.querySelector("${SIDEBAR}").getAttribute("aria-label")`, "Files, packages and settings");
+
+  const parts = `[...document.querySelector("${SIDEBAR}").children].slice(1).map((part) => part.localName + "." + part.className)`;
+  const field = ["label.field", "p.sidebar-note"];
+  await expectValue(view, parts, ["h2.sidebar-heading", "div.sidebar-theme", "p.sidebar-note", "h2.sidebar-heading", ...field, ...field, "p.sidebar-note"]);
+  await expectTexts(view, ".sidebar-heading", ["Browser", "Project"]);
+  await expectValue(view, `[...document.querySelectorAll(".sidebar-theme")].map((group) => [group.getAttribute("role"), group.getAttribute("aria-label")])`, [["group", "Theme"]]);
+  await expectTexts(view, THEME_BUTTONS, ["Operandi", "Vivendi"]);
+  await expectValue(view, `[...document.querySelectorAll(${JSON.stringify(SETTING_INPUTS)})].map((input) => input.labels[0].textContent)`, ["keep-versions", "idle-timeout-minutes"]);
+  await expectValue(view, values, ["", ""]);
+  await expectTexts(view, ".sidebar-note", SETTING_NOTES);
+  await expectTexts(view, ".sidebar-error", []);
+  await expectValue(view, themes, pressedTheme(theme));
+
+  await expectStyle(view, ".sidebar .field", { color: "var(--fg)", "font-size": "var(--size-small)" });
+  for (const text of [".sidebar-heading", ".sidebar-note"]) await expectStyle(view, text, { color: "var(--fg)" });
+  await expectStyle(view, SETTING_INPUTS, { "background-color": "var(--bg)", "font-family": "var(--font-code)", border: "1px solid var(--border)" });
+  await expectValue(view, `new Set([...document.querySelectorAll("${THEME_BUTTONS}")].map((button) => button.getBoundingClientRect().width)).size`, 1);
+  // One line each: a label that wraps makes its button taller.
+  await expectValue(view, `new Set([...document.querySelectorAll("${TABS}, ${THEME_BUTTONS}")].map((button) => button.getBoundingClientRect().height)).size`, 1);
+  await expectNoSidewaysScroll(view, SIDEBAR);
+
+  // The item's check: a field writes keep-versions to pyproject.toml.
+  await fill(view, versions, "12");
+  await expectNoSave(pyproject, example);
+  await press(view, "Enter");
+  const twelve = `${example}\n[tool.nb]\nkeep-versions = 12\n`;
+  await expectFileIs(pyproject, twelve);
+  await expectValue(view, values, ["12", ""]);
+  await expectFocus(view, versions);
+
+  await fill(view, versions, "0");
+  await press(view, "Enter");
+  const bad = "keep-versions must be a whole number above 0, such as 20. Type one, or clear the field to keep the last 20.";
+  await expectTexts(view, ".sidebar-error[role=alert]", [bad]);
+  await expectValue(view, `document.querySelector(".sidebar-error").previousElementSibling.textContent`, "keep-versions");
+  await expectStyle(view, ".sidebar-error", { color: "var(--err)", "background-color": "var(--bg)" });
+  await expectValue(view, values, ["0", ""]);
+  await expectFileIs(pyproject, twelve);
+
+  await fill(view, versions, " 05 ");
+  await press(view, "Enter");
+  const five = `${example}\n[tool.nb]\nkeep-versions = 5\n`;
+  await expectFileIs(pyproject, five);
+  await expectValue(view, values, ["5", ""]);
+  await expectTexts(view, ".sidebar-error", []);
+
+  await fill(view, minutes, "30");
+  await press(view, "Enter");
+  await expectFileIs(pyproject, `${five}idle-timeout-minutes = 30\n`);
+  await fill(view, minutes, "");
+  await press(view, "Backspace", "Enter");
+  await expectFileIs(pyproject, five);
+  await expectValue(view, values, ["5", ""]);
+
+  await view.click(FILES_TAB);
+  await view.click(SETTINGS_TAB);
+  await expectValue(view, values, ["5", ""]);
+  await showAgain(view);
+  await expectTexts(view, `${TABS}[aria-pressed=true]`, ["Settings"]);
+  await expectValue(view, values, ["5", ""]);
+
+  await Bun.write(pyproject, `${example}\n[tool.nb]\nkeep-versions = 0\n`);
+  await showAgain(view);
+  await expectTexts(view, ".sidebar-error[role=alert]", [
+    `keep-versions in ${pyproject} must be a whole number above 0. Fix it, or remove it to keep the last 20, then try again.`,
+  ]);
+  await expectTexts(view, ".sidebar-theme", []);
+  await expectValue(view, values, []);
+
+  await Bun.write(pyproject, `${example}\n[tool.nb]\nkeep-versions = 7  # mine\n`);
+  await showAgain(view);
+  await expectValue(view, values, ["7", ""]);
+  await fill(view, versions, "5");
+  await press(view, "Enter");
+  await expectFileIs(pyproject, `${example}\n[tool.nb]\nkeep-versions = 5  # mine\n`);
+
+  await view.click(themeButton(theme));
+  await expectValue(view, `localStorage.getItem("nb-theme")`, theme);
+  await view.click(themeButton(other));
+  await expectTheme(view, other);
+  await expectValue(view, themes, pressedTheme(other));
+  await expectValue(view, `localStorage.getItem("nb-theme")`, other);
+  await pressChord(view, "t", true);
+  await expectTheme(view, theme);
+  await expectValue(view, themes, pressedTheme(theme));
+  await expectValue(view, values, ["5", ""]);
+}
+
 /** Throws unless the page is still the one that `window.stays` marks, at `href`, 300 ms after a key or click that should do nothing. */
 async function expectNoLoad(view: Bun.WebView, href: string): Promise<void> {
   await Bun.sleep(300);
@@ -4232,9 +4356,11 @@ async function browseFileTree(view: Bun.WebView): Promise<void> {
   await expectTexts(view, chipRows, ["figures/", "tables/"]);
   await expectTexts(view, tabStop, ["analysis.nb.py"]);
 
-  // Tab goes from Files to Packages, then to the tree.
+  // Tab goes from Files to Packages and Settings, then to the tree.
   await press(view, "Tab");
   await expectTexts(view, `${TABS}:focus`, ["Packages"]);
+  await press(view, "Tab");
+  await expectTexts(view, `${TABS}:focus`, ["Settings"]);
   await press(view, "Tab");
   await expectFocusedRow(view, "analysis.nb.py");
   await press(view, "ArrowUp");
@@ -4293,7 +4419,7 @@ async function browseFileTree(view: Bun.WebView): Promise<void> {
   await expectTexts(view, PATHS, withPetal);
 
   await view.press("Tab", { modifiers: ["Shift"] });
-  await expectTexts(view, `${TABS}:focus`, ["Packages"]);
+  await expectTexts(view, `${TABS}:focus`, ["Settings"]);
   await press(view, "Tab");
   await expectFocusedRow(view, "notes/");
 
@@ -4328,7 +4454,7 @@ async function browseFileTree(view: Bun.WebView): Promise<void> {
   await showAgain(view);
   await expectTexts(view, PATHS, withPetal);
   await expectTexts(view, `${TABS}:focus`, ["Files"]);
-  await press(view, "Tab", "Tab");
+  await press(view, "Tab", "Tab", "Tab");
   await expectFocusedRow(view, "tables/");
 
   await view.click(await rowOf(view, "analysis.nb.py"));
@@ -4350,7 +4476,7 @@ async function browseFileTree(view: Bun.WebView): Promise<void> {
   await expectValue(view, rows("aria-expanded"), closed);
   await expectTexts(view, ".sidebar-files > li[aria-current=true] > :first-child", ["iris.nb.py"]);
   await expectTexts(view, tabStop, ["iris.nb.py"]);
-  await press(view, "Tab", "Tab");
+  await press(view, "Tab", "Tab", "Tab");
   await expectFocusedRow(view, "iris.nb.py");
 
   await view.evaluate("window.stays = true");
@@ -4360,7 +4486,7 @@ async function browseFileTree(view: Bun.WebView): Promise<void> {
 
   await pressChord(view, "b");
   await expectTexts(view, PATHS, ROOT);
-  await press(view, "Tab", "Tab", "ArrowDown", "ArrowDown", "ArrowRight");
+  await press(view, "Tab", "Tab", "Tab", "ArrowDown", "ArrowDown", "ArrowRight");
   await expectTexts(view, PATHS, withPetal);
   await press(view, "ArrowDown", "ArrowDown", "ArrowDown");
   await expectFocusedRow(view, "iris.nb.py");
@@ -4432,6 +4558,7 @@ export const SCENES: readonly Scene[] = [
   { name: "theme-toggle", steps: toggleTheme },
   { name: "sidebar-files", steps: showFilesTab },
   { name: "sidebar-packages", steps: showPackagesTab },
+  { name: "sidebar-settings", steps: changeSettings },
   { name: "file-tree", steps: browseFileTree },
   { name: "unrecorded", steps: showUnrecorded },
   { name: "changed-module", steps: showChangedModule },

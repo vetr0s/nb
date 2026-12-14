@@ -685,8 +685,9 @@ body {
   margin-bottom: var(--space-12);
 }
 
+/* Each as wide as its label and an equal share of the rest, as in v2Settings, so Packages fits on one line. */
 .sidebar-tabs > .button {
-  flex: 1;
+  flex: auto;
 }
 
 /* No specificity, so the rules below win. */
@@ -766,12 +767,32 @@ body {
   font-size: var(--size-small);
 }
 
+.sidebar-theme {
+  display: flex;
+  gap: var(--space-4);
+  padding: var(--space-8) var(--space-8) 0;
+}
+
+.sidebar-theme > .button {
+  flex: 1;
+}
+
+/* --fg-dim is under 7:1 on --bg-dim. */
+.sidebar .field {
+  padding: var(--space-8) var(--space-8) 0;
+  color: var(--fg);
+}
+
 /* --err on --bg-dim is under 7:1 in Vivendi. */
 .sidebar-error {
   padding: var(--space-8);
   border-radius: var(--radius-control);
   background: var(--bg);
   color: var(--err);
+}
+
+.sidebar .field + .sidebar-error {
+  margin: var(--space-8) var(--space-8) 0;
 }
 
 .echo-area {

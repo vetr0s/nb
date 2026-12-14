@@ -2,8 +2,9 @@
 // rides in the cookie that the first page load set. Every message the server
 // sends goes to the store, in order. A closed socket is never reopened; `closed`
 // says why the page stopped and what to do. Output data too long for a message,
-// and the project's listing, are fetched from the same server.
-import type { ClientOp, OutputData, ProjectListing, ServerBroadcast } from "@nb/protocol";
+// and the project's listing, are fetched from the same server, and settings are
+// saved to it.
+import type { ClientOp, OutputData, ProjectListing, ProjectSetting, ProjectSettings, ServerBroadcast } from "@nb/protocol";
 import { applyBroadcast, type Store } from "./store.ts";
 
 const NO_SERVER = "Could not connect to the nb server. Start it if it isn't running, then open the link it prints, which carries the token this page needs.";
@@ -57,4 +58,14 @@ export async function readProject(page: URL): Promise<ProjectListing> {
   });
   if (!res.ok) throw new Error(await res.text());
   return res.json() as Promise<ProjectListing>;
+}
+
+/** Sets `key` in `page`'s project to `value`, as typed, and gives the settings read back. Throws as `readProject` does. */
+export async function saveSetting(page: URL, key: ProjectSetting, value: string): Promise<ProjectSettings> {
+  const query = new URLSearchParams({ project: page.searchParams.get("project") ?? "", key, value });
+  const res = await fetch(new URL(`/api/settings?${query}`, page), { method: "POST" }).catch(() => {
+    throw new Error(LOST);
+  });
+  if (res.status !== 200) throw new Error(await res.text());
+  return res.json() as Promise<ProjectSettings>;
 }

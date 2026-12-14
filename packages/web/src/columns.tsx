@@ -2,7 +2,7 @@
 // action writes code, and runs nothing. A table is the value of its cell's last statement. Only one that
 // is a variable gets menus, and the code names it as the run that drew the table did, as running any
 // other expression again could take hours or give other rows. The kernel says which columns of the CSV
-// are the frame's index and which hold numbers. The menu sits in the table's output, not in the table,
+// are the frame's index and which hold numbers, and only those get menus. The menu sits in the table's output, not in the table,
 // whose box scrolls sideways and would cut it off. While a column's button has focus, the minibuffer
 // lists the same actions, so each header cell is kept in a WeakMap with them. Their looks are in app.css.
 import { pythonLanguage } from "@codemirror/lang-python";
@@ -58,7 +58,7 @@ export interface FrameColumns {
   /** How many of the table's columns are the index's. */
   readonly offset: number;
   readonly header: readonly string[];
-  /** Whether each holds ints or floats, as a histogram needs. */
+  /** Whether each holds ints or floats, as a histogram and a scatter plot need. */
   readonly numbers: readonly boolean[];
 }
 
@@ -105,8 +105,14 @@ interface Action {
   readonly run: (button: Element) => void;
 }
 
-/** What column `at` offers: a histogram of numbers, and a scatter plot against another column, which its menu lists. */
-function actionsOf({ frame, header, numbers, setMenu, insert }: Columns, at: number): Action[] {
+/** The columns that a scatter plot of column `at` can take as its y. Only numbers, as pandas' drops bools and fails on mixed objects. */
+export function scatterTargets({ numbers }: FrameColumns, at: number): number[] {
+  return numbers[at] === true ? numbers.flatMap((number, y) => (number && y !== at ? [y] : [])) : [];
+}
+
+/** What a column of numbers offers: a histogram, and a scatter plot against another such column, which its menu lists. */
+export function actionsOf(columns: Columns, at: number): Action[] {
+  const { frame, header, numbers, setMenu, insert } = columns;
   const name = header[at]!;
   const plot = (): void => {
     insert(histogram(frame, header, at));
@@ -115,7 +121,7 @@ function actionsOf({ frame, header, numbers, setMenu, insert }: Columns, at: num
   const against = (button: Element): void => setMenu({ at, button, against: true });
   return [
     ...(numbers[at] === true ? [{ label: "Plot histogram", command: `Plot histogram of ${name}`, run: plot }] : []),
-    ...(header.length > 1 ? [{ label: "Plot against column…", command: `Plot ${name} against…`, run: against }] : []),
+    ...(scatterTargets(columns, at).length > 0 ? [{ label: "Plot against column…", command: `Plot ${name} against…`, run: against }] : []),
   ];
 }
 
@@ -219,7 +225,7 @@ export function ColumnMenu({ columns, menu }: ColumnMenuProps) {
     close();
   };
   const items: MenuItem[] = against
-    ? header.flatMap((other, y) => (y === at ? [] : [{ label: other, onSelect: plot(y) }]))
+    ? scatterTargets(columns, at).map((y) => ({ label: header[y]!, onSelect: plot(y) }))
     : actionsOf(columns, at).map(({ label, run }) => ({ label, onSelect: () => run(button) }));
   return (
     <div ref={place} class="column-menu">

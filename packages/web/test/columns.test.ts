@@ -6,7 +6,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { FRAME_COLUMNS, type KernelMessage } from "@nb/protocol";
 import { KernelProcess } from "../../server/src/kernel/process.ts";
-import { frameColumns, frameName, histogram, scatter } from "../src/columns.tsx";
+import { actionsOf, frameColumns, frameName, histogram, scatter, scatterTargets, type Columns, type FrameColumns } from "../src/columns.tsx";
 import { tableOf } from "../src/table.ts";
 
 const python = Bun.which(process.env.NB_TEST_PYTHON ?? "python3");
@@ -83,6 +83,39 @@ test("a table that the kernel didn't describe, or whose columns don't line up wi
   expect(frameColumns(tableOf(",a,a\n,x,y\ni,,\n0,1,2\n", false), undefined)).toBeNull();
 });
 
+/** The menus of a frame's columns. Their actions insert into `plots`, and a scatter plot's second menu inserts a plot for each of its items. */
+function menusOf(frame: string, found: FrameColumns, plots: string[] = []): Columns {
+  return {
+    ...found,
+    frame,
+    menu: null,
+    setMenu: (menu) => {
+      if (menu?.against === true) plots.push(...scatterTargets(found, menu.at).map((y) => scatter(frame, found.header, menu.at, y)));
+    },
+    insert: (code) => plots.push(code),
+  };
+}
+
+/** The code of each plot that the menus of a frame's columns offer. */
+function offeredPlots(frame: string, found: FrameColumns): string[] {
+  const plots: string[] = [];
+  const columns = menusOf(frame, found, plots);
+  for (const at of found.header.keys()) for (const { run } of actionsOf(columns, at)) run({} as Element);
+  return plots;
+}
+
+test("only a column of numbers offers a scatter plot, against only the other columns of numbers, as pandas drops bools and fails on mixed objects", () => {
+  const labels = (found: FrameColumns): string[][] => found.header.map((_, at) => actionsOf(menusOf("h", found), at).map(({ label }) => label));
+  const found = frameColumns(tableOf(",x,flag,n,s\n0,1.5,True,1,a\n1,2.5,False,2,b\n", false), "index,number,other,number,other")!;
+  expect(labels(found)).toEqual([["Plot histogram", "Plot against column…"], [], ["Plot histogram", "Plot against column…"], []]);
+  expect(found.header.map((_, at) => scatterTargets(found, at))).toEqual([[2], [], [0], []]);
+  expect(offeredPlots("h", found)).toEqual(['h["x"].plot.hist();', 'h.plot.scatter(x="x", y="n");', 'h["n"].plot.hist();', 'h.plot.scatter(x="n", y="x");']);
+  // The only column of numbers has none to be plotted against.
+  const alone = frameColumns(tableOf(",x,flag,s\n0,1.5,True,a\n1,2.5,False,b\n", false), "index,number,other,other")!;
+  expect(labels(alone)).toEqual([["Plot histogram"], [], []]);
+  expect(alone.header.map((_, at) => scatterTargets(alone, at))).toEqual([[], [], []]);
+});
+
 let runs = 0;
 
 /** Runs code in a kernel, and resolves to the messages of that run, up to its done. */
@@ -102,7 +135,7 @@ function run(kernel: KernelProcess, code: string): Promise<KernelMessage[]> {
 }
 
 // It runs where pandas and matplotlib are installed (set NB_TEST_PYTHON to such a python).
-test.skipIf(!hasDeps)("iris: the code of each column's menu runs in pandas after groupby, sort_values and tail, and shows only a figure", async () => {
+test.skipIf(!hasDeps)("iris: every plot that the column menus offer runs in pandas after groupby, sort_values and tail, and beside bools, strings and mixed objects, and shows only a figure", async () => {
   const cwd = mkdtempSync(join(tmpdir(), "nb-columns-"));
   const kernel = new KernelProcess({ python: python!, cwd, env: { NB_BLOB_DIR: join(cwd, "blobs") } });
   try {
@@ -113,18 +146,23 @@ test.skipIf(!hasDeps)("iris: the code of each column's menu runs in pandas after
       ['pairs = df.assign(big=df.petal_length > 4).groupby(["species", "big"]).mean()\npairs', { offset: 2, header: IRIS_NAMES.slice(0, 4), numbers: [true, true, true, true] }],
       ['longest = df.sort_values("petal_length", ascending=False)\nlongest', iris],
       ["last = df.tail()\nlast", iris],
-      // Columns named by numbers, the second of strings of digits.
-      ["numbered = pd.DataFrame({0: df.petal_length, 1: df.species.str.len().astype(str)})\nnumbered", { offset: 0, header: ["0", "1"], numbers: [true, false] }],
+      // Columns named by numbers, so taken by their place, the third of strings of digits.
+      [
+        "numbered = pd.DataFrame({0: df.petal_length, 1: df.sepal_length, 2: df.species.str.len().astype(str)})\nnumbered",
+        { offset: 0, header: ["0", "1", "2"], numbers: [true, true, false] },
+      ],
+      // Numbers, one with a missing value, among a bool, strings and a column of strings and ints.
+      [
+        'kinds = pd.DataFrame({"x": df.petal_length, "flag": df.petal_length > 4, "n": df.index, "s": df.species, "mixed": df.species.where(df.index % 2 == 0, df.index), "na": pd.array([None, *range(149)], dtype="Int64")})\nkinds',
+        { offset: 0, header: ["x", "flag", "n", "s", "mixed", "na"], numbers: [true, false, true, false, false, true] },
+      ],
     ] as const;
     for (const [cell, expected] of cells) {
       const result = (await run(kernel, cell)).find((message) => message.type === "result");
       const text = (mime: string): string | undefined => (result?.type === "result" ? result.data.find((d) => d.mime === mime)?.text : undefined);
       const columns = frameColumns(tableOf(text("text/csv") ?? "", false), text(FRAME_COLUMNS));
       expect({ cell, columns }).toEqual({ cell, columns: expected });
-      const { header, numbers } = expected;
-      const frame = frameName(cell)!;
-      const plots = header.flatMap((_, at) => [...(numbers[at] ? [histogram(frame, header, at)] : []), ...(at > 0 ? [scatter(frame, header, at, 0)] : [])]);
-      for (const code of plots) {
+      for (const code of offeredPlots(frameName(cell)!, expected)) {
         const messages = await run(kernel, code);
         const shown = messages.filter(({ type }) => type !== "stream").map((message) => (message.type === "done" ? message.status : message.type));
         expect({ code, shown }).toEqual({ code, shown: ["started", "display", "ok"] });

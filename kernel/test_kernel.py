@@ -1124,9 +1124,19 @@ class RichOutput(KernelTest):
             ("pd.DataFrame({'a': range(100_001)}, index=[str(i) for i in range(100_001)])", False),
             ("pd.DataFrame({'s': ['y' * 159] * 100_000})", True),  # 16M characters of text, with the column's name
             ("pd.DataFrame({'s': ['y' * 160] * 100_000})", False),
+            ("pd.DataFrame({'l': [[0] * 100] * 999 + [[0] * 50] * 2})", True),  # 100k items in its lists
+            ("pd.DataFrame({'l': [[0] * 100] * 999 + [[0] * 50, [0] * 51]})", False),
+            ("pd.DataFrame({'d': [{'k': 0}] * 1001})", False),
+            ("pd.DataFrame({'l': [[{'k': 0}]] * 1001})", False),
+            ("pd.DataFrame({'a': range(2002)}, index=pd.MultiIndex.from_product([range(1001), ['x', 'y']]))", True),
         ):
             with self.subTest(code=code):
                 self.assertEqual(digest(code) is not None, hashes)
+        self.execute("rng = __import__('numpy').random.default_rng(0)\n"
+                     "embeddings = pd.DataFrame({'id': range(20_000), 'emb': list(rng.random((20_000, 768)))})")
+        started = time.monotonic()
+        self.assertIsNone(digest("embeddings"))
+        self.assertLess(time.monotonic() - started, 1)  # each array's str() took 3 ms, so a minute in all
         self.execute("big = pd.DataFrame({'s': [str(i) for i in range(2_000_000)], 'f': 0.5})")
         started = time.monotonic()
         self.assertIsNone(digest("big"))

@@ -168,9 +168,11 @@ One line per decision that the code and its comments can't show, with its reason
   `nb run` uses the live kernel, as a fresh one is `nb check`'s job. `nb check` fails if a cell has no finished live
   run, else exit 0 could mean nothing was compared. It compares all of a cut frame by a hash made on each run, as a
   run's frame is gone once it ends. Only a frame of up to 1M cells in 1,000 columns, with 100k values and 16M characters
-  that aren't numbers, gets one, as more took seconds on each run, the cost #55 removed. A larger one is compared by its
-  CSV, shape and text. Those values are hashed as text without addresses, as `nb check` drops them. Numbers are hashed
-  by pandas. `nb gc` cleans only the project it runs in. `nb new` opens no
+  that aren't numbers, gets one, as more took seconds on each run, the cost #55 removed. Those values are scalars, dates
+  or default reprs, or lists and tuples of them whose items count as values, as an array's text takes milliseconds. So
+  `pd.NA`, a Period or bytes leaves a frame without one. Any other is compared by its CSV, shape and text. Those values
+  are hashed as text without addresses, as `nb check` drops them. Numbers are hashed by pandas. `nb gc` cleans only the
+  project it runs in. `nb new` opens no
   browser. `nb` opens the folder's notebook that changed last, and a folder without one is an error. `--cell` takes a
   number, else a code cell's `name=`, so `--cell 2` keeps its meaning. A name on two cells is an error, not a guess.
   Under `bun run dev`, `nb` opens Vite's page, as the built one may be old. It opens the server's own if Vite's port

@@ -97,7 +97,9 @@ closed. matplotlib uses the Agg backend. A frame's CSV keeps only the rows that
 fit in CSV_BYTES, and writes a missing value as NaN. If it holds only part of
 the frame, it says how many rows it kept, and a hash of all of the frame follows
 if that is quick to make (HASH_CELLS). Numbers are hashed by pandas' own hashing,
-which a frame that pandas has imported can reach, and other values by their text.
+which a frame that pandas has imported can reach, and other values by their text,
+so only if each is a scalar, a date or an object with the default repr, or a
+list or tuple of those (quick_text).
 Binary data, and text over TEXT_INLINE_LIMIT bytes, is written to the blob
 directory (`$NB_BLOB_DIR`, default `.nb/blobs` under the starting directory)
 as `<sha256>`, and the message carries the hash.
@@ -115,6 +117,7 @@ import ast
 import base64
 import builtins
 import contextlib
+import datetime
 import fcntl
 import functools
 import hashlib
@@ -148,9 +151,11 @@ TEXT_INLINE_LIMIT = 256 * 1024
 # A frame's CSV has at most its first rows and columns, and FRAME_SHAPE tells the page whether it has more. As in packages/protocol.
 CSV_ROWS, CSV_COLUMNS, CSV_BYTES = 1000, 100, 256 * 1024
 FRAME_SHAPE, CSV_KEPT, FRAME_HASH = "application/vnd.nb.shape", "application/vnd.nb.csv-rows", "application/vnd.nb.frame-hash"
-# A cut frame is hashed only if that is quick, under 0.1 s at each cap here: a value that isn't a number takes a
-# str(), up to 50 times a number's time, and a column 1,000 times. HASH_CHARS caps those values' text.
+# A cut frame is hashed only if that is quick, under 0.3 s at each cap here: a value that isn't a number takes a
+# str(), up to 150 times a number's time for a Timestamp, and a column 1,000 times. HASH_CHARS caps their text.
 HASH_CELLS, HASH_COLUMNS, HASH_TEXTS, HASH_CHARS = 1_000_000, 1_000, 100_000, 16_000_000
+# Types whose str() is quick, as is the default repr. Only those, alone or in a list or tuple, get a frame hashed.
+PLAIN =(str, int, float, complex, type(None), datetime.date, datetime.time, datetime.timedelta)
 NUMBERS = "biufcmM"  # the dtype kinds that pandas hashes as numbers
 # A memory address, as `nb check` leaves it out. Without its `\b`, which makes a search of HASH_CHARS 40 times slower.
 ADDRESS = re.compile(r"at 0x[0-9a-f]+")
@@ -1308,7 +1313,7 @@ def frame_csv(frame):
 
 
 def frame_hash(frame):
-    """A hash of all of a frame's values, index and column names, or None if it would take long to make (HASH_CELLS).
+    """A hash of all of a frame's values, index and column names, or None if it would take long to make (HASH_CELLS, quick_text).
     Numbers are hashed as pandas hashes them, and other values as their text without addresses, which `nb check` drops."""
     rows, columns = frame.shape
     if rows * columns > HASH_CELLS or columns > HASH_COLUMNS:
@@ -1317,16 +1322,33 @@ def frame_hash(frame):
     numbers = [at for at, number in enumerate(kinds) if number]
     others = [at for at, number in enumerate(kinds) if not number]
     index = frame.index.dtype.kind in NUMBERS
-    if rows * (len(others) + (not index)) > HASH_TEXTS:
+    items = rows * (len(others) + (not index))
+    if items > HASH_TEXTS:
         return None
-    values = frame.iloc[:, others].to_numpy().ravel()
-    texts = [str(value) for value in itertools.chain(values, [] if index else frame.index, frame.columns)]
-    if sum(map(len, texts)) > HASH_CHARS:
-        return None
+    texts, chars = [], 0
+    for value in itertools.chain(frame.iloc[:, others].to_numpy().ravel(), [] if index else frame.index, frame.columns):
+        if type(value) in (list, tuple):  # as a MultiIndex's labels are
+            items += len(value) - 1  # its items, as it counted as one value
+            if items > HASH_TEXTS or not all(map(quick_text, value)):
+                return None
+            if chars + sum(len(part) for part in value if isinstance(part, str)) > HASH_CHARS:
+                return None  # before its repr, which is at least as long as its strings
+        elif not quick_text(value):
+            return None
+        texts.append(str(value))
+        chars += len(texts[-1])
+        if chars > HASH_CHARS:
+            return None
     digest = hashlib.sha256(as_bytes(ADDRESS.sub("at 0x", "\0".join(texts))))
     if numbers or index:
         digest.update(sys.modules["pandas.util"].hash_pandas_object(frame.iloc[:, numbers], index=index).to_numpy())
     return digest.hexdigest()
+
+
+def quick_text(value):
+    """Whether a value's str() is quick: a scalar's, a date's or the default repr. An array's takes up to milliseconds."""
+    klass = type(value)
+    return isinstance(value, PLAIN) or (klass.__str__ is object.__str__ and klass.__repr__ is object.__repr__)
 
 
 def safe_repr(value):

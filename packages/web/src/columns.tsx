@@ -1,9 +1,10 @@
 // The menus of a table's columns. Each action inserts a code cell below the table's cell, as every GUI
-// action writes code, and runs nothing. A table is the value of its cell's last statement, so the code
-// starts with that expression, as the run that drew the table had it: the cell's code now may give
-// another frame. The menu sits in the table's output, not in the table, whose box scrolls sideways and
-// would cut it off. While a column's button has focus, the minibuffer lists the same actions, so each
-// header cell is kept in a WeakMap with them. Their looks are in app.css.
+// action writes code, and runs nothing. A table is the value of its cell's last statement. Only one that
+// is a variable gets menus, and the code names it as the run that drew the table did, as running any
+// other expression again could take hours or give other rows. The kernel says which columns of the CSV
+// are the frame's index and which hold numbers. The menu sits in the table's output, not in the table,
+// whose box scrolls sideways and would cut it off. While a column's button has focus, the minibuffer
+// lists the same actions, so each header cell is kept in a WeakMap with them. Their looks are in app.css.
 import { pythonLanguage } from "@codemirror/lang-python";
 import { useLayoutEffect, useMemo, useRef, useState } from "preact/hooks";
 import type { CellId, ClientOp } from "@nb/protocol";
@@ -20,57 +21,54 @@ export interface TableCell {
   readonly send: (op: ClientOp) => void;
 }
 
-/** Values that need no brackets before a `[` or a `.`. */
-const PRIMARY = new Set(["VariableName", "CallExpression", "MemberExpression", "ParenthesizedExpression"]);
-
-/** The code of a cell's last statement, if that is an expression, in brackets if a subscript would split it. Else null. */
-export function valueCode(source: string): string | null {
-  const tree = pythonLanguage.parser.parse(source);
-  let last = tree.topNode.lastChild;
+/** The variable that a cell's last statement is, unless a `;` hides the cell's value. Else null. */
+export function frameName(source: string): string | null {
+  let last = pythonLanguage.parser.parse(source).topNode.lastChild;
   while (last?.name === "Comment") last = last.prevSibling;
   // The grammar takes an indented line at the top level, which Python refuses.
   if (last === null || (last.from > 0 && source[last.from - 1] !== "\n")) return null;
-  if (last.name === "StatementGroup") last = last.lastChild?.name === ";" ? last.lastChild.prevSibling : last.lastChild;
-  if (last?.name !== "ExpressionStatement") return null;
-  let broken = false;
-  tree.iterate({
-    from: last.from,
-    to: last.to,
-    enter: ({ type }) => {
-      broken ||= type.isError;
-    },
-  });
-  if (broken) return null;
-  const code = source.slice(last.from, last.to);
-  const value = last.firstChild;
-  return value !== null && value.nextSibling === null && PRIMARY.has(value.name) ? code : `(${code})`;
+  if (last.name === "StatementGroup") last = last.lastChild;
+  const value = last?.name === "ExpressionStatement" ? last.firstChild : null;
+  return value?.name === "VariableName" && value.nextSibling === null ? source.slice(value.from, value.to) : null;
 }
 
 /** Headers that look like names but that pandas also writes for labels that aren't strings. */
 const NOT_STRINGS = new Set(["True", "False", "None", "inf"]);
 
-/** A column of the frame that `frame` gives, in code. A header that isn't a name may be a number's or a date's, so that one goes by place. */
-function columnCode(frame: string, header: readonly string[], at: number): string {
-  const name = header[at]!;
-  return /^[\p{L}_][\p{L}\p{N}_]*$/u.test(name) && !NOT_STRINGS.has(name) ? `"${name}"` : `${frame}.columns[${at}]`;
+/** Whether a header is a string label. One that isn't a name may be a number's or a date's, so that one goes by place. */
+function isName(name: string): boolean {
+  return /^[\p{L}_][\p{L}\p{N}_]*$/u.test(name) && !NOT_STRINGS.has(name);
 }
 
-// The plot's Axes goes to `_`, so the kernel shows the figure and not the Axes' repr, and no hint or user name changes.
+function columnCode(frame: string, header: readonly string[], at: number): string {
+  return isName(header[at]!) ? `"${header[at]}"` : `${frame}.columns[${at}]`;
+}
+
+// Each ends in `;`, so the kernel shows the figure and not the Axes' repr, and binds no name.
 export function histogram(frame: string, header: readonly string[], at: number): string {
-  return `_ = ${frame}[${columnCode(frame, header, at)}].plot.hist()`;
+  return `${frame}${isName(header[at]!) ? `["${header[at]}"]` : `.iloc[:, ${at}]`}.plot.hist();`;
 }
 
 export function scatter(frame: string, header: readonly string[], x: number, y: number): string {
-  return `_ = ${frame}.plot.scatter(x=${columnCode(frame, header, x)}, y=${columnCode(frame, header, y)})`;
+  return `${frame}.plot.scatter(x=${columnCode(frame, header, x)}, y=${columnCode(frame, header, y)});`;
 }
 
-/** A number as pandas writes one. Infinity is left out, as a histogram can't have it. */
-const NUMBER = /^[-+]?(\d+\.?\d*|\.\d+)(e[-+]?\d+)?$/i;
+/** The columns of a table that follow its frame's index. */
+export interface FrameColumns {
+  /** How many of the table's columns are the index's. */
+  readonly offset: number;
+  readonly header: readonly string[];
+  /** Whether each holds ints or floats, as a histogram needs. */
+  readonly numbers: readonly boolean[];
+}
 
-/** Whether column `at` shows numbers, some of which may be missing, as a histogram needs. */
-export function numeric(rows: readonly (readonly string[])[], at: number): boolean {
-  const values = rows.map((row) => row[at] ?? "").filter((value) => value !== "");
-  return values.length > 0 && values.every((value) => NUMBER.test(value));
+/** The columns of a table, by `kinds`, what the kernel said of each column of its CSV. Null if it said nothing, or of other columns. */
+export function frameColumns(table: Table, kinds: string | undefined): FrameColumns | null {
+  const all = kinds?.split(",");
+  const shown = table.index ? all : all?.slice(1); // a table drops an index that counts its rows
+  if (shown === undefined || shown.length !== table.header.length) return null;
+  const offset = shown.lastIndexOf("index") + 1;
+  return { offset, header: table.header.slice(offset), numbers: shown.slice(offset).map((kind) => kind === "number") };
 }
 
 /** A column's open menu: the column, its button, and whether it lists the columns to plot that one against. */
@@ -80,27 +78,24 @@ interface OpenMenu {
   readonly against: boolean;
 }
 
-/** The columns of a table that a cell's latest run drew, and their open menu. */
-export interface Columns {
-  /** The code of the table's frame. */
+/** The columns of a frame that a cell's latest run drew, and their open menu. */
+export interface Columns extends FrameColumns {
+  /** The variable that holds the frame. */
   readonly frame: string;
-  readonly header: readonly string[];
-  /** Whether each column shows numbers. */
-  readonly numbers: readonly boolean[];
   readonly menu: OpenMenu | null;
   readonly setMenu: (menu: OpenMenu | null) => void;
   /** Inserts a code cell below the table's cell. */
   readonly insert: (source: string) => void;
 }
 
-/** The columns of `table`, if `cell`'s latest run drew it. Null in the history view, and for a frame with an index of its own. */
-export function useColumns(cell: TableCell | null, table: Table): Columns | null {
-  const frame = useMemo(() => (cell === null || table.index ? null : valueCode(cell.source)), [cell?.source, table]);
-  const numbers = useMemo(() => (frame === null ? [] : table.header.map((_, at) => numeric(table.rows, at))), [frame, table]);
+/** The columns of `table`, if `cell`'s latest run drew it and ends in a variable. Null in the history view. */
+export function useColumns(cell: TableCell | null, table: Table, kinds: string | undefined): Columns | null {
+  const frame = useMemo(() => (cell === null ? null : frameName(cell.source)), [cell?.source]);
   const [menu, setMenu] = useState<OpenMenu | null>(null);
-  if (frame === null || cell === null) return null;
+  const columns = frameColumns(table, kinds);
+  if (frame === null || cell === null || columns === null) return null;
   const insert = (source: string): void => cell.send({ type: "insert", after: cell.id, kind: "code", source });
-  return { frame, header: table.header, numbers, menu, setMenu, insert };
+  return { ...columns, frame, menu, setMenu, insert };
 }
 
 /** One of a column's actions, given the column's button. Its menu lists it by `label`, and the minibuffer by `command`. */
@@ -133,13 +128,26 @@ export interface FocusedColumn {
 /** The column of each header cell that has a button. */
 const heads = new WeakMap<Element, { readonly name: string; readonly actions: readonly Action[] }>();
 
-/** The column whose button has focus, if one does. */
-export function focusedColumn(): FocusedColumn | undefined {
-  const button = document.activeElement;
-  const head = button?.closest("th");
+/**
+ * The column whose button has focus, if one does. A command finds its column again when it runs, as a run of the cell
+ * may have drawn another table. If that table has no such command, it gives `gone` the cell and what to tell the user.
+ */
+export function focusedColumn(gone: (cellId: CellId, why: string) => void): FocusedColumn | undefined {
+  const head = document.activeElement?.closest("th");
   const column = head == null ? undefined : heads.get(head);
-  if (button == null || column === undefined) return undefined;
-  return { name: column.name, commands: column.actions.map(({ command, run }) => ({ label: command, hint: "inserts code", run: () => run(button) })) };
+  const cell = head?.closest(".outputs")?.getAttribute("data-cell");
+  if (column === undefined || cell == null) return undefined;
+  const run = (command: string) => (): void => {
+    for (const now of document.querySelectorAll(`.outputs[data-cell="${CSS.escape(cell)}"] th`)) {
+      const action = heads.get(now)?.actions.find((a) => a.command === command);
+      if (action === undefined) continue;
+      const button = now.firstElementChild as HTMLElement;
+      button.focus(); // the minibuffer gave focus back to the button it opened on, which may be gone
+      return action.run(button);
+    }
+    gone(cell, `${command} did nothing, as its table changed while the minibuffer was open. Wait for the cell's run to end, then pick the column again.`);
+  };
+  return { name: column.name, commands: column.actions.map(({ command }) => ({ label: command, hint: "inserts code", run: run(command) })) };
 }
 
 interface ColumnHeadProps {

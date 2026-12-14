@@ -1,59 +1,137 @@
-// The code that a table's column menu inserts, and where in its cell it finds the table's frame.
+// The code that a table's column menu inserts, the variable in its cell that it names, and which of the table's
+// columns get a menu. The last test runs that code in a real kernel with pandas.
 import { expect, test } from "bun:test";
-import { histogram, numeric, scatter, valueCode } from "../src/columns.tsx";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { FRAME_COLUMNS, type KernelMessage } from "@nb/protocol";
+import { KernelProcess } from "../../server/src/kernel/process.ts";
+import { frameColumns, frameName, histogram, scatter } from "../src/columns.tsx";
+import { tableOf } from "../src/table.ts";
 
-test("a cell's value is its last statement, if that is an expression", () => {
-  expect(valueCode('import pandas as pd\ndf = pd.read_csv("data/iris.csv")\ndf')).toBe("df");
-  expect(valueCode('df.groupby("species").mean()\n')).toBe('df.groupby("species").mean()');
-  expect(valueCode("df  # all of it\n\n# the end\n")).toBe("df");
-  expect(valueCode("a = 1; df")).toBe("df");
-  expect(valueCode("df;")).toBe("df");
-  expect(valueCode("(df\n  .head())")).toBe("(df\n  .head())");
-  expect(valueCode("df \\\n  .head()")).toBe("df \\\n  .head()");
-  expect(valueCode("df[df.petal_length > 1]")).toBe("df[df.petal_length > 1]");
+const python = Bun.which(process.env.NB_TEST_PYTHON ?? "python3");
+const hasDeps = python !== null && Bun.spawnSync([python, "-c", "import pandas, matplotlib"]).exitCode === 0;
+const IRIS = join(import.meta.dir, "../../../examples/iris/data/iris.csv");
+const IRIS_NAMES = ["sepal_length", "sepal_width", "petal_length", "petal_width", "species"];
+
+test("a cell's frame is the variable that its last statement is", () => {
+  expect(frameName('import pandas as pd\ndf = pd.read_csv("data/iris.csv")\ndf')).toBe("df");
+  expect(frameName("means  # all of it\n\n# the end\n")).toBe("means");
+  expect(frameName("a = 1; df")).toBe("df");
+  expect(frameName("x = df\nx")).toBe("x");
+  expect(frameName("データ")).toBe("データ");
 });
 
-test("a value that a subscript would split is put in brackets", () => {
-  expect(valueCode("a + b")).toBe("(a + b)");
-  expect(valueCode("x if y else z")).toBe("(x if y else z)");
-  expect(valueCode("-df")).toBe("(-df)");
-  expect(valueCode("df, df")).toBe("(df, df)");
-});
-
-test("a cell that ends in no expression, or in one that Python refuses, has no value", () => {
-  for (const source of ["", "df = 1", "if x:\n    df", "# df", "df[", "x = 1\n  df", "  df", "df = (", "yield df"]) {
-    expect({ source, value: valueCode(source) }).toEqual({ source, value: null });
+test("a cell that ends in any other expression has no frame, as running that again could take hours or give other rows", () => {
+  for (const source of [
+    'df.groupby("species").mean()', "df.tail()", 'df.sort_values("petal_length")', "df[df.petal_length > 1]", "df.sample(10)",
+    "df.T", "(df)", "a + b", "df, df", "-df",
+  ]) {
+    expect({ source, frame: frameName(source) }).toEqual({ source, frame: null });
   }
 });
 
-test("a histogram and a scatter plot name their columns, and bind no name that a hint shows", () => {
+test("a cell that hides its value with a `;`, or ends in no expression or in one that Python refuses, has no frame", () => {
+  for (const source of ["df;", "df ;  # quiet", "a = 1; df;", "", "df = 1", "if x:\n    df", "# df", "df[", "x = 1\n  df", "  df", "df = (", "yield df"]) {
+    expect({ source, frame: frameName(source) }).toEqual({ source, frame: null });
+  }
+});
+
+test("a histogram and a scatter plot name their columns, end in `;` so that no value shows, and bind no name", () => {
   const header = ["sepal_length", "petal_length", "petal_width"];
-  expect(histogram("df", header, 1)).toBe('_ = df["petal_length"].plot.hist()');
-  expect(scatter("df", header, 1, 2)).toBe('_ = df.plot.scatter(x="petal_length", y="petal_width")');
-  expect(histogram("(a + b)", header, 0)).toBe('_ = (a + b)["sepal_length"].plot.hist()');
+  expect(histogram("df", header, 1)).toBe('df["petal_length"].plot.hist();');
+  expect(scatter("df", header, 1, 2)).toBe('df.plot.scatter(x="petal_length", y="petal_width");');
 });
 
 test("a column whose name looks like a name is taken by it", () => {
   const header = ["ünï", "_x", "class", "Truth", "x2"];
-  expect(header.map((_, at) => histogram("df", header, at))).toEqual(header.map((name) => `_ = df["${name}"].plot.hist()`));
+  expect(header.map((_, at) => histogram("df", header, at))).toEqual(header.map((name) => `df["${name}"].plot.hist();`));
 });
 
 test("a column whose name could be a number's, a date's or another label's that isn't a string is taken by its place", () => {
   // In the CSV, the label 0 reads "0", 1.5 "1.5", True "True" and float("inf") "inf", and no string can be told from them.
   const header = ["0", "1.5", "-1", "True", "False", "None", "inf", "2020-01-01 00:00:00", "sepal length", 'say "hi"', "two\nlines", "", "a"];
   expect(header.map((_, at) => histogram("df", header, at))).toEqual([
-    ...header.slice(0, -1).map((_, at) => `_ = df[df.columns[${at}]].plot.hist()`),
-    '_ = df["a"].plot.hist()',
+    ...header.slice(0, -1).map((_, at) => `df.iloc[:, ${at}].plot.hist();`),
+    'df["a"].plot.hist();',
   ]);
-  expect(scatter("df", header, 0, 12)).toBe('_ = df.plot.scatter(x=df.columns[0], y="a")');
-  expect(scatter("df", header, 3, 6)).toBe("_ = df.plot.scatter(x=df.columns[3], y=df.columns[6])");
+  expect(scatter("df", header, 0, 12)).toBe('df.plot.scatter(x=df.columns[0], y="a");');
+  expect(scatter("df", header, 3, 6)).toBe("df.plot.scatter(x=df.columns[3], y=df.columns[6]);");
 });
 
-test("a histogram is only of a column that shows numbers, some of which may be missing", () => {
-  const rows = [
-    ["5.1", "setosa", "3", "", "1e-05", "inf", "True", "0x10", "", "2020-01-01"],
-    ["-4.9", "versicolor", "", "", ".5", "1", "False", "1", "1 ", "2020-01-02"],
-  ];
-  expect(rows[0]!.map((_, at) => numeric(rows, at))).toEqual([true, false, true, false, true, false, false, false, false, false]);
-  expect(numeric([], 0)).toBe(false);
+test("the columns after a frame's index get menus, and a histogram only if the kernel says they hold numbers", () => {
+  // As iris, whose index counts its rows and so isn't shown.
+  expect(frameColumns(tableOf(",a,b,s\n0,1,2,x\n1,3,4,y\n", false), "index,number,number,other")).toEqual({
+    offset: 0,
+    header: ["a", "b", "s"],
+    numbers: [true, true, false],
+  });
+  // As after groupby, sort_values and tail.
+  expect(frameColumns(tableOf("species,a\nsetosa,1\n", false), "index,number")).toEqual({ offset: 1, header: ["a"], numbers: [true] });
+  expect(frameColumns(tableOf(",a,s\n7,1,x\n3,2,y\n", false), "index,number,other")).toEqual({ offset: 1, header: ["a", "s"], numbers: [true, false] });
+  expect(frameColumns(tableOf(",a\n145,1\n146,2\n", false), "index,number")).toEqual({ offset: 1, header: ["a"], numbers: [true] });
+  // An index of two levels, whose first counts the rows, and a column of strings of digits.
+  expect(frameColumns(tableOf(",k,a\n0,x,1\n1,y,2\n", false), "index,index,other")).toEqual({ offset: 1, header: ["a"], numbers: [false] });
+  // As after a groupby of two keys, whose index shows both levels.
+  expect(frameColumns(tableOf("species,big,a\nsetosa,False,1\n", false), "index,index,number")).toEqual({ offset: 2, header: ["a"], numbers: [true] });
 });
+
+test("a table that the kernel didn't describe, or whose columns don't line up with what it said, gets no menus", () => {
+  const table = tableOf(",a\n0,1\n1,2\n", false);
+  expect(frameColumns(table, undefined)).toBeNull();
+  expect(frameColumns(table, "index,number,number")).toBeNull();
+  expect(frameColumns(tableOf(",a,a\n,x,y\ni,,\n0,1,2\n", false), undefined)).toBeNull();
+});
+
+let runs = 0;
+
+/** Runs code in a kernel, and resolves to the messages of that run, up to its done. */
+function run(kernel: KernelProcess, code: string): Promise<KernelMessage[]> {
+  const execId = `e${++runs}`;
+  return new Promise((resolve) => {
+    const messages: KernelMessage[] = [];
+    const off = kernel.onMessage((message) => {
+      if (!("exec_id" in message) || message.exec_id !== execId) return;
+      messages.push(message);
+      if (message.type !== "done") return;
+      off();
+      resolve(messages);
+    });
+    kernel.send({ type: "execute", exec_id: execId, code });
+  });
+}
+
+// It runs where pandas and matplotlib are installed (set NB_TEST_PYTHON to such a python).
+test.skipIf(!hasDeps)("iris: the code of each column's menu runs in pandas after groupby, sort_values and tail, and shows only a figure", async () => {
+  const cwd = mkdtempSync(join(tmpdir(), "nb-columns-"));
+  const kernel = new KernelProcess({ python: python!, cwd, env: { NB_BLOB_DIR: join(cwd, "blobs") } });
+  try {
+    expect((await run(kernel, `import pandas as pd\ndf = pd.read_csv(${JSON.stringify(IRIS)})`)).at(-1)).toMatchObject({ status: "ok" });
+    const iris = { offset: 1, header: IRIS_NAMES, numbers: [true, true, true, true, false] };
+    const cells = [
+      ['means = df.groupby("species").mean()\nmeans', { offset: 1, header: IRIS_NAMES.slice(0, 4), numbers: [true, true, true, true] }],
+      ['pairs = df.assign(big=df.petal_length > 4).groupby(["species", "big"]).mean()\npairs', { offset: 2, header: IRIS_NAMES.slice(0, 4), numbers: [true, true, true, true] }],
+      ['longest = df.sort_values("petal_length", ascending=False)\nlongest', iris],
+      ["last = df.tail()\nlast", iris],
+      // Columns named by numbers, the second of strings of digits.
+      ["numbered = pd.DataFrame({0: df.petal_length, 1: df.species.str.len().astype(str)})\nnumbered", { offset: 0, header: ["0", "1"], numbers: [true, false] }],
+    ] as const;
+    for (const [cell, expected] of cells) {
+      const result = (await run(kernel, cell)).find((message) => message.type === "result");
+      const text = (mime: string): string | undefined => (result?.type === "result" ? result.data.find((d) => d.mime === mime)?.text : undefined);
+      const columns = frameColumns(tableOf(text("text/csv") ?? "", false), text(FRAME_COLUMNS));
+      expect({ cell, columns }).toEqual({ cell, columns: expected });
+      const { header, numbers } = expected;
+      const frame = frameName(cell)!;
+      const plots = header.flatMap((_, at) => [...(numbers[at] ? [histogram(frame, header, at)] : []), ...(at > 0 ? [scatter(frame, header, at, 0)] : [])]);
+      for (const code of plots) {
+        const messages = await run(kernel, code);
+        const shown = messages.filter(({ type }) => type !== "stream").map((message) => (message.type === "done" ? message.status : message.type));
+        expect({ code, shown }).toEqual({ code, shown: ["started", "display", "ok"] });
+      }
+    }
+  } finally {
+    await kernel.shutdown();
+    rmSync(cwd, { recursive: true, force: true });
+  }
+}, 120_000);

@@ -139,6 +139,7 @@ One line per decision that the code and its comments can't show, with its reason
   A run whose server is gone ends the kernel at once, as a stop's SIGKILL would, so a cell can't catch it and go on.
   On 3.14+ help reads a copy of the function whose `__annotate__` has no globals, as Python's STRING format first runs
   the real one with real globals (gh-138764). Below 3.14 help leaves out annotations like `list[int]`, as their repr runs.
+  A cell that ends in `;` shows no value, as in IPython, so a column's plot binds no name, not even a user's `_`.
 - **Freshness:** markers replace execution counts. Reads during imports or of system folders don't count, as config and
   fonts aren't data. A thread that an import starts counts, as #62 keeps the import depth per thread and no library is
   known to read config so. A run's own writes don't make its cell stale, even if another program wrote too, else a cell
@@ -230,13 +231,16 @@ One line per decision that the code and its comments can't show, with its reason
   feed's loop can start there, and nor are promises. So a chart a margin taller than its frame grows to the max-height.
   A hidden frame tells nothing, as it measures 0, and tells what changed once shown. A frame's CSV has its first 1,000
   rows and 100 columns, as all of it took seconds to make (#55). Copy, save, `nb out --to` and a typst export get only
-  those, and `nb out` and a caption in the export say so. Its shape is a mime of its own, as a field needs an
-  output_data column. Only a .csv pin writes all of it, as only the kernel has the frame. Printed text keeps only SGR
-  colours with a token: red, green, yellow, blue and magenta, bright ones as those. Bold, backgrounds and other colours
-  show plain, as DESIGN.md has no token for them. Blank data is skipped, and an image that won't load shows the next
-  type. A figure has none, so it stays with its tools.
-- **Columns:** a column's menu inserts code below its cell and runs nothing. Only a frame whose index counts its rows
-  gets menus. `Sort · Filter…` is out, as no wireframe shows its input. The minibuffer lists a focused column's actions.
+  those, and `nb out` and a caption in the export say so. Its shape and its columns' kinds are mimes of their own, as
+  a field needs an output_data column. Only a .csv pin writes all of it, as only the kernel has the frame. Printed
+  text keeps only SGR colours with a token: red, green, yellow, blue and magenta, bright ones as those. Bold,
+  backgrounds and other colours show plain, as DESIGN.md has no token for them. Blank data is skipped, and an image
+  that won't load shows the next type. A figure has none, so it stays with its tools.
+- **Columns:** a column's menu inserts code below its cell and runs nothing. The code names the variable the cell ends
+  in, so a cell that ends in another expression, as iris' `groupby`, gets none, as running it again could take hours.
+  The kernel marks the index's columns and those of ints or floats, which alone get a histogram, so older outputs get no
+  menus. `Sort · Filter…` is out, as no wireframe shows its input. A minibuffer command finds its column as it runs.
+  One that finds none says so until the page sends an op, as a refusal does, and focuses the cell's editor.
 - **Pins:** the kernel writes the file, as only it has the figure. Pinning runs nothing, as a run can take hours.
   Unchecking `Update on every run` unpins. A pin nb can't write, such as `a.txt`, is stale only once its cell is.
 - **Scratch:** entries live in the session's memory, as their variables do. A promoted cell hasn't run. "One key" is

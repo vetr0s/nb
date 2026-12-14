@@ -1,9 +1,10 @@
-// `connect`, `send`, `readData` and `readProject` against a stand-in for the nb server: the socket the page opens,
-// what it sends, what it says when the socket closes, and the output data and listing it fetches.
+// `connect`, `send`, `readData`, `readProject` and `saveSetting` against a stand-in for the nb server: the socket the
+// page opens, what it sends, what it says when the socket closes, the output data and listing it fetches, and the
+// settings it saves.
 import { afterEach, expect, test } from "bun:test";
 import type { Server, ServerWebSocket } from "bun";
-import { PROTOCOL_VERSION, type ClientOp, type ProjectListing, type ServerBroadcast } from "@nb/protocol";
-import { connect, readData, readProject, send as sendOp } from "../src/connection.ts";
+import { PROTOCOL_VERSION, type ClientOp, type ProjectListing, type ProjectSettings, type ServerBroadcast } from "@nb/protocol";
+import { connect, readData, readProject, saveSetting, send as sendOp } from "../src/connection.ts";
 import { createStore, type Store } from "../src/store.ts";
 
 const NO_SERVER = "Could not connect to the nb server. Start it if it isn't running, then open the link it prints, which carries the token this page needs.";
@@ -177,7 +178,12 @@ test("readData gives an output's data its type, and says why it can't", async ()
 
 test("readProject lists the page's project, and says why it can't", async () => {
   const requests: string[] = [];
-  const listing: ProjectListing = { files: ["a.nb.py", "data/x.csv"], more: false, dependencies: ["pandas"] };
+  const listing: ProjectListing = {
+    files: ["a.nb.py", "data/x.csv"],
+    more: false,
+    dependencies: ["pandas"],
+    settings: { "keep-versions": 3, "idle-timeout-minutes": null },
+  };
   let fail = false;
   const server = Bun.serve({
     hostname: "127.0.0.1",
@@ -197,4 +203,28 @@ test("readProject lists the page's project, and says why it can't", async () => 
   await expect(readProject(page)).rejects.toThrow(/^nope$/);
   await server.stop(true);
   await expect(readProject(page)).rejects.toThrow(LOST);
+});
+
+test("saveSetting posts the key and value for the page's project, and says why it can't", async () => {
+  const requests: string[] = [];
+  const settings: ProjectSettings = { "keep-versions": 5, "idle-timeout-minutes": null };
+  let fail = false;
+  const server = Bun.serve({
+    hostname: "127.0.0.1",
+    port: 0,
+    fetch(req) {
+      const { pathname, search } = new URL(req.url);
+      requests.push(`${req.method} ${pathname}${search}`);
+      return fail ? new Response("nope", { status: 400 }) : Response.json(settings);
+    },
+  });
+  servers.push(server);
+  const page = new URL(`http://127.0.0.1:${server.port}/?project=/my%20p&path=a.nb.py`);
+
+  expect(await saveSetting(page, "keep-versions", " 5")).toEqual(settings);
+  expect(requests).toEqual(["POST /api/settings?project=%2Fmy+p&key=keep-versions&value=+5"]);
+  fail = true;
+  await expect(saveSetting(page, "keep-versions", "0")).rejects.toThrow(/^nope$/);
+  await server.stop(true);
+  await expect(saveSetting(page, "keep-versions", "5")).rejects.toThrow(LOST);
 });

@@ -1,4 +1,4 @@
-// GET /api/listing: the files and dependencies of a project, for the web app's sidebar.
+// GET /api/listing: the files, dependencies and settings of a project, for the web app's sidebar.
 import { afterEach, beforeEach, expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -38,7 +38,23 @@ test("files are listed depth first, sorted, without dot names or __pycache__", a
   const res = await list();
   expect(res.status).toBe(200);
   expect(res.headers.get("content-type")).toStartWith("application/json");
-  expect(await res.json()).toEqual({ files: ["a/b/c.txt", "a/z.txt", "b.py", "data/x.csv", "data.txt", "link.txt", "loop"], more: false, dependencies: [] });
+  expect(await res.json()).toEqual({
+    files: ["a/b/c.txt", "a/z.txt", "b.py", "data/x.csv", "data.txt", "link.txt", "loop"],
+    more: false,
+    dependencies: [],
+    settings: { "keep-versions": null, "idle-timeout-minutes": null },
+  });
+});
+
+test("settings are [tool.nb]'s, and a bad one gives its reader's reason", async () => {
+  write("pyproject.toml", "[tool.nb]\nkeep-versions = 3\n");
+  expect((await (await list()).json()).settings).toEqual({ "keep-versions": 3, "idle-timeout-minutes": null });
+  write("pyproject.toml", "[tool.nb]\nidle-timeout-minutes = 0\n");
+  const bad = await list();
+  expect(bad.status).toBe(500);
+  expect(await bad.text()).toBe(
+    `idle-timeout-minutes in ${join(dir, "pyproject.toml")} must be a number above 0 and at most 35791. Fix it, or remove it to keep idle kernels running, then open the notebook again.`,
+  );
 });
 
 test("dependencies are pyproject's, as written", async () => {

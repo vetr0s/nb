@@ -72,6 +72,8 @@ export type {
   PinsBroadcast,
   PinState,
   ProjectListing,
+  ProjectSetting,
+  ProjectSettings,
   PromoteOp,
   PythonEnv,
   RejectedBroadcast,

@@ -532,12 +532,25 @@ export interface ServerHealth {
  * Names that start with `.`, and `__pycache__`, are left out and never entered. A symbolic link is listed, never
  * followed. At most `FILE_LIMIT` are listed, and `more` says that some were left out. `dependencies` is
  * `[project] dependencies` from the folder's `pyproject.toml`, as written and in order, or empty without it.
+ * `settings` is the folder's `[tool.nb]`, as `ProjectSettings`.
  */
 export interface ProjectListing {
   readonly files: readonly string[];
   readonly more: boolean;
   readonly dependencies: readonly string[];
+  readonly settings: ProjectSettings;
 }
+
+/**
+ * `[tool.nb]` in the project's `pyproject.toml`, null where the table lacks a key. It is the listing's `settings` and
+ * the body of a `POST /api/settings` answer.
+ */
+export interface ProjectSettings {
+  readonly "keep-versions": number | null;
+  readonly "idle-timeout-minutes": number | null;
+}
+
+export type ProjectSetting = keyof ProjectSettings;
 
 export type ServerBroadcast =
   | SnapshotBroadcast

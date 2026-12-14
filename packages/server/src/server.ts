@@ -21,7 +21,7 @@ import { isAbsolute, resolve, sep } from "node:path";
 import type { Server, ServerWebSocket } from "bun";
 import { FILE_LIMIT, PROTOCOL_VERSION, type ProjectListing, type ServerHealth } from "@nb/protocol";
 import { BlobStore, blobDir, isBlobHash } from "./blobs/store.ts";
-import { readDependencies } from "./config.ts";
+import { isProjectSetting, parseSetting, readDependencies, readSettings, writeSetting } from "./config.ts";
 import { listFiles } from "./files.ts";
 import { parseOp } from "./session/ops.ts";
 import { SessionRegistry } from "./session/registry.ts";
@@ -119,6 +119,7 @@ export function createServer({ port, token, allowedOrigins = [], sessions = new 
         srv.timeout(req, 0);
         return collectGarbage(sessions, url.searchParams.get("project") ?? "");
       }
+      if (req.method === "POST" && url.pathname === "/api/settings") return settings(url.searchParams);
       if ((req.method === "GET" || req.method === "HEAD") && !url.pathname.startsWith("/api/")) return webFile(web, url.pathname);
       return new Response("not found", { status: 404 });
     },
@@ -178,12 +179,12 @@ async function blob(hash: string, project: string): Promise<Response> {
   return new Response(Bun.file(store.path(hash)), { headers: { "content-type": "application/octet-stream", "x-content-type-options": "nosniff" } });
 }
 
-/** GET /api/listing?project=<absolute folder>: the project's files and dependencies, as a `ProjectListing`. */
+/** GET /api/listing?project=<absolute folder>: the project's files, dependencies and settings, as a `ProjectListing`. */
 async function listing(project: string): Promise<Response> {
   if (!isAbsolute(project)) return new Response("Add ?project= with the absolute path of the project folder.", { status: 400 });
   try {
     const { files, more } = await listFiles(project, FILE_LIMIT);
-    return Response.json({ files, more, dependencies: await readDependencies(project) } satisfies ProjectListing);
+    return Response.json({ files, more, dependencies: await readDependencies(project), settings: await readSettings(project) } satisfies ProjectListing);
   } catch (err) {
     return new Response((err as Error).message, { status: 500 });
   }
@@ -223,6 +224,30 @@ async function collectGarbage(sessions: SessionRegistry, project: string): Promi
   if (!isAbsolute(project)) return new Response("Add ?project= with the absolute path of the project folder.", { status: 400 });
   try {
     return new Response(await sessions.collectGarbage(project));
+  } catch (err) {
+    return new Response((err as Error).message, { status: 500 });
+  }
+}
+
+/**
+ * POST /api/settings?project=<absolute folder>&key=<key>&value=<text>: set a `[tool.nb]` key in the project's
+ * pyproject.toml, or remove it with an empty value. Answers the settings read back, as a `ProjectSettings`.
+ */
+async function settings(query: URLSearchParams): Promise<Response> {
+  const project = query.get("project") ?? "";
+  const key = query.get("key") ?? "";
+  if (!isAbsolute(project)) return new Response("Add ?project= with the absolute path of the project folder.", { status: 400 });
+  if (!isProjectSetting(key) || !query.has("value")) {
+    return new Response("Add &key= with keep-versions or idle-timeout-minutes, and &value= with its new value. An empty value removes it.", { status: 400 });
+  }
+  let value: number | null;
+  try {
+    value = parseSetting(key, query.get("value") ?? "");
+  } catch (err) {
+    return new Response((err as Error).message, { status: 400 });
+  }
+  try {
+    return Response.json(await writeSetting(project, key, value));
   } catch (err) {
     return new Response((err as Error).message, { status: 500 });
   }

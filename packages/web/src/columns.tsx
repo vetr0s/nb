@@ -58,8 +58,8 @@ export interface FrameColumns {
   /** How many of the table's columns are the index's. */
   readonly offset: number;
   readonly header: readonly string[];
-  /** Whether each holds ints or floats, as a histogram and a scatter plot need. */
-  readonly numbers: readonly boolean[];
+  /** What the kernel said each is, as FRAME_COLUMNS has it. */
+  readonly kinds: readonly string[];
 }
 
 /** The columns of a table, by `kinds`, what the kernel said of each column of its CSV. Null if it said nothing, or of other columns. */
@@ -68,7 +68,7 @@ export function frameColumns(table: Table, kinds: string | undefined): FrameColu
   const shown = table.index ? all : all?.slice(1); // a table drops an index that counts its rows
   if (shown === undefined || shown.length !== table.header.length) return null;
   const offset = shown.lastIndexOf("index") + 1;
-  return { offset, header: table.header.slice(offset), numbers: shown.slice(offset).map((kind) => kind === "number") };
+  return { offset, header: table.header.slice(offset), kinds: shown.slice(offset) };
 }
 
 /** A column's open menu: the column, its button, and whether it lists the columns to plot that one against. */
@@ -105,14 +105,22 @@ interface Action {
   readonly run: (button: Element) => void;
 }
 
-/** The columns that a scatter plot of column `at` can take as its y. Only numbers, as pandas' drops bools and fails on mixed objects. */
-export function scatterTargets({ numbers }: FrameColumns, at: number): number[] {
-  return numbers[at] === true ? numbers.flatMap((number, y) => (number && y !== at ? [y] : [])) : [];
+/** Whether a column of this kind holds ints or floats, as a histogram and a scatter plot need. */
+function holdsNumbers(kind: string | undefined): boolean {
+  return kind === "number" || kind === "float16";
+}
+
+/**
+ * The columns that a scatter plot of column `at` can take as its y. Only numbers, as pandas' drops bools and fails on mixed
+ * objects. A column of float16 is never its x, as pandas has no float16 index.
+ */
+export function scatterTargets({ kinds }: FrameColumns, at: number): number[] {
+  return kinds[at] === "number" ? kinds.flatMap((kind, y) => (holdsNumbers(kind) && y !== at ? [y] : [])) : [];
 }
 
 /** What a column of numbers offers: a histogram, and a scatter plot against another such column, which its menu lists. */
 export function actionsOf(columns: Columns, at: number): Action[] {
-  const { frame, header, numbers, setMenu, insert } = columns;
+  const { frame, header, kinds, setMenu, insert } = columns;
   const name = header[at]!;
   const plot = (): void => {
     insert(histogram(frame, header, at));
@@ -120,7 +128,7 @@ export function actionsOf(columns: Columns, at: number): Action[] {
   };
   const against = (button: Element): void => setMenu({ at, button, against: true });
   return [
-    ...(numbers[at] === true ? [{ label: "Plot histogram", command: `Plot histogram of ${name}`, run: plot }] : []),
+    ...(holdsNumbers(kinds[at]) ? [{ label: "Plot histogram", command: `Plot histogram of ${name}`, run: plot }] : []),
     ...(scatterTargets(columns, at).length > 0 ? [{ label: "Plot against column…", command: `Plot ${name} against…`, run: against }] : []),
   ];
 }

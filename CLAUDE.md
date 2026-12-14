@@ -241,7 +241,9 @@ One line per decision that the code and its comments can't show, with its reason
 - **Columns:** a column's menu inserts code below its cell and runs nothing. The code names the variable the cell ends
   in, so a cell that ends in another expression, as iris' `groupby`, gets none, as running it again could take hours.
   The kernel marks the index's columns and those of ints or floats, which alone get a histogram, so older outputs get no
-  menus. Only they get a scatter plot too, as pandas' fails on bools and mixed objects. Strings get none, though pandas
+  menus. Only they get a scatter plot too, as pandas' fails on bools and mixed objects. A float16 one is only its y, as
+  pandas has no float16 index. The code casts nothing, the narrower of the item's two fixes, so an older output still
+  offers it as x. Only numpy's float16 is marked, as pyarrow's was not tried. Strings get none, though pandas
   plots them, as the item names only numbers. `Sort · Filter…` is out, as no wireframe shows its input. A minibuffer
   command finds its column as it runs. One that finds none says so until the page sends an op, as a refusal does, and
   focuses the cell's editor.

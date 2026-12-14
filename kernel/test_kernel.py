@@ -965,9 +965,10 @@ class RichOutput(KernelTest):
 
         self.execute("import pandas as pd\n"
                      "df = pd.DataFrame({'f': [1.5, 2.0], 'i': pd.array([1, None], dtype='Int64'), 'u': pd.Series([1, 2], dtype='uint8'),"
-                     " 's': ['1', '2'], 'b': [True, False], 'd': pd.to_datetime(['2020-01-01', '2020-01-02']), 'c': pd.Categorical([1, 2])})")
-        self.assertEqual(kinds("df"), "index,number,number,number,other,other,other,other")
-        self.assertEqual(kinds("df.set_index(['s', 'b'])"), "index,index,number,number,number,other,other")
+                     " 's': ['1', '2'], 'b': [True, False], 'd': pd.to_datetime(['2020-01-01', '2020-01-02']), 'c': pd.Categorical([1, 2]),"
+                     " 'h': pd.Series([1, 2], dtype='float16')})")
+        self.assertEqual(kinds("df"), "index,number,number,number,other,other,other,other,float16")
+        self.assertEqual(kinds("df.set_index(['s', 'b'])"), "index,index,number,number,number,other,other,float16")
         self.assertEqual(kinds("df.groupby('d')[['f', 's']].first()"), "index,number,other")
         self.assertEqual(kinds("pd.DataFrame([range(101)])"), ",".join(["index"] + ["number"] * 100))
 

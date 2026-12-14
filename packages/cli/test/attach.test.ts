@@ -351,6 +351,23 @@ test("code that kills the kernel is followed by code in a new one, with a notice
   });
 });
 
+test("a tab hears how many nb attach and nb run are connected, and nb status isn't one", async () => {
+  const path = notebook("x = 1");
+  const repl = attach(path);
+  repl.type("print('ready')\n");
+  await until(() => repl.out === "ready\n");
+  const { tab } = await openTab("demo.nb.py");
+  const terms = (): number[] => tab.got.flatMap((m) => (m.type === "terms" ? [m.count] : []));
+  expect(tab.types().slice(-2)).toEqual(["terms", "joined"]);
+  expect(terms()).toEqual([1]);
+  expect((await nb("status", path)).code).toBe(0);
+  expect((await nb("run", path)).code).toBe(0);
+  await until(() => terms().length >= 3);
+  expect(await repl.end()).toMatchObject({ code: 0 });
+  await until(() => terms().at(-1) === 0);
+  expect(terms()).toEqual([1, 2, 1, 0]);
+}, 15_000);
+
 test("a server that has stopped ends the command at the next code", async () => {
   const repl = attach(notebook("x = 1"));
   repl.type("print('ran')\n");

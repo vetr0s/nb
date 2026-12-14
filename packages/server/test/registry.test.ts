@@ -551,6 +551,7 @@ test("a message that isn't an operation closes that connection and changes nothi
     '{"type":"run","cellIds":[1]}',
     '{"type":"install"}',
     '{"type":"install","package":["numpy"]}',
+    '{"type":"install","package":"setuptools","restart":"yes"}',
     '{"type":"scratch"}',
     '{"type":"scratch","source":1}',
     '{"type":"promote"}',
@@ -564,6 +565,11 @@ test("a message that isn't an operation closes that connection and changes nothi
     '{"type":"restore"}',
     '{"type":"restore","id":"1"}',
     '{"type":"restore","id":1.5}',
+    '{"type":"complete","reqId":1,"code":"x"}',
+    '{"type":"complete","reqId":"1","code":"x","cursor":1}',
+    '{"type":"complete","reqId":1.5,"code":"x","cursor":1}',
+    '{"type":"inspect","reqId":1,"code":1,"cursor":0}',
+    '{"type":"inspect","reqId":1,"code":"x","cursor":0.5}',
   ];
   for (const message of bad) {
     const client = new WsClient("demo.nb.py");
@@ -679,6 +685,28 @@ test("a pin goes stale when another notebook writes its file, and still is after
   sessions = new SessionRegistry();
   const [a2, b2] = [await open("a.nb.py"), await open("b.nb.py")];
   expect([a2.state(), b2.state()]).toEqual(["stale", "synced"]);
+});
+
+test("a notebook opened after a server restart shows each cell's last output, marked order", async () => {
+  const session = await sessions.open(project, "demo.nb.py");
+  const client = new FakeClient();
+  session.join(client);
+  const last = client.next((m) => m.type === "runFinished" && m.cellId === "c2");
+  session.apply(client, { type: "run", cellIds: ["c1", "c2"] });
+  await last;
+
+  await sessions.close();
+  sessions = new SessionRegistry();
+  const reopened = new FakeClient();
+  (await sessions.open(project, "demo.nb.py")).join(reopened);
+  const got = reopened.got.slice(0, reopened.types().indexOf("joined"));
+  for (const cellId of ["c1", "c2"]) {
+    expect(got).toContainEqual(expect.objectContaining({ type: "runStarted", cellId }));
+    expect(got).toContainEqual(expect.objectContaining({ type: "runFinished", cellId, status: "ok" }));
+  }
+  expect(got).toContainEqual(expect.objectContaining({ type: "output", cellId: "c2", output: { kind: "stream", name: "stdout", text: "1\n" } }));
+  expect(got).toContainEqual({ type: "freshness", cells: [{ cellId: "c1", state: "order" }, { cellId: "c2", state: "order" }] });
+  expect(got.map(({ type }) => type)).not.toContain("vars");
 });
 
 test("a fresh session sends outputs but doesn't keep them, as that would be in the server's memory", async () => {

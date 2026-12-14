@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, spyOn, test } from "bun:test";
-import { mkdirSync, mkdtempSync, renameSync, rmSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, mkdtempSync, realpathSync, renameSync, rmSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import type { ServerBroadcast } from "@nb/protocol";
@@ -18,8 +18,8 @@ afterEach(async () => {
 
 const idle = (m: ServerBroadcast): boolean => m.type === "kernel" && m.state === "idle";
 
-function setup(text: string): { session: Session; client: FakeClient; dir: string } {
-  const dir = mkdtempSync(join(tmpdir(), "nb-inputs-"));
+function setup(text: string): { session: Session; client: FakeClient; dir: string; kernel: KernelProcess } {
+  const dir = realpathSync(mkdtempSync(join(tmpdir(), "nb-inputs-"))); // real, as a session's project is
   writeFileSync(join(dir, "data.csv"), "a,b\n1,2\n");
   writeFileSync(join(dir, "other.csv"), "x\n");
   const kernel = new KernelProcess({ python, cwd: dir, env: { NB_BLOB_DIR: join(dir, "blobs") } });
@@ -29,7 +29,7 @@ function setup(text: string): { session: Session; client: FakeClient; dir: strin
   cleanups.push(() => session.stopWatching());
   const client = new FakeClient();
   session.join(client);
-  return { session, client, dir };
+  return { session, client, dir, kernel };
 }
 
 async function runAll(session: Session, client: FakeClient, cellIds: string[]): Promise<void> {
@@ -124,6 +124,30 @@ describe("input-file staleness", () => {
     expect(states.get("c1")).toBe("stale");
   });
 
+  test.each<[how: string, end: (dir: string, kernel: KernelProcess) => void]>([
+    ["ends", (dir) => rmSync(join(dir, "hold"))],
+    ["dies with its kernel", (_dir, kernel) => process.kill(kernel.pid ?? 0, "SIGKILL")],
+  ])("a file changed during a run that %s marks its cell stale, though a whole-second mtime dates it before the run", async (_how, end) => {
+    const hold = "import os, time\nrows = open('data.csv').read()\nprint('read')\nwhile os.path.exists('hold'): time.sleep(0.01)\n";
+    const { session, client, dir, kernel } = setup(`# %%\n${hold}\n# %%\nsame = open('data.csv').read()\n`);
+    await runAll(session, client, ["c1", "c2"]); // watch data.csv
+    writeFileSync(join(dir, "hold"), "");
+    const start = Math.floor(Date.now() / 1000); // the second a disk that keeps whole seconds dates a write in
+    const read = client.next((m) => m.type === "output" && m.cellId === "c1");
+    session.apply(client, { type: "run", cellIds: ["c1"] });
+    await read;
+    const seen = client.next((m) => m.type === "freshness" && m.cells.some(({ cellId, state }) => cellId === "c2" && state === "stale"));
+    writeFileSync(join(dir, "data.csv"), "changed during the run\n");
+    utimesSync(join(dir, "data.csv"), start, start);
+    await seen; // the watch reported it while c1 ran
+    const ended = client.next((m) => m.type === "kernel" && (m.state === "idle" || m.state === "dead"));
+    end(dir, kernel);
+    await ended;
+    const states = new Map<string, string>();
+    for (const m of client.got) if (m.type === "freshness") for (const c of m.cells) states.set(c.cellId, c.state);
+    expect(states.get("c1")).toBe("stale");
+  });
+
   test("a cell's own writes of the files it reads leave it and the cells below fresh, run after run, but an outside write doesn't", async () => {
     const { session, client, dir } = setup(
       "# %%\nopen('out.csv', 'w').write('x')\nback = open('out.csv').read()\n\n" +
@@ -160,6 +184,26 @@ describe("input-file staleness", () => {
     }
     await Bun.sleep(400); // the watch's late reports
     expect(client.got).toContainEqual(expect.objectContaining({ type: "runFinished", reads: [expect.stringMatching(/data\.csv$/)] }));
+    const stale = client.got.flatMap((m) => (m.type === "freshness" ? m.cells.filter(({ state }) => state === "stale") : []));
+    expect(stale).toEqual([]);
+  });
+
+  test("a cell that rewrites the file it reads with pandas' to_parquet, which skips `open`, stays fresh, run after run", async () => {
+    const { session, client, dir } = setup("# %%\nimport pandas as pd\npd.read_parquet('data.parquet').to_parquet('data.parquet')\n");
+    writeFileSync(join(dir, "data.parquet"), "1");
+    // The project folder comes first on sys.path. This writer skips `open`, as pyarrow's native one does.
+    writeFileSync(
+      join(dir, "pandas.py"),
+      "import os\nclass DataFrame:\n    def to_parquet(self, path):\n        fd = os.open(path, os.O_WRONLY | os.O_TRUNC)\n" +
+        "        os.write(fd, b'2')\n        os.close(fd)\ndef read_parquet(path):\n    return DataFrame()\n",
+    );
+    for (let run = 0; run < 3; run++) {
+      const done = client.next(idle);
+      session.apply(client, { type: "run", cellIds: ["c1"] }); // from the second, the watch sees the write
+      await done;
+    }
+    await Bun.sleep(400); // the watch's late reports
+    expect(client.got).toContainEqual(expect.objectContaining({ type: "runFinished", status: "ok", reads: [expect.stringMatching(/data\.parquet$/)] }));
     const stale = client.got.flatMap((m) => (m.type === "freshness" ? m.cells.filter(({ state }) => state === "stale") : []));
     expect(stale).toEqual([]);
   });
@@ -205,6 +249,47 @@ describe("input-file staleness", () => {
     expect([...(watched.mock.lastCall?.[0] ?? [])]).toEqual([expect.stringMatching(/other\.csv$/)]);
     session.reload("# %%\nx = 1\n"); // an outside edit removes c1
     expect([...(watched.mock.lastCall?.[0] ?? [])]).toEqual([]);
+  });
+
+  const IMPORTS = "# %%\nx = 0\n\n# %%\nimport helper\n\n# %%\ny = helper.answer\n";
+  const OLD_CODE = "helper.py changed after the kernel imported it, so this run used the old code. Restart the kernel, then run the cell again.";
+
+  test("an edited module that a cell imported marks it and the cells below stale, and runs nothing", async () => {
+    const { session, client, dir } = setup(IMPORTS);
+    writeFileSync(join(dir, "helper.py"), "answer = 1\n");
+    await runAll(session, client, ["c1", "c2", "c3"]);
+    const marked = client.next((m) => m.type === "freshness");
+    writeFileSync(join(dir, "helper.py"), "answer = 22\n");
+    expect(await marked).toEqual({
+      type: "freshness",
+      cells: [
+        { cellId: "c2", state: "stale" },
+        { cellId: "c3", state: "stale" },
+      ],
+    });
+    await Bun.sleep(200);
+    expect(client.types()).toEqual(["freshness"]); // no run started
+  });
+
+  test("a run that imports a changed module stays stale and says to restart, until a restart", async () => {
+    const { session, client, dir } = setup(IMPORTS);
+    writeFileSync(join(dir, "helper.py"), "answer = 1\n");
+    await runAll(session, client, ["c1", "c2", "c3"]);
+    const marked = client.next((m) => m.type === "freshness");
+    writeFileSync(join(dir, "helper.py"), "answer = 22\n");
+    await marked;
+    const finished = client.next((m) => m.type === "runFinished");
+    await runAll(session, client, ["c2"]);
+    expect(await finished).toMatchObject({ type: "runFinished", cellId: "c2", status: "ok", oldImports: OLD_CODE });
+    session.apply(client, { type: "insert", after: "c3", kind: "md", source: "note\n" }); // recomputes freshness
+    expect(session["freshness"].get("c2")).toBe("stale");
+    const restarted = client.next(idle);
+    session.apply(client, { type: "restart" });
+    await restarted;
+    const again = client.next((m) => m.type === "runFinished");
+    await runAll(session, client, ["c2"]);
+    expect(await again).not.toHaveProperty("oldImports");
+    expect(session["freshness"].get("c2") ?? "fresh").toBe("fresh"); // it keeps only the cells that aren't fresh
   });
 
   test("files no cell read don't mark anything", async () => {
@@ -295,7 +380,7 @@ describe("InputWatcher", () => {
     expect(changes).toEqual([join(dir, "data.csv")]);
   });
 
-  test("a link that is pointed elsewhere is reported (#105)", async () => {
+  test("a link that is pointed elsewhere is reported, and so is a change to where it leads now, with no run between (#105)", async () => {
     const { dir, changes, inputs } = watcher();
     mkdirSync(join(dir, "store"));
     writeFileSync(join(dir, "store", "v1.csv"), "1");
@@ -307,6 +392,54 @@ describe("InputWatcher", () => {
     renameSync(join(dir, "data.tmp"), join(dir, "data.csv"));
     await reported(changes, 1);
     expect(changes).toEqual([join(dir, "data.csv")]);
+    writeFileSync(join(dir, "store", "v2.csv"), "changed");
+    await reported(changes, 2);
+    expect(changes).toEqual([join(dir, "data.csv"), join(dir, "data.csv")]);
+  });
+
+  test("a folder that was unreadable when its watch started is watched once a run starts after it is readable", async () => {
+    const { dir, changes, inputs } = watcher();
+    const path = join(realpathSync(dir), "sub", "data.csv"); // else macOS can't resolve the folder until it is readable, and the new real path is armed
+    mkdirSync(join(dir, "sub"));
+    writeFileSync(path, "1");
+    chmodSync(join(dir, "sub"), 0o000);
+    inputs.set(new Set([path]));
+    chmodSync(join(dir, "sub"), 0o755);
+    inputs.check(); // reports the file, which it could not look at before
+    await Bun.sleep(300);
+    expect(changes).toEqual([path]);
+    writeFileSync(path, "2");
+    await reported(changes, 2);
+    expect(changes).toEqual([path, path]);
+  });
+
+  // Only Linux can fail this, if Bun emits `error` there for a deleted folder and nothing catches it.
+  test("a deleted folder throws nothing, and its file is reported gone once a run starts, if not before", async () => {
+    const { dir, changes, inputs } = watcher();
+    const path = join(dir, "sub", "data.csv");
+    mkdirSync(join(dir, "sub"));
+    writeFileSync(path, "1");
+    inputs.set(new Set([path]));
+    await Bun.sleep(100);
+    rmSync(join(dir, "sub"), { recursive: true });
+    await Bun.sleep(300); // what the watch emits: nothing, on macOS
+    inputs.check();
+    expect(changes).toEqual([path]);
+  });
+
+  test("a folder watch that fails, as Linux's may once the folder is deleted, throws nothing and is started again once a run starts", async () => {
+    const { dir, changes, inputs } = watcher();
+    const path = join(dir, "data.csv");
+    writeFileSync(path, "1");
+    inputs.set(new Set([path]));
+    await Bun.sleep(100);
+    const [folder] = inputs["folders"].values();
+    folder?.watcher?.emit("error", new Error("the folder is gone"));
+    inputs.check();
+    await Bun.sleep(300);
+    writeFileSync(path, "2");
+    await reported(changes, 1);
+    expect(changes).toEqual([path]);
   });
 
   test("a folder link that is pointed elsewhere is watched where it leads once a run starts (#105)", async () => {

@@ -198,7 +198,19 @@ async function sendOps(view: Bun.WebView, ...ops: readonly ClientOp[]): Promise<
   })`);
 }
 
-/** Takes a notebook's freshness from five fresh cells to one of each state, and leaves the mode line full. */
+/** Connects a client as `nb attach` does, which stays until the page closes it: `nbTerms` holds them. */
+async function attachTerm(view: Bun.WebView): Promise<void> {
+  await view.evaluate(`new Promise((resolve, reject) => {
+    const ws = new WebSocket("ws://" + location.host + "/ws" + location.search + "&headless=1");
+    (window.nbTerms ??= []).push(ws);
+    ws.onerror = () => reject(new Error("the WebSocket of nb attach failed"));
+    ws.onmessage = ({ data }) => {
+      if (JSON.parse(data).type === "joined") resolve(true);
+    };
+  })`);
+}
+
+/** Takes a notebook's freshness from five fresh cells to one of each state, and leaves the mode line full, with one nb attach. */
 async function showModeLine(view: Bun.WebView): Promise<void> {
   const notebook = (d: number): string => `# %% [md]\n# # Iris quick look\n\n# %%\na = 1\n\n# %%\nb = 2\n\n# %%\nc = 3\n\n# %%\nd = ${d}\n\n# %%\ne = 5\n`;
   const project = await openNotebook(view, "analysis.nb.py", notebook(4));
@@ -207,7 +219,13 @@ async function showModeLine(view: Bun.WebView): Promise<void> {
   await Bun.write(join(project, "analysis.nb.py"), notebook(40));
   await expectModeLine(view, "nb", "iris/analysis.nb.py", "● 4 fresh ◆ 1 order", "⌁ following editor", "uv · py3.12", "idle");
   await sendOps(view, { type: "edit", cellId: "c5", source: "d = 41\n", version: 1 });
-  const segments = ["nb", "iris/analysis.nb.py", "● 3 fresh ◆ 1 stale ◆ 1 order", "⌁ following editor", "uv · py3.12", "idle"];
+  const alone = ["nb", "iris/analysis.nb.py", "● 3 fresh ◆ 1 stale ◆ 1 order", "⌁ following editor", "uv · py3.12", "idle"];
+  await expectModeLine(view, ...alone);
+  await attachTerm(view);
+  await attachTerm(view);
+  await expectModeLine(view, ...alone, "⇄ 2 terms");
+  await view.evaluate("window.nbTerms[0].close()");
+  const segments = [...alone, "⇄ 1 term"];
   await expectModeLine(view, ...segments);
 
   await expectModeLineAtBottom(view);
@@ -222,20 +240,31 @@ async function showModeLine(view: Bun.WebView): Promise<void> {
   }
 }
 
-/** Leaves a busy kernel and all segments in a narrow window, where the path gives way. */
+/** Leaves a busy kernel and all segments in a narrow window, where the path gives way, and the freshness too once nb attach joins. */
 async function showNarrowModeLine(view: Bun.WebView): Promise<void> {
   await resize(view, 420);
   await Bun.write(join(projectOf(view), ".venv", "pyvenv.cfg"), "version = 3.12.0\n"); // `venv` is wider than `uv`
   const project = await openNotebook(view, "sleep.nb.py", "# %%\n600\n");
   await Bun.write(join(project, "sleep.nb.py"), "# %%\nimport time\ntime.sleep(600)\n"); // the cell runs, as it changed
-  await expectModeLine(view, "nb", "iris/sleep.nb.py", "● 1 fresh", "⌁ following editor", "venv · py3.12", "busy");
+  const segments = ["nb", "iris/sleep.nb.py", "● 1 fresh", "⌁ following editor", "venv · py3.12", "busy"];
+  await expectModeLine(view, ...segments);
   const path = ".mode-line-left > :nth-child(2)";
   await expectValue(view, `document.querySelector("${path}").scrollWidth > document.querySelector("${path}").clientWidth`, true);
   await expectStyle(view, path, { "text-overflow": "ellipsis" });
   await expectValue(view, `document.querySelector("${path}").title`, "iris/sleep.nb.py");
   // The others show in full: none is cut, and those on the right start after the left part ends.
-  await expectValue(view, `[...document.querySelectorAll(".mode-line-left, .mode-line span:not(${path}, .spinner)")].filter((segment) => segment.scrollWidth > segment.clientWidth).length`, 0);
-  await expectValue(view, `document.querySelector(".mode-line-left").getBoundingClientRect().right <= document.querySelector(".mode-line > span").getBoundingClientRect().left`, true);
+  const cut = (selector: string): string => `[...document.querySelectorAll("${selector}")].filter((segment) => segment.scrollWidth > segment.clientWidth).length`;
+  const rightOfLeft = `document.querySelector(".mode-line-left").getBoundingClientRect().right <= document.querySelector(".mode-line > span").getBoundingClientRect().left`;
+  await expectValue(view, cut(`.mode-line-left, .mode-line span:not(${path}, .spinner)`), 0);
+  await expectValue(view, rightOfLeft, true);
+  await expectFlushRight(view);
+
+  // The words drop, as following's do, and those on the right still show in full.
+  await attachTerm(view);
+  await expectModeLine(view, ...segments, "⇄ 1 term");
+  await expectValue(view, `[...document.querySelectorAll(".mode-line .segment-words")].map((words) => words.getBoundingClientRect().width)`, [0, 0]);
+  await expectValue(view, cut(".mode-line > span"), 0);
+  await expectValue(view, rightOfLeft, true);
   await expectFlushRight(view);
 
   await expectTexts(view, ".mode-line > span > .spinner[aria-hidden=true]", [""]);
@@ -305,6 +334,20 @@ async function followFile(view: Bun.WebView): Promise<void> {
   await expectStyle(view, `${cellOf("c4")} > .chip-stale`, { color: "var(--warn)", "background-color": "var(--bg-warn)" });
 }
 
+/** Runs two cells, then gives their runs to a notebook that no session has opened, as a new server would see them, and opens it. */
+async function showRestoredOutputs(view: Bun.WebView): Promise<void> {
+  const project = await openNotebook(view, "before.nb.py", followNotebook(1));
+  await sendOps(view, { type: "run", cellIds: ["c2", "c3"] });
+  await expectTexts(view, OUTPUT_TEXTS, ["1", "2"]);
+  using db = new Database(join(project, ".nb", "nb.db"));
+  db.run("UPDATE runs SET notebook = 'restored.nb.py'");
+  await openNotebook(view, "restored.nb.py", followNotebook(1));
+  await expectTexts(view, OUTPUT_TEXTS, ["1", "2"]);
+  await expectValue(view, CHIPS, [["c2", "◆ order"], ["c3", "◆ order"]]);
+  await expectModeLine(view, "nb", "iris/restored.nb.py", "◆ 2 order", "uv · py3.12", "idle"); // c4 never ran, so it isn't counted
+  await expectValue(view, `document.querySelectorAll(".var-hint").length`, 0);
+}
+
 /** Runs two cells, of which only the first one's output can't be recorded, and leaves the notice of that. */
 async function showUnrecorded(view: Bun.WebView): Promise<void> {
   const project = await openNotebook(view, "two.nb.py", "# %%\nprint('one')\n\n# %%\nprint('two')\n");
@@ -319,6 +362,22 @@ async function showUnrecorded(view: Bun.WebView): Promise<void> {
   await connected(view);
   await expectModeLine(view, ...segments);
   await expectTexts(view, ".mode-line + .echo-area > .toast", [notice]);
+}
+
+/** Runs a cell that imports a project module, edits the module, and runs the cell again, which keeps the old code. */
+async function showChangedModule(view: Bun.WebView): Promise<void> {
+  const project = projectOf(view);
+  await Bun.write(join(project, "helper.py"), "answer = 1\n");
+  await openNotebook(view, "mod.nb.py", "# %%\nimport helper\nprint(helper.answer)\n");
+  await sendOps(view, { type: "run", cellIds: ["c1"] });
+  await expectTexts(view, OUTPUT_TEXTS, ["1"]);
+  await Bun.write(join(project, "helper.py"), "answer = 22\n"); // a new size, as a .pyc of the same size and second would be trusted
+  await expectValue(view, CHIPS, [["c1", "◆ stale"]]);
+  await sendOps(view, { type: "run", cellIds: ["c1"] });
+  const notice = "cell 1 · helper.py changed after the kernel imported it, so this run used the old code. Restart the kernel, then run the cell again.";
+  await expectTexts(view, ".toast", [notice]);
+  await expectValue(view, CHIPS, [["c1", "◆ stale"]]);
+  await expectTexts(view, OUTPUT_TEXTS, ["1"]);
 }
 
 // Stands in for the browser's notifications, which a headless page can't show: grants them when asked, and records them.
@@ -703,6 +762,136 @@ async function editCode(view: Bun.WebView): Promise<void> {
   await expectCode(view, focused, [merged]);
 }
 
+const COMPLETIONS = ".cell-code .cm-tooltip-autocomplete";
+const HELP = ".cell-code .help";
+const POPOVER = {
+  "background-color": "var(--bg)", border: "1px solid var(--border)", "border-radius": "var(--radius-float)", "box-shadow": "var(--shadow-float)",
+};
+const IN_CODE = { color: "var(--fg)", "font-family": "var(--font-code)", "font-size": "var(--size-code)" };
+const NO_HELP = "No help for the name at the caret. Run the cell that defines it, then ask again once no cell is running.";
+
+/** Types a comment that ends in a dot, completes a frame's column from the live kernel in iris.nb.py, then shows help on
+ * `groupby`, and leaves it open. */
+async function completeFromKernel(view: Bun.WebView): Promise<void> {
+  await view.cdp("Page.addScriptToEvaluateOnNewDocument", { source: KEEP_SOCKET });
+  await view.navigate(view.url);
+  await connected(view);
+  await view.evaluate(KEEP_SENT);
+  await sendOps(view, { type: "run", cellIds: ["c2"] });
+  await expectModeLine(view, "nb", "iris/iris.nb.py", "● 1 fresh", "⌖ 1 pin", "uv · py3.12", "idle");
+
+  const line = `${cellOf("c3")} .cm-line`;
+  await view.click(...(await view.evaluate<[number, number]>(`(({ right, top, height }) => [right - 20, top + height / 2])(${box(line)})`)));
+  await press(view, "Enter");
+  await view.type("# uses df.");
+  await Bun.sleep(400); // past CodeMirror's 100 ms wait after typing and 75 ms before Enter takes a match
+  await expectValue(view, `document.querySelector(${JSON.stringify(COMPLETIONS)})`, null);
+  await press(view, "Enter");
+  const first = 'df.groupby("species").mean()\n# uses df.';
+  await expectCode(view, cellOf("c3"), [`${first}\n`]);
+
+  // The list for `df.` narrows by its case-sensitive prefix as a person types on, without asking again.
+  const options = `[...document.querySelectorAll(${JSON.stringify(`${COMPLETIONS} [role=option]`)})].map(({ textContent }) => textContent)`;
+  const asks = `window.sent.filter(({ type }) => type === "complete").map(({ reqId, ...op }) => [typeof reqId, op])`;
+  await view.type("df.");
+  await expectValue(view, `${options}.includes("T")`, true);
+  await view.type("t");
+  await expectValue(view, `${options}.includes("to_csv") && ${options}.every((label) => label.startsWith("t"))`, true);
+  await press(view, "Backspace");
+  await expectValue(view, `${options}.includes("T")`, true);
+  await view.type("pe");
+  await expectTexts(view, `${COMPLETIONS} [role=option]`, ["petal_length", "petal_width"]);
+  const asked = ["number", { type: "complete", code: `${first}\ndf.`, cursor: first.length + 4 }];
+  await expectValue(view, asks, [asked]);
+  await expectStyle(view, COMPLETIONS, POPOVER);
+  await expectStyle(view, `${COMPLETIONS} [aria-selected]`, { ...IN_CODE, "background-color": "var(--bg-accent)" });
+  await expectValue(view, `document.querySelector(${JSON.stringify(`${COMPLETIONS} .cm-completionIcon`)})`, null);
+
+  await Bun.sleep(100); // CodeMirror takes Enter only once the list has been open for 75 ms
+  await press(view, "Enter");
+  await expectValue(view, `document.querySelector(${JSON.stringify(COMPLETIONS)})`, null);
+  await expectCode(view, cellOf("c3"), [`${first}\ndf.petal_length`]);
+
+  // The kernel's answer for `df.` leaves private names out, so a leading `_` asks again.
+  const second = `${first}\ndf.petal_length\ndf.`;
+  await press(view, "Enter");
+  await view.type("df.");
+  await expectValue(view, `${options}.includes("T")`, true);
+  await view.type("_");
+  await expectValue(view, `${options}.length > 2 && ${options}.every((label) => label.startsWith("_"))`, true);
+  await expectValue(view, asks, [
+    asked,
+    ["number", { type: "complete", code: second, cursor: second.length }],
+    ["number", { type: "complete", code: `${second}_`, cursor: second.length + 1 }],
+  ]);
+  // Ctrl-Space at `df.t` gets only the `t` names, so Backspace to `df.` asks again.
+  const lastAsk = `(({ reqId, ...op }) => [typeof reqId, op])(window.sent.at(-1))`;
+  await press(view, "Escape", "Backspace");
+  await view.type("t");
+  await expectValue(view, `${options}.includes("to_csv")`, true);
+  await press(view, "Escape");
+  await view.press("Space", { modifiers: ["Control"] });
+  await expectValue(view, lastAsk, ["number", { type: "complete", code: `${second}t`, cursor: second.length + 1 }]);
+  await expectValue(view, `${options}.includes("to_csv") && !${options}.includes("T")`, true);
+  await press(view, "Backspace");
+  await expectValue(view, lastAsk, ["number", { type: "complete", code: second, cursor: second.length }]);
+  await expectValue(view, `${options}.includes("T") && ${options}.includes("abs")`, true);
+  await press(view, "Escape", "Backspace", "Backspace", "Backspace", "Backspace");
+  await expectCode(view, cellOf("c3"), [`${first}\ndf.petal_length`]);
+
+  const toGroupby = (): Promise<void> => press(view, "Home", "ArrowRight", "ArrowRight", "ArrowRight", "ArrowRight", "ArrowRight");
+  const helpStarts = `document.querySelector(${JSON.stringify(HELP)})?.textContent.startsWith("DataFrame.groupby(self, by=None")`;
+  await press(view, "ArrowUp", "ArrowUp");
+  await toGroupby();
+  await pressChord(view, "i");
+  await expectValue(view, `(({ reqId, ...op }) => [typeof reqId, op])(window.sent.at(-1))`, [
+    "number", { type: "inspect", code: `${first}\ndf.petal_length`, cursor: 5 },
+  ]);
+  await expectValue(view, helpStarts, true);
+  await expectValue(view, `document.querySelector(${JSON.stringify(HELP)}).textContent.includes("Group DataFrame using a mapper or by a Series of columns.")`, true);
+
+  await expectValue(view, `document.querySelector(${JSON.stringify(HELP)}).role`, "tooltip");
+  await expectValue(view, `(() => {
+    const id = document.querySelector(${JSON.stringify(HELP)}).id;
+    return id !== "" && document.querySelector(${JSON.stringify(editorOf("c3"))}).getAttribute("aria-describedby") === id;
+  })()`, true);
+  await view.click(HELP);
+  await Bun.sleep(200);
+  await expectValue(view, helpStarts, true);
+  await expectStyle(view, HELP, {
+    ...POPOVER, ...IN_CODE, "white-space": "pre-wrap", "max-width": "var(--help-width)", "max-height": "var(--help-height)", "overflow-y": "auto",
+  });
+  await expectValue(view, `(({ scrollHeight, clientHeight }) => scrollHeight > clientHeight)(document.querySelector(${JSON.stringify(HELP)}))`, true);
+
+  const gone = `document.querySelector(${JSON.stringify(HELP)}) === null`;
+  await press(view, "Escape");
+  await expectValue(view, gone, true);
+  await expectFocus(view, editorOf("c3"));
+  await pressChord(view, "i");
+  await expectValue(view, helpStarts, true);
+  await press(view, "ArrowRight");
+  await expectValue(view, gone, true);
+  await pressChord(view, "i");
+  await expectValue(view, helpStarts, true);
+  await press(view, "Tab");
+  await expectValue(view, gone, true);
+  await expectFocus(view, editorOf("c4"));
+
+  await view.evaluate(`document.querySelector(${JSON.stringify(editorOf("c3"))}).focus()`);
+  await press(view, "End");
+  await pressChord(view, "i");
+  await expectTexts(view, HELP, [NO_HELP]);
+
+  await press(view, "Escape");
+  await toGroupby();
+  await pressChord(view, "k");
+  await expectValue(view, `[...document.querySelectorAll(".minibuffer [role=option]")].some((option) =>
+    option.firstElementChild.textContent === "Show help" && option.lastElementChild.textContent === "⌘I")`, true);
+  await view.type("help");
+  await press(view, "Enter");
+  await expectValue(view, helpStarts, true);
+}
+
 const HINTED = [
   `import csv\nrows = list(csv.DictReader(open("data/iris.csv")))`,
   `petals = [float(row["petal_length"]) for row in rows]\nmax(petals)`,
@@ -802,7 +991,7 @@ function markdownCell(source: string): string {
 
 const SAMPLE = `# Iris *quick* look at \`df\`
 Load the sample data and plot petal sizes. Some *emphasis*, *emphasized \`code\`*, plain \`code\`, **strong**
-and ~~struck~~ text, and [a link](https://example.com).
+and ~~struck~~ text, [a link](https://example.com), and an image beside the notebook: ![petal sizes](figures/petal.svg).
 
 A second paragraph, with <b onclick="document.title='run'">raw HTML</b> and [a script](javascript:alert(1)).
 <script>document.title = "run"</script>
@@ -871,6 +1060,8 @@ async function showProse(view: Bun.WebView): Promise<void> {
   await expectTexts(view, ".prose :is(script, b)", []);
   await expectValue(view, "document.title", title);
   await expectValue(view, `[...document.querySelectorAll(".prose a")].map((link) => [link.href, link.target])`, [["https://example.com/", "_blank"]]);
+  // The server has no route for the project's files, so such an image shows its alt text.
+  await expectValue(view, `[document.querySelectorAll(".prose img").length, document.querySelector(".prose p").textContent.endsWith("notebook: petal sizes.")]`, [0, true]);
 
   const wide = (part: string): string => `((part) => part.scrollWidth > part.clientWidth)(document.querySelector("${part}"))`;
   await expectValue(view, `[${wide(".prose pre")}, ${wide(".document")}]`, [true, false]);
@@ -1139,6 +1330,17 @@ async function clickProse(view: Bun.WebView): Promise<void> {
   await view.evaluate("new Promise(requestAnimationFrame)");
   await expectValue(view, SCROLL_TOP, 0);
 
+  // Markdown nested too deep for marked shows its source, and a click on it puts the caret at its start.
+  const deep = `${">".repeat(10_000)} deep`;
+  const deepFile = join(await openNotebook(view, "deep.nb.py", markdownCell(deep)), "deep.nb.py");
+  await expectTexts(view, ".prose > pre", [`${deep}\n`]);
+  await view.click(".prose > pre");
+  await view.type("!");
+  await expectInFile(deepFile, `# !${deep}\n`);
+  await press(view, "Backspace");
+  await expectValue(view, "nbSocket.edited === nbSocket.edits", true);
+  await press(view, "Escape");
+
   // The Scratch section stays under the click that opens it, though the editor above it closes.
   await openNotebook(view, "scratch.nb.py", markdownCell(paragraphs(30)));
   await sendOps(view, { type: "scratch", source: "x\n".repeat(40) });
@@ -1160,7 +1362,12 @@ async function clickProse(view: Bun.WebView): Promise<void> {
   // The notebook scrolls with it, where it can.
   await view.click(".cell:nth-child(3) p:nth-child(2)");
   await view.evaluate("new Promise(requestAnimationFrame)"); // the editor scrolls to its caret
-  await view.evaluate(`${SCROLL_TOP} += ${box(".cell-code")}.top - 250`);
+  // Twice, as a frame after a scroll the editor draws the lines that came into view, whose height it had guessed.
+  for (let i = 0; i < 2; i++) {
+    await view.evaluate(`${SCROLL_TOP} += ${box(".cell-code")}.top - 250`);
+    await view.evaluate("new Promise(requestAnimationFrame)");
+  }
+  await expectValue(view, `Math.round(${box(".cell-code")}.top)`, 250);
   await view.click(270, 265);
   await expectValue(view, `document.querySelectorAll(".prose").length`, 4);
   await expectValue(view, `Math.round(${box(".cell-code:focus-within")}.top)`, 250);
@@ -1273,6 +1480,24 @@ async function expectKept(view: Bun.WebView, ...files: readonly (readonly [strin
   await expectValue(view, `window.kept.map(([name, type, text], i) => [name, type, text.slice(0, ${starts}[i])])`, files);
 }
 
+/** A stand-in for tqdm, which isn't installed. It writes to stderr as tqdm does: each frame after a `\r`, then a newline. */
+const TQDM = `import sys
+
+
+def tqdm(iterable):
+    items = list(iterable)
+    for done in range(len(items) + 1):
+        bar = "█" * (10 * done // len(items))
+        sys.stderr.write(f"\\r{100 * done // len(items):3d}%|{bar:10}| {done}/{len(items)} [00:0{2 * done // len(items)}<00:00, 50.00it/s]")
+        sys.stderr.flush()
+        if done < len(items):
+            yield items[done]
+    sys.stderr.write("\\n")
+`;
+
+/** The words a cell prints in each ANSI colour, and the tokens that DESIGN.md gives them. Cyan has none, so it stays text-coloured. */
+const ANSI_WORDS = [["red", "--err"], ["green", "--ok"], ["yellow", "--warn"], ["blue", "--accent"], ["magenta", "--keyword"], ["cyan", "--fg"]] as const;
+
 /** Checks a markdown cell under outputs. Runs cells that print and that end in a value, and leaves the first ones in view. */
 async function showText(view: Bun.WebView): Promise<void> {
   await openNotebook(view, "below.nb.py", `# %%\nprint("above")\n\n${markdownCell("Below.")}`);
@@ -1280,13 +1505,15 @@ async function showText(view: Bun.WebView): Promise<void> {
   await expectValue(view, `document.querySelector(".outputs + .cell-prose > .prose > p")?.textContent`, "Below.", 10_000);
   await expectGap(view, ".outputs", ".cell-prose", 28);
 
+  await Bun.write(join(projectOf(view), "tqdm.py"), TQDM);
+  const words = ANSI_WORDS.map(([word]) => word).join(" ");
   await runCells(
     view,
     "text.nb.py",
-    `import sys\nfor done in (0, 50, 100):\n    print(f"\\r{done}%", end="", file=sys.stderr)\nprint("\\n\\033[31mred\\033[0m")`,
+    `from tqdm import tqdm\n\nfor step in tqdm(range(100)):\n    pass\nwords = "${words}".split()\nprint(" ".join(f"\\033[{31 + i}m{word}\\033[0m" for i, word in enumerate(words)))`,
     `print("\\r \\r", end="")`,
     `print("loaded 150 rows")\n"a value"`,
-    `for n in range(1, 3001):\n    print("line", n)`,
+    `for n in range(1, 3001):\n    print("line", n)\nprint("\\n" * 1500, end="")`, // the empty lines at the end hide none of it
     `class Letters:\n    def __repr__(self):\n        return "w" * 300_000\n\nLetters()`,
     `for n in range(1, 12_001):\n    print(f"epoch {n}: loss=0.123456 acc=0.98765", flush=True)`, // each line is a message of its own
   );
@@ -1295,13 +1522,18 @@ async function showText(view: Bun.WebView): Promise<void> {
     text.length < 50 ? text : [text.slice(0, 10), text.length])`;
   const lines = Array.from({ length: 1000 }, (_, i) => `line ${i + 2001}`).join("\n");
   const epochs = Array.from({ length: 1000 }, (_, i) => `epoch ${i + 11_001}: loss=0.123456 acc=0.98765`).join("\n");
-  const shown = ["100%\nred", "loaded 150 rows", "'a value'", ["line 2001\n", lines.length], ["wwwwwwwwww", 300_000], ["epoch 1100", epochs.length]];
+  // The bar's last frame, alone on its line.
+  const printed = `100%|██████████| 100/100 [00:02<00:00, 50.00it/s]\n${words}`;
+  const shown = [[printed.slice(0, 10), printed.length], "loaded 150 rows", "'a value'", ["line 2001\n", lines.length], ["wwwwwwwwww", 300_000], ["epoch 1100", epochs.length]];
   for (const reload of [false, true]) {
     if (reload) {
       await view.navigate(view.url);
       await connected(view);
     }
     await expectValue(view, texts, shown, 10_000);
+    await expectTexts(view, `${nth(2)} .output-text`, [printed]);
+    const spans = `[...document.querySelectorAll(${JSON.stringify(`${nth(2)} .output-text > span`)})].map((span) => [span.className, span.textContent])`;
+    await expectValue(view, spans, ANSI_WORDS.slice(0, 5).map(([word]) => [`ansi-${word}`, word]));
     await expectTexts(view, ".output-more", [2, 11].map((thousand) => `… ${thousand},000 earlier lines · nb export shows them all`));
     // The second cell's output shows nothing.
     await expectValue(view, `[...document.querySelector(".document").children].map((element) => element.classList[0])`, [
@@ -1317,6 +1549,7 @@ async function showText(view: Bun.WebView): Promise<void> {
   await expectGap(view, `${nth(5)} .output:nth-child(2) > .output-text`, nth(6), 28);
   const type = { "font-family": "var(--font-code)", "font-size": "var(--size-code)" };
   await expectStyle(view, ".output-text", { ...type, color: "var(--fg)", "white-space": "pre-wrap" });
+  for (const [word, token] of ANSI_WORDS.slice(0, 5)) await expectStyle(view, `.ansi-${word}`, { color: `var(${token})` });
   await expectStyle(view, ".output-more", { color: "var(--fg-dim)" });
   // Text stays at the column's left, however short it is.
   await expectValue(view, `(() => {
@@ -1372,6 +1605,8 @@ async function showImages(view: Bun.WebView): Promise<void> {
   await Bun.write(join(projectOf(view), "pictures.py"), PICTURES);
   await Bun.write(join(projectOf(view), "small.svg"), small);
   await Bun.write(join(projectOf(view), "large.svg"), svgOf(480, 120, "x".repeat(300_000)));
+  // Without its xmlns, a browser can't draw an SVG as an image.
+  await Bun.write(join(projectOf(view), "bare.svg"), small.replace(' xmlns="http://www.w3.org/2000/svg"', ""));
   await runCells(
     view,
     "images.nb.py",
@@ -1379,15 +1614,20 @@ async function showImages(view: Bun.WebView): Promise<void> {
     `Picture(480, 120, svg=open("large.svg").read())`,
     "Picture(2000, 100)",
     `Picture(300, 100, png=False, svg=open("small.svg").read())`,
+    // Each falls back to its next type: an empty SVG, one that won't load, and then a PNG that won't either.
+    `Picture(300, 50, png=False, svg="")`,
+    `Picture(300, 60, svg=open("bare.svg").read())`,
+    `class Broken(Picture):\n    def _repr_png_(self):\n        return b"not a png"\n\n\nBroken(300, 70, svg=open("bare.svg").read())`,
   );
   const images = (property: string): string => `[...document.querySelectorAll("img.output-image")].map((image) => ${property})`;
-  await expectValue(view, images("image.naturalWidth"), [480, 480, 2000, 300]);
+  await expectValue(view, images("image.naturalWidth"), [480, 480, 2000, 300, 300]);
   const [png, svg] = ["data:image/png;base64", "data:image/svg+xml;base64"];
-  await expectValue(view, images(`image.src.split(",")[0]`), [png, svg, png, svg]);
-  await expectValue(view, images("image.alt"), ["<Picture 480x320>", "<Picture 480x120>", "<Picture 2000x100>", "<Picture 300x100>"]);
-  await expectValue(view, images("Math.round(image.getBoundingClientRect().width)"), [482, 482, 760, 302]); // with its frame
-  await expectValue(view, offCenter("img.output-image"), [0, 0, 0, 0]);
+  await expectValue(view, images(`image.src.split(",")[0]`), [png, svg, png, svg, png]);
+  await expectValue(view, images("image.alt"), ["<Picture 480x320>", "<Picture 480x120>", "<Picture 2000x100>", "<Picture 300x100>", "<Picture 300x60>"]);
+  await expectValue(view, images("Math.round(image.getBoundingClientRect().width)"), [482, 482, 760, 302, 302]); // with its frame
+  await expectValue(view, offCenter("img.output-image"), [0, 0, 0, 0, 0]);
   await expectStyle(view, ".output-image", { border: "1px solid var(--border)" });
+  await expectTexts(view, ".output > pre.output-text", ["<Picture 300x50>", "<Picture 300x70>"]);
 
   await expectToolbars(
     view,
@@ -1395,6 +1635,7 @@ async function showImages(view: Bun.WebView): Promise<void> {
     ["compare", "copy", "png", "svg", "pin…"],
     ["compare", "copy", "png", "pin…"],
     ["compare", "copy", "svg", "pin…"],
+    ["compare", "copy", "png", "pin…"],
   );
   await expectStyle(view, ".output-toolbar .button", { color: "var(--fg-dim)", "font-size": "var(--size-small)", opacity: "1" });
   await expectValue(view, `${box(".output-toolbar .button:last-child")}.right === ${box(".cell")}.right`, true);
@@ -1426,6 +1667,13 @@ async function showImages(view: Bun.WebView): Promise<void> {
     await expectTexts(view, SIZE_FIELD, []);
     await press(view, "Escape");
   }
+
+  // A browser refuses to copy while the page lacks focus.
+  const refuse = `new DOMException("Failed to execute 'write' on 'Clipboard': Document is not focused.", "NotAllowedError")`;
+  await view.evaluate(`navigator.clipboard.write = async () => { throw ${refuse}; }`);
+  await scrollAndClick(view, button(1, 2));
+  await expectTexts(view, `${nth(2)} .output-toolbar > .output-error`, ["The browser refused to copy. Click the page, then try again."]);
+  await expectTexts(view, button(1, 2), ["copy"]);
   await view.evaluate(SCROLL_TO_START);
 }
 
@@ -1762,17 +2010,17 @@ async function showColumnCommands(view: Bun.WebView): Promise<void> {
   await expectTexts(view, ".minibuffer-acting-on", ["ACTING ON · cell 1 · column petal_length"]);
   await expectTexts(view, OPTION_LABELS, [
     "Plot histogram of petal_length", "Plot petal_length against…", "Run cell", "Run cell and go to next", "Run all cells",
-    "Insert code cell below", "Insert code cell above", "Switch cell to markdown", "Delete cell", "Move cell down", "Pin output to file…", "Compare output versions", "Restore from file history…", "Interrupt kernel", "Restart kernel",
+    "Insert code cell below", "Insert code cell above", "Switch cell to markdown", "Delete cell", "Move cell down", "Pin output to file…", "Compare output versions", "Show help", "Restore from file history…", "Interrupt kernel", "Restart kernel",
     "Show sidebar", SWITCH_FROM[await shownTheme(view)],
   ]);
 }
 
-// Keeps the lists that the scripts of HTML outputs send to the page, and counts the heights.
+// Keeps the lists that the scripts of HTML outputs send to the page, and when the last height came.
 const KEEP_TOLD = `window.told = [];
-window.heightsTold = 0;
+window.heightAt = 0;
 addEventListener("message", ({ data }) => {
   if (Array.isArray(data)) window.told.push(data);
-  if (typeof data === "number") window.heightsTold++;
+  if (typeof data === "number") window.heightAt = performance.now();
 });`;
 
 /** HTML with a script that tries to get at the token, or to use it, and tells the page what came of each try. */
@@ -1806,6 +2054,13 @@ const TELL_SCROLL = `<script>addEventListener("scroll", () => parent.postMessage
 // It takes up room, as it does with a mouse on a Mac.
 const WIDE_SCROLLBAR = `<style>::-webkit-scrollbar { width: 20px }</style>`;
 
+/** A chart redrawn once a resize has been quiet for 50 ms, below boxes that wrap in a narrower frame. It tells the page its height. */
+function redrawnChart(name: string, height: string): string {
+  return `<div style="display: flex; flex-wrap: wrap">${`<div style="width: 180px; height: 60px"></div>`.repeat(4)}</div><svg id="chart" style="display: block"></svg>
+<script>const fit = () => chart.setAttribute("height", ${height}); fit(); let redraw; addEventListener("resize", () => { clearTimeout(redraw); redraw = setTimeout(fit, 50); });
+setInterval(() => parent.postMessage(["tall", "${name}", document.body.offsetHeight], "*"), 100);</script>`;
+}
+
 // What the other HTML outputs hold. The first one tells the page about its look, over and over.
 const HTML = [
   `<style>table { border-collapse: collapse; } th, td { padding: 0 12px 0 0; } .high { background: #ffe97f; color: #000000; }</style>
@@ -1826,7 +2081,7 @@ setInterval(() => {
 <script>setTimeout(() => grown.setAttribute("height", 200), 300)</script>`,
   // Too long for a message, and wider than the column. Its scrollbar takes up room, as it does with a mouse on a Mac.
   `<!--${"x".repeat(300_000)}--><style>::-webkit-scrollbar { height: 20px }</style><div style="width: 2000px; height: 60px"></div>`,
-  // Always taller than its frame.
+  // Always a paragraph taller than its frame, so it fits the frame it starts in and scrolls.
   `<div style="height: 100vh"></div><p>The end</p>${TELL_SCROLL}`,
   // A link within a long page. The frame's middle is in it.
   `<a href="#end" style="display: block; height: 2000px">To the end</a><p id="end">The end</p>${TELL_SCROLL}`,
@@ -1855,8 +2110,11 @@ setInterval(() => {
   `<svg id="chart" style="display: block"></svg>
 <script>const fit = () => chart.setAttribute("height", Math.max(0, innerHeight - 40)); fit(); addEventListener("resize", fit);</script>`,
   `<div id="chart"></div><script>window.onresize = () => (chart.style.height = innerHeight * 0.8 + "px"); onresize();</script>`,
+  // Charts a quarter as tall as their frame is wide, and a grid of small multiples that gets shorter as it gets wider.
+  redrawnChart("wide", "Math.round(innerWidth / 4)"),
+  redrawnChart("grid", "Math.ceil(24 / Math.floor(innerWidth / 60)) * 50"),
 ];
-const HTML_HEIGHTS = [96, 200, 80, 640, 640, 75, 240, 300, 150, 0, 400, 600, 300, 252, 170, 400, 110, 120];
+const HTML_HEIGHTS = [96, 200, 80, 204, 640, 75, 240, 300, 150, 0, 400, 600, 300, 252, 170, 400, 110, 120, 250, 160];
 
 /** Shows HTML outputs, and throws if one of them can get at the app. */
 async function showHtml(view: Bun.WebView): Promise<void> {
@@ -1900,9 +2158,9 @@ async function showHtml(view: Bun.WebView): Promise<void> {
   // From the fourth one on, they start out below the window.
   await expectValue(view, `${box(nth(8))}.top >= innerHeight`, true);
   await expectValue(view, frames("frame.clientHeight"), [174, ...HTML_HEIGHTS, 24], 10_000);
-  const heightsTold = await view.evaluate("window.heightsTold");
-  await Bun.sleep(500);
-  await expectValue(view, "window.heightsTold", heightsTold, 0); // and they stay so
+  // Until no frame has told a height for 500 ms, as one can tell a height that its max-height keeps from changing it.
+  await expectValue(view, "performance.now() - window.heightAt >= 500", true, 5_000);
+  await expectValue(view, frames("frame.clientHeight"), [174, ...HTML_HEIGHTS, 24], 0); // and they stay so
   // It loaded the library, and can't tell where the project is.
   await expectValue(view, `window.told.find(([what]) => what === "drawn")`, ["drawn", "http://nb.invalid/"]);
   await expectGap(view, nth(1), `${nth(2)} iframe`, 12);
@@ -1944,43 +2202,236 @@ async function showHtml(view: Bun.WebView): Promise<void> {
   await press(view, "Escape");
   await expectValue(view, focused, 11);
 
-  await resize(view, 420);
-  await expectNoSidewaysScroll(view, ".document");
-  await resize(view, 1280);
+  // The charts that follow their width end as tall as their pages, where their frame's resize to the boxes re-arms their
+  // redraw. At 1280px, the grid's redraw shrinks it after its frame shrank to the boxes.
+  const charts = [["wide", HTML.length - 1, 250], ["grid", HTML.length, 160]] as const;
+  for (const width of [420, 1280]) {
+    await resize(view, width);
+    if (width === 420) await expectNoSidewaysScroll(view, ".document");
+    for (const [name, i, wide] of charts) {
+      const chart = `document.querySelectorAll("iframe.output-html")[${i}]`;
+      const fits = `${chart}.clientHeight === window.told.findLast(([what, which]) => what === "tall" && which === "${name}")[2]`;
+      await view.evaluate(`${chart}.scrollIntoView({ block: "center" })`);
+      await expectValue(view, fits, true, 5_000);
+      await Bun.sleep(500);
+      await expectValue(view, fits, true, 0);
+      await expectValue(view, `${chart}.clientHeight === ${wide}`, width === 1280, 0);
+    }
+  }
   await view.evaluate(SCROLL_TO_START);
   await Bun.sleep(300); // until Chrome draws the frames, as it doesn't while they are out of view
 }
 
-// Links 40px apart, and scripts that show the output and the frame in it are still there. Only the last link stays in its page.
-const LINKS_HTML = `<style>a { display: block; height: 40px; } svg, iframe { display: block; border: 0; }</style>
+// Rows 40px apart that try to leave, and scripts that show the output and the frame in it are still there. Only the last stays.
+// The frame without scripts holds a frame, so its `length` is 1 only while its own page is in.
+const LINKS_HTML = `<style>a, p, button { display: block; height: 40px; margin: 0; } svg, iframe { display: block; border: 0; }</style>
 <a href="elsewhere.html">A relative link</a>
 <a href="https://example.com/">A link to another site</a>
 <a href="https://example.com/" target="_blank">A link that opens a tab</a>
 <svg width="300" height="40"><a xlink:href="https://example.com/"><rect width="300" height="40" fill="transparent"/><text y="25" fill="currentColor">An SVG link</text></a></svg>
-<iframe height="80" srcdoc="<style>body { margin: 0; } a { display: block; height: 40px; }</style>
+<form action="elsewhere.html"><button>A form that sends</button></form>
+<p onclick="location.href = '#x'">A script that sets the address</p>
+<p id="shadow"></p>
+<script>shadow.attachShadow({ mode: "closed" }).innerHTML = "<a href='https://example.com/' style='display: block; height: 40px'>A link in a closed shadow root</a>"</script>
+<iframe id="scriptless" height="40" sandbox srcdoc="<style>body { margin: 0; } a { display: block; height: 40px; }</style>
+<a href='https://example.com/'>A link in a frame without scripts</a><iframe hidden></iframe>"></iframe>
+<iframe height="80" srcdoc="<base href='https://example.com/'><style>body { margin: 0; } a { display: block; height: 40px; }</style>
 <a href='https://example.com/'>A link in a frame, as folium's maps have</a>
 <a href='#end'>A link to the end of the frame</a><p id='end' style='margin-top: 200px'>The end</p>
 <script>setInterval(() => top.postMessage(['tick', 'frame', scrollY], '*'), 100)</script>"></iframe>
-<script>setInterval(() => parent.postMessage(["tick", "page"], "*"), 100)</script>`;
+<script>setInterval(() => parent.postMessage(["tick", "page", scriptless.contentWindow.length], "*"), 100)</script>`;
 
-/** Clicks each link of an HTML output, and throws if the output or the frame in it goes, or a link within a page fails. */
+/** Clicks each row of an HTML output, and throws if the output or a frame in it goes, or a link within a page fails. */
 async function clickHtmlLinks(view: Bun.WebView): Promise<void> {
   await view.cdp("Page.addScriptToEvaluateOnNewDocument", { source: KEEP_TOLD });
   await Bun.write(join(projectOf(view), "links.html"), LINKS_HTML);
   await runCells(view, "links.nb.py", `class Links:\n    def _repr_html_(self):\n        with open("links.html") as file:\n            return file.read()\n\nLinks()`);
   const frame = `document.querySelector("iframe.output-html")`;
   const ticks = (from: string): string => `window.told.filter(([what, where]) => what === "tick" && where === "${from}").length`;
-  await expectValue(view, `${frame}?.clientHeight`, 240, 10_000);
+  await expectValue(view, `${frame}?.clientHeight`, 400, 10_000);
   await expectValue(view, `${ticks("frame")} > 0`, true, 10_000);
   await Bun.sleep(300); // a click lands on what Chrome drew last, so before this it can miss the frame
   const { left, top } = await view.evaluate<{ left: number; top: number }>(`${frame}.getBoundingClientRect().toJSON()`);
-  for (const link of [0, 1, 2, 3, 4, 5]) {
-    await view.click(left + 10, top + 20 + 40 * link);
+  for (const row of [0, 1, 2, 3, 4, 5, 6, 7, 8, 9]) {
+    await view.click(left + 10, top + 20 + 40 * row);
     await Bun.sleep(500); // a page that replaced the output would be in by now
     for (const from of ["page", "frame"]) await expectValue(view, `${ticks(from)} > ${await view.evaluate<number>(ticks(from))}`, true);
-    await expectValue(view, `${frame}.clientHeight`, 240, 0);
+    await expectValue(view, `window.told.findLast(([, where]) => where === "page")[2]`, 1);
+    await expectValue(view, `${frame}.clientHeight`, 400, 0);
   }
   await expectValue(view, `window.told.findLast(([, where]) => where === "frame")[2] > 0`, true);
+}
+
+/** Pages that leave by themselves, each at another point of its loading, and one that rewrites itself, by what each tells on its start. */
+function leavingPages(slowImage: string): Record<string, string> {
+  const boot = (name: string): string => `<script>parent.postMessage(["boot", "${name}"], "*")</script>`;
+  return {
+    parse: `${boot("parse")}<p>parse</p><script>location.href = "elsewhere.html"</script>`,
+    jump: `${boot("jump")}<p>jump</p><script>location.href = "#top"</script>`,
+    loading: `${boot("loading")}<p>loading</p><script>setTimeout(() => location.href = "elsewhere.html", 100)</script><img src="${slowImage}">`,
+    loaded: `${boot("loaded")}<script>addEventListener("load", () => setTimeout(() => location.href = "elsewhere.html", 0))</script>`,
+    later: `${boot("later")}<p>later</p><script>setTimeout(() => location.href = "elsewhere.html", 300)</script>`,
+    rewrite: `${boot("rewrite")}<p>rewrite</p><script>setTimeout(() => {
+  document.open();
+  document.write("<p>rewritten</p><script>parent.postMessage(['boot', 'rewritten'], '*')</" + "script>");
+  document.close();
+}, 300)</script>`,
+    nested: `${boot("nested")}<iframe srcdoc="<script>top.postMessage(['boot', 'frame'], '*'); addEventListener('load', () => setTimeout(() => location.href = 'elsewhere.html', 0))</script>"></iframe>`,
+  };
+}
+
+/** Shows pages that leave by themselves, and throws unless each starts again just once, and the page that rewrites itself never does. */
+async function leaveHtml(view: Bun.WebView): Promise<void> {
+  await view.cdp("Page.addScriptToEvaluateOnNewDocument", { source: KEEP_TOLD });
+  // Answers after the pages have left, so `loading` leaves before its load event.
+  const slow = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch: () => Bun.sleep(3000).then(() => new Response()) });
+  try {
+    const pages = leavingPages(`http://127.0.0.1:${slow.port}/slow`);
+    for (const [name, html] of Object.entries(pages)) await Bun.write(join(projectOf(view), `${name}.html`), html);
+    const page = `class Page:\n    def __init__(self, name):\n        self.name = name\n\n    def _repr_html_(self):\n        with open(f"{self.name}.html") as file:\n            return file.read()`;
+    await runCells(view, "leaving.nb.py", page, ...Object.keys(pages).map((name) => `Page("${name}")`));
+    const boots = `Object.groupBy(window.told.filter(([what]) => what === "boot"), ([, name]) => name)`;
+    const counts = `Object.fromEntries(Object.entries(${boots}).map(([name, told]) => [name, told.length]))`;
+    const started = { parse: 2, jump: 2, loading: 2, loaded: 2, later: 2, rewrite: 1, rewritten: 1, nested: 1, frame: 2 };
+    await expectValue(view, counts, started, 5_000);
+    await Bun.sleep(1000); // a page that went on leaving would have started again by now
+    await expectValue(view, counts, started, 0);
+    await expectTexts(view, ".output-advice", Array(5).fill("This output keeps loading another page in its place. Run its cell again to show it."));
+    await expectValue(view, `document.querySelectorAll("iframe.output-html").length`, 2, 0);
+  } finally {
+    void slow.stop(true);
+  }
+  await view.evaluate(SCROLL_TO_START);
+}
+
+const ADD_ROW =`rows.append(Object.assign(document.createElement("div"), { style: "height: 20px" }))`;
+// Timers that run as d3's do: in one loop, which sleeps in a timeout until the next is due and steps in frames.
+const D3_TIMERS = `const timers = new Set();
+let alarm, stepping = false;
+const wake = () => {
+  stepping = false;
+  for (const timer of timers) if (timer.at <= performance.now() && !timer.step(performance.now())) timers.delete(timer);
+  sleep();
+};
+const sleep = () => {
+  clearTimeout(alarm);
+  const wait = Math.min(...[...timers].map((timer) => timer.at)) - performance.now();
+  if (stepping || wait === Infinity) return;
+  if (wait > 24) alarm = setTimeout(wake, wait);
+  else (stepping = true), requestAnimationFrame(wake);
+};
+const timer = (step, at = 0) => (timers.add({ step, at }), sleep());`;
+
+// Pages whose height changes after they start, as charts and animations change theirs, each with the height its frame ends at.
+const SIZING_HTML = {
+  // Charts that fit their frames, once a resize has been quiet for 50 ms or in the frame after it. Each fits the frame it starts in.
+  debounced: [`<svg id="chart" style="display: block"></svg>
+<script>const fit = () => chart.setAttribute("height", innerHeight / 2); fit(); addEventListener("resize", () => setTimeout(fit, 50));</script>`, 75],
+  nextFrame: [`<div id="chart"></div>
+<script>const fit = () => (chart.style.height = innerHeight * 0.8 + "px"); fit(); onresize = () => requestAnimationFrame(fit);</script>`, 120],
+  // It shrinks twice, 16 ms apart.
+  twice: [`<div id="box" style="height: 400px"></div>
+<script>addEventListener("load", () => setTimeout(() => { box.style.height = "200px"; setTimeout(() => (box.style.height = "100px"), 16); }, 300));</script>`, 100],
+  // Always 40px taller than its frame.
+  padded: [`<style>body { min-height: 100vh; padding: 20px; }</style><p>Short</p>`, 190],
+  // It adds a row on every frame.
+  rows: [`<div id="rows"></div>
+<script>const add = () => rows.children.length < 20 && (${ADD_ROW}, requestAnimationFrame(add)); requestAnimationFrame(add);</script>`, 400],
+  // Feeds that add a row every 300 ms, 10 in all: one whose resize handler adds the next row at once, one drawn by a frame
+  // loop that a resize starts, and one in d3's loop while a resize starts a transition in it.
+  redrawn: [`<div id="rows"></div>
+<script>let next; const add = () => rows.children.length < 10 && (${ADD_ROW}, (next = setTimeout(add, 300))); next = setTimeout(add, 300);
+addEventListener("resize", () => { clearTimeout(next); next = setTimeout(add, 0); });</script>`, 200],
+  drawn: [`<div id="rows"></div>
+<script>let fed = 0, drawn = 0, drawing = false; const feed = setInterval(() => ++fed === 10 && clearInterval(feed), 300);
+const draw = () => { for (; drawn < fed; drawn++) ${ADD_ROW}; requestAnimationFrame(draw); };
+addEventListener("resize", () => drawing || ((drawing = true), requestAnimationFrame(draw)));</script>`, 200],
+  shared: [`<div id="rows"></div>
+<script>${D3_TIMERS}
+timer(function (now) { ${ADD_ROW}; this.at = now + 300; return rows.children.length < 10; }, performance.now() + 300);
+addEventListener("resize", () => { const end = performance.now() + 100; timer((now) => ((rows.style.opacity = String(Math.min(1, 0.5 + (now - end + 100) / 200))), now < end)); });</script>`, 200],
+  // It grows to 300px when told to, which the history view hides it for.
+  grows: [`<div id="box" style="height: 100px"></div><script>addEventListener("message", () => (box.style.height = "300px"))</script>`, 100],
+  // They collapse after they load: in a transition, and in steps.
+  transition: [`<div id="box" style="height: 400px; transition: height 300ms"></div>
+<script>addEventListener("load", () => setTimeout(() => (box.style.height = "100px"), 100));</script>`, 100],
+  steps: [`<div id="box" style="height: 400px"></div>
+<script>addEventListener("load", () => { const step = setInterval(() => { box.style.height = box.offsetHeight - 50 + "px"; if (box.offsetHeight <= 100) clearInterval(step); }, 30); });</script>`, 100],
+} as const;
+type Sizing = keyof typeof SIZING_HTML;
+// In view, the race of `twice` with its frame's resize goes either way, so it runs often.
+const FEEDS: readonly Sizing[] = ["redrawn", "drawn", "shared", "grows"];
+const IN_VIEW: readonly Sizing[] = ["debounced", "nextFrame", ...Array.from({ length: 8 }, (): Sizing => "twice"), "padded", "rows", "transition", "steps", ...FEEDS];
+const OUT_OF_VIEW: readonly Sizing[] = ["debounced", "nextFrame", "nextFrame", "nextFrame", "nextFrame", "twice", "padded", "rows", "transition", "steps", ...FEEDS];
+// It counts how often it is measured, as a frame's script reads its size each time.
+const MEASURED = `<p>Measured</p><script>{
+  const page = document.documentElement;
+  let reads = 0;
+  for (const name of ["offsetWidth", "offsetHeight", "scrollWidth", "scrollHeight", "clientWidth", "clientHeight"]) {
+    const { get } = Object.getOwnPropertyDescriptor(Element.prototype, name) ?? Object.getOwnPropertyDescriptor(HTMLElement.prototype, name);
+    Object.defineProperty(page, name, { get() { reads++; return get.call(this); } });
+  }
+  setInterval(() => parent.postMessage(["reads", reads], "*"), 100);
+}</script>`;
+
+/** Shows HTML outputs whose height changes, in view and below the window, and throws unless each frame ends as tall as its page. */
+async function sizeHtml(view: Bun.WebView): Promise<void> {
+  await view.cdp("Page.addScriptToEvaluateOnNewDocument", { source: KEEP_TOLD });
+  await resize(view, 1280, 8000); // so the first ones start in view, the tallest at 400px each
+  const project = projectOf(view);
+  const pages = [...IN_VIEW.map((name) => SIZING_HTML[name][0]), ...OUT_OF_VIEW.map((name) => SIZING_HTML[name][0]), MEASURED];
+  await Bun.write(join(project, "page.py"), `class Page:\n    def __init__(self, n):\n        self.n = n\n\n    def _repr_html_(self):\n        with open(f"{self.n}.html") as file:\n            return file.read()\n`);
+  // Filled, so the shot shows how much of each frame they take.
+  for (const [i, html] of pages.entries()) await Bun.write(join(project, `${i}.html`), `<style>#chart, #box, #rows { background: #0031a9; }</style>${html}`);
+  const cells = pages.map((_, i) => `${i === 0 ? "from page import Page\n\n" : ""}Page(${i})`);
+  // Text taller than the window, which is drawn before the frames below it.
+  cells.splice(IN_VIEW.length, 0, "for n in range(300):\n    print(n)");
+  await runCells(view, "sizing.nb.py", ...cells);
+  const frame = (i: number): string => `document.querySelectorAll("iframe.output-html")[${i}]`;
+  const heights = `[...document.querySelectorAll("iframe.output-html")].map((frame) => frame.clientHeight)`;
+  const below = IN_VIEW.length;
+  const outOfView = `${frame(below)}?.getBoundingClientRect().top >= innerHeight`;
+  await expectValue(view, outOfView, true);
+  await expectValue(view, `${heights}.slice(0, ${below})`, IN_VIEW.map((name) => SIZING_HTML[name][1]), 10_000);
+  await Bun.sleep(1_000);
+  await expectValue(view, `${heights}.slice(0, ${below})`, IN_VIEW.map((name) => SIZING_HTML[name][1]), 0); // and they stay so
+  await expectValue(view, outOfView, true);
+  // The last was in view even while the frames above it were at their tallest: 75 + 30 + 8 × 300 + 2 × 300px taller in all.
+  await expectValue(view, `${frame(below - 1)}.getBoundingClientRect().top + 3105 < innerHeight`, true);
+
+  await resize(view, 1280);
+  for (const [i, name] of OUT_OF_VIEW.entries()) {
+    await view.evaluate(`${frame(below + i)}.scrollIntoView({ block: "center" })`);
+    await expectValue(view, `${frame(below + i)}.clientHeight`, SIZING_HTML[name][1], 5_000);
+  }
+  await Bun.sleep(1_000);
+  await expectValue(view, `${heights}.slice(${below}, ${below + OUT_OF_VIEW.length})`, OUT_OF_VIEW.map((name) => SIZING_HTML[name][1]), 0);
+
+  // While the history hides the notebook, its frames are measured no more, though the two that grow are told to.
+  const [growsInView, growsBelow] = [IN_VIEW.indexOf("grows"), below + OUT_OF_VIEW.indexOf("grows")];
+  const reads = `window.told.findLast(([what]) => what === "reads")?.[1]`;
+  await expectValue(view, `${reads} > 0`, true);
+  await view.evaluate(`${frame(growsInView)}.scrollIntoView({ block: "center" })`);
+  await view.evaluate(`${frame(growsInView)}.closest(".document > *").previousElementSibling.querySelector(".cm-content").focus({ preventScroll: true })`);
+  await pressChord(view, "h", true);
+  await expectValue(view, `document.querySelector(".document").hidden`, true);
+  for (const i of [growsInView, growsBelow]) await view.evaluate(`${frame(i)}.contentWindow.postMessage("grow", "*")`);
+  await Bun.sleep(1_500);
+  const hidden = await view.evaluate<number>(reads);
+  await Bun.sleep(2_500);
+  await expectValue(view, reads, hidden, 0);
+  await press(view, "Escape");
+  await expectValue(view, `document.querySelector(".document").hidden`, false);
+  // Shown again, the one in view takes its new height, and the other once scrolled into view. The rest keep theirs.
+  await expectValue(view, `${frame(growsInView)}.clientHeight`, 300, 5_000);
+  await expectValue(view, `${frame(growsInView)}.getBoundingClientRect().top < innerHeight / 2`, true);
+  await view.evaluate(`${frame(growsBelow)}.scrollIntoView({ block: "center" })`);
+  await expectValue(view, `${frame(growsBelow)}.clientHeight`, 300, 5_000);
+  await Bun.sleep(1_000);
+  const grown = (name: Sizing): number => (name === "grows" ? 300 : SIZING_HTML[name][1]);
+  await expectValue(view, `${heights}.slice(0, ${pages.length - 1})`, [...IN_VIEW, ...OUT_OF_VIEW].map(grown), 0);
+  await view.evaluate(SCROLL_TO_START);
+  await Bun.sleep(300); // until Chrome draws the frames, as it doesn't while they are out of view
 }
 
 // Answers each request for a blob as the server does when it is gone. A real refusal would be a console error.
@@ -2021,19 +2472,21 @@ async function showErrors(view: Bun.WebView): Promise<void> {
   await expectValue(view, `${box(`${nth(8)} .output-error`)}.top >= ${box(`${nth(8)} .button:last-child`)}.bottom`, true);
 }
 
-/** Leaves an offer to install a package in each of its four states. */
+/** Leaves an offer to install a package in each of its four states, and one whose install needs a restart. */
 async function showInstalls(view: Bun.WebView): Promise<void> {
   await view.cdp("Page.addScriptToEvaluateOnNewDocument", { source: KEEP_SOCKET });
-  await resize(view, 1280, 1200); // all four fit
+  await resize(view, 1280, 1480); // all five fit
   const names = ["nb_missing_a", "nb_missing_b", "nb_missing_c", "nb_missing_d"] as const;
-  await runCells(view, "missing.nb.py", ...names.map((name) => `import ${name}`));
+  // Raised, as a Python before 3.12 has distutils.
+  await runCells(view, "missing.nb.py", ...names.map((name) => `import ${name}`), `raise ModuleNotFoundError("No module named 'distutils'")`);
+  const restart = `The module distutils isn't in this project's environment. Install the package setuptools with "nb add setuptools", then restart the kernel and run the cell again.`;
   const offers = names.map((name) =>
     `The module ${name} isn't in this project's environment. Check its spelling and your local files first. nb can only guess that a package of the same name has it. ` +
     `Install the package ${name} with "nb add ${name}" if you know that this is right, then run the cell again.`);
   const advice = ".output > pre.output-error + .output-advice";
   const button = `${advice} + .button.button-outline`;
-  await expectTexts(view, advice, offers);
-  await expectTexts(view, button, names.map((name) => `Install ${name}`));
+  await expectTexts(view, advice, [...offers, restart]);
+  await expectTexts(view, button, [...names, "setuptools"].map((name) => `Install ${name}`));
   await expectStyle(view, advice, { color: "var(--fg)", "font-family": "var(--font-ui)", "white-space": "pre-wrap" });
 
   await view.evaluate("(window.sent = [], window.nbSocket.send = (message) => void window.sent.push(JSON.parse(message)), true)");
@@ -2049,11 +2502,13 @@ async function showInstalls(view: Bun.WebView): Promise<void> {
     const message = JSON.stringify({ type: "install", ...state } satisfies InstallBroadcast);
     await view.evaluate(`window.nbSocket.dispatchEvent(new MessageEvent("message", { data: ${JSON.stringify(message)} }))`);
   }
-  await expectTexts(view, advice, [offers[0]!, ...states.map(({ message }) => message)]);
-  await expectTexts(view, button, [`Install ${names[0]}`, `Installing ${names[1]}…`, `Installed ${names[2]}`, `Install ${names[3]}`]);
-  await expectValue(view, `[...document.querySelectorAll("${button}")].map((button) => button.disabled)`, [false, true, true, false]);
+  await expectTexts(view, advice, [offers[0]!, ...states.map(({ message }) => message), restart]);
+  await expectTexts(view, button, [`Install ${names[0]}`, `Installing ${names[1]}…`, `Installed ${names[2]}`, `Install ${names[3]}`, "Install setuptools"]);
+  await expectValue(view, `[...document.querySelectorAll("${button}")].map((button) => button.disabled)`, [false, true, true, false, false]);
   await view.click(`${nth(8)} .button`);
-  await expectValue(view, "window.sent", [names[0], names[3]].map((name) => ({ type: "install", package: name })));
+  await view.click(`${nth(10)} .button`);
+  const sent = [...[names[0], names[3]].map((name) => ({ type: "install", package: name })), { type: "install", package: "setuptools", restart: true }];
+  await expectValue(view, "window.sent", sent);
 }
 
 // Stands in for matplotlib, which python3 may lack. Drawing takes a while, so that figures reach the page one by one.
@@ -2668,12 +3123,12 @@ async function showMinibuffer(view: Bun.WebView): Promise<void> {
   await expectTexts(view, ".minibuffer-completions > .minibuffer-acting-on:first-child", ["ACTING ON · cell 2"]);
   const labels = [
     "Run cell", "Run cell and go to next", "Run all cells", "Insert code cell below", "Insert code cell above", "Switch cell to markdown",
-    "Delete cell", "Move cell up", "Move cell down", "Pin output to file…", "Compare output versions", "Restore from file history…",
+    "Delete cell", "Move cell up", "Move cell down", "Pin output to file…", "Compare output versions", "Show help", "Restore from file history…",
     "Interrupt kernel", "Restart kernel", "Show sidebar", toggle,
   ];
   await expectTexts(view, OPTION_LABELS, labels);
   await expectTexts(view, ".minibuffer [role=option] > :last-child", [
-    "Run cell", "⇧↵", "Run all cells", "⌘↵", "⌘⇧↵", "⌘⇧M", "⌘⇧⌫", "⌘⇧↑", "⌘⇧↓", "⌘⇧P", "⌘⇧H", "Restore from file history…", "Interrupt kernel",
+    "Run cell", "⇧↵", "Run all cells", "⌘↵", "⌘⇧↵", "⌘⇧M", "⌘⇧⌫", "⌘⇧↑", "⌘⇧↓", "⌘⇧P", "⌘⇧H", "⌘I", "Restore from file history…", "Interrupt kernel",
     "loses variables", "⌘B", "⌘⇧T",
   ]);
   const small = { "font-size": "var(--size-small)" };
@@ -3603,6 +4058,7 @@ export const SCENES: readonly Scene[] = [
   { name: "long-notebook", steps: showLongNotebook },
   { name: "connection-lost", steps: loseConnection },
   { name: "code-editing", steps: editCode },
+  { name: "kernel-completion", steps: completeFromKernel },
   { name: "var-hints", steps: showVarHints },
   { name: "markdown", steps: showProse },
   { name: "markdown-editing", steps: editProse },
@@ -3612,6 +4068,7 @@ export const SCENES: readonly Scene[] = [
   { name: "mode-line", steps: showModeLine },
   { name: "mode-line-narrow", steps: showNarrowModeLine },
   { name: "follow-mode", steps: followFile },
+  { name: "restored-outputs", steps: showRestoredOutputs },
   { name: "minibuffer", steps: showMinibuffer },
   { name: "commands", steps: useCommands },
   { name: "keyboard-report", steps: writeReport },
@@ -3621,6 +4078,7 @@ export const SCENES: readonly Scene[] = [
   { name: "sidebar-files", steps: showFilesTab },
   { name: "sidebar-packages", steps: showPackagesTab },
   { name: "unrecorded", steps: showUnrecorded },
+  { name: "changed-module", steps: showChangedModule },
   { name: "long-run-notice", steps: notifyLongRun },
   { name: "scratch", steps: showScratch },
   { name: "outputs-text", steps: showText },
@@ -3630,6 +4088,8 @@ export const SCENES: readonly Scene[] = [
   { name: "column-commands", steps: showColumnCommands },
   { name: "outputs-html", steps: showHtml },
   { name: "outputs-html-links", steps: clickHtmlLinks },
+  { name: "outputs-html-leaving", steps: leaveHtml },
+  { name: "outputs-html-sizing", steps: sizeHtml },
   { name: "outputs-error", steps: showErrors },
   { name: "install-offer", steps: showInstalls },
   { name: "pins", steps: showPins },

@@ -146,7 +146,8 @@ export function createServer({ port, token, allowedOrigins = [], sessions = new 
 
 /** Connect a socket to its notebook's session, or say why it can't be opened and close it. */
 async function join(ws: ServerWebSocket<SocketData>, sessions: SessionRegistry): Promise<Joined | null> {
-  const client: SessionClient = { headless: ws.data.headless, send: (message) => void ws.send(JSON.stringify(message)) };
+  const { headless, onlyReads } = ws.data;
+  const client: SessionClient = { headless, term: headless && !onlyReads, send: (message) => void ws.send(JSON.stringify(message)) };
   try {
     const unopened = ws.data.onlyReads ? await sessions.unopened(ws.data.project, ws.data.path) : null;
     if (unopened !== null) {

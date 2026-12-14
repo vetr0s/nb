@@ -63,6 +63,7 @@ Syntax highlighting should follow Modus's own mapping for Python.
 - Document column: max 760px wide, centered. Sidebar: 260–300px, hidden by default.
 - History view: max 1120px wide (`--history-width`), centered. Its panes scroll past
   260px (`--history-pane-height`).
+- Help: at most 640px wide (`--help-width`) and 260px tall (`--help-height`), and scrolls past that.
 
 ## Layout
 
@@ -104,12 +105,18 @@ between the two, and `Restore vN code`.
   out. It renders again on Esc, or when focus leaves.
 - Output: below the code, no box (figures get a 1px `--border` frame). A figure
   or table narrower than the column is centered in it. Text stays at the left,
-  and an HTML frame spans the column. The toolbar row below a figure or a table is always visible, in quiet buttons: copy ·
+  and an HTML frame spans the column.
+  Printed ANSI colours take Modus's: red `--err`, green `--ok`, yellow `--warn`, blue `--accent` and
+  magenta `--keyword`. Others stay `--fg`, as black or white would vanish in one theme. The
+  toolbar row below a figure or a table is always visible, in quiet buttons: copy ·
   format(s) · pin… on the right, and `compare` plus the pin chip on the left. Text and HTML have none. HTML is as tall as its content, up to 80% of the
   window, and scrolls past that. Tab stops at one that scrolls, with a focused cell's
   outline.
 - Inline variable hint: `--fg` text at size 12 after the first assignment line,
   for example `df · DataFrame 150×5`. `--fg-dim` is under 7:1 on `--bg-dim`.
+- Completion and help: popovers below the caret of a code cell, drawn as `Menu` is.
+  The chosen completion has `--bg-accent`. Help shows the kernel's text as is: the
+  signature, a blank line, then the docstring.
 - Scratch section: after the last cell, behind a dashed divider, collapsed by
   default. Entries show their time and a "promote ↑" action.
 
@@ -143,6 +150,8 @@ with focus, code or markdown, and is listed in the minibuffer only where it work
 | `⌘⇧↓` | Move a cell down |
 | `⌘⇧P` | Pin a code cell's output to a file |
 | `⌘⇧H` | Compare a code cell's output versions |
+| `⌘I` | Show help for the name at the caret in a code cell |
+| `Ctrl Space` | Complete the name at the caret in a code cell. A `.` opens completion too |
 | `Tab` | Move to the next cell, or the next control in its outputs |
 | `↵` / `Esc` | Open a rendered markdown cell for editing / render it again |
 

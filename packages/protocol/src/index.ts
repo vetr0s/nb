@@ -42,6 +42,8 @@ export type {
   CellMovedBroadcast,
   CellView,
   ClientOp,
+  CompleteBroadcast,
+  CompleteOp,
   ConflictBroadcast,
   DeleteOp,
   EditOp,
@@ -54,6 +56,8 @@ export type {
   HistoryBroadcast,
   HistoryOp,
   InsertOp,
+  InspectBroadcast,
+  InspectOp,
   InstallBroadcast,
   InstallOffer,
   InstallOp,
@@ -86,9 +90,10 @@ export type {
   ServerBroadcast,
   ServerHealth,
   SnapshotBroadcast,
+  TermsBroadcast,
   VarsBroadcast,
   Version,
 } from "./client.ts";
 export { CSV_COLUMNS, CSV_ROWS, FRAME_SHAPE } from "./kernel.ts";
 export { FILE_LIMIT, PROTOCOL_VERSION } from "./client.ts";
-export { asTerminal, chomp, csvCut, errorText, joinStreams } from "./output.ts";
+export { asTerminal, chomp, csvCut, errorText, joinStreams, Scrollback, type Span } from "./output.ts";

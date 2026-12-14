@@ -12,9 +12,9 @@
 // - order: a code cell above it ran after it (a higher seq), or was changed
 //   (edited, inserted, added by an outside edit) at or after its run, or a
 //   cell above it that had run was deleted at or after its run (`orderedAt`), or the kernel
-//   was lost at or after its run (`kernelLostAt`): restarted, crashed or
-//   stopped when idle. The state that output came from is gone, so the first
-//   cell's output is marked too.
+//   was lost at or after its run (`kernelLostAt`): restarted, crashed,
+//   stopped when idle, or left behind by a server restart. The state that
+//   output came from is gone, so the first cell's output is marked too.
 // - fresh: neither, or the cell has no output (nothing to show).
 // stale wins over order. Markdown cells are always fresh and never mark
 // others. Cells as loaded from the file carry no change stamp, so opening a

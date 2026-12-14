@@ -52,9 +52,10 @@ function installOffer(module: string): InstallOffer | undefined {
   const missing = `The module ${module} isn't in this project's environment.`;
   const known = PACKAGE_OF.get(module);
   if (known !== undefined) {
+    const install = `${missing} Install the package ${known} with "nb add ${known}", then`;
     // setuptools adds distutils through a .pth file, which Python only reads when it starts.
-    const then = module === "distutils" ? "restart the kernel and run the cell again" : "run the cell again";
-    return { package: known, message: `${missing} Install the package ${known} with "nb add ${known}", then ${then}.` };
+    if (module === "distutils") return { package: known, message: `${install} restart the kernel and run the cell again.`, restart: true };
+    return { package: known, message: `${install} run the cell again.` };
   }
   // Package names start and end with an ASCII letter or digit.
   if (STDLIB.has(module) || !/^[a-z0-9](\w*[a-z0-9])?$/i.test(module)) return undefined;

@@ -11,6 +11,7 @@ import type { ComponentChildren } from "preact";
 import { useLayoutEffect, useRef, useState } from "preact/hooks";
 import type { Signal } from "@preact/signals";
 import type { CellId, ClientOp } from "@nb/protocol";
+import { showHelp } from "./assist.ts";
 import { focusedColumn, type FocusedColumn } from "./columns.tsx";
 import { actingOn, commands, keysOf, matching, savedVersions, type Command, type Page } from "./commands.ts";
 import { sourceOf } from "./edits.ts";
@@ -49,7 +50,7 @@ export function Status({ store, send, project, theme, sidebar, history, compare 
     setVersions(true);
     setOpen(true);
   };
-  const page: Page = { focus: focusCell, source: (id) => sourceOfCell(store, id) };
+  const page: Page = { focus: focusCell, source: (id) => sourceOfCell(store, id), help: (id) => helpOfCell(store, send, id) };
   // The sidebar and the theme are the page's, so they work without a notebook too.
   const commandsOf = (id: CellId | null): Command[] => [
     ...commands(store, send, page, id, pinOf(id), id === null ? undefined : () => compare(id), listVersions),
@@ -141,11 +142,24 @@ function focusCell(cellId: CellId): void {
   target?.closest(".cell")?.scrollIntoView({ block: "nearest" }); // the focus shows only the caret
 }
 
-/** A cell's text as its editor shows it, as a source. A markdown cell that was never opened has no editor. */
-function sourceOfCell(store: Store, cellId: CellId): string {
+/** A cell's editor. A markdown cell that was never opened has none. */
+function viewOfCell(cellId: CellId): EditorView | null {
   const editor = document.querySelector<HTMLElement>(`.cell[data-cell="${CSS.escape(cellId)}"] .cm-editor`);
-  const view = editor === null ? null : EditorView.findFromDOM(editor);
+  return editor === null ? null : EditorView.findFromDOM(editor);
+}
+
+/** A cell's text as its editor shows it, as a source. */
+function sourceOfCell(store: Store, cellId: CellId): string {
+  const view = viewOfCell(cellId);
   return view === null ? (store.cells.value.find(({ id }) => id === cellId)?.source ?? "") : sourceOf(view.state.doc.toString());
+}
+
+/** Focuses a code cell's editor and shows help for the name at its caret. */
+function helpOfCell(store: Store, send: (op: ClientOp) => void, cellId: CellId): void {
+  const view = viewOfCell(cellId);
+  if (view === null) return;
+  view.focus();
+  void showHelp(view, store, send);
 }
 
 /** What clicks the last `pin…` in a cell's outputs, if they have one. */
@@ -178,15 +192,18 @@ export function leftSegments(store: Store, project: string, history: CellId | nu
   ];
 }
 
-/** Whether an outside editor is followed, the environment, the kernel's state and the theme. */
+/** Whether an outside editor is followed, the environment, the kernel's state, how many `nb run` and `nb attach` are connected, and the theme. */
 export function rightSegments(store: Store, theme: Theme): ComponentChildren[] {
   const segments: ComponentChildren[] = [];
-  if (store.version.value > 0) segments.push(<>⌁<span class="following"> following editor</span></>);
+  if (store.version.value > 0) segments.push(<>⌁<span class="segment-words"> following editor</span></>);
   const env = store.env.value;
   if (env !== null) segments.push(`${env.tool} · py${env.python}`);
   const kernel = store.kernel.value;
   // Without a connection, the state is unknown.
-  if (kernel !== null && store.closed.value === null) segments.push(kernel.state === "busy" ? <Busy /> : kernel.state);
+  const connected = store.closed.value === null;
+  if (kernel !== null && connected) segments.push(kernel.state === "busy" ? <Busy /> : kernel.state);
+  const terms = store.terms.value;
+  if (terms > 0 && connected) segments.push(<>{`⇄ ${terms}`}<span class="segment-words">{terms === 1 ? " term" : " terms"}</span></>);
   segments.push(theme === "vivendi" ? "☾ vivendi" : "☀ operandi");
   return segments;
 }
@@ -209,7 +226,7 @@ export function notices(store: Store): string[] {
     if (kind === "code") number++;
     const run = store.runs.value.get(id);
     const ofRun = run !== undefined && run.finished === undefined ? ofRunning : run?.finished?.unrecorded;
-    for (const text of [ofRun, run?.finished?.pinError, store.conflicts.value.get(id)]) {
+    for (const text of [ofRun, run?.finished?.pinError, run?.finished?.oldImports, store.conflicts.value.get(id)]) {
       if (text === undefined) continue;
       const numbers = cells.get(text) ?? [];
       cells.set(text, kind === "code" ? [...numbers, number] : numbers);

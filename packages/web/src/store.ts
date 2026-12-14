@@ -2,7 +2,8 @@
 // from. `applyBroadcast` applies one server message; nothing else writes here
 // except the connection, which sets `closed` and clears `rejected`, `history` and `fileHistory`,
 // commands.ts, which sets `inserting`, and the cells, which clear `focus`. Values are
-// the objects the server sent, so a view can tell by identity what changed.
+// the objects the server sent, so a view can tell by identity what changed. Printed
+// text is the exception: it goes to a scrollback, in a new object for each piece.
 //
 // Run messages for a cell that is markdown or unknown here are ignored, and so
 // are `output` and `runFinished` for a seq this client never saw start: a cell
@@ -10,12 +11,14 @@
 // for a client that joined meanwhile.
 import { batch, signal, type Signal } from "@preact/signals";
 import {
-  joinStreams,
+  Scrollback,
   type CellId,
   type CellView,
+  type CompleteBroadcast,
   type FileHistoryBroadcast,
   type HistoryBroadcast,
   type InsertOp,
+  type InspectBroadcast,
   type InstallBroadcast,
   type KernelBroadcast,
   type Output,
@@ -28,13 +31,37 @@ import {
   type VarInfo,
 } from "@nb/protocol";
 
+/** How many lines of printed text the page shows. */
+export const LINES = 1000;
+
+/** Neighbouring pieces of printed text, as a terminal shows them. Its scrollback grows while the run prints. */
+export interface Printed {
+  readonly kind: "printed";
+  readonly scrollback: Scrollback;
+}
+
+/** An output as the page keeps it. */
+export type RunOutput = Exclude<Output, { readonly kind: "stream" }> | Printed;
+
+/**
+ * Adds an output. Printed text goes to the scrollback of the printed text before it, as processing all that a long
+ * run printed again for each new piece would freeze the page. That one is replaced, so a view can tell it changed.
+ */
+export function append(outputs: RunOutput[], output: Output): void {
+  if (output.kind !== "stream") return void outputs.push(output);
+  const last = outputs.at(-1);
+  const scrollback = last?.kind === "printed" ? last.scrollback : new Scrollback(LINES);
+  scrollback.write(output.text);
+  if (last?.kind === "printed") outputs.pop();
+  outputs.push({ kind: "printed", scrollback });
+}
+
 /** A cell's latest run. */
 export interface Run {
   readonly seq: number;
   /** The code it runs. */
   readonly source: string;
-  /** Neighbouring pieces of printed text are one. */
-  readonly outputs: readonly Output[];
+  readonly outputs: readonly RunOutput[];
   /** Absent while it runs. */
   readonly finished?: RunFinishedBroadcast;
 }
@@ -57,12 +84,18 @@ export interface Store {
   readonly installs: Signal<ReadonlyMap<string, InstallBroadcast>>;
   /** Oldest first. */
   readonly scratch: Signal<readonly ScratchEntry[]>;
+  /** How many `nb run` and `nb attach` are connected. */
+  readonly terms: Signal<number>;
   /** The latest op the server refused from this client, until it sends another. */
   readonly rejected: Signal<RejectedBroadcast | null>;
   /** The answer to the latest `history` op, until another is sent. */
   readonly history: Signal<HistoryBroadcast | null>;
   /** The answer to the latest `fileHistory` op, until another is sent. */
   readonly fileHistory: Signal<FileHistoryBroadcast | null>;
+  /** The latest answer to a `complete` op. Its `reqId` says which editor's request it answers. */
+  readonly completion: Signal<CompleteBroadcast | null>;
+  /** The latest answer to an `inspect` op, by `reqId` too. */
+  readonly help: Signal<InspectBroadcast | null>;
   /** Why the page has no notebook, or none any more. */
   readonly closed: Signal<string | null>;
   /** That of the last snapshot. Edits send it. */
@@ -88,9 +121,12 @@ export function createStore(): Store {
     saveError: signal(null),
     installs: signal(new Map()),
     scratch: signal([]),
+    terms: signal(0),
     rejected: signal(null),
     history: signal(null),
     fileHistory: signal(null),
+    completion: signal(null),
+    help: signal(null),
     closed: signal(null),
     version: signal(0),
     env: signal(null),
@@ -157,9 +193,18 @@ export function applyBroadcast(store: Store, message: ServerBroadcast): void {
     case "output": {
       const run = store.runs.value.get(message.cellId);
       if (run?.seq !== message.seq) return;
-      // Joined, as copying each of the pieces that a long run printed for every new one would freeze the page.
-      const outputs = joinStreams([...run.outputs, message.output]);
-      store.runs.value = new Map(store.runs.value).set(message.cellId, { ...run, outputs });
+      const outputs = [...run.outputs];
+      append(outputs, message.output);
+      const offered = message.output.kind === "error" ? message.output.install?.package : undefined;
+      batch(() => {
+        store.runs.value = new Map(store.runs.value).set(message.cellId, { ...run, outputs });
+        // The installed package lacks the module, or the kernel needs a restart, so the offer shows again.
+        // A failed install's message says more than the offer.
+        if (offered === undefined || store.installs.value.get(offered)?.state !== "installed") return;
+        const installs = new Map(store.installs.value);
+        installs.delete(offered);
+        store.installs.value = installs;
+      });
       return;
     }
     case "runFinished": {
@@ -209,6 +254,9 @@ export function applyBroadcast(store: Store, message: ServerBroadcast): void {
     case "scratchRemoved":
       store.scratch.value = store.scratch.value.filter((entry) => entry.id !== message.entryId);
       return;
+    case "terms":
+      store.terms.value = message.count;
+      return;
     case "openFailed":
       store.closed.value = message.message;
       return;
@@ -223,6 +271,12 @@ export function applyBroadcast(store: Store, message: ServerBroadcast): void {
       return;
     case "fileHistory":
       store.fileHistory.value = message;
+      return;
+    case "complete":
+      store.completion.value = message;
+      return;
+    case "inspect":
+      store.help.value = message;
       return;
     case "joined": // the page shows each message as it comes, so it needs no end to the replay
     case "globals": // the answer to an op that only the CLI sends

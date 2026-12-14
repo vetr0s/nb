@@ -2,13 +2,14 @@
 // session's WebSocket, tagged by `type`. Clients send operations; the server
 // applies them (last edit wins), then broadcasts the result to every client,
 // the sender included. Clients render broadcasts and never assume an op worked.
-// A `history`, `fileHistory` or `globals` op changes nothing, so only its sender gets the answer.
+// A `history`, `fileHistory`, `globals`, `complete` or `inspect` op changes nothing, so only its sender gets the answer.
 // A client connects to one notebook: `/ws?project=<absolute folder>&path=<notebook,
 // relative to the project>`. A message that isn't an operation closes the connection.
 // `&headless=1` is for a client that runs the cells itself, as `nb run` does: cells
 // changed by an outside save are re-run only while a client without it is connected.
 // `&readonly=1` is for a client that only reads, as `nb export` does. If the notebook isn't
 // open, it gets the file's cells, a `stopped` kernel and `joined`, and the connection closes.
+// Clients hear how many are connected with `&headless=1` and without `&readonly=1` (`terms`).
 // `&fresh=1` is for `nb check`: the client gets a session of its own, of the file as it is now,
 // with a new kernel. It records no runs and saves no edits, and it ends with the connection.
 import type { DoneMessage, ErrorMessage, GlobalInfo, OutputData, RunStatus, VarInfo } from "./kernel.ts";
@@ -16,9 +17,9 @@ import type { DoneMessage, ErrorMessage, GlobalInfo, OutputData, RunStatus, VarI
 /**
  * nb's version. Raise it when a client message or an `/api` answer changes in a way that the other side of an
  * older nb would misread or wait for. A server that predates it sends none. 1: `joined`. 2: `&fresh=1`.
- * 3: `fileHistory` and `restore`. 4: `globals`.
+ * 3: `fileHistory` and `restore`. 4: `globals`. 5: `complete` and `inspect`.
  */
-export const PROTOCOL_VERSION = 4;
+export const PROTOCOL_VERSION = 5;
 
 /** Server-assigned id of a cell. Lives in memory only, never in the file. */
 export type CellId = string;
@@ -53,6 +54,8 @@ export interface InstallOffer {
   readonly package: string;
   /** What is missing and what to do, for people. */
   readonly message: string;
+  /** The module reaches only a kernel that starts after the install, so the message says to restart it. */
+  readonly restart?: true;
 }
 
 /** Code that was run without being in a cell. */
@@ -120,6 +123,8 @@ export interface DeleteOp {
 /**
  * Run these cells in the order given. One that doesn't end `ok` drops the rest of them.
  * The sender hears about each of them: a `runStarted` marked `yours`, or a `rejected` if the run was dropped first.
+ * A queued re-run after an outside save of one of them, with the same code, becomes the sender's run of it. So does a
+ * running one of the first cell. Its `runStarted` then comes again, followed by its outputs so far.
  */
 export interface RunOp {
   readonly type: "run";
@@ -133,7 +138,7 @@ export interface InterruptOp {
 
 /**
  * Drop the sender's queued runs, and stop the running cell if the sender asked for it.
- * Re-runs after an outside save are nobody's, so they end too. Other clients' runs go on.
+ * Re-runs after an outside save are nobody's unless a `run` took them over, so they end too. Other clients' runs go on.
  */
 export interface CancelOp {
   readonly type: "cancel";
@@ -151,6 +156,8 @@ export interface RestartOp {
 export interface InstallOp {
   readonly type: "install";
   readonly package: string;
+  /** The `restart` of the offer it comes from, so that the message after the install says to restart too. */
+  readonly restart?: true;
 }
 
 /**
@@ -207,6 +214,28 @@ export interface GlobalsOp {
   readonly type: "globals";
 }
 
+/**
+ * Ask the live kernel for the names that complete the one at `cursor`, an offset into `code` in UTF-16 code units.
+ * Runs no cell. Only the sender gets the `complete`, with its `reqId`, and it is empty at once unless the kernel is idle.
+ */
+export interface CompleteOp {
+  readonly type: "complete";
+  readonly reqId: number;
+  readonly code: string;
+  readonly cursor: number;
+}
+
+/**
+ * Ask the live kernel for help on the name at `cursor`, in UTF-16 code units too. Runs no cell. Only the sender gets
+ * the `inspect`, with its `reqId`, and it is empty at once unless the kernel is idle.
+ */
+export interface InspectOp {
+  readonly type: "inspect";
+  readonly reqId: number;
+  readonly code: string;
+  readonly cursor: number;
+}
+
 export type ClientOp =
   | EditOp
   | InsertOp
@@ -223,7 +252,9 @@ export type ClientOp =
   | HistoryOp
   | FileHistoryOp
   | RestoreOp
-  | GlobalsOp;
+  | GlobalsOp
+  | CompleteOp
+  | InspectOp;
 
 // ── server → clients ─────────────────────────────────────────────────────────
 
@@ -240,8 +271,8 @@ export interface PythonEnv {
  * `freshness` message listing the non-fresh cells (if any), then a `pins`
  * message (if it lists any), then a `save` message if the last save failed,
  * then an `install` message for each install that still runs, then a `scratch`
- * message with the entries (if any), so a client that joins late sees what the
- * others see, then `joined`. A replayed
+ * message with the entries (if any), then a `terms` message (if any are
+ * connected), so a client that joins late sees what the others see, then `joined`. A replayed
  * error has its traceback entries joined into one. A markdown cell has no run:
  * one that was code before shows no output. A scratch entry's run isn't replayed.
  */
@@ -294,7 +325,7 @@ export interface RunStartedBroadcast {
   readonly seq: number;
   /** The code it runs. The cell may have other code by now. */
   readonly source: string;
-  /** Only in the copy for the client that asked for this run, and never in a replay. */
+  /** Only in the copy for the client that asked for this run, and never in a replay. See `RunOp` for a late one. */
   readonly yours?: true;
 }
 
@@ -315,6 +346,8 @@ export interface RunFinishedBroadcast {
   readonly unrecorded?: string;
   /** Why the file that the cell is pinned to was not written, and what to do. Only with `ok`. */
   readonly pinError?: string;
+  /** Which modules changed after the kernel imported them, so the run used their old code, and what to do. */
+  readonly oldImports?: string;
 }
 
 /**
@@ -398,6 +431,12 @@ export interface ScratchRemovedBroadcast {
   readonly entryId: CellId;
 }
 
+/** How many clients with `&headless=1` and without `&readonly=1` are connected, such as `nb run` and `nb attach`. Sent when that changes. */
+export interface TermsBroadcast {
+  readonly type: "terms";
+  readonly count: number;
+}
+
 /** Sent instead of a snapshot when the notebook can't be opened; the connection then closes. */
 export interface OpenFailedBroadcast {
   readonly type: "openFailed";
@@ -439,6 +478,25 @@ export interface FileHistoryBroadcast {
 export interface GlobalsBroadcast {
   readonly type: "globals";
   readonly globals: readonly GlobalInfo[];
+}
+
+/**
+ * The answer to a `CompleteOp`, sent to its sender only. `matches` replace the op's `code` from `start` to `end`, in
+ * UTF-16 code units. Empty, at the op's `cursor` kept inside its code, when the kernel can't answer.
+ */
+export interface CompleteBroadcast {
+  readonly type: "complete";
+  readonly reqId: number;
+  readonly matches: readonly string[];
+  readonly start: number;
+  readonly end: number;
+}
+
+/** The answer to an `InspectOp`, sent to its sender only: a signature, a blank line, then a docstring. Null when unknown. */
+export interface InspectBroadcast {
+  readonly type: "inspect";
+  readonly reqId: number;
+  readonly text: string | null;
 }
 
 /** Ends what a joining client is sent at once (see `SnapshotBroadcast`): what comes later is news. */
@@ -500,9 +558,12 @@ export type ServerBroadcast =
   | InstallBroadcast
   | ScratchBroadcast
   | ScratchRemovedBroadcast
+  | TermsBroadcast
   | OpenFailedBroadcast
   | JoinedBroadcast
   | HistoryBroadcast
   | FileHistoryBroadcast
   | GlobalsBroadcast
+  | CompleteBroadcast
+  | InspectBroadcast
   | RejectedBroadcast;

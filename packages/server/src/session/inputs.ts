@@ -2,10 +2,11 @@
 // the cells that depend on it stale. It never runs anything (core rule 6).
 // Each folder is watched once, not each file: a program that saves by
 // writing a new file and renaming it would silence a watch on the old file.
-// Folders are watched by real path, and a link also where it leads. A folder
-// that was replaced, or that a folder link no longer leads to, is swapped by the
-// next `check`, which each run starts with. A write that a run reports is told
-// back to it by `wrote`, and not to `onChange`.
+// Folders are watched by real path, and a link also where it leads. A file link
+// pointed elsewhere is followed once its watch reports it. A folder that was
+// replaced, or that a folder link no longer leads to, is swapped by the next
+// `check`, which each run starts with. A write that a run reports is told back
+// to it by `wrote`, and not to `onChange`.
 import { realpathSync, statSync, watch, type FSWatcher } from "node:fs";
 import { homedir } from "node:os";
 import { basename, dirname, join, sep } from "node:path";
@@ -118,16 +119,21 @@ export class InputWatcher {
   /** Start a folder's watch, or start it over. macOS drops events made just after, so its files are looked at once it has settled. */
   private arm(folder: string, names: Map<string, Set<string>>): void {
     this.folders.get(folder)?.watcher?.close();
-    const id = idOf(folder);
-    let watcher: FSWatcher | null = null;
+    const entry: Folder = { watcher: null, id: idOf(folder), names };
+    // Gone, unreadable, or failed later as Linux's may once the folder is deleted: the next `check` arms it again.
+    const unwatched = (): void => {
+      entry.watcher?.close();
+      entry.watcher = null;
+      entry.id = MISSING;
+    };
     try {
-      watcher = watch(folder, (_event, file) => {
-        for (const path of this.folders.get(folder)?.names.get(file?.toString() ?? "") ?? []) this.changed(path);
-      });
+      entry.watcher = watch(folder, (_event, file) => {
+        for (const path of entry.names.get(file?.toString() ?? "") ?? []) this.changed(path);
+      }).on("error", unwatched);
     } catch {
-      // The folder is gone or unreadable. `check` watches it once it is back.
+      unwatched();
     }
-    this.folders.set(folder, { watcher, id, names });
+    this.folders.set(folder, entry);
     for (const paths of names.values()) for (const path of paths) this.changed(path);
   }
 
@@ -138,9 +144,15 @@ export class InputWatcher {
       path,
       setTimeout(() => {
         this.timers.delete(path);
+        if (this.relinked(path)) this.watchFolders(); // so a change where a link now leads is seen with no run
         this.look(path);
       }, SETTLE_MS),
     );
+  }
+
+  /** Whether a watched file leads somewhere its folders' watches don't map to it, as a link pointed elsewhere does. */
+  private relinked(path: string): boolean {
+    return [...realPaths(path)].some((real) => this.folders.get(dirname(real))?.names.get(basename(real))?.has(path) !== true);
   }
 
   /** Report a watched file if it changed since the last look. */
@@ -171,13 +183,15 @@ function realOr(path: string): string {
   }
 }
 
+const MISSING = "missing or unreadable";
+
 /** Differs once the folder was replaced. */
 function idOf(folder: string): string {
   try {
     const { dev, ino } = statSync(folder, { bigint: true });
     return `${dev} ${ino}`;
   } catch {
-    return "missing or unreadable";
+    return MISSING;
   }
 }
 
@@ -187,6 +201,6 @@ function lookOf(path: string): string {
     const { ino, size, mtimeNs } = statSync(path, { bigint: true });
     return `${ino} ${size} ${mtimeNs}`;
   } catch {
-    return "missing or unreadable";
+    return MISSING;
   }
 }

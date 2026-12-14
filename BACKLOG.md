@@ -993,6 +993,63 @@ finds that is not a bug goes to `IDEAS.md`.
   cell's stored SVG with `--to FIG.SVG`. It exits 0 with empty stderr, and FIG.SVG
   matches the stored blob byte for byte. `--to fig.JPG` still exits 1 with the usage
   message.
+- [x] `json-check-unknown-command` **nb <typo> --json reports a missing --json form
+  instead of an unknown command.** In packages/cli/src/main.ts the `--json` guard runs
+  before the `switch` that rejects unknown commands. The guard only checks whether the
+  command is in ["run", "status", "vars"]. So `nb stauts --json`, a typo an agent makes
+  easily, answers `"nb stauts" has no --json form. Run it without --json.` That message
+  points the reader at the wrong mistake. Dropping --json as told then gives `unknown
+  command`. An unknown command should get the unknown-command error and the usage text
+  whether or not --json is given. Only a known command that has no JSON form, such as
+  `nb ls --json`, should get the no-JSON message. deps: none. Accept: A CLI test runs
+  `nb bogus --json`. It exits 1, stderr contains `unknown command "bogus"`, and stderr
+  does not contain `--json form`. `nb ls --json` still exits 1 with the existing no-JSON
+  message.
+- [x] `completion-narrowing` **An open completion list narrows differently from the
+  kernel.** `completionSource` in packages/web/src/assist.ts:47 returns `validFor:
+  /^\w*$/`, and `assist` (assist.ts:110) turns on CodeMirror's `filterStrict`. That
+  filter also keeps matches that differ only in case. The kernel's `complete`
+  (kernel/kernel.py:877-879) matches with a case-sensitive `startswith` and leaves out
+  names starting with `_` unless the partial starts with `_`. So two things go wrong.
+  After `df.`, typing `t` still lists `T`. Typing `df._` reuses the answer for `df.`,
+  which has no private names, so the list shows none and the kernel is never asked,
+  while Ctrl-Space at the same spot lists them. The CLAUDE.md Editing entry says the
+  list narrows by prefix as the kernel's does. Narrow an open list case-sensitively.
+  Treat a leading `_` as invalid unless the answer's own partial started with `_`, so
+  the kernel is asked again. deps: none. Accept: A test in
+  packages/web/test/assist.test.ts answers `df.` with matches `T`, `abs` and `to_csv`.
+  Typing `t` then shows only `to_csv`. Typing `_` right after `df.` sends a new
+  `complete` op, and the list shows the private names in that answer.
+- [x] `changed-queued-advice` **An auto re-run cell is still told to run again.** When
+  an outside save changes a cell whose run is queued, session.ts:675 rejects that run
+  with "The cell was not run, because it changed in the file first. Run the cell again."
+  Lines 682-687 then queue the cell's re-run themselves whenever a client that isn't
+  headless is connected and the kernel is neither dead nor stopped. So the requester is
+  told to run a cell that is already queued with its new code, and following the advice
+  runs it twice. When the re-run is queued, the rejection should say the cell will run
+  with its new code and give no advice to run it. With no such client, or with a dead or
+  stopped kernel, keep the current advice. deps: none. Accept: A follow test connects a
+  client that isn't headless, queues a cell behind a running one, and changes that cell
+  in the file. The rejection does not say "Run the cell again", and the cell runs once
+  with the new code. The same test with only a headless client still gets the advice.
+- [x] `distutils-install-restart` **Say to restart the kernel after installing
+  setuptools for distutils.** An error for `No module named 'distutils'` offers
+  setuptools and says to restart the kernel, then run the cell again
+  (packages/server/src/session/missing.ts:56). The setuptools .pth file only takes
+  effect when Python starts. Once the install succeeds, Session.install
+  (packages/server/src/session/session.ts:1128) broadcasts the message from
+  installPackages (packages/server/src/kernel/env.ts:81). That message always says "Run
+  the cells that need this now". Offer in packages/web/src/outputs.tsx:549 shows the
+  install's message in place of the offer's, so the restart advice is gone. A person who
+  follows it reruns the cell on the same kernel, gets the same ModuleNotFoundError, and
+  only then sees the restart advice again. The success message should say to restart the
+  kernel and then run the cell again whenever the offer that led to the install said so
+  (today that means setuptools offered for distutils). Every other install keeps its
+  current message. deps: none. Accept: A server test sends `install` for setuptools
+  after a distutils ModuleNotFoundError, with the installer stubbed or real. It asserts
+  that the `installed` broadcast's message tells the user to restart the kernel and does
+  not contain "Run the cells that need this now". The same test with a package that
+  needs no restart, such as one offered for `yaml`, still gets the current message.
 
 ## Phase 0: Scaffold
 
@@ -1280,7 +1337,7 @@ Core rule 10 holds this for every later change.
   Accept: a CLI test runs iris, then `nb out iris.nb.py 3 --to fig.svg` writes the stored
   SVG byte for byte, `--to fig.png` names `svg`, and a cell that never ran exits 1 and
   says to run it first.
-- [ ] `run-json` **`nb run --json`.** Prints one JSON object per cell as it ends: number,
+- [x] `run-json` **`nb run --json`.** Prints one JSON object per cell as it ends: number,
   name, status, freshness, its text outputs, and the blob path of each image or table.
   An error keeps its traceback text, and exit codes stay as they are. deps: nb-status.
   Accept: a CLI test parses each stdout line of `nb run --json` on iris into one object
@@ -1291,25 +1348,25 @@ Core rule 10 holds this for every later change.
   deps: none. Accept: a CLI test runs iris's first code cell, then `nb vars` lists `df`
   with shape `(150, 5)` and its columns with dtypes. A kernel test lists a global whose
   repr raises, by its type.
-- [ ] `nb-restart` (spec) **`nb restart <file>` and `nb interrupt <file>`.** Restart starts
+- [x] `nb-restart` (spec) **`nb restart <file>` and `nb interrupt <file>`.** Restart starts
   a fresh kernel, so an edited project module is read again. Today that takes `nb server
   stop`. Interrupt stops the running cell, whoever asked for it. A cell whose imported
   project module changed is marked stale, with a note to restart. deps: none. Accept: an
   edited `helper.py` marks the cell that imports it `stale`, and after `nb restart`, `nb
   run` prints the new value. A test interrupts a `while True` cell left by a killed `nb
   run`.
-- [ ] `cli-presence` **Show connected CLI clients in the web UI.** The mode line gets the
+- [x] `cli-presence` **Show connected CLI clients in the web UI.** The mode line gets the
   `⇄ 1 term` segment from DESIGN.md and v2Notebook, counting `nb attach` and `nb run`
   clients. A person sees when an agent is working in their notebook. deps: none.
   Accept: a scene with one `nb attach` connected shows `⇄ 1 term` in both themes.
-- [ ] `agent-guide` **A guide for agents.** `nb help agents` prints a short guide: find the
+- [x] `agent-guide` **A guide for agents.** `nb help agents` prints a short guide: find the
   notebook, read it with `nb status`, edit the `.nb.py` file, run a cell by name, read
   outputs and plots with `nb out`, list globals with `nb vars`, and restart after editing
   a module. It is a string in the CLI, so it always matches the binary. `nb --help` points
   to it. deps: nb-status, nb-out, run-json, nb-vars, nb-restart. Accept: a test checks
   that every command the guide names is in `nb --help`, and runs each example command in
   it on iris with exit 0.
-- [ ] `audit-agent` **Agent audit.** Working only from `nb help agents`, the CLI and edits
+- [x] `audit-agent` **Agent audit.** Working only from `nb help agents`, the CLI and edits
   to the file, in a copy of `examples/iris`: add a cell that plots petal width by
   species, fix a cell broken on purpose, and explain why a cell is stale. Each point where
   it had to guess, print a whole frame or read nb's source becomes a `[standalone]`
@@ -1332,35 +1389,35 @@ Ideas promoted from IDEAS.md. Each item's notes in the Inbox have the details.
   load leaves the server, the dev link assumes port 5173, `nb` under `bun run dev` serves
   old files, and Linux `nb` waits for a foreground browser. deps: none. Accept: a test
   for each note, or a logged decision where it can't be tested here.
-- [ ] `restore-outputs` (spec) **Show outputs after a server restart.** A reopened notebook
+- [x] `restore-outputs` (spec) **Show outputs after a server restart.** A reopened notebook
   shows no outputs, though SQLite has them. Show each cell's latest run of the same text,
   marked `order` as after a crash. deps: none. Accept: a test restarts the server, and a
   joining client gets each cell's last output with `order`; a scene shows them on open.
-- [ ] `run-once` **Run an edited cell once.** With a tab open, `nb run` runs an edited cell
+- [x] `run-once` **Run an edited cell once.** With a tab open, `nb run` runs an edited cell
   twice. A client's request takes over the automatic re-run of the same cell and text.
   deps: none. Accept: a test with a tab connected counts one run.
-- [ ] `write-tracking` **Count replace and rename as writes.** A cell that saves through a
+- [x] `write-tracking` **Count replace and rename as writes.** A cell that saves through a
   temp file and `os.replace`, as pandas and pyarrow do, goes stale after every run.
   deps: none. Accept: a kernel test where `df.to_parquet` or `os.replace` writes the
   cell's own input, and the cell stays `fresh`.
-- [ ] `freshness-edges` **Freshness edge cases.** Coarse mtimes, relinked inputs,
+- [x] `freshness-edges` **Freshness edge cases.** Coarse mtimes, relinked inputs,
   unreadable folders, a crash during a run, import threads, Linux folder deletes, and an
   outside save during Run all. deps: none. Accept: a test for each note, or a logged
   decision.
-- [ ] `stream-text-web` **Progress bars and colors in the web UI.** Render stream text with
+- [x] `stream-text-web` **Progress bars and colors in the web UI.** Render stream text with
   the `\r` and ANSI handling that `asTerminal` gives reports, from one shared helper, and
   only reprocess new text. deps: none. Accept: a scene with a tqdm bar shows one line at
   its final frame and colored text in both themes, and a test feeds 10 MB in 100 messages
   in under 1 s.
-- [ ] `output-fallbacks` **Outputs that fail to draw.** Fall back to the next type when an
+- [x] `output-fallbacks` **Outputs that fail to draw.** Fall back to the next type when an
   output is empty or its image won't load. Catch a markdown render that throws. Decide
   how images beside the notebook show. Word clipboard and install messages. deps: none.
   Accept: a test or scene for each note.
-- [ ] `html-frame-sizing` **HTML outputs that size themselves.** Charts that resize in
+- [x] `html-frame-sizing` **HTML outputs that size themselves.** Charts that resize in
   handlers, shrink twice, fill 100vh or start offscreen end at the wrong height, and
   hidden frames poll. deps: none. Accept: a scene for each note's page that ends at its
   content height, in view and after scrolling into view.
-- [ ] `html-frame-navigation` **HTML outputs that navigate.** Forms, `location`, closed
+- [x] `html-frame-navigation` **HTML outputs that navigate.** Forms, `location`, closed
   shadow roots and nested sandboxed frames still replace an output. Decide `_blank`
   links and downloads. deps: none. Accept: each note's page added to the links scene
   keeps its output, and the decision is logged.
@@ -1412,7 +1469,7 @@ leaving the keyboard, and edit prose as rendered text.
   the column are centered in it. Text stays left. A table narrower than the column is
   centered too. Change DESIGN.md first. deps: none. Accept: the outputs scenes show a
   centered plot and table in both themes.
-- [ ] `kernel-completion` (spec) **Completion and help from the live kernel.** The kernel
+- [x] `kernel-completion` (spec) **Completion and help from the live kernel.** The kernel
   already answers `complete` and `inspect`. Add client ops for them, complete in the
   editor, and show help for the name at the caret. The live kernel knows a frame's
   columns, which a static language server can't. Update the Editing decision. deps: none.
@@ -1424,7 +1481,7 @@ leaving the keyboard, and edit prose as rendered text.
   plot with `nb out`. It uses only the CLI and its `--json` output. deps: run-json,
   nb-out, nb-status. Accept: a `nvim --headless` test runs the cell under the cursor in
   iris and reads its output from the float.
-- [ ] `export-typst` **Export to Typst and PDF.** `nb export --to typst` writes a `.typ`
+- [x] `export-typst` **Export to Typst and PDF.** `nb export --to typst` writes a `.typ`
   file with its images and tables beside it. `--to pdf` runs `typst compile` on it when
   `typst` is on the PATH, and otherwise says how to install it. Typst is an optional tool,
   like uv, and no package. deps: none. Accept: a test exports iris to PDF, skipped
@@ -1460,38 +1517,6 @@ leaving the keyboard, and edit prose as rendered text.
 Review notes. The loop handles a note with the item it is tagged with. It sorts the
 `[standalone]` ones into Bugs and `IDEAS.md`. Keep this section last.
 
-- [nb-restart] packages/server/src/session/session.ts:493 From reading the code, not reproduced: if `nb run` is killed, or ctrl-c is pressed twice on a cell that catches KeyboardInterrupt, the cell keeps running for a client that has left. A later `nb run` waits behind it, and its ctrl-c can't stop it. → Add a CLI way to interrupt a notebook, and have `nb run` say what it is waiting for. Don't let `cancel` stop every departed client's run, as a reloaded tab's long run would die too.
-- [nb-restart] kernel/kernel.py:903 An edited project module is not picked up, and nothing says so. I reproduced it by running a notebook that prints `helper.answer`, changing the value in `helper.py`, and running `nb run` again. It exits 0 and prints the old value, because the live kernel keeps the imported module. The CLI has no restart command, only `nb server stop`. Imports are also left out of `done.reads`, so the cell is never marked stale. → Decide how nb handles this. One option is to mark cells stale when an imported project file changes and tell the user to restart the kernel. A CLI restart would also help.
-- [cli-presence] packages/web/src/status.tsx `rightSegments` The mode line has no `⇄ 1 term` segment, though DESIGN.md and v2Notebook show one → Have the server tell clients how many `nb attach` are connected, and show it.
-- [restore-outputs] packages/server/src/session/session.ts `Session.runOf` starts empty, so a notebook reopened after a server restart shows no outputs, though SQLite has them. → Decide whether to show each cell's latest run with the same hash, how two cells with the same source share runs, and what freshness they get (see `restart-freshness`).
-- [run-once] packages/server/src/session/session.ts:379 From reading the code, and as the engineer says: with a browser tab open, an edited cell still runs twice on `nb run`, once for the tab and once for the command. The first run's output isn't printed. → Let a client's run request take over a queued or running automatic re-run of the same cell and hash, and test that the cell runs once with a tab connected.
-- [write-tracking] kernel/kernel.py:355 A run's writes are only seen when they go through `open`. A cell that rewrites its input with a temp file and `os.replace`, or through pyarrow's `to_parquet`, still goes stale after every run. → Also record the targets of `os.replace` and `os.rename` as writes, and decide whether pandas `to_*` writers count.
-- [freshness-edges] packages/server/src/session/inputs.ts:113 The folder watches have no `error` listener, and neither does `NotebookFile`. If Bun on Linux emits `error` when a watched folder is deleted, the server would throw. I could not run Linux here and did not reproduce this → Delete a watched input folder on Linux and see what Bun emits.
-- [freshness-edges] packages/server/src/session/inputs.ts:41 `writtenSince` compares mtimes in whole ms. On filesystems that store mtime in whole seconds (HFS+, ext3, FAT), a write during the first second of a run is floored to before `since` and missed. → Count a coarse mtime that equals the start's second as changed, or check against the file's look at the start of the run.
-- [freshness-edges] packages/server/src/session/inputs.ts:73 Links are resolved only in `set`, which runs at a run's end and on cell changes. A test reproduced it: point `data.csv` at `store/v2.csv`, then edit `v2.csv` with no run. The relink was reported, but the edit was not reported until the next run started. → Resolve the file's links again when its watch reports a change, so the new target's folder gets watched.
-- [freshness-edges] packages/server/src/session/inputs.ts:94 If a folder exists but is unreadable when it is armed, the watch fails but `idOf` records its real dev/ino. Making the folder readable later keeps the same id, so `check` never arms it again. A file there is caught only by each run's `look` check, never by the watch. → When `watch` throws, store the id as "missing or unreadable" so the next `check` tries again.
-- [freshness-edges] packages/server/src/session/session.ts:1314 `inputChanged` now skips the running cell, and that cell is judged only in `finish`. A run that dies with the kernel never reaches `finish`, so an outside change made during it is lost for that cell. Round 1 marked it live. The engineer flagged this too. → Judge the active run's reads in `onKernelExit`, or keep a mark that was deferred.
-- [freshness-edges] kernel/kernel.py:373 Reads made by a thread that a module starts while it imports now count as the cell's reads. A `spawner.py` that starts and joins a thread reading `a.txt` reported `reads: [a.txt]` (reproduced). This follows from keeping the import depth per thread, which is what #62 asked for, and CLAUDE.md records it. The system folders that the server filters out hide most real cases. → If a library is found that reads config this way, mark threads started during an import as importing.
-- [freshness-edges] packages/server/src/session/session.ts:642 An outside save during Run all drops the changed queued cell from the op. The cells after it go on. The changed cell's re-run is pushed at the end of the queue (line 652), so it runs after the cells below it. I read this from the code and did not reproduce it. → Decide whether an outside save should re-queue the changed cell in place inside the Run all op, or drop the rest of the op as a failure does.
-- [stream-text-web] packages/web/src: the web app has no `\r` or ANSI handling. A grep for `\r`, `\u001b` and `\x1b` under packages/web/src finds nothing, so progress frames and colour codes reach the live output pane unchanged. → A later task should render stream text in the app the same way `asTerminal` does in reports. Ideally both use one shared helper.
-- [stream-text-web] packages/web/src/outputs.tsx:49 `shownOutputs` processes a run's whole text again for each message, so the cost grows with the square of what is printed. 9.8 MB in 110 messages took 8.2 s of blocking work in Bun. → Process only the last 1,000 lines, or only the new text.
-- [output-fallbacks] packages/web/src/outputs.tsx:226 A copy that the browser refuses shows its raw error, e.g. `Failed to execute 'write' on 'Clipboard': Document is not focused.`, with no next step. I reproduced it with a stubbed clipboard. → Say that the copy failed and to click the page and try again.
-- [output-fallbacks] packages/web/src/outputs.tsx:285 Once a package's install succeeds, every later error that offers the same package reads `Installed X … Run the cells that need this now.` with a disabled button. If a guessed package doesn't have the module, running the cell again brings back the same advice. For `distutils`, the success message also replaces the advice to restart the kernel. I read this from the code and did not reproduce it. → Drop the install state when a new run fails with the same offer, or say that the package doesn't have the module.
-- [output-fallbacks] packages/web/src/outputs.tsx:55 An output that has a better type that can't be drawn never falls back to a worse one. Reproduced: `_repr_svg_` returning `""` shows nothing, though the value also has plain text. An SVG without `xmlns` (naturalWidth 0) and an invalid PNG show a broken image. → Skip empty data when choosing the type, and fall back to the next type when an `<img>` fails to load.
-- [output-fallbacks] packages/web/src/markdown.ts:18 `marked` throws a stack overflow on very deep nesting (3000 `>` in a row). It throws during render, so the whole page goes blank and that notebook can't be opened in the browser. → Catch it and show the cell's source as plain text.
-- [output-fallbacks] packages/web/src/markdown.ts:5 `![a](plot.png)` becomes `<img src="plot.png">`, which resolves against the app's page. The server has no route for project files, so images next to a notebook can't show. Images on other sites load as soon as the notebook opens, which tells that site. → Serve project images through an authorized GET, or show the alt text, and decide whether remote images load.
-- [html-frame-sizing] packages/web/src/outputs.tsx:196 A chart that resizes itself in a debounced `resize` handler, such as `setTimeout(fit, 50)` with half of `innerHeight`, still shrinks to about 1px. It did so before this round too, as its change comes after the frame's resize. → Don't let a page shrink its frame again and again after the frame's own resizes.
-- [html-frame-sizing] packages/web/src/outputs.tsx:196 A page that shrinks twice 16 ms apart (400px, then 200px, then 100px) often keeps a 200px frame around 100px of content. Out of 16 frames in view, it did so 3 times on HEAD, 6 on c115033 and 5 on 56df208. The second shrink comes while `followsFrame` is still true. With a 30 ms gap, all three commits end at 100px in 16 of 16. → Don't drop a shrink that comes before the frame's resize has been handled. Tell it once the resize settles.
-- [html-frame-sizing] packages/web/src/outputs.tsx:200 A page with `body { min-height: 100vh; padding: 20px }` still grows 40px at a time to the 80vh limit, however little it holds. It did so before this round too. The check covers only a page exactly as tall as its frame, and this one is taller. → Stop that growth as well, without cutting off a page that adds rows on every frame.
-- [html-frame-sizing] packages/web/src/outputs.tsx:218 A chart out of view that resizes itself with `onresize = () => requestAnimationFrame(fit)` sometimes stays 0px tall (2 of 12 frames). c115033 and 56df208 do it too. My guess is that `innerHeight` is still 0 when its script first runs. → Don't tell the app a height until the frame has its real size.
-- [html-frame-sizing] packages/web/src/outputs.tsx:223 Out of view, a page that collapses after it loads stays at its old height on every commit tested: 400px instead of 100px, both for a CSS height transition and for a shrink driven by `setInterval`. I didn't check whether it corrects once scrolled into view. → Check that, and make sure the frame takes the right height when it comes into view.
-- [html-frame-sizing] packages/web/src/outputs.tsx:249 While the history view hides the document, each HTML output's frame script retries every 50 ms because `offsetWidth` is 0 → stop retrying while the frame is hidden, or keep the document laid out under the view.
-- [html-frame-navigation] packages/web/src/outputs.tsx:171 A script that sets `location.href = "#x"` should now load `http://nb.invalid/#x` and lose the output, as the base changes only during clicks on links. I didn't run this. → Check it, and keep such jumps in the page if it happens.
-- [html-frame-navigation] packages/web/src/outputs.tsx:216 A nested frame with its own `sandbox` attribute and no `allow-scripts` still navigates when its link is clicked. The injected guard cannot run in that frame. Reproduced with a probe scene: `<iframe sandbox srcdoc="<a href='https://example.com/'>…</a>">`. After the click the nested frame showed Chrome's error page, while the outer output stayed in place. → Decide whether such frames matter. The output page could add `allow-scripts` to a nested frame's sandbox, or accept the gap and log it in the Outputs decision.
-- [html-frame-navigation] packages/web/src/outputs.tsx:216 Each nested `srcdoc` page now starts with the `nb.invalid` `<base>`. Only the first `<base>` counts, so a nested page's own `<base href>` is ignored, and its relative URLs no longer resolve the way its author meant. → If a real library hits this, have the guard keep the nested page's own `<base>` instead of prepending ours.
-- [html-frame-navigation] packages/web/src/outputs.tsx:258 A `<form action="other.html">` submit in an HTML output still loads a page in place of the output. Confirmed with the same probe. → Decide whether a submit that would navigate should be stopped like a link, by cancelling the `submit` event when the form has no handler of its own, and add it to the links scene.
-- [html-frame-navigation] packages/web/src/outputs.tsx:258 A link inside a closed shadow root still replaces the output. From a window listener, `composedPath()[0]` is the shadow host, so `closest` finds no link. I reproduced it with `attachShadow({ mode: "closed" })` and the ticks stopped. A script that sets `location` can also still navigate the frame. → Consider a Navigation API `navigate` listener in `pageStart` that cancels any navigation that is not a hash change. It would catch every path that leaves the output in one place. Check which browsers support it first.
-- [html-frame-navigation] packages/web/src/outputs.tsx:216 HTML outputs have only `allow-scripts`, so `target=_blank` links and downloads do nothing. CLAUDE.md logs this as out, and the note left it for the owner (1076) → Decide whether to add `allow-popups allow-popups-to-escape-sandbox` with a `<base target="_blank">`.
 - [column-code] packages/web/src/columns.tsx:115 The inserted code computes the cell's last expression again, e.g. `fig = run_experiment()["x"].plot.hist()` or `df.sample(10)[...]`. Running it repeats a slow or side-effecting call. It can also plot different data than the table shows. CLAUDE.md already treats "a run can take hours" as a constraint for pins. → Decide whether the code should name a variable the cell bound, or whether the kernel should keep the last value under a name. Log the choice either way.
 - [column-code] packages/web/src/columns.tsx:135 `numeric` looks only at the values on screen. Some columns hold strings of digits, such as `pd.DataFrame({"a": ["1", "2"]})`. Others are cut tables whose later rows hold text. Both still offer `Plot histogram`, and its code fails with `no numeric data to plot`. → Have the kernel send each column's dtype with the CSV, or accept the gap and log it.
 - [column-code] packages/web/src/columns.tsx:138 A column whose name is all digits repeats the frame's code once per column. On `pd.DataFrame(np.arange(6).reshape(3, 2))` the scatter cell builds the frame three times: `pd.DataFrame(...).plot.scatter(x=pd.DataFrame(...).columns[1], y=pd.DataFrame(...).columns[0])`. With `read_csv("big.csv")` that reads the file three times. → Use `.iloc[:, n]` for the histogram and a position (`x=1`) for the scatter, which pandas accepts.
@@ -1516,18 +1541,10 @@ Review notes. The loop handles a note with the item it is tagged with. It sorts 
 - [keyboard-a11y] packages/web/src/ui/mode-line.tsx:16 Only the path gets a `title`. The freshness segment also cuts with an ellipsis in a narrow window and shows nothing on hover. A `title` also never reaches keyboard users. → Give every segment that can be cut a `title`, or list the full mode line in the minibuffer.
 - [browser-shortcuts] packages/web/src/commands.ts:33 Firefox reserves Ctrl+Shift+P (⌘⇧P on macOS) for a new private window, and a page cannot `preventDefault` it. So `Pin output to file… ⌘⇧P` never reaches the app in Firefox. I know this from how Firefox behaves and did not run it, because the scenes drive Chrome only. → Pick a pin shortcut that no browser reserves, or log that ⌘⇧P only works in Chromium and Safari.
 - [browser-shortcuts] packages/web/src/theme.ts:29 Desktop Chrome lists ⌘⇧T (Ctrl+Shift+T elsewhere) as reserved for reopening a closed tab, and Firefox uses the same key. A normal tab may never receive it. Firefox also uses ⌘⇧P to open a private window. The scenes can't catch this because CDP key events skip the browser's own shortcuts. → Try both keys in real Chrome, Firefox and Safari windows. If a browser swallows them, pick keys the page receives, then update DESIGN.md, docs/brief.md, v2Minibuffer and the CLAUDE.md Theme entry together. If they stay, record the limit in the Decisions log.
-- [kernel-completion] kernel/kernel.py:818 `inspect` still runs user code through annotations, though the file header says it never does. An annotation whose repr sleeps left `inspect` unanswered 3 s after a SIGINT. On Python 3.14+, `inspect.signature` also evaluates lazy annotations, so `def f(x: print('hi') = 1)` runs the call. `def f(x: Missing)`, as with an import under `TYPE_CHECKING`, raises a NameError there and loses the whole help text. main behaves the same → read annotations without evaluating them (`annotation_format=STRING` on 3.14+), hide those whose repr could run user code, and keep the title and docstring when the signature can't be read.
-- [kernel-completion] kernel/kernel.py:690,697 A global whose name is not a string no longer ends the kernel, but it still breaks completion. `global_names` returns that name, `n.startswith` raises on it, and the `except` sends an empty reply. I reproduced it: with `{2024: 1, "alpha": 2}` as globals, completing `alp` gives no matches, and it gives `alpha` once 2024 is removed. → Leave names that aren't strings out of `global_names`, with a test.
-- [kernel-completion] kernel/kernel.py:805 `inspect` on many numpy functions gives no usable help, as `np.sum` and `np.linspace` show `_ArrayFunctionDispatcher` → Describe numpy's dispatcher by the function it wraps, read statically, before help is shown in the editor.
-- [kernel-completion] packages/protocol/src/kernel.ts:36 Nothing can reach `complete` or `inspect`: no client op carries them, and code editing left completion and help out as no wireframe shows them → Decide whether nb has completion and help. If so, add the ops protocol first, with offsets in UTF-16 units.
-- [agent-guide] docs/brief.md:184 The CLI list doesn't mention `nb status` → add it when the agent guide lists the commands.
-- [run-json] packages/cli/src/main.ts:43 `json` is parsed for every command, so `nb run x --json` gives no error and prints text. Other flags such as `--to` behave the same way today. → When `run-json` lands, make sure `--json` is honoured there. Reject the flag on commands that don't support it, so an agent can't mistake text for JSON.
-- [run-json] packages/cli/src/main.ts:43 `json` is a global `parseArgs` option, so `nb run x --json`, `nb check x --json` and `nb ls --json` exit 0 and print text with no warning. An agent that guesses at `--json` gets output it can't parse. → Until `run-json` lands, reject `--json` on commands that don't take it, or add `--json` to each command as it gains the form.
-- [run-json] packages/cli/src/main.ts:43 `--json` is now a shared option, so `nb run x --json` quietly prints text, as `--to` and `--restore` are quietly ignored elsewhere → have run-json use it, or reject `--json` on commands that don't take it.
-- [run-json] packages/cli/src/main.ts:43 `json` is now a global `parseArgs` option. Before this change, `nb run x --json`, `nb check x --json` and `nb ls --json` failed with an unknown-option error. Now they exit 0 and print text. → When `run-json` lands, reject `--json` on commands that have no JSON form.
-- [run-json] packages/cli/src/main.ts:43 `json` is now an option for every command. Until this change, `nb run a.nb.py --json` failed as an unknown option. Now it prints text and exits 0, so an agent that expects JSON gets no error. → When run-json lands, make `--json` mean something for `run`. Reject it for commands that don't support it.
-- [restore-outputs] packages/server/src/session/session.ts:582,778,925 The new guard asks only whether the cell has an entry in `runOf`. That entry survives a kernel restart, crash or idle stop: line 1322 clears only `vars`. So a cell that last ran before the kernel was lost still counts as having left state. Deleting it marks cells that ran after the restart `order`, though the kernel no longer holds anything from it. Once `restore-outputs` fills `runOf` from SQLite on reopen, this will happen on every reopened notebook. → Count a cell as having run only when its run's `seq > this.kernelLostAt`, in one shared helper that all three paths call. Test it with: run A, restart, run c1, delete A, c1 stays fresh.
 - [table-cap-edges] packages/cli/src/out.ts:33 `--to x.csv` writes the stored CSV, which holds only the first 1,000 rows and 100 columns of a larger frame, and says nothing → print a notice on stderr when the frame's stored shape shows it was cut, and say that a .csv pin writes all of it.
-- [agent-guide] packages/cli/src/out.ts:28 `nb out` of a cell that only shows a figure prints nothing and exits 0, as `nb run` does, so an agent can't tell a plot is there → have the guide say to check `nb status` for `Figure` and use `--to fig.png`, or print a hint on stderr.
-- [agent-guide] docs/brief.md:175 still lists `nb out <file> <cell> > fig.png` under Later, and the CLI list at line 181 lacks `nb out` → update both when the guide lists the commands.
-- [standalone] CLAUDE.md:1 The file is 207 lines and its "Maintaining this file" rule caps it at about 170 → prune old detail from the decisions log, starting with the longest entries (CLI, Freshness, Outputs).
+- [table-cap-edges] packages/cli/src/run.ts:69 `--json` drops `application/vnd.nb.shape`. An agent that reads a CSV `text` or `path` from a frame over 1,000 rows or 100 columns cannot tell the table was cut. `nb out` says so in text mode. → When cap notices land, give `nb run --json` the frame's real shape, or a `cut` flag on the CSV entry.
+- [table-cap-edges] packages/cli/src/run.ts:267 `--json` gives a frame's `text/csv` and drops `FRAME_SHAPE`. On a real 2000-row frame, the CSV in the JSON line had 1000 data rows and nothing said it was cut. Only pandas' own text/plain line `[2000 rows x 2 columns]` hints at it. → When the stored shape shows the CSV was cut, add a field such as `"cut": {"rows": true}` or the shape itself, as the fix planned for `nb out --to` does.
+- [contrast] packages/web/src/fonts/fonts.css:193 The JetBrains Mono subsets lack block elements (U+2580–259F), so a tqdm bar's `█` and partial blocks are drawn in a fallback font, as the `outputs-text` shots show → subset the block elements into the code font, or pick one matching fallback, and check it with `expectFont`.
+- [table-cap-edges] packages/cli/src/export.ts:210 A typst report draws a frame's capped CSV with no note, so a 5,000-row frame shows 1,000 rows and nothing says it was cut. → Add a line under a cut table, as the web's `… more rows` line does.
+- [standalone] packages/protocol/test/output.test.ts:18 A fixed 1 s limit depends on machine load during a 6-minute parallel suite → measure against a baseline taken in the same run, such as a `split`/`join` of the same text, instead of a fixed number of milliseconds.
+- [standalone] packages/protocol/test/output.test.ts:14 The test fails if 10 MB through `asTerminal` takes over 1 s. That depends on how busy the machine is during the parallel suite, and this change only bought more headroom. → Time the run against a baseline taken in the same test, such as a `split`/`join` of the same text, instead of a fixed number of milliseconds.

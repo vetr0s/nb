@@ -66,9 +66,10 @@ export function describeEnv(projectDir: string): PythonEnv | undefined {
 /**
  * Install packages into the project's `.venv`, which is created if there is none. Resolves to what was
  * done and what to do next. `cancel` ends only the install, as a notebook may wait for the creation too.
- * The installer runs in `from`, so relative paths in `packages` start there.
+ * The installer runs in `from`, so relative paths in `packages` start there. `restart` says that only a
+ * kernel that starts after the install finds the module that a cell needs.
  */
-export async function installPackages(projectDir: string, packages: readonly string[], stop: AbortSignal, cancel = stop, from = projectDir): Promise<string> {
+export async function installPackages(projectDir: string, packages: readonly string[], stop: AbortSignal, cancel = stop, from = projectDir, restart = false): Promise<string> {
   const cwd = resolve(projectDir);
   const python = await ensureEnv(cwd, stop);
   const installed = Promise.allSettled([installs.get(python)]).then(() => installInto(python, packages, resolve(from), AbortSignal.any([stop, cancel])));
@@ -77,10 +78,10 @@ export async function installPackages(projectDir: string, packages: readonly str
   await installed.catch((err: Error) => {
     throw new Error(`${names} could not be installed. Fix the problem below, then try again.\n${err.message}`);
   });
-  return (
-    `Installed ${names} in ${join(cwd, ".venv")}. Run the cells that need this now. A running kernel keeps the versions that it has imported until it is restarted. ` +
-    "A new .venv gets only the dependencies in pyproject.toml, so list new packages there too."
-  );
+  const next = restart
+    ? "Restart the kernel, then run the cell again, as only a kernel that starts after the install finds the module."
+    : "Run the cells that need this now. A running kernel keeps the versions that it has imported until it is restarted.";
+  return `Installed ${names} in ${join(cwd, ".venv")}. ${next} A new .venv gets only the dependencies in pyproject.toml, so list new packages there too.`;
 }
 
 async function installInto(python: string, packages: readonly string[], cwd: string, stop: AbortSignal): Promise<void> {

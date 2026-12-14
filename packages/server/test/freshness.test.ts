@@ -2,7 +2,7 @@ import type { Database } from "bun:sqlite";
 import { afterEach, describe, expect, test } from "bun:test";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import type { ExecuteRequest, Freshness, KernelMessage } from "@nb/protocol";
 import { openDb } from "../src/db/db.ts";
 import { NotebookFile } from "../src/session/file.ts";
@@ -77,12 +77,19 @@ interface Setup {
   run: (cellId: string) => void;
 }
 
-/** A session on a followed file, with c1 run and an empty code cell c2 inserted above it. */
-async function insertedAbove(): Promise<Setup> {
+/** A notebook file with that text in a folder of its own, and a database. */
+function notebook(text: string): { path: string; db: Database } {
   const dir = mkdtempSync(join(tmpdir(), "nb-freshness-"));
   cleanups.push(() => rmSync(dir, { recursive: true, force: true }));
   const path = join(dir, "demo.nb.py");
-  writeFileSync(path, NOTEBOOK);
+  writeFileSync(path, text);
+  const db = openDb(":memory:");
+  cleanups.push(() => db.close());
+  return { path, db };
+}
+
+/** A session on the followed file, with a client joined. */
+async function open(path: string, db: Database): Promise<Setup> {
   let listener: (message: KernelMessage) => void = () => {};
   const ran: ExecuteRequest[] = [];
   const kernel: SessionKernel = {
@@ -98,10 +105,8 @@ async function insertedAbove(): Promise<Setup> {
     stop: async () => {},
     shutdown: async () => {},
   };
-  const db = openDb(":memory:");
   const file = new NotebookFile(path);
-  const session = new Session({ project: dir, path: "demo.nb.py", text: await file.read(), kernel, db });
-  cleanups.push(() => db.close());
+  const session = new Session({ project: dirname(path), path: "demo.nb.py", text: await file.read(), kernel, db });
   cleanups.push(() => session.stopWatching());
   session.follow(file);
   const client = new FakeClient();
@@ -110,10 +115,27 @@ async function insertedAbove(): Promise<Setup> {
     session.apply(client, { type: "run", cellIds: [cellId] });
     listener({ type: "done", exec_id: ran.at(-1)?.exec_id ?? "", status: "ok", reads: [] });
   };
-  run("c1");
-  session.apply(client, { type: "insert", after: null, kind: "code", source: "" });
-  expect(session.cellIds()).toEqual(["c2", "c1"]);
   return { session, client, db, run };
+}
+
+/** A session on a followed file, with c1 run and an empty code cell c2 inserted above it. */
+async function insertedAbove(): Promise<Setup> {
+  const { path, db } = notebook(NOTEBOOK);
+  const setup = await open(path, db);
+  setup.run("c1");
+  setup.session.apply(setup.client, { type: "insert", after: null, kind: "code", source: "" });
+  expect(setup.session.cellIds()).toEqual(["c2", "c1"]);
+  return setup;
+}
+
+/** A second session on the file and database of one in which c1 `b = 2` and c2 `a = 1` ran, as after a server restart. */
+async function reopened(): Promise<Setup> {
+  const { path, db } = notebook(`# %%\nb = 2\n\n${NOTEBOOK}`);
+  const before = await open(path, db);
+  before.run("c1");
+  before.run("c2");
+  before.session.stopWatching();
+  return open(path, db);
 }
 
 async function restart({ session, client }: Setup): Promise<void> {
@@ -127,8 +149,9 @@ function stateOf(client: FakeClient, cellId: string): Freshness {
   return client.got.flatMap((m) => (m.type === "freshness" ? m.cells : [])).findLast((c) => c.cellId === cellId)?.state ?? "fresh";
 }
 
-const removals: [string, (setup: Setup) => Promise<void>][] = [
-  ["a delete", async ({ session, client }) => session.apply(client, { type: "delete", cellId: "c2" })],
+// Each takes out `cellId`, which an outside save or restore of NOTEBOOK does too.
+const removals: [string, (setup: Setup, cellId: string) => Promise<void>][] = [
+  ["a delete", async ({ session, client }, cellId) => session.apply(client, { type: "delete", cellId })],
   [
     "an outside save",
     async ({ session }) => {
@@ -149,7 +172,7 @@ describe("a code cell removed above a run", () => {
   for (const [how, remove] of removals) {
     test(`that never ran, by ${how}, leaves the run fresh`, async () => {
       const setup = await insertedAbove();
-      await remove(setup);
+      await remove(setup, "c2");
       expect(setup.session.cellIds()).toEqual(["c1"]);
       expect(stateOf(setup.client, "c1")).toBe("fresh");
     });
@@ -159,7 +182,7 @@ describe("a code cell removed above a run", () => {
       setup.run("c2");
       setup.run("c1");
       expect(stateOf(setup.client, "c1")).toBe("fresh");
-      await remove(setup);
+      await remove(setup, "c2");
       expect(setup.session.cellIds()).toEqual(["c1"]);
       expect(stateOf(setup.client, "c1")).toBe("order");
     });
@@ -170,7 +193,7 @@ describe("a code cell removed above a run", () => {
       await restart(setup);
       setup.run("c1");
       expect(stateOf(setup.client, "c1")).toBe("fresh");
-      await remove(setup);
+      await remove(setup, "c2");
       expect(setup.session.cellIds()).toEqual(["c1"]);
       expect(stateOf(setup.client, "c1")).toBe("fresh");
     });
@@ -181,9 +204,28 @@ describe("a code cell removed above a run", () => {
       setup.run("c2");
       setup.run("c1");
       expect(stateOf(setup.client, "c1")).toBe("fresh");
-      await remove(setup);
+      await remove(setup, "c2");
       expect(setup.session.cellIds()).toEqual(["c1"]);
       expect(stateOf(setup.client, "c1")).toBe("order");
+    });
+
+    test(`that last ran before the server restarted, by ${how}, leaves a later run fresh`, async () => {
+      const setup = await reopened();
+      setup.run("c2");
+      expect(stateOf(setup.client, "c2")).toBe("fresh");
+      await remove(setup, "c1");
+      expect(setup.session.cellIds()).toEqual(["c2"]);
+      expect(stateOf(setup.client, "c2")).toBe("fresh");
+    });
+
+    test(`that ran after the server restarted, by ${how}, marks the run order`, async () => {
+      const setup = await reopened();
+      setup.run("c1");
+      setup.run("c2");
+      expect(stateOf(setup.client, "c2")).toBe("fresh");
+      await remove(setup, "c1");
+      expect(setup.session.cellIds()).toEqual(["c2"]);
+      expect(stateOf(setup.client, "c2")).toBe("order");
     });
   }
 });

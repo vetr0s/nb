@@ -26,12 +26,13 @@ interface Done {
   readonly focused: CellId[];
 }
 
-/** The commands for `cellId`, and what they do. */
-function listed(store: Store, cellId: string | null, pin?: () => void, compare?: () => void): Done & { list: Command[] } {
+/** The commands for `cellId`, and what they do. `helped` lists the cells whose help was asked for. */
+function listed(store: Store, cellId: string | null, pin?: () => void, compare?: () => void): Done & { list: Command[]; helped: CellId[] } {
   const sent: ClientOp[] = [];
   const focused: CellId[] = [];
-  const page: Page = { focus: (id) => void focused.push(id), source: () => "typed\n" };
-  return { list: commands(store, (op) => sent.push(op), page, cellId, pin, compare), sent, focused };
+  const helped: CellId[] = [];
+  const page: Page = { focus: (id) => void focused.push(id), source: () => "typed\n", help: (id) => void helped.push(id) };
+  return { list: commands(store, (op) => sent.push(op), page, cellId, pin, compare), sent, focused, helped };
 }
 
 const shown = (list: readonly Command[]): (readonly [string, string?, string?])[] => list.map(({ label, keys, hint }) => [label, keys, hint]);
@@ -39,7 +40,7 @@ const labels = (list: readonly Command[]): string[] => list.map(({ label }) => l
 
 /** Runs the command labelled `label` and returns what it did. */
 function ran(store: Store, cellId: string | null, label: string): Done {
-  const { list, ...done } = listed(store, cellId);
+  const { list, helped: _, ...done } = listed(store, cellId);
   list.find((command) => command.label === label)!.run();
   return done;
 }
@@ -60,6 +61,7 @@ test("a cell in the middle gets every cell command, in order", () => {
     ["Delete cell", "⌘⇧⌫", undefined],
     ["Move cell up", "⌘⇧↑", undefined],
     ["Move cell down", "⌘⇧↓", undefined],
+    ["Show help", "⌘I", undefined],
     ["Interrupt kernel", undefined, undefined],
     ["Restart kernel", undefined, "loses variables"],
   ]);
@@ -74,10 +76,11 @@ test("a cell in the middle gets every cell command, in order", () => {
   let compared = 0;
   const compare = (): void => void compared++;
   const both = listed(store, "c3", () => pinned++, compare).list;
-  expect(shown(both.slice(8, 12))).toEqual([
+  expect(shown(both.slice(8, 13))).toEqual([
     ["Move cell down", "⌘⇧↓", undefined],
     ["Pin output to file…", "⌘⇧P", undefined],
     ["Compare output versions", "⌘⇧H", undefined],
+    ["Show help", "⌘I", undefined],
     ["Interrupt kernel", undefined, undefined],
   ]);
   const unpinned = listed(store, "c3", undefined, compare).list;
@@ -134,7 +137,7 @@ test("the file history command opens the saved versions, newest first, and each 
   const store = storeWith({ type: "scratch", entries: [{ id: "s1", source: "a\n", at: 1 }] });
   let opened = 0;
   for (const cellId of ["c3", null]) {
-    const list = commands(store, () => {}, { focus: () => {}, source: () => "" }, cellId, undefined, undefined, () => void opened++);
+    const list = commands(store, () => {}, { focus: () => {}, source: () => "", help: () => {} }, cellId, undefined, undefined, () => void opened++);
     expect(labels(list).slice(-4)).toEqual(["Promote latest scratch entry", "Restore from file history…", "Interrupt kernel", "Restart kernel"]);
     list.at(-3)!.run();
   }
@@ -185,6 +188,11 @@ test("each command sends its op", () => {
   expect(sends(store, "c2", "Move cell up")).toEqual([{ type: "move", cellId: "c2", after: null }]);
   expect(sends(store, "c2", "Move cell down")).toEqual([{ type: "move", cellId: "c2", after: "c3" }]);
   expect(sends(store, "c2", "Go to next cell")).toEqual([]);
+
+  const help = listed(store, "c3");
+  help.list.find(({ label }) => label === "Show help")!.run();
+  expect(help.sent).toEqual([]);
+  expect(help.helped).toEqual(["c3"]);
 });
 
 test("going to the next cell runs a code cell and focuses the next one", () => {
@@ -271,6 +279,8 @@ test("keys read as the minibuffer shows them", () => {
   expect(keysOf(key("Enter", { ctrlKey: true }), false)).toBe("⌘↵");
   expect(keysOf(key("Enter", { metaKey: true, shiftKey: true }), true)).toBe("⌘⇧↵");
   expect(keysOf(key("m", { metaKey: true, shiftKey: true }), true)).toBe("⌘⇧M");
+  expect(keysOf(key("i", { metaKey: true }), true)).toBe("⌘I");
+  expect(keysOf(key("i", { ctrlKey: true }), false)).toBe("⌘I");
 });
 
 test("every key the minibuffer shows is in DESIGN.md", async () => {
@@ -287,6 +297,7 @@ test("every key the minibuffer shows is in DESIGN.md", async () => {
     themeCommand(signal("operandi"), { setItem: () => {} }),
   ].flatMap(({ keys }) => keys ?? []);
   expect(shownKeys).toContain("⌘⇧P");
+  expect(shownKeys).toContain("⌘I");
   for (const keys of ["⌘K", ...shownKeys]) expect(section).toContain(`\`${keys}\``);
 });
 

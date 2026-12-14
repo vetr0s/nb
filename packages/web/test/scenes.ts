@@ -27,14 +27,18 @@ async function watchFonts(view: Bun.WebView): Promise<void> {
   await view.cdp("CSS.enable");
 }
 
-/** Throws unless every glyph in `selector` is drawn by the self-hosted font `family`. */
-async function expectFont(view: Bun.WebView, selector: string, family: string): Promise<void> {
+// The fonts that fonts.css draws key glyphs and block elements in, as neither family's subsets have them.
+const KEYS = "DejaVu Sans";
+const BLOCKS = "DejaVu Sans Mono";
+
+/** Throws unless every glyph in `selector` is drawn by one of the self-hosted fonts `families`. */
+async function expectFont(view: Bun.WebView, selector: string, ...families: readonly string[]): Promise<void> {
   const { root } = await view.cdp<{ root: { nodeId: number } }>("DOM.getDocument");
   const { nodeId } = await view.cdp<{ nodeId: number }>("DOM.querySelector", { nodeId: root.nodeId, selector });
   const { fonts } = await view.cdp<{ fonts: PlatformFont[] }>("CSS.getPlatformFontsForNode", { nodeId });
   // An installed copy of the font has the same name, so only `isCustomFont` shows it came from the app.
-  if (fonts.length === 0 || fonts.some((font) => !font.isCustomFont || font.familyName !== family)) {
-    throw new Error(`${selector} is drawn in ${JSON.stringify(fonts)}, not the self-hosted ${family}`);
+  if (fonts.length === 0 || fonts.some((font) => !font.isCustomFont || !families.includes(font.familyName))) {
+    throw new Error(`${selector} is drawn in ${JSON.stringify(fonts)}, not the self-hosted ${families.join(" or ")}`);
   }
 }
 
@@ -566,7 +570,7 @@ async function showColumn(view: Bun.WebView): Promise<void> {
     return [text.getBoundingClientRect().left - left, lines[0].top - top, bottom - lines.at(-1).bottom].map(Math.round);
   })`, IRIS_CODE.map(() => [14, 12, 12]));
   for (const keyword of [/\bimport\b/, /\bas\b/, /\bTrue\b/]) await expectCodeColor(view, keyword, "--keyword");
-  await expectCodeColor(view, /"data\/iris\.csv"/, "--accent");
+  await expectCodeColor(view, /"data\/iris\.csv"/, "--string");
   await expectCodeColor(view, /\bdf\b/, "--fg");
   await expectStyle(view, ".cell-prose", {
     "background-color": "transparent", color: "var(--fg)",
@@ -1551,6 +1555,8 @@ async function showText(view: Bun.WebView): Promise<void> {
   await expectStyle(view, ".output-text", { ...type, color: "var(--fg)", "white-space": "pre-wrap" });
   for (const [word, token] of ANSI_WORDS.slice(0, 5)) await expectStyle(view, `.ansi-${word}`, { color: `var(${token})` });
   await expectStyle(view, ".output-more", { color: "var(--fg-dim)" });
+  await watchFonts(view);
+  await expectFont(view, `${nth(2)} .output-text`, "JetBrains Mono", BLOCKS); // the bar's █
   // Text stays at the column's left, however short it is.
   await expectValue(view, `(() => {
     const text = document.createRange();
@@ -2924,6 +2930,11 @@ async function useButtons(view: Bun.WebView): Promise<void> {
   await expectStyle(view, ".button.button-quiet", {
     "background-color": "transparent", color: "var(--fg-dim)", "border-width": "0", "font-size": "var(--size-small)",
   });
+  for (const variant of ["solid", "outline"]) {
+    await expectStyle(view, `.button.button-${variant}:disabled`, {
+      "background-color": "transparent", color: "var(--fg-dim)", border: "1px solid var(--border)", ...radius,
+    });
+  }
   await expectTexts(view, ".button:not(button[type=button])", []);
   await expectTexts(view, `${COLUMN}[aria-expanded=false]`, ["petal_length ▾"]);
   await expectTexts(view, `.button.button-quiet[aria-label="Previous version"]`, ["‹"]);
@@ -3255,6 +3266,8 @@ async function showMinibuffer(view: Bun.WebView): Promise<void> {
   await expectValue(view, `[...document.querySelector(".echo-area").children].map((child) => child.localName + "." + child.className)`, ["p.echo-hints"]);
   await expectTexts(view, ".echo-hints > span", ["⌘K commands", "⌘B files", "⇧↵ run"]);
   await expectStyle(view, ".echo-hints", { color: "var(--fg-dim)", "font-size": "var(--size-small)" });
+  await watchFonts(view);
+  for (const hint of [1, 3]) await expectFont(view, `.echo-hints > span:nth-child(${hint})`, "Inter", KEYS);
   await expectModeLineAtBottom(view);
 
   const toggle = SWITCH_FROM[await shownTheme(view)];
@@ -3272,6 +3285,7 @@ async function showMinibuffer(view: Bun.WebView): Promise<void> {
     "Run cell", "⇧↵", "Run all cells", "⌘↵", "⌘⇧↵", "⌘⇧M", "⌘⇧⌫", "⌘⇧↑", "⌘⇧↓", "⌘⇧P", "⌘⇧H", "⌘I", "Restore from file history…", "Interrupt kernel",
     "loses variables", "⌘B", "⌘⇧T",
   ]);
+  for (const option of [2, 5, 7]) await expectFont(view, `[role=option]:nth-child(${option}) > .minibuffer-option-keys`, "JetBrains Mono", KEYS);
   const small = { "font-size": "var(--size-small)" };
   await expectStyle(view, "[aria-selected=false] > .minibuffer-option-keys", { color: "var(--fg-dim)", ...small });
   await press(view, "ArrowDown"); // the first option with keys

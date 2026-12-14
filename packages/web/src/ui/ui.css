@@ -19,7 +19,8 @@
   color: var(--bg);
 }
 
-.button-solid:disabled {
+/* --fg-dim, as text keeps 7:1. A quiet button has it already, so DESIGN.md never disables one. */
+.button:disabled {
   border-color: var(--border);
   background: transparent;
   color: var(--fg-dim);

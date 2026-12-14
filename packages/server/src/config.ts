@@ -119,20 +119,40 @@ export function withSetting(text: string, key: ProjectSetting, value: number | n
   return lines.join("\n");
 }
 
+/** Each pyproject.toml's latest write. Writes to one file run in turn, as each saves over the text it read. */
+const writes = new Map<string, Promise<unknown>>();
+
 /**
  * Sets `key` in the project's pyproject.toml, or removes it where `value` is null, and gives the settings read back.
- * Writes nothing if the text stays the same, and refuses an edit that would change more than that key.
+ * Writes nothing if the file already holds `value`, and refuses an edit that would change more than that key.
  */
-export async function writeSetting(projectDir: string, key: ProjectSetting, value: number | null): Promise<ProjectSettings> {
+export function writeSetting(projectDir: string, key: ProjectSetting, value: number | null): Promise<ProjectSettings> {
+  // shortcut: keyed by path, so two paths to one file through a symlink still race. Key by real path if that matters.
+  const path = pyprojectPath(projectDir);
+  const run = (writes.get(path) ?? Promise.resolve()).then(() => editSetting(projectDir, key, value));
+  const done = run.catch(() => {});
+  writes.set(path, done);
+  void done.then(() => {
+    if (writes.get(path) === done) writes.delete(path);
+  });
+  return run;
+}
+
+async function editSetting(projectDir: string, key: ProjectSetting, value: number | null): Promise<ProjectSettings> {
   const path = pyprojectPath(projectDir);
   const file = new NotebookFile(path);
   const text = await file.read().catch((err: NodeJS.ErrnoException) => {
     if (err.code === "ENOENT") return "";
-    throw err;
+    throw new Error(`${path} could not be read (${err.message}). Fix it, then try again.`);
   });
   const old = parsePyproject(path, text);
+  const inPlace = `${path} sets [tool.nb] in a way nb can't change in place. Change ${key} there by hand.`;
   const edited = withSetting(text, key, value);
-  if (edited === text) return readSettings(projectDir);
+  if (edited === text) {
+    // No line changed. A dotted, inline or quoted key that holds another value is one `withSetting` can't find.
+    if ((old.tool?.nb?.[key] ?? null) === value) return readSettings(projectDir);
+    throw new Error(inPlace);
+  }
 
   const nb: Record<string, unknown> = { ...old.tool?.nb };
   if (value === null) delete nb[key];
@@ -143,9 +163,7 @@ export async function writeSetting(projectDir: string, key: ProjectSetting, valu
   } catch {
     parsed = undefined;
   }
-  if (!Bun.deepEquals(parsed, { ...old, tool: { ...old.tool, nb } })) {
-    throw new Error(`${path} sets [tool.nb] in a way nb can't change in place. Change ${key} there by hand.`);
-  }
+  if (!Bun.deepEquals(parsed, { ...old, tool: { ...old.tool, nb } })) throw new Error(inPlace);
   let saved: boolean;
   try {
     saved = await file.save(edited);

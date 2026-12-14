@@ -103,12 +103,34 @@ test("a request without the token or from another site changes nothing", async (
   expect(text()).toBe(EXAMPLE);
 });
 
+test("two settings saved at once are both written", async () => {
+  const both = { "keep-versions": 12, "idle-timeout-minutes": 30 };
+  for (let round = 0; round < 10; round++) {
+    writeFileSync(pyproject, EXAMPLE);
+    const answers = await Promise.all([save({ key: "keep-versions", value: "12" }), save({ key: "idle-timeout-minutes", value: "30" })]);
+    expect(answers.map((res) => res.status)).toEqual([200, 200]);
+    expect(await Promise.all(answers.map((res) => res.json()))).toContainEqual(both);
+    expect(Bun.TOML.parse(text())).toEqual({ ...Bun.TOML.parse(EXAMPLE), tool: { nb: both } });
+  }
+});
+
+test("a pyproject.toml that isn't UTF-8 is refused and left as it was", async () => {
+  const bytes = Buffer.from([...Buffer.from("[tool.nb]\n# "), 0xff, 0x0a]);
+  writeFileSync(pyproject, bytes);
+  const res = await save({ key: "keep-versions", value: "4" });
+  expect([res.status, await res.text()]).toEqual([500, `${pyproject} could not be read (the file is not UTF-8 text). Fix it, then try again.`]);
+  expect(readFileSync(pyproject)).toEqual(bytes);
+});
+
 test("a file nb can't change in place is refused and left as it was", async () => {
-  for (const before of ["[tool]\nnb.keep-versions = 3\n", "tool = { nb = { keep-versions = 3 } }\n"]) {
-    writeFileSync(pyproject, before);
-    const res = await save({ key: "keep-versions", value: "4" });
-    expect([res.status, await res.text()]).toEqual([500, `${pyproject} sets [tool.nb] in a way nb can't change in place. Change keep-versions there by hand.`]);
-    expect(text()).toBe(before);
+  const files = ["[tool]\nnb.keep-versions = 3\n", "tool = { nb = { keep-versions = 3 } }\n", '[tool.nb]\n"keep-versions" = 3\n'];
+  for (const before of files) {
+    for (const value of ["4", ""]) {
+      writeFileSync(pyproject, before);
+      const res = await save({ key: "keep-versions", value });
+      expect([res.status, await res.text()]).toEqual([500, `${pyproject} sets [tool.nb] in a way nb can't change in place. Change keep-versions there by hand.`]);
+      expect(text()).toBe(before);
+    }
   }
   writeFileSync(pyproject, "[tool.nb\n");
   const res = await save({ key: "keep-versions", value: "4" });

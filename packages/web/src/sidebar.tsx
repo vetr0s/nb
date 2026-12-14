@@ -34,14 +34,29 @@ export function sidebarCommand(open: Signal<boolean>): Command {
   };
 }
 
-/** The code cells whose `pin` has a value, in order, numbered among code cells from 1. See `PinsBroadcast` for a pin with no state. */
+/**
+ * The code cells whose `pin` has a value, in order, numbered among code cells from 1, each path spelled as
+ * the listing spells it. See `PinsBroadcast` for a pin with no state.
+ */
 export function pinsOf(store: Store): { path: string; cell: number; state: PinState | undefined }[] {
   return store.cells.value
     .filter(({ kind }) => kind === "code")
     .flatMap((cell, i) => {
       const path = getAttr(cell, "pin")?.value ?? null;
-      return path === null ? [] : [{ path, cell: i + 1, state: store.pins.value.get(cell.id) }];
+      return path === null ? [] : [{ path: cleanPath(path), cell: i + 1, state: store.pins.value.get(cell.id) }];
     });
+}
+
+/** `path` without `.` or empty names, each `..` dropping the name before it, as the server's `pinKey` reads it. */
+function cleanPath(path: string): string {
+  // The page doesn't know the project's path, so it can't make an absolute one relative.
+  if (path.startsWith("/")) return path;
+  const names: string[] = [];
+  for (const name of path.split("/")) {
+    if (name === ".." && names.length > 0 && names.at(-1) !== "..") names.pop();
+    else if (name !== "" && name !== ".") names.push(name);
+  }
+  return names.join("/");
 }
 
 /**

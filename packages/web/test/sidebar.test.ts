@@ -80,6 +80,16 @@ test("a folder takes the state of the pins below it", () => {
   });
 });
 
+test("a pin's path is spelled as the listing spells it, as the server reads it so", () => {
+  const store = createStore();
+  const paths = ["./tables/s.csv", "tables//x/../s2.csv", "a/../../b.svg", ".//./c.png", "../../d.svg", "/p//e.svg"];
+  const cells = paths.map((path, i) => cell(`c${i + 1}`, "code", path));
+  applyBroadcast(store, { type: "snapshot", protocol: PROTOCOL_VERSION, path: "a.nb.py", version: 0, cells });
+  applyBroadcast(store, { type: "pins", cells: [{ cellId: "c1", state: "stale" }, { cellId: "c2", state: "stale" }] });
+  expect(pinsOf(store).map(({ path }) => path)).toStrictEqual(["tables/s.csv", "tables/s2.csv", "../b.svg", "c.png", "../../d.svg", "/p//e.svg"]);
+  expect(Object.fromEntries(pinnedPaths(pinsOf(store)))).toStrictEqual({ "tables/s.csv": "stale", "tables/s2.csv": "stale", tables: "stale" });
+});
+
 const FILES = ["a.nb.py", "data/iris.csv", "notes/2026/june.md", "notes/todo.md", "plots.py"];
 const file = (path: string, depth: number): TreeRow => ({ path, name: path.split("/").at(-1) ?? "", depth, expanded: undefined });
 const folder = (path: string, depth: number, expanded: boolean): TreeRow => ({ path, name: path.split("/").at(-1) ?? "", depth, expanded });

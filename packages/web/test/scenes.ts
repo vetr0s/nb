@@ -505,6 +505,14 @@ function box(selector: string): string {
   return `document.querySelector(${JSON.stringify(selector)}).getBoundingClientRect()`;
 }
 
+/** A JS expression for how far, in whole px, the middle of each element that matches `selector` is right of its output's. */
+function offCenter(selector: string): string {
+  return `[...document.querySelectorAll(${JSON.stringify(selector)})].map((element) => {
+    const { left, right } = element.getBoundingClientRect(), output = element.closest(".output").getBoundingClientRect();
+    return Math.round((left + right - output.left - output.right) / 2);
+  })`;
+}
+
 /** A JS expression for the array of what `property` gives for each cell. */
 function eachCell(property: string): string {
   return `[...document.querySelectorAll(".cell")].map((cell) => ${property})`;
@@ -1543,6 +1551,12 @@ async function showText(view: Bun.WebView): Promise<void> {
   await expectStyle(view, ".output-text", { ...type, color: "var(--fg)", "white-space": "pre-wrap" });
   for (const [word, token] of ANSI_WORDS.slice(0, 5)) await expectStyle(view, `.ansi-${word}`, { color: `var(${token})` });
   await expectStyle(view, ".output-more", { color: "var(--fg-dim)" });
+  // Text stays at the column's left, however short it is.
+  await expectValue(view, `(() => {
+    const text = document.createRange();
+    text.selectNodeContents(document.querySelector("${nth(5)} .output-text"));
+    return [text.toString(), Math.round(text.getBoundingClientRect().left - ${box(".cell")}.left)];
+  })()`, ["loaded 150 rows", 0]);
   await resize(view, 420);
   await expectNoSidewaysScroll(view, ".document");
   await resize(view, 1280);
@@ -1611,6 +1625,7 @@ async function showImages(view: Bun.WebView): Promise<void> {
   await expectValue(view, images(`image.src.split(",")[0]`), [png, svg, png, svg, png]);
   await expectValue(view, images("image.alt"), ["<Picture 480x320>", "<Picture 480x120>", "<Picture 2000x100>", "<Picture 300x100>", "<Picture 300x60>"]);
   await expectValue(view, images("Math.round(image.getBoundingClientRect().width)"), [482, 482, 760, 302, 302]); // with its frame
+  await expectValue(view, offCenter("img.output-image"), [0, 0, 0, 0, 0]);
   await expectStyle(view, ".output-image", { border: "1px solid var(--border)" });
   await expectTexts(view, ".output > pre.output-text", ["<Picture 300x50>", "<Picture 300x70>"]);
 
@@ -1854,6 +1869,9 @@ async function showTables(view: Bun.WebView): Promise<void> {
   await expectStyle(view, "th", { ...type, "font-weight": "500", "border-bottom": "1px solid var(--border)" });
   await expectStyle(view, "td", type);
   await expectStyle(view, "td.output-more", { color: "var(--fg-dim)" });
+  // A table narrower than the column is centered in it. A wider one starts at its left and scrolls.
+  await expectValue(view, offCenter(`${table(1)}, ${table(2)}`), [0, 0]);
+  await expectValue(view, `Math.round(${box(table(10))}.left - ${box(".cell")}.left)`, 0);
   await resize(view, 420);
   await expectNoSidewaysScroll(view, ".document");
   const wide = `document.querySelector("${nth(10)} .output-table")`;
@@ -1919,8 +1937,8 @@ async function useColumnActions(view: Bun.WebView): Promise<void> {
     color: "var(--fg)", "background-color": "transparent", "font-family": "var(--font-code)", "font-size": "var(--size-code)", "font-weight": "500",
   });
   await expectStyle(view, `${petal} > span[aria-hidden=true]`, { visibility: "hidden" });
-  // The table box has room for a focus outline, and the table stays in line with the cell.
-  await expectValue(view, `Math.abs(${box('.outputs[data-cell="c1"] table')}.left - ${box(cellOf("c1"))}.left) <= 0.5`, true);
+  // The table box has room for a focus outline, and the table is centered under the cell.
+  await expectValue(view, offCenter('.outputs[data-cell="c1"] table'), [0]);
   await expectStyle(view, '.outputs[data-cell="c1"] .output-table', { padding: "var(--space-4)" });
 
   await view.click(petal);
@@ -1980,6 +1998,8 @@ async function useColumnActions(view: Bun.WebView): Promise<void> {
 
   // In a narrow window, Tab scrolls the table to a column, and its menu stays in the column.
   await resize(view, 420);
+  // Wider than the column, it stays in line with the cell.
+  await expectValue(view, `Math.abs(${box('.outputs[data-cell="c1"] table')}.left - ${box(cellOf("c1"))}.left) <= 0.5`, true);
   await view.evaluate(`document.querySelector(${JSON.stringify(editorOf("c1"))}).focus()`);
   for (let n = 1; n <= 5; n++) {
     await press(view, "Tab");

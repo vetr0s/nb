@@ -3819,8 +3819,8 @@ const PACKAGES_NOTE =
 const PACKAGE_BUTTONS_DISABLED = `[...document.querySelectorAll("${PACKAGE_ROWS} .button, ${ADD_PACKAGE}")].map((button) => button.disabled)`;
 
 /**
- * Adds seaborn from the Packages tab through a stand-in uv that waits for the file `go`, fails one that fails to
- * install or to list, removes seaborn, and adds it again while the sidebar is hidden. Leaves seaborn listed.
+ * Adds seaborn in the Packages tab through a stand-in uv that waits for the file `go`, fails three changes, removes
+ * and adds it by mouse and keyboard, and adds it again while the sidebar is hidden. Leaves seaborn listed.
  */
 async function addPackages(view: Bun.WebView): Promise<void> {
   await connected(view);
@@ -3888,12 +3888,15 @@ async function addPackages(view: Bun.WebView): Promise<void> {
     await expectTexts(view, PACKAGE_STATUS, []);
     await expectValue(view, PACKAGE_BUTTONS_DISABLED, [false, false, false, false]);
 
+    // A pressed button is disabled while its change runs, which drops its focus: the field gets it.
     await fill(view, PACKAGE_FIELD, "pandsa");
-    await press(view, "Enter");
+    await view.evaluate(`document.querySelector("${ADD_PACKAGE}").focus()`);
+    await press(view, "Space");
     const failed = `((text) => text.startsWith("pandsa could not be installed. Fix the problem below, then try again.") && text.includes("pandsa was not found in the package registry"))`;
     await expectValue(view, `${failed}(document.querySelector("${PACKAGE_ERROR}")?.textContent ?? "")`, true, 10_000);
     await expectStyle(view, PACKAGE_ERROR, { color: "var(--err)", "background-color": "var(--bg)", "white-space": "pre-wrap" });
     await expectValue(view, `document.querySelector("${PACKAGE_FIELD}").value`, "pandsa");
+    await expectFocus(view, PACKAGE_FIELD);
     await expectFile(pyproject, (text) => text, listed);
 
     await fill(view, PACKAGE_FIELD, "Pandas>=2");
@@ -3901,12 +3904,30 @@ async function addPackages(view: Bun.WebView): Promise<void> {
     await expectTexts(view, PACKAGE_ERROR, [`[project] dependencies in ${pyproject} already has "pandas". Remove it first, then add Pandas>=2.`]);
     await expectFile(log, (text) => text.trim().split("\n").map((line) => line.split(" ").at(-1)), ["seaborn", "pandsa"]);
 
+    await Bun.write(pyproject, example);
+    await view.evaluate(`document.querySelector('[aria-label="Remove seaborn"]').focus()`);
+    await press(view, "Enter");
+    await expectTexts(view, PACKAGE_ERROR, [`[project] dependencies in ${pyproject} has no "seaborn". Show the sidebar again to see the list as it is now.`]);
+    await expectFocus(view, PACKAGE_FIELD);
+    await Bun.write(pyproject, listed);
+
     await view.click('[aria-label="Remove seaborn"]');
     await expectTexts(view, PACKAGE_NAMES, ["pandas", "matplotlib"]);
     await expectFile(pyproject, (text) => text, example);
     if (!existsSync(join(site, "seaborn-0.13.2.dist-info"))) throw new Error("removing seaborn uninstalled it");
     await expectFocus(view, PACKAGE_FIELD);
     await expectTexts(view, PACKAGE_ERROR, []);
+
+    await fill(view, PACKAGE_FIELD, "seaborn");
+    await view.evaluate(`document.querySelector("${ADD_PACKAGE}").focus()`);
+    await press(view, "Space");
+    await expectTexts(view, PACKAGE_NAMES, ["pandas", "matplotlib", "seaborn"], 10_000);
+    await expectFocus(view, PACKAGE_FIELD);
+    await view.evaluate(`document.querySelector('[aria-label="Remove seaborn"]').focus()`);
+    await press(view, "Enter");
+    await expectTexts(view, PACKAGE_NAMES, ["pandas", "matplotlib"]);
+    await expectFocus(view, PACKAGE_FIELD);
+    await expectFile(pyproject, (text) => text, example);
 
     rmSync(go);
     await fill(view, PACKAGE_FIELD, "seaborn");

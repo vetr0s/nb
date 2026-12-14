@@ -94,13 +94,20 @@ test("an add is refused with the reason", () => {
 });
 
 test("an edit that would change more, or a missing entry, is refused", () => {
-  const quoted = '[project]\n"dependencies" = ["pandas"]\n';
-  expect(() => withDependency(quoted, "seaborn", PATH)).toThrow(
-    new Error(`nb could not add seaborn to [project] dependencies in ${PATH} without changing more of the file. Add it by hand.`),
-  );
-  expect(() => withoutDependency(quoted, "pandas", PATH)).toThrow(
-    new Error(`nb could not remove "pandas" from [project] dependencies in ${PATH} without changing more of the file. Remove it by hand.`),
-  );
+  // The last two edit a fake array in a string and still parse: one changes `description`, one only an entry.
+  const changesMore = [
+    '[project]\n"dependencies" = ["pandas"]\n',
+    '[project]\nname = "p"\ndescription = """\ndependencies = ["x"]\n"""\ndependencies = ["pandas"]\n',
+    '[project]\n"dependencies" = ["""\ndependencies = ["x", "y"]\n""", "pandas"]\n',
+  ];
+  for (const text of changesMore) {
+    expect(() => withDependency(text, "seaborn", PATH)).toThrow(
+      new Error(`nb could not add seaborn to [project] dependencies in ${PATH} without changing more of the file. Add it by hand.`),
+    );
+    expect(() => withoutDependency(text, "pandas", PATH)).toThrow(
+      new Error(`nb could not remove "pandas" from [project] dependencies in ${PATH} without changing more of the file. Remove it by hand.`),
+    );
+  }
   for (const missing of ["seaborn", "Pandas"]) {
     expect(() => withoutDependency(EXAMPLE, missing, PATH)).toThrow(
       new Error(`[project] dependencies in ${PATH} has no "${missing}". Show the sidebar again to see the list as it is now.`),

@@ -167,6 +167,9 @@ function Packages({ dependencies, change, relist }: PackagesProps) {
   const [text, setText] = useState("");
   const [running, setRunning] = useState<{ readonly change: PackageChange; readonly requirement: string } | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const focusField = (): void => add.current?.querySelector("input")?.focus();
+  // A pressed button is disabled while its change runs, so focus falls to <body>, where Tab leaves the sidebar.
+  const dropped = (): boolean => document.activeElement === document.body;
   const run = async (kind: PackageChange, requirement: string): Promise<void> => {
     if (running !== null || requirement === "") return;
     setError(null);
@@ -177,12 +180,13 @@ function Packages({ dependencies, change, relist }: PackagesProps) {
       if (shown.current) {
         setError((err as Error).message);
         setRunning(null);
+        if (dropped()) focusField();
       }
       return;
     }
     if (!shown.current) return;
     if (kind === "add") setText("");
-    else add.current?.querySelector("input")?.focus();
+    if (kind === "remove" || dropped()) focusField();
     await relist();
     if (shown.current) setRunning(null);
   };

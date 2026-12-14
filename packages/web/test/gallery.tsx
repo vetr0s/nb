@@ -21,9 +21,9 @@ const COLUMN_ACTIONS = ["Plot histogram", "Plot against column…", "Sort · Fil
 const COMMANDS: readonly { label: string; hint?: string; keys?: string }[] = [
   { label: "Plot histogram of petal_length", hint: "inserts code" },
   { label: "Plot petal_length against…", hint: "inserts code" },
-  { label: "Pin output to file…", keys: "⌘⇧P" },
+  { label: "Pin output to file…", keys: "⌘⇧E" },
   { label: "Compare output versions", keys: "⌘⇧H" },
-  { label: "Theme: switch to Modus Vivendi", keys: "⌘⇧T" },
+  { label: "Theme: switch to Modus Vivendi", keys: "⌘⇧L" },
   { label: "Follow external editor", hint: "on" },
 ];
 

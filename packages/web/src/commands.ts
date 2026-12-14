@@ -87,7 +87,7 @@ export function commands(
     const above = at < 2 ? null : cells[at - 2]!.id;
     if (at > 0) list.push({ label: "Move cell up", keys: "⌘⇧↑", run: () => send({ type: "move", cellId: cell.id, after: above }) });
     if (below !== undefined) list.push({ label: "Move cell down", keys: "⌘⇧↓", run: () => send({ type: "move", cellId: cell.id, after: below.id }) });
-    if (code && pin !== undefined) list.push({ label: "Pin output to file…", keys: "⌘⇧P", run: pin });
+    if (code && pin !== undefined) list.push({ label: "Pin output to file…", keys: "⌘⇧E", run: pin });
     if (code && compare !== undefined) list.push({ label: "Compare output versions", keys: "⌘⇧H", run: compare });
     if (code) list.push({ label: "Show help", keys: "⌘I", run: () => page.help(cell.id) });
   }
@@ -132,7 +132,7 @@ const NAMES: Readonly<Record<string, string>> = { Enter: "↵", ArrowUp: "↑", 
 const NON_LATIN = /^[^\p{ASCII}\p{Script=Latin}]$/u;
 
 /**
- * A key event as the minibuffer shows it, such as `⌘⇧P`, where ⌘ is Ctrl unless `mac`. Null with Alt or the other one of Meta and Ctrl.
+ * A key event as the minibuffer shows it, such as `⌘⇧E`, where ⌘ is Ctrl unless `mac`. Null with Alt or the other one of Meta and Ctrl.
  * A non-Latin character on a letter key reads as that key's Latin letter, so ⌘K works on a Russian layout.
  */
 export function keysOf({ key, code, metaKey, ctrlKey, altKey, shiftKey }: KeyLike, mac: boolean): string | null {

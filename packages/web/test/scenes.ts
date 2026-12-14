@@ -2986,9 +2986,9 @@ async function useMinibuffer(view: Bun.WebView): Promise<void> {
   const listbox = `.minibuffer-completions > p.minibuffer-acting-on + [role=listbox][aria-label="Commands"]`;
   await expectTexts(view, "p.minibuffer-acting-on", ["ACTING ON · cell 2 · column petal_length"]);
   await expectTexts(view, `${listbox} > [role=option] > :first-child`, labels);
-  await expectTexts(view, `${listbox} > [role=option] > :last-child`, ["inserts code", "inserts code", "⌘⇧P", "⌘⇧H", "⌘⇧T", "on"]);
+  await expectTexts(view, `${listbox} > [role=option] > :last-child`, ["inserts code", "inserts code", "⌘⇧E", "⌘⇧H", "⌘⇧L", "on"]);
   await expectTexts(view, "[role=option][aria-selected=false]", [
-    `${against}inserts code`, `${pin}⌘⇧P`, "Compare output versions⌘⇧H", "Theme: switch to Modus Vivendi⌘⇧T", "Follow external editoron",
+    `${against}inserts code`, `${pin}⌘⇧E`, "Compare output versions⌘⇧H", "Theme: switch to Modus Vivendi⌘⇧L", "Follow external editoron",
   ]);
   const hint = `.minibuffer-input > label + ${COMBOBOX}[aria-expanded=true] + span.minibuffer-hint`;
   await expectTexts(view, ".minibuffer-input > label", ["⌘K ›"]);
@@ -3269,8 +3269,8 @@ async function showMinibuffer(view: Bun.WebView): Promise<void> {
   ];
   await expectTexts(view, OPTION_LABELS, labels);
   await expectTexts(view, ".minibuffer [role=option] > :last-child", [
-    "Run cell", "⇧↵", "Run all cells", "⌘↵", "⌘⇧↵", "⌘⇧M", "⌘⇧⌫", "⌘⇧↑", "⌘⇧↓", "⌘⇧P", "⌘⇧H", "⌘I", "Restore from file history…", "Interrupt kernel",
-    "loses variables", "⌘B", "⌘⇧T",
+    "Run cell", "⇧↵", "Run all cells", "⌘↵", "⌘⇧↵", "⌘⇧M", "⌘⇧⌫", "⌘⇧↑", "⌘⇧↓", "⌘⇧E", "⌘⇧H", "⌘I", "Restore from file history…", "Interrupt kernel",
+    "loses variables", "⌘B", "⌘⇧L",
   ]);
   const small = { "font-size": "var(--size-small)" };
   await expectStyle(view, "[aria-selected=false] > .minibuffer-option-keys", { color: "var(--fg-dim)", ...small });
@@ -3317,7 +3317,7 @@ async function showMinibuffer(view: Bun.WebView): Promise<void> {
   await expectTexts(view, ".minibuffer-acting-on", []);
   await expectTexts(view, OPTION_LABELS, [...NO_CELL, "Show sidebar", toggle]);
   await press(view, "Escape");
-  await pressChord(view, "p", true);
+  await pressChord(view, "e", true);
   await Bun.sleep(200);
   await expectTexts(view, "dialog", []);
 
@@ -3484,14 +3484,14 @@ async function useCommands(view: Bun.WebView): Promise<void> {
   await expectFocus(view, editorOf("c2"));
 
   await waitFor(view, `document.querySelector(${JSON.stringify(pinOf("c2"))}) !== null`, "cell 2's pin…");
-  await pressChord(view, "p", true);
+  await pressChord(view, "e", true);
   await expectValue(view, `document.querySelector("${PATH_FIELD}:focus")?.value`, "figures/cell-2.png");
   await press(view, "Escape");
   await expectTexts(view, ".button:focus", ["pin…"]);
   await expectFocus(view, pinOf("c2"));
-  // Russian types З on Shift+P, and Arabic types the sign ؛.
-  for (const typed of ["З", "؛"]) {
-    await pressChord(view, "p", true, typed);
+  // Russian types У on Shift+E, and Arabic types a damma, a mark that is no letter.
+  for (const typed of ["У", "ُ"]) {
+    await pressChord(view, "e", true, typed);
     await expectValue(view, `document.querySelector("${PATH_FIELD}:focus")?.value`, "figures/cell-2.png");
     await press(view, "Escape");
     await expectFocus(view, pinOf("c2"));
@@ -3673,7 +3673,7 @@ async function writeReport(view: Bun.WebView): Promise<void> {
     "Restore from file history…", "Interrupt kernel", "Restart kernel", "Show sidebar", toggle,
   ]);
   await expectTexts(view, ".minibuffer [role=option] > :last-child", [
-    "⇧↵", "Run all cells", "⌘↵", "⌘⇧↵", "⌘⇧M", "⌘⇧⌫", "⌘⇧↑", "Restore from file history…", "Interrupt kernel", "loses variables", "⌘B", "⌘⇧T",
+    "⇧↵", "Run all cells", "⌘↵", "⌘⇧↵", "⌘⇧M", "⌘⇧⌫", "⌘⇧↑", "Restore from file history…", "Interrupt kernel", "loses variables", "⌘B", "⌘⇧L",
   ]);
   await press(view, "Escape");
   await expectProseFocus(view, 2);
@@ -3969,10 +3969,10 @@ async function findThemeCommand(view: Bun.WebView, from: Theme): Promise<void> {
   await view.click(cellOf("c2"));
   await pressChord(view, "k");
   await view.type("theme");
-  await expectTexts(view, ".minibuffer [role=option]", [`${SWITCH_FROM[from]}⌘⇧T`]);
+  await expectTexts(view, ".minibuffer [role=option]", [`${SWITCH_FROM[from]}⌘⇧L`]);
 }
 
-/** Switches the theme by ⌘⇧T in a cell, then back from the minibuffer. A reload and the system keep each choice. Leaves the command listed. */
+/** Switches the theme by ⌘⇧L in a cell, then back from the minibuffer. A reload and the system keep each choice. Leaves the command listed. */
 async function toggleTheme(view: Bun.WebView): Promise<void> {
   await connected(view);
   const system: Theme = (await view.evaluate<boolean>(DARK)) ? "vivendi" : "operandi";
@@ -3982,7 +3982,7 @@ async function toggleTheme(view: Bun.WebView): Promise<void> {
   await view.click(cellOf("c2"));
   // Held: an odd number of repeats, so a switch on each would end on the system's theme.
   await view.evaluate(`window.repeats = 0, addEventListener("keydown", (event) => void (window.repeats += Number(event.repeat)), true)`);
-  await pressChord(view, "t", true, "T", 3);
+  await pressChord(view, "l", true, "L", 3);
   await expectValue(view, "window.repeats", 3);
   await expectTheme(view, other);
   await expectFocus(view, editorOf("c2"));

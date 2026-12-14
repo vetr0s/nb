@@ -198,7 +198,7 @@ nb help agents             how an agent reads, edits, runs and inspects a notebo
 ## UI
 
 - Follow `DESIGN.md` (Modus Operandi light, Modus Vivendi dark, following the
-  system setting and toggled with ⌘⇧T) and the v2 wireframes in
+  system setting and toggled with ⌘⇧L) and the v2 wireframes in
   `docs/wireframes/`.
 - Layout: one centered document column, a bottom mode line plus a minibuffer,
   and a sidebar hidden until ⌘B (tabs: Files, Packages).

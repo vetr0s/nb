@@ -14,9 +14,11 @@ pyproject.toml. nb ls lists the projects opened in nb, the one opened last first
 
 Read the file, then see each code cell's number, name, first line, freshness, last status
 and first output line. Nothing runs. "stale" means that after it ran, its code changed or
-a file that it or a code cell above it read changed. "order" means that after it ran, a
-code cell above it ran, was edited, added or deleted, or the kernel restarted or stopped.
-Until a run or a tab opens the notebook, every cell shows "never run".
+a file that it or a code cell above it read changed. nb status doesn't say which. In iris,
+an edit to data/iris.csv makes every code cell stale, as the first one reads it. "order"
+means that after it ran, a code cell above it ran, was edited, added or deleted, or the
+kernel restarted or stopped. Until a run or a tab opens the notebook, every cell shows
+"never run".
   $ nb status iris.nb.py
 
 Edit the .nb.py file itself. A tab saves a person's edits to it at once, so read it again
@@ -27,7 +29,8 @@ and keep the flags already there. In iris the plot is the last cell:
 
 Run every code cell from the top, or one cell by number or name. Numbers count code cells
 from 1. A run uses the live kernel and prints text outputs. It stops at the first error,
-prints its traceback and exits 1.
+prints its traceback and exits 1. A cell run alone uses the variables that earlier runs
+left in the kernel. After a restart, or when nb vars lists nothing, run from the top first.
   $ nb run iris.nb.py
   $ nb run iris.nb.py --cell plot
 

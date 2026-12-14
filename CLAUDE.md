@@ -188,6 +188,7 @@ One line per decision that the code and its comments can't show, with its reason
   but stdout and stderr stay apart. Other commands refuse `--json`, so text can't pass.
   `nb help` has one topic, `agents`, and alone is an error. The guide's examples run on iris as written, its plot cell
   named by the guide's edit step. A plot's `nb out` prints nothing, so the guide points to `Figure` and `--to fig.png`.
+  The agent audit ran its iris tests with pandas and changed only the guide, as its item asks, so CI still skips them.
   `nb export --to typst` writes beside the notebook, as `typst compile` writes beside its input, and prints the path.
   Its images and tables go in `<name>_files/`, as nbconvert's do, so no file of the user's is replaced. It refuses that
   folder if a name nb doesn't write is in it, dotfiles aside, as no record says which files nb wrote.
@@ -220,13 +221,20 @@ One line per decision that the code and its comments can't show, with its reason
   "#x"`, as `#x` goes by the `nb.invalid` base. One that leaves by itself twice with no click or key between would loop,
   so an output shows advice instead, and a nested page stays where it went. A page that `document.open` rewrites loses
   these guards, as it drops their listeners. A nested page's own `<base>` loses to ours, as no library is known to set
-  one. It follows the theme.
-  A frame's CSV has its first 1,000 rows and 100 columns, as all of it took seconds to make (#55). Copy, save, `nb out
-  --to` and a typst export get only those, and `nb out` and a caption in the export say so. Its shape is a mime of its
-  own, as a field needs an output_data column. Only a .csv pin writes all of it, as only the kernel has the frame. Printed
-  text keeps only SGR colours with a token: red, green, yellow, blue and magenta, bright ones as those. Bold, backgrounds
-  and other colours show plain, as DESIGN.md has no token for them. Blank data is skipped, and an image that won't load
-  shows the next type. A figure has none, so it stays with its tools.
+  one. It follows the theme. Its frame ignores what its own resize makes the layout do, as a page that fits its frame has
+  no height of its own. So `100vh` and a margin stop at the first fit. Of scripts, it ignores only a shrink after the
+  frame shrank, made in a `resize` handler or a timer or frame one asks for, as a feed's row can come with a resize. So a
+  row such a handler removes leaves a gap. A timer or frame that replaces one a change of width asked for is told, as a
+  debounced redraw for the width can come after the frame shrank. So a debounced chart that fits its frame's height,
+  below text that a wider frame shortens, keeps a gap of one step. Timers those ask for in turn aren't tracked, as a
+  feed's loop can start there, and nor are promises. So a chart a margin taller than its frame grows to the max-height.
+  A hidden frame tells nothing, as it measures 0, and tells what changed once shown. A frame's CSV has its first 1,000
+  rows and 100 columns, as all of it took seconds to make (#55). Copy, save, `nb out --to` and a typst export get only
+  those, and `nb out` and a caption in the export say so. Its shape is a mime of its own, as a field needs an
+  output_data column. Only a .csv pin writes all of it, as only the kernel has the frame. Printed text keeps only SGR
+  colours with a token: red, green, yellow, blue and magenta, bright ones as those. Bold, backgrounds and other colours
+  show plain, as DESIGN.md has no token for them. Blank data is skipped, and an image that won't load shows the next
+  type. A figure has none, so it stays with its tools.
 - **Columns:** a column's menu inserts code below its cell and runs nothing. Only a frame whose index counts its rows
   gets menus. `Sort · Filter…` is out, as no wireframe shows its input. The minibuffer lists a focused column's actions.
 - **Pins:** the kernel writes the file, as only it has the figure. Pinning runs nothing, as a run can take hours.

@@ -4,7 +4,7 @@
 import { useSignalEffect } from "@preact/signals";
 import type { ComponentChildren, VNode } from "preact";
 import { useEffect, useLayoutEffect, useRef, useState } from "preact/hooks";
-import { chomp, csvCut, errorText, type CellId, type ClientOp, type InstallOffer, type Output, type OutputData, type Scrollback, type Span } from "@nb/protocol";
+import { chomp, csvCut, errorText, FRAME_COLUMNS, type CellId, type ClientOp, type InstallOffer, type Output, type OutputData, type Scrollback, type Span } from "@nb/protocol";
 import { ColumnHead, ColumnMenu, useColumns, type TableCell } from "./columns.tsx";
 import { PinButton, PinChip, type PinProps } from "./pin.tsx";
 import { LINES, type Run, type RunOutput, type Store } from "./store.ts";
@@ -222,8 +222,9 @@ async function draw(data: readonly OutputData[], read: Read, broke: (image: Outp
     const rowless = cut && table.rows.length === 0; // not even its first row is within the limit
     if (rowless || NO_COLUMNS.test(csv)) return draw(data.filter((d) => d !== best), read, broke);
     const sent = csvCut(data);
+    const kinds = data.find((d) => d.mime === FRAME_COLUMNS)?.text;
     return (pin, compare, cell) => (
-      <Frame table={table} cut={cut || sent.rows} wide={sent.columns} read={() => read(best)} pin={pin} compare={compare} cell={cell} />
+      <Frame table={table} kinds={kinds} cut={cut || sent.rows} wide={sent.columns} read={() => read(best)} pin={pin} compare={compare} cell={cell} />
     );
   }
   if (best.mime === "text/html") {
@@ -243,24 +244,40 @@ function Html({ html }: { readonly html: string }) {
   const frame = useRef<HTMLIFrameElement>(null);
   const [height, setHeight] = useState<number>();
   const [focused, setFocused] = useState(false);
+  // A page that leaves gives its name, as its message comes from no window. A new name starts a new frame.
+  const [name, setName] = useState(() => crypto.randomUUID());
+  const [gone, setGone] = useState(false);
+  const unprompted = useRef(false); // whether the page is a restart of one that left with no click or key in it
   // A layout effect, so it listens before the frame's page can start. It hears no keys to forward to the
   // app's shortcuts, as the frame's scripts could send those too.
   useLayoutEffect(() => {
     const hear = ({ source, data }: MessageEvent<unknown>): void => {
+      if (Array.isArray(data) && data[0] === name) return leave(data[1] === true);
       if (source !== frame.current?.contentWindow) return;
       if (typeof data === "number") setHeight(data);
       if (typeof data === "boolean") setFocused(data);
     };
+    // A page that left by itself twice in a row would go on leaving, and each time load its scripts and the other page.
+    const leave = (followed: boolean): void => {
+      if (!followed && unprompted.current) return setGone(true);
+      unprompted.current = !followed;
+      setFocused(false);
+      setName(crypto.randomUUID());
+    };
     addEventListener("message", hear);
+    // The page starts once the frame has a size, else a chart that fits itself at the start fits 0px.
+    void frame.current!.offsetWidth;
+    frame.current!.srcdoc = pageStart(name) + html;
     return () => removeEventListener("message", hear);
-  }, []);
+  }, [name, html]);
+  if (gone) return <p class="output-advice">This output keeps loading another page in its place. Run its cell again to show it.</p>;
   // Never `allow-same-origin`: scripts in the HTML could then use the app, and the token's cookie with it.
   return (
     <iframe
+      key={name}
       ref={frame}
       class={focused ? "output-html output-html-focused" : "output-html"}
       sandbox="allow-scripts"
-      srcdoc={pageStart() + html}
       height={height}
       title="HTML output"
     />
@@ -268,18 +285,23 @@ function Html({ html }: { readonly html: string }) {
 }
 
 /**
- * What each HTML output's page starts with: a script that keeps it and its frames' pages in place, the app's look, and a
- * script that tells the app the page's height, as a number, and whether the keyboard's focus is on it, as a boolean.
+ * What the page of the HTML output `name` starts with: a script that keeps it and its frames' pages in place and tells the
+ * app when it leaves, as its name and whether a click or key led there, the app's look, and a script that tells the app the
+ * page's height, as a number, and whether the keyboard's focus is on it, as a boolean.
  */
-function pageStart(): string {
+function pageStart(name: string): string {
   const tokens = getComputedStyle(document.documentElement);
-  const [size, lineHeight, font] = ["--size-prose", "--line-height", "--font-ui"].map((name) => tokens.getPropertyValue(name));
+  const [size, lineHeight, font] = ["--size-prose", "--line-height", "--font-ui"].map((token) => tokens.getPropertyValue(token));
   // Without a `base`, the page would get the app's, which names the project's folder. This one leads nowhere.
   return `<!doctype html>
-<base href="http://nb.invalid/">
+<base href="http://nb.invalid/" data-name="${name}">
 <script>{
-  const later = setTimeout, base = document.querySelector("base"), address = base.href;
-  const start = "<!doctype html>" + base.outerHTML + document.currentScript.outerHTML;
+  const later = setTimeout, app = parent, activation = navigator.userActivation, script = document.currentScript.outerHTML;
+  const base = document.querySelector("base"), address = base.href, ownName = base.dataset.name;
+  const start = (name) => '<!doctype html><base href="' + address + '" data-name="' + name + '">' + script;
+  // A page that loads in place of this one, by a script or a link that the guard below can't stop, is undone by whoever
+  // started this one. It says whether a click or key led to it, as a page that leaves by itself would do so forever.
+  addEventListener("pagehide", ({ persisted }) => persisted || app.postMessage([ownName, activation.hasBeenActive], "*"));
   // A link to a part of the page works only with its real address as the base, and \`//\` addresses only without.
   // Any other link would load its page in place of the output, so it does nothing.
   addEventListener("click", (event) => {
@@ -291,45 +313,91 @@ function pageStart(): string {
     later(() => base.href = address);
   }, true);
   // A frame's page has an origin of its own, so it can't be reached from here. It starts as this one does instead.
+  const names = new WeakMap();
   new MutationObserver(() => {
-    for (const frame of document.querySelectorAll("iframe[srcdoc]")) if (!frame.srcdoc.startsWith(start)) frame.srcdoc = start + frame.srcdoc;
+    for (const frame of document.querySelectorAll("iframe[srcdoc]")) {
+      if (!names.has(frame)) names.set(frame, String(Math.random()));
+      const first = start(names.get(frame));
+      if (!frame.srcdoc.startsWith(first)) frame.srcdoc = first + frame.srcdoc;
+    }
   }).observe(document, { childList: true, subtree: true, attributeFilter: ["srcdoc"] });
+  // So it says when it leaves, and as the app does, this page starts it again, unless it left by itself twice in a row.
+  const unprompted = new WeakSet();
+  addEventListener("message", ({ data }) => {
+    const frame = Array.isArray(data) && [...document.querySelectorAll("iframe[srcdoc]")].find((frame) => names.get(frame) === data[0]);
+    if (!frame || (!data[1] && unprompted.has(frame))) return;
+    if (data[1]) unprompted.delete(frame);
+    else unprompted.add(frame);
+    frame.srcdoc = frame.srcdoc;
+  });
+  // A frame without scripts can't say so, but it leaves only by a link, so a later load shows its page again.
+  const loaded = new WeakSet();
+  document.addEventListener("load", ({ target }) => {
+    if (!target.matches("iframe[srcdoc][sandbox]:not([sandbox~=allow-scripts i])")) return;
+    if (loaded.delete(target)) target.srcdoc = target.srcdoc;
+    else loaded.add(target);
+  }, true);
 }</script>
 <meta name="color-scheme" content="light dark">
 <style>body { margin: 0; font: ${size}/${lineHeight} ${font}; outline: none }</style>
 <script>{
   // Taken now, as the output's own scripts can give these names to something else.
-  const app = parent, later = setTimeout, styleOf = getComputedStyle;
-  const [frameWidth, frameHeight] = ["innerWidth", "innerHeight"].map((name) => Object.getOwnPropertyDescriptor(window, name).get);
+  const app = parent, later = setTimeout, nextFrame = requestAnimationFrame, styleOf = getComputedStyle;
+  const [frameWidth, frameHeight, eventOf] = ["innerWidth", "innerHeight", "event"].map((name) => Object.getOwnPropertyDescriptor(window, name).get);
   const page = document.documentElement;
-  let told = -1, last = {}, settled = {}, resized, due;
-  const tell = () => {
+  let told = -1, last = {}, resizing = false, shrank = false, widened = false, sized = frameHeight(), due;
+  // Content can be as tall as a part of its frame, or taller by a margin, so following what the frame's own resizes do
+  // to it, both would shrink or grow without end. Scripts' growth is still told, as a feed's row can come with a resize.
+  const shrinking = () => shrank && !widened && eventOf()?.type === "resize";
+  // \`cause\` is "fit" for what the frame's own resize does to the layout, "shrink" for what scripts do for one that shrank
+  // the frame, "change" for what they do on their own, "end" for a transition's end, else unknown.
+  const tell = (cause) => {
     if (document.readyState === "loading") return; // too early to tell
-    if (page.offsetWidth === 0) return later(tell, 50); // not laid out yet
+    if (page.offsetWidth === 0) return; // hidden, as under the history view, though \`innerWidth\` isn't 0
+    const frame = frameHeight(), width = frameWidth(); // scrollbars don't change these
     const { body } = document;
     const { scrollWidth, scrollHeight, clientWidth, clientHeight } = page;
     const tall = scrollHeight > clientHeight;
-    // Tab stops at a page that scrolls, so that keys can scroll it.
-    if (tall || scrollWidth > clientWidth) body.tabIndex = 0;
-    else body.removeAttribute("tabindex");
+    // Tab stops at a page that scrolls, so that keys can scroll it. Set only on a change, as the observer below sees each.
+    if (!(tall || scrollWidth > clientWidth)) body.removeAttribute("tabindex");
+    else if (body.tabIndex !== 0) body.tabIndex = 0;
 
-    const frame = frameHeight(), width = frameWidth(); // scrollbars don't change these
     // With what sticks out of the page, and the sideways scrollbar.
     const height = Math.max(tall ? scrollHeight : page.offsetHeight, body.scrollHeight) + frame - clientHeight;
     // All it shows is out of the flow, such as a map that fills the frame, so the frame stays as tall as it is.
     if (height === 0 && [...body.querySelectorAll("*")].some((element) => /absolute|fixed/.test(styleOf(element).position))) return;
-    // Content can be as tall as a part of its frame. Both would shrink to nothing if each followed the other.
-    const followsFrame = frame !== settled.frame && width === settled.width;
-    if (height > told || (height < last.height && !followsFrame)) {
-      told = height;
-      // A page that is as tall as its frame, and grew just as much, will never fit into it.
-      if (page.offsetHeight !== clientHeight || height - last.height !== frame - last.frame) app.postMessage(height, "*");
-    }
+    // Seen first here, a resize of the frame alone can only have changed the layout.
+    const fitted = cause === "fit" || (cause === "shrink" && height < last.height) || (cause === undefined && frame !== last.frame && width === last.width);
+    const since = cause === "end" ? told : last.height;
+    if (!fitted && height !== since && height !== told) app.postMessage(told = height, "*");
     last = { height, frame, width };
-    // Until the page's own handlers of a resize have run, what it changes can be the resize's doing.
-    if (frame === resized || width !== settled.width) settled = last;
   };
-  const sizes = new ResizeObserver(tell);
+  // A timer or frame that a handler of such a resize asks for runs for it too, as a chart's debounced redraw does. Not
+  // those that it asks for in turn, as a loop that feeds the page rows can start there.
+  for (const [name, cancel] of [["setTimeout", "clearTimeout"], ["requestAnimationFrame", "cancelAnimationFrame"]]) {
+    const ask = window[name], drop = window[cancel], forWidth = new Set();
+    // One that a change of width asks for is for the width, so its shrink is told. So is one that a later resize asks
+    // for after it cancels that one, as a debounce does.
+    window[cancel] = (id) => {
+      if (forWidth.delete(id) && eventOf()?.type === "resize") widened = true;
+      drop(id);
+    };
+    window[name] = (callback, ...rest) => {
+      const width = widened && eventOf()?.type === "resize", shrink = shrinking();
+      if (typeof callback !== "function" || !(width || shrink)) return ask(callback, ...rest);
+      const id = ask((...given) => {
+        forWidth.delete(id);
+        try {
+          return callback(...given);
+        } finally {
+          if (shrink) tell("shrink");
+        }
+      }, ...rest);
+      if (width) forWidth.add(id);
+      return id;
+    };
+  }
+  const sizes = new ResizeObserver(() => tell());
   const watch = () => {
     due = undefined;
     // A page as tall as its frame doesn't grow with its content.
@@ -338,15 +406,28 @@ function pageStart(): string {
   };
   addEventListener("DOMContentLoaded", () => {
     watch();
-    new MutationObserver(() => due ??= later(watch, 16)).observe(page, { childList: true, subtree: true });
+    // At once, so that a change the page makes isn't first seen once the frame's resize has mixed in.
+    new MutationObserver(() => {
+      tell(shrinking() ? "shrink" : "change");
+      due ??= later(watch, 16);
+    }).observe(page, { childList: true, subtree: true, attributes: true, characterData: true });
   });
-  // At once, so that a row the page adds in the same frame doesn't look like the resize's doing.
+  // One that changes the frame's height alone is its own. One that a script sends, or that shows the frame again after
+  // the history view hid it, changes neither.
   addEventListener("resize", () => {
-    tell();
-    resized = frameHeight();
+    const frame = frameHeight();
+    widened = frameWidth() !== last.width;
+    resizing = !widened && frame !== sized;
+    shrank = resizing && frame < sized;
+    sized = frame;
+    nextFrame(() => (resizing = shrank = false));
+    tell(resizing ? "fit" : "change");
   });
-  // Out of view, Chrome observes no sizes, and knows the right one only after these events.
-  for (const event of ["load", "resize"]) addEventListener(event, () => later(tell));
+  // A transition steps before a resize in the same frame, so its last step can be taken for the resize's doing.
+  // Its end comes before the next frame's callbacks.
+  for (const event of ["transitionend", "animationend"]) addEventListener(event, () => resizing && tell("end"), true);
+  // Out of view, Chrome observes no sizes, and knows the right one only after this.
+  addEventListener("load", () => later(tell));
   for (const event of ["focusin", "focusout"]) {
     addEventListener(event, () => app.postMessage(event === "focusin" && document.body.matches(":focus-visible"), "*"));
   }
@@ -387,6 +468,8 @@ function Picture({ src, alt, data, read, pin, compare, failed }: PictureProps) {
 
 interface FrameProps {
   readonly table: Table;
+  /** What the kernel said each column of the CSV is, as FRAME_COLUMNS has it. */
+  readonly kinds: string | undefined;
   /** Whether `table` has only the first of its rows. */
   readonly cut: boolean;
   /** Whether `table` has only the first of its columns. */
@@ -398,20 +481,22 @@ interface FrameProps {
   readonly cell: TableCell | null;
 }
 
-/** A DataFrame. A long one shows only its first rows. Below a cell, a column's name opens its menu, unless the frame has an index of its own. */
-function Frame({ table, cut, wide, read, pin, compare, cell }: FrameProps) {
+/** A DataFrame. A long one shows only its first rows. Below a cell that ends in its variable, the name of a column that isn't the index's opens its menu. */
+function Frame({ table, kinds, cut, wide, read, pin, compare, cell }: FrameProps) {
   const { header, rows } = table;
   const all = !cut && rows.length <= 60;
   const hidden = [all ? "" : cut ? "more rows" : `${count(rows.length - 10)} more rows`, wide ? "more columns" : ""].filter((part) => part !== "");
   const markdown = async (): Promise<Blob> => new Blob([markdownOf(tableOf(await (await read()).text(), false))]);
-  const columns = useColumns(cell, table);
+  const columns = useColumns(cell, table, kinds);
   return (
     <>
       <div class="output-table">
         <table>
           <thead>
             <tr>
-              {header.map((name, at) => (columns === null ? <th scope="col">{name}</th> : <ColumnHead columns={columns} at={at} />))}
+              {header.map((name, at) =>
+                columns === null || at < columns.offset ? <th scope="col">{name}</th> : <ColumnHead columns={columns} at={at - columns.offset} />,
+              )}
             </tr>
           </thead>
           <tbody>
@@ -547,7 +632,7 @@ function Offer({ offer, store, send }: OfferProps) {
   return (
     <>
       <p class="output-advice">{(install ?? offer).message}</p>
-      <Button variant="outline" disabled={state !== "failed"} onClick={() => send({ type: "install", package: offer.package })}>
+      <Button variant="outline" disabled={state !== "failed"} onClick={() => send({ type: "install", package: offer.package, restart: offer.restart })}>
         {labels[state]}
       </Button>
     </>

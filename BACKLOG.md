@@ -1032,7 +1032,7 @@ finds that is not a bug goes to `IDEAS.md`.
   client that isn't headless, queues a cell behind a running one, and changes that cell
   in the file. The rejection does not say "Run the cell again", and the cell runs once
   with the new code. The same test with only a headless client still gets the advice.
-- [ ] `distutils-install-restart` **Say to restart the kernel after installing
+- [x] `distutils-install-restart` **Say to restart the kernel after installing
   setuptools for distutils.** An error for `No module named 'distutils'` offers
   setuptools and says to restart the kernel, then run the cell again
   (packages/server/src/session/missing.ts:56). The setuptools .pth file only takes
@@ -1050,6 +1050,21 @@ finds that is not a bug goes to `IDEAS.md`.
   that the `installed` broadcast's message tells the user to restart the kernel and does
   not contain "Run the cells that need this now". The same test with a package that
   needs no restart, such as one offered for `yaml`, still gets the current message.
+- [ ] `scatter-number-columns` **Column menus offer scatter plots that pandas cannot
+  draw.** `actionsOf` (packages/web/src/columns.tsx:118) offers `Plot … against…` on
+  every column. `ColumnMenu` (columns.tsx:222) then lists every other column as a
+  target. The histogram uses the kernel's FRAME_COLUMNS kinds (`numbers`), but scatter
+  ignores them. The kernel marks a bool column `other` (kernel.py:1255). pandas' scatter
+  drops bool and object columns before it plots, so `h.plot.scatter(x="sepal_length",
+  y="flag")` on a bool `flag` raises `KeyError: 'flag'`. Object columns of mixed values
+  raise `could not convert string to float`. A frame with a bool column is ordinary, so
+  the menu writes a cell that always fails. Offer `Plot … against…` only on columns
+  whose kind is `number`, and list only `number` columns as its targets. Hide the action
+  when fewer than two number columns remain. deps: none. Accept: In
+  packages/web/test/columns.test.ts, a frame with number, bool and string columns offers
+  `Plot … against…` only on its number columns and lists only number columns as targets.
+  The real-pandas test runs every scatter the menus offer on such a frame without an
+  error.
 
 ## Phase 0: Scaffold
 
@@ -1366,7 +1381,7 @@ Core rule 10 holds this for every later change.
   to it. deps: nb-status, nb-out, run-json, nb-vars, nb-restart. Accept: a test checks
   that every command the guide names is in `nb --help`, and runs each example command in
   it on iris with exit 0.
-- [ ] `audit-agent` **Agent audit.** Working only from `nb help agents`, the CLI and edits
+- [x] `audit-agent` **Agent audit.** Working only from `nb help agents`, the CLI and edits
   to the file, in a copy of `examples/iris`: add a cell that plots petal width by
   species, fix a cell broken on purpose, and explain why a cell is stale. Each point where
   it had to guess, print a whole frame or read nb's source becomes a `[standalone]`
@@ -1413,15 +1428,15 @@ Ideas promoted from IDEAS.md. Each item's notes in the Inbox have the details.
   output is empty or its image won't load. Catch a markdown render that throws. Decide
   how images beside the notebook show. Word clipboard and install messages. deps: none.
   Accept: a test or scene for each note.
-- [ ] `html-frame-sizing` **HTML outputs that size themselves.** Charts that resize in
+- [x] `html-frame-sizing` **HTML outputs that size themselves.** Charts that resize in
   handlers, shrink twice, fill 100vh or start offscreen end at the wrong height, and
   hidden frames poll. deps: none. Accept: a scene for each note's page that ends at its
   content height, in view and after scrolling into view.
-- [ ] `html-frame-navigation` **HTML outputs that navigate.** Forms, `location`, closed
+- [x] `html-frame-navigation` **HTML outputs that navigate.** Forms, `location`, closed
   shadow roots and nested sandboxed frames still replace an output. Decide `_blank`
   links and downloads. deps: none. Accept: each note's page added to the links scene
   keeps its output, and the decision is logged.
-- [ ] `column-code` **Column menus on real frames.** Offer menus on a frame whose index
+- [x] `column-code` **Column menus on real frames.** Offer menus on a frame whose index
   doesn't count rows, use positions for numeric names, offer a histogram only for numeric
   dtypes, don't recompute a slow expression or overwrite `_`, and look up the column when
   a minibuffer command runs. deps: none. Accept: the inserted code runs in real pandas on
@@ -1517,25 +1532,6 @@ leaving the keyboard, and edit prose as rendered text.
 Review notes. The loop handles a note with the item it is tagged with. It sorts the
 `[standalone]` ones into Bugs and `IDEAS.md`. Keep this section last.
 
-- [html-frame-sizing] packages/web/src/outputs.tsx:196 A chart that resizes itself in a debounced `resize` handler, such as `setTimeout(fit, 50)` with half of `innerHeight`, still shrinks to about 1px. It did so before this round too, as its change comes after the frame's resize. → Don't let a page shrink its frame again and again after the frame's own resizes.
-- [html-frame-sizing] packages/web/src/outputs.tsx:196 A page that shrinks twice 16 ms apart (400px, then 200px, then 100px) often keeps a 200px frame around 100px of content. Out of 16 frames in view, it did so 3 times on HEAD, 6 on c115033 and 5 on 56df208. The second shrink comes while `followsFrame` is still true. With a 30 ms gap, all three commits end at 100px in 16 of 16. → Don't drop a shrink that comes before the frame's resize has been handled. Tell it once the resize settles.
-- [html-frame-sizing] packages/web/src/outputs.tsx:200 A page with `body { min-height: 100vh; padding: 20px }` still grows 40px at a time to the 80vh limit, however little it holds. It did so before this round too. The check covers only a page exactly as tall as its frame, and this one is taller. → Stop that growth as well, without cutting off a page that adds rows on every frame.
-- [html-frame-sizing] packages/web/src/outputs.tsx:218 A chart out of view that resizes itself with `onresize = () => requestAnimationFrame(fit)` sometimes stays 0px tall (2 of 12 frames). c115033 and 56df208 do it too. My guess is that `innerHeight` is still 0 when its script first runs. → Don't tell the app a height until the frame has its real size.
-- [html-frame-sizing] packages/web/src/outputs.tsx:223 Out of view, a page that collapses after it loads stays at its old height on every commit tested: 400px instead of 100px, both for a CSS height transition and for a shrink driven by `setInterval`. I didn't check whether it corrects once scrolled into view. → Check that, and make sure the frame takes the right height when it comes into view.
-- [html-frame-sizing] packages/web/src/outputs.tsx:249 While the history view hides the document, each HTML output's frame script retries every 50 ms because `offsetWidth` is 0 → stop retrying while the frame is hidden, or keep the document laid out under the view.
-- [html-frame-navigation] packages/web/src/outputs.tsx:171 A script that sets `location.href = "#x"` should now load `http://nb.invalid/#x` and lose the output, as the base changes only during clicks on links. I didn't run this. → Check it, and keep such jumps in the page if it happens.
-- [html-frame-navigation] packages/web/src/outputs.tsx:216 A nested frame with its own `sandbox` attribute and no `allow-scripts` still navigates when its link is clicked. The injected guard cannot run in that frame. Reproduced with a probe scene: `<iframe sandbox srcdoc="<a href='https://example.com/'>…</a>">`. After the click the nested frame showed Chrome's error page, while the outer output stayed in place. → Decide whether such frames matter. The output page could add `allow-scripts` to a nested frame's sandbox, or accept the gap and log it in the Outputs decision.
-- [html-frame-navigation] packages/web/src/outputs.tsx:216 Each nested `srcdoc` page now starts with the `nb.invalid` `<base>`. Only the first `<base>` counts, so a nested page's own `<base href>` is ignored, and its relative URLs no longer resolve the way its author meant. → If a real library hits this, have the guard keep the nested page's own `<base>` instead of prepending ours.
-- [html-frame-navigation] packages/web/src/outputs.tsx:258 A `<form action="other.html">` submit in an HTML output still loads a page in place of the output. Confirmed with the same probe. → Decide whether a submit that would navigate should be stopped like a link, by cancelling the `submit` event when the form has no handler of its own, and add it to the links scene.
-- [html-frame-navigation] packages/web/src/outputs.tsx:258 A link inside a closed shadow root still replaces the output. From a window listener, `composedPath()[0]` is the shadow host, so `closest` finds no link. I reproduced it with `attachShadow({ mode: "closed" })` and the ticks stopped. A script that sets `location` can also still navigate the frame. → Consider a Navigation API `navigate` listener in `pageStart` that cancels any navigation that is not a hash change. It would catch every path that leaves the output in one place. Check which browsers support it first.
-- [html-frame-navigation] packages/web/src/outputs.tsx:216 HTML outputs have only `allow-scripts`, so `target=_blank` links and downloads do nothing. CLAUDE.md logs this as out, and the note left it for the owner (1076) → Decide whether to add `allow-popups allow-popups-to-escape-sandbox` with a `<base target="_blank">`.
-- [column-code] packages/web/src/columns.tsx:115 The inserted code computes the cell's last expression again, e.g. `fig = run_experiment()["x"].plot.hist()` or `df.sample(10)[...]`. Running it repeats a slow or side-effecting call. It can also plot different data than the table shows. CLAUDE.md already treats "a run can take hours" as a constraint for pins. → Decide whether the code should name a variable the cell bound, or whether the kernel should keep the last value under a name. Log the choice either way.
-- [column-code] packages/web/src/columns.tsx:135 `numeric` looks only at the values on screen. Some columns hold strings of digits, such as `pd.DataFrame({"a": ["1", "2"]})`. Others are cut tables whose later rows hold text. Both still offer `Plot histogram`, and its code fails with `no numeric data to plot`. → Have the kernel send each column's dtype with the CSV, or accept the gap and log it.
-- [column-code] packages/web/src/columns.tsx:138 A column whose name is all digits repeats the frame's code once per column. On `pd.DataFrame(np.arange(6).reshape(3, 2))` the scatter cell builds the frame three times: `pd.DataFrame(...).plot.scatter(x=pd.DataFrame(...).columns[1], y=pd.DataFrame(...).columns[0])`. With `read_csv("big.csv")` that reads the file three times. → Use `.iloc[:, n]` for the histogram and a position (`x=1`) for the scatter, which pandas accepts.
-- [column-code] packages/web/src/status.tsx:449 The minibuffer collects a column's commands when ⌘K opens it. Their closures keep that frame code and that button. A run that finishes while the minibuffer is open remounts the table. Picking `Plot … against…` then opens a menu on a detached button, and the histogram uses the old run's frame. → Look up the focused column again when the command runs, or close the minibuffer when the cell's run changes.
-- [column-code] packages/web/src/table.ts:14 — Any frame whose index doesn't count rows from 0 gets no menus. That covers filters, `sort_values`, `tail` and `groupby(...).mean()`. columns.test.ts uses `df[df.petal_length > 1]` and `df.groupby("species").mean()` as examples, and neither would show menus. An empty first header cell already marks an unnamed index. → Offer menus on columns 1..n when `header[0] === ""` and `header[1]` is non-empty.
-- [column-code] packages/web/test/scenes.ts:1234 The scene's frame is the fake `frames.DataFrame`, so no test ever runs the inserted code in pandas. → Add one check, such as a kernel or export test, that runs `histogram`/`scatter` output against the iris frame with real pandas.
-- [column-code] packages/web/src/columns.tsx:60 The inserted `_ = ...` silently replaces a user's own `_`. I ran this sequence in a real kernel: `from gettext import gettext as _`, then the histogram cell, then `_`. The last cell printed `<Axes: ylabel='Frequency'>`. Nothing tells the user, because `send_vars` hides `_` and no hint shows. → Decide whether that matters. If it does, bind a name that no user would have, or drop the binding and stop the kernel from showing a last expression that is an Axes.
 - [table-cap-edges] packages/web/src/outputs.tsx:185 A missing value shows as an empty table cell, so `NaN`, `None` and an empty string look the same. → Have the kernel's CSV mark missing values, or decide that blank is right and log it.
 - [table-cap-edges] kernel/kernel.py:677 The rows are capped but bytes per cell are not. A frame of 1001 rows × 100 columns of long strings still makes a CSV of hundreds of MB on every display, and the web reads only 256 KiB of it → Also cap the CSV's size in the kernel, for example by stopping at TEXT_INLINE_LIMIT-sized chunks or truncating long values.
 - [table-cap-edges] packages/cli/src/check.ts:86 `nb check` compares `text/csv`, which now holds only the first 1,001 rows. A rerun that changes row 5,000 now passes. Before this change the whole CSV, or its blob hash, was compared. → Decide whether `nb check` should compare a hash of the full frame, and record the decision in CLAUDE.md.
@@ -1556,13 +1552,7 @@ Review notes. The loop handles a note with the item it is tagged with. It sorts 
 - [table-cap-edges] packages/cli/src/out.ts:33 `--to x.csv` writes the stored CSV, which holds only the first 1,000 rows and 100 columns of a larger frame, and says nothing → print a notice on stderr when the frame's stored shape shows it was cut, and say that a .csv pin writes all of it.
 - [table-cap-edges] packages/cli/src/run.ts:69 `--json` drops `application/vnd.nb.shape`. An agent that reads a CSV `text` or `path` from a frame over 1,000 rows or 100 columns cannot tell the table was cut. `nb out` says so in text mode. → When cap notices land, give `nb run --json` the frame's real shape, or a `cut` flag on the CSV entry.
 - [table-cap-edges] packages/cli/src/run.ts:267 `--json` gives a frame's `text/csv` and drops `FRAME_SHAPE`. On a real 2000-row frame, the CSV in the JSON line had 1000 data rows and nothing said it was cut. Only pandas' own text/plain line `[2000 rows x 2 columns]` hints at it. → When the stored shape shows the CSV was cut, add a field such as `"cut": {"rows": true}` or the shape itself, as the fix planned for `nb out --to` does.
-- [audit-agent] packages/cli/src/guide.ts:24-28 The guide doesn't say that one cell run alone sees only what this kernel already ran. On a fresh server, `nb run iris.nb.py --cell plot` exits 1 with `NameError: name 'df' is not defined`. The test passes only because it runs `nb run iris.nb.py` first. → Add one sentence: a cell run alone uses the variables that earlier runs left in the kernel, so after a restart run from the top first.
-- [audit-agent] packages/cli/src/guide.ts:21-23 The naming example `# %% name=plot` doesn't say which iris cell to name. It also doesn't say that `name=` goes after the flags already on the line. An agent that copies the line over iris's `# %% pin="figures/petal.svg" hide` drops the pin and `hide`. → Show the example as `# %% pin="figures/petal.svg" hide name=plot`, or say that `name=` is added to the existing flags.
-- [audit-agent] packages/cli/test/help.test.ts:72 The test that runs each example command on iris is skipped without pandas and matplotlib. CI installs neither, so CI never runs the half of the criterion that needs exit 0. This matches the existing iris tests in check, status and vars. → Let the audit run `bun test packages/cli/test/help.test.ts` with NB_TEST_PYTHON pointing at a Python that has pandas, or add pandas and matplotlib to the CI job.
 - [contrast] packages/web/src/fonts/fonts.css:193 The JetBrains Mono subsets lack block elements (U+2580–259F), so a tqdm bar's `█` and partial blocks are drawn in a fallback font, as the `outputs-text` shots show → subset the block elements into the code font, or pick one matching fallback, and check it with `expectFont`.
 - [table-cap-edges] packages/cli/src/export.ts:210 A typst report draws a frame's capped CSV with no note, so a 5,000-row frame shows 1,000 rows and nothing says it was cut. → Add a line under a cut table, as the web's `… more rows` line does.
-- [standalone] packages/cli/src/export.ts:137 The export picks the first type an output has, even when it is blank. Main's change now makes the web page skip blank data. So a blank `text/html` next to real `text/plain` exports as blank. → Skip data whose text is blank when picking the type, the way `shownData` in `packages/web/src/outputs.tsx` does, and add a test.
-- [standalone] packages/cli/src/export.ts:137 The engineer's follow-up is correct. `show` picks the first type the format accepts even when that data is blank. It also exports a CSV that has no columns as an empty table. On the web, `shownData` (packages/web/src/outputs.tsx:117) skips both cases. This was already true of `--to html` on main, so the typst branch did not introduce it. → Move the "is this data showable" test somewhere the CLI and the web can both use it, such as `packages/protocol/src/output.ts`. Call it from `renderReport` and add a test with a blank `text/html` next to real `text/plain`.
-- [standalone] packages/cli/src/export.ts:103 nb still overwrites a folder of the user's that happens to be named `<stem>_files/` if it holds only names like `1.csv` or `2.png`. This is carried over from the last verdict. → When a later task clears old exported files, record which files nb wrote and then drop the name check.
-- [standalone] packages/cli/src/export.ts:68 `--to typst` writes over a hand-written `<stem>.typ` without checking. `iris.py` and `iris.nb.py` also share `iris.typ` and `iris_files/`. This is carried over from the last verdict. → Mark the `.typ` files nb writes, and refuse to replace a `.typ` that lacks the mark.
-- [standalone] packages/cli/src/export.ts:254 `cutNote` parses `FRAME_SHAPE` again, duplicating the code in `csvCut` (packages/protocol/src/output.ts:155). This is carried over from the last verdict. → Have `csvCut` return the shape along with its two flags.
+- [table-cap-edges] kernel/kernel.py:1253 `number` now includes float columns that hold `inf`. `pd.Series([1.0, np.inf]).plot.hist()` raises `autodetected range of [1.0, inf] is not finite`. Main used to leave out such columns when the inf was in the rows shown. → Either accept this and log it, or have the kernel mark a float column with non-finite values as `other`.
+- [standalone] CLAUDE.md:217 `CLAUDE.md` is about 250 lines, well over its own limit of about 170, and main's new Outputs text makes that entry 13 lines longer → cut the Outputs and Freshness entries down to their decisions.

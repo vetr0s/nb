@@ -25,6 +25,12 @@ export type OutputData =
 export const CSV_ROWS = 1000;
 export const CSV_COLUMNS = 100;
 export const FRAME_SHAPE = "application/vnd.nb.shape";
+/**
+ * Then, unless the frame's columns have more than one level, FRAME_COLUMNS says what each column of its CSV is, in
+ * order and joined by commas: `index` for each level of its index, then `number` for a column of ints or floats, as a
+ * histogram needs, and `other` for the rest.
+ */
+export const FRAME_COLUMNS = "application/vnd.nb.columns";
 
 /** The file that a run writes if it ends as `ok`. The extension says what: the cell's last figure, or else its value. */
 export interface PinRequest {

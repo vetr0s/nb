@@ -146,6 +146,16 @@ class Execute(KernelTest):
         msgs = self.execute("a = [1, 2]\nfor i in range(3):\n    a.append(i)\nlen(a)")
         self.assertEqual(msgs[0]["data"], [{"mime": "text/plain", "text": "5"}])
 
+    def test_a_cell_that_ends_in_a_semicolon_runs_its_last_expression_but_shows_no_value(self):
+        for code in ("print('ran') or 1;", "print('ran') or 1 ;  # done\n\n", "x = 0; print('ran') or 1;", "(print('ran') or\n 1);"):
+            with self.subTest(code=code):
+                msgs = self.execute(code)
+                self.assertEqual(self.printed(msgs), [("stdout", "ran\n")])
+                self.assertEqual([m["type"] for m in msgs if m["type"] not in ("stream", "vars")], ["done"])
+        for code in ("1", "1  # ;", "';'", "x = ';'\nx", "x = 0; 1", "1 # ;\n# ;"):
+            with self.subTest(code=code):
+                self.assertEqual(self.execute(code)[0]["type"], "result")
+
     def test_exception_becomes_error_then_done(self):
         msgs = self.execute("def f():\n    return 1 / 0\n\nf()")
         self.assertEqual([m["type"] for m in msgs], ["error", "done"])
@@ -896,6 +906,34 @@ class RichOutput(KernelTest):
                 self.assertEqual(data[2]["text"], f"2×{columns}")
                 self.assertEqual(self.result("rendered")[0]["text"], f"[(2, {sent})]")
 
+    def test_a_dataframe_says_which_columns_of_its_csv_are_its_index_and_which_hold_numbers(self):
+        typed = FRAME + textwrap.dedent("""
+            class Kind:
+                def __init__(self, kind):
+                    self.kind = kind
+
+            class Levels:
+                def __init__(self, count):
+                    self.nlevels = count
+
+            class DataFrame(Frame):
+                __module__ = "pandas"
+                index, columns = Levels(2), Levels(1)
+
+                @property
+                def dtypes(self):
+                    return [Kind("fiuObMmc"[i % 8]) for i in range(self.shape[1])]
+
+            Frame = DataFrame
+            """)
+        data = self.result(typed + "DataFrame(2, 8)")
+        self.assertEqual(data[3], {"mime": "application/vnd.nb.columns", "text": "index,index,number,number,number,other,other,other,other,other"})
+        sent = ["number" if i % 8 < 3 else "other" for i in range(100)]
+        self.assertEqual(self.result("DataFrame(2, 101)")[3]["text"], ",".join(["index", "index", *sent]))
+        # Columns of two levels make a line each, which no list of the CSV's columns could line up with.
+        deep = "class DataFrame(Frame):\n    __module__ = 'pandas'\n    columns = Levels(2)\n\nFrame = DataFrame\nDataFrame(2, 1)"
+        self.assertEqual([d["mime"] for d in self.result(deep)], ["text/html", "text/csv", "application/vnd.nb.shape", "text/plain"])
+
     def test_other_classes_named_dataframe_get_no_csv(self):
         data = self.result("class DataFrame:\n    def to_csv(self): return 'x'\nDataFrame()")
         self.assertEqual([d["mime"] for d in data], ["text/plain"])
@@ -906,8 +944,8 @@ class RichOutput(KernelTest):
     def test_real_dataframe(self):
         self.allow_cold_import()
         data = self.result("import pandas as pd\npd.DataFrame({'a': [1, 2]})")
-        self.assertEqual([d["mime"] for d in data], ["text/html", "text/csv", "application/vnd.nb.shape", "text/plain"])
-        self.assertEqual([d["text"] for d in data[1:3]], [",a\n0,1\n1,2\n", "2×1"])
+        self.assertEqual([d["mime"] for d in data], ["text/html", "text/csv", "application/vnd.nb.shape", "application/vnd.nb.columns", "text/plain"])
+        self.assertEqual([d["text"] for d in data[1:4]], [",a\n0,1\n1,2\n", "2×1", "index,number"])
         data = self.result("pd.DataFrame({'a': range(5000)})")
         self.assertEqual([d["text"] for d in data[1:3]], [",a\n" + "".join(f"{i},{i}\n" for i in range(1000)), "5000×1"])
         data = self.result("pd.DataFrame([range(101)])")
@@ -916,6 +954,22 @@ class RichOutput(KernelTest):
         data = self.result("df = pd.DataFrame([[i, i] for i in range(1000)], columns=pd.MultiIndex.from_tuples([('a', 'x'), ('a', 'y')]))\n"
                            "df.index.name = 'i'\ndf")
         self.assertEqual([d["text"] for d in data[1:3]], [",a,a\n,x,y\ni,,\n" + "".join(f"{i},{i},{i}\n" for i in range(1000)), "1000×2"])
+        self.assertNotIn("application/vnd.nb.columns", [d["mime"] for d in data])
+
+    @unittest.skipUnless(importlib.util.find_spec("pandas"), "pandas is not installed")
+    def test_real_dataframe_columns(self):
+        self.allow_cold_import()
+
+        def kinds(code):
+            return next(d["text"] for d in self.result(code) if d["mime"] == "application/vnd.nb.columns")
+
+        self.execute("import pandas as pd\n"
+                     "df = pd.DataFrame({'f': [1.5, 2.0], 'i': pd.array([1, None], dtype='Int64'), 'u': pd.Series([1, 2], dtype='uint8'),"
+                     " 's': ['1', '2'], 'b': [True, False], 'd': pd.to_datetime(['2020-01-01', '2020-01-02']), 'c': pd.Categorical([1, 2])})")
+        self.assertEqual(kinds("df"), "index,number,number,number,other,other,other,other")
+        self.assertEqual(kinds("df.set_index(['s', 'b'])"), "index,index,number,number,number,other,other")
+        self.assertEqual(kinds("df.groupby('d')[['f', 's']].first()"), "index,number,other")
+        self.assertEqual(kinds("pd.DataFrame([range(101)])"), ",".join(["index"] + ["number"] * 100))
 
     def test_no_figures_without_pyplot(self):
         msgs = self.execute("x = 1")

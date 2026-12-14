@@ -110,6 +110,9 @@ One line per decision that the code and its comments can't show, with its reason
 - **Stack:** Bun + TS server and CLI, Preact web, stdlib Python kernel: small, one language for app code.
 - **Environments:** uv, else `venv` + pip. A missing `.venv` is made on open, so a fresh clone runs. An existing one is
   the user's: nb only offers a missing module, and `nb add` says to list the package, as pip can't write it there.
+  An offer that says to restart, as setuptools' for distutils, has `restart`, and its `install` op sends it back, as
+  `import setuptools` gets an offer of the same package that needs none. Then the install's message says to restart.
+  `nb add` keeps its message, as it knows no offer.
 - **Format:** metadata is only on the marker line, so a notebook is valid Python. A bad marker still opens a cell. A
   title is Jupytext's, and nb's flags after it still count. `# %% hide [md]` is an error, as Jupytext would drop `hide`.
   Bare `{...}` metadata isn't read, as Jupytext writes `key=value`. Clients show the title only in the pin dialog.
@@ -136,6 +139,7 @@ One line per decision that the code and its comments can't show, with its reason
   A run whose server is gone ends the kernel at once, as a stop's SIGKILL would, so a cell can't catch it and go on.
   On 3.14+ help reads a copy of the function whose `__annotate__` has no globals, as Python's STRING format first runs
   the real one with real globals (gh-138764). Below 3.14 help leaves out annotations like `list[int]`, as their repr runs.
+  A cell that ends in `;` shows no value, as in IPython, so a column's plot binds no name, not even a user's `_`.
 - **Freshness:** markers replace execution counts. Reads during imports or of system folders don't count, as config and
   fonts aren't data. A thread that an import starts counts, as #62 keeps the import depth per thread and no library is
   known to read config so. A run's own writes don't make its cell stale, even if another program wrote too, else a cell
@@ -185,6 +189,7 @@ One line per decision that the code and its comments can't show, with its reason
   but stdout and stderr stay apart. Other commands refuse `--json`, so text can't pass.
   `nb help` has one topic, `agents`, and alone is an error. The guide's examples run on iris as written, its plot cell
   named by the guide's edit step. A plot's `nb out` prints nothing, so the guide points to `Figure` and `--to fig.png`.
+  The agent audit ran its iris tests with pandas and changed only the guide, as its item asks, so CI still skips them.
   `nb export --to typst` writes beside the notebook, as `typst compile` writes beside its input, and prints the path.
   Its images and tables go in `<name>_files/`, as nbconvert's do, so no file of the user's is replaced. It refuses that
   folder if a name nb doesn't write is in it, dotfiles aside, as no record says which files nb wrote.
@@ -211,15 +216,31 @@ One line per decision that the code and its comments can't show, with its reason
   they don't know. A narrow window shows `⇄ 1`, as it shows only `⌁`.
 - **Outputs:** a table is drawn from the CSV, as HTML runs only in the sandboxed iframe. Images are `data:` URLs, as an
   SVG's object URL in a tab of its own would run as the app. HTML may run scripts and load from the network, but not
-  open tabs or download, as the item asked for no more. Only `#` links work. It follows the theme. A frame's CSV has its
-  first 1,000 rows and 100 columns, as all of it took seconds to make (#55). Copy, save, `nb out --to` and a typst export
-  get only those, and `nb out` and a caption in the export say so. Its shape is a mime of its own, as a field needs an
-  output_data column. Only a .csv pin writes all of it, as only the kernel has the frame. Printed text keeps only SGR
-  colours with a token: red, green, yellow, blue and magenta, bright ones as those. Bold, backgrounds and other colours
-  show plain, as DESIGN.md has no token for them. Blank data is skipped, and an image that won't load shows the next
-  type. A figure has none, so it stays with its tools.
-- **Columns:** a column's menu inserts code below its cell and runs nothing. Only a frame whose index counts its rows
-  gets menus. `Sort · Filter…` is out, as no wireframe shows its input. The minibuffer lists a focused column's actions.
+  open tabs or download, as a tab out of the sandbox and a saved file both reach past it. Forms never send, without
+  `allow-forms`. Only `#` links work. A page that loads another anyway, by a script, a closed shadow root or a frame
+  without scripts, starts again from its HTML, as an opaque origin gets no `navigate` event. So does `location.href =
+  "#x"`, as `#x` goes by the `nb.invalid` base. One that leaves by itself twice with no click or key between would loop,
+  so an output shows advice instead, and a nested page stays where it went. A page that `document.open` rewrites loses
+  these guards, as it drops their listeners. A nested page's own `<base>` loses to ours, as no library is known to set
+  one. It follows the theme. Its frame ignores what its own resize makes the layout do, as a page that fits its frame has
+  no height of its own. So `100vh` and a margin stop at the first fit. Of scripts, it ignores only a shrink after the
+  frame shrank, made in a `resize` handler or a timer or frame one asks for, as a feed's row can come with a resize. So a
+  row such a handler removes leaves a gap. A timer or frame that replaces one a change of width asked for is told, as a
+  debounced redraw for the width can come after the frame shrank. So a debounced chart that fits its frame's height,
+  below text that a wider frame shortens, keeps a gap of one step. Timers those ask for in turn aren't tracked, as a
+  feed's loop can start there, and nor are promises. So a chart a margin taller than its frame grows to the max-height.
+  A hidden frame tells nothing, as it measures 0, and tells what changed once shown. A frame's CSV has its first 1,000
+  rows and 100 columns, as all of it took seconds to make (#55). Copy, save, `nb out --to` and a typst export get only
+  those, and `nb out` and a caption in the export say so. Its shape and its columns' kinds are mimes of their own, as
+  a field needs an output_data column. Only a .csv pin writes all of it, as only the kernel has the frame. Printed
+  text keeps only SGR colours with a token: red, green, yellow, blue and magenta, bright ones as those. Bold,
+  backgrounds and other colours show plain, as DESIGN.md has no token for them. Blank data is skipped, and an image
+  that won't load shows the next type. A figure has none, so it stays with its tools.
+- **Columns:** a column's menu inserts code below its cell and runs nothing. The code names the variable the cell ends
+  in, so a cell that ends in another expression, as iris' `groupby`, gets none, as running it again could take hours.
+  The kernel marks the index's columns and those of ints or floats, which alone get a histogram, so older outputs get no
+  menus. `Sort · Filter…` is out, as no wireframe shows its input. A minibuffer command finds its column as it runs.
+  One that finds none says so until the page sends an op, as a refusal does, and focuses the cell's editor.
 - **Pins:** the kernel writes the file, as only it has the figure. Pinning runs nothing, as a run can take hours.
   Unchecking `Update on every run` unpins. A pin nb can't write, such as `a.txt`, is stale only once its cell is.
 - **Scratch:** entries live in the session's memory, as their variables do. A promoted cell hasn't run. "One key" is

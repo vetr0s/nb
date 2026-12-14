@@ -1065,6 +1065,20 @@ finds that is not a bug goes to `IDEAS.md`.
   `Plot … against…` only on its number columns and lists only number columns as targets.
   The real-pandas test runs every scatter the menus offer on such a frame without an
   error.
+- [ ] `sidebar-pin-path-spelling` **The sidebar loses a pin's chip when its path starts
+  with ./ or holds .. or //.** In packages/web/src/sidebar.tsx, `pinsOf` (line 38)
+  passes each cell's raw `pin=` value to `pinnedPaths`. That map is keyed by the
+  listing's clean paths. The pin dialog's "Path in project" field takes free text, and
+  the server accepts `pin="./tables/s.csv"` because `pinKey`
+  (packages/server/src/session/pins.ts:19) normalizes it. The sidebar does not normalize
+  it, so `pinnedPaths([{ path: "./tables/s.csv", state: "stale" }]).get("tables")` is
+  undefined. The file row then shows no chip. Its closed `tables/` folder shows none
+  either, so a stale pin is hidden. `pinsOf` should normalize each path the way `pinKey`
+  does: drop `./`, collapse `//`, resolve `..`. Then the file and every folder above it
+  get the chip. deps: none. Accept: A unit test gives `pinnedPaths` the output of
+  `pinsOf` for a stale pin spelled `./tables/s.csv` and another spelled
+  `tables//x/../s2.csv`. Both `tables/s.csv` and `tables/s2.csv` map to `stale`, and so
+  does `tables`.
 
 ## Phase 0: Scaffold
 
@@ -1501,7 +1515,7 @@ leaving the keyboard, and edit prose as rendered text.
   `typst` is on the PATH, and otherwise says how to install it. Typst is an optional tool,
   like uv, and no package. deps: none. Accept: a test exports iris to PDF, skipped
   without `typst`, and the PDF has the plot and the table; `--to typst` output compiles.
-- [ ] `file-tree` (spec) (owner) **A file tree in the sidebar.** Folders open and close as
+- [x] `file-tree` (spec) (owner) **A file tree in the sidebar.** Folders open and close as
   in VS Code, arrow keys move through the tree, and a notebook opens on Enter. Pins keep
   their chips. Wireframe it first. deps: none. Accept: a scene opens a folder, moves with
   the arrow keys, and opens a second notebook.
@@ -1555,4 +1569,3 @@ Review notes. The loop handles a note with the item it is tagged with. It sorts 
 - [contrast] packages/web/src/fonts/fonts.css:193 The JetBrains Mono subsets lack block elements (U+2580–259F), so a tqdm bar's `█` and partial blocks are drawn in a fallback font, as the `outputs-text` shots show → subset the block elements into the code font, or pick one matching fallback, and check it with `expectFont`.
 - [table-cap-edges] packages/cli/src/export.ts:210 A typst report draws a frame's capped CSV with no note, so a 5,000-row frame shows 1,000 rows and nothing says it was cut. → Add a line under a cut table, as the web's `… more rows` line does.
 - [table-cap-edges] kernel/kernel.py:1253 `number` now includes float columns that hold `inf`. `pd.Series([1.0, np.inf]).plot.hist()` raises `autodetected range of [1.0, inf] is not finite`. Main used to leave out such columns when the inf was in the rows shown. → Either accept this and log it, or have the kernel mark a float column with non-finite values as `other`.
-- [standalone] CLAUDE.md:217 `CLAUDE.md` is about 250 lines, well over its own limit of about 170, and main's new Outputs text makes that entry 13 lines longer → cut the Outputs and Freshness entries down to their decisions.
